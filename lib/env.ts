@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 
 const secret = z.string().min(32, "must be at least 32 characters");
 
@@ -115,9 +116,17 @@ export function validateRuntimeEnvironment() {
     const details = [...(parsed.success ? [] : issueMessages(parsed.error)), ...missing.map((key) => `${key}: required in production`)];
     throw new Error(`Invalid production environment configuration: ${details.join("; ")}`);
   }
+  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  // Same rules as `npm run production:check`: no published placeholder, no
+  // hand-typed value, no value shared by two secrets. Refusing to start is
+  // deliberate, because a server that runs on a public AUTH_SECRET accepts
+  // forged sessions.
+  const secretProblems = applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest });
+  if (secretProblems.length > 0) {
+    throw new Error(`Invalid production environment configuration: ${secretProblems.join(" ")}`);
+  }
   const baseUrl = new URL(process.env.NEXT_PUBLIC_BASE_URL!);
   const authUrl = new URL(process.env.AUTH_URL!);
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
   if ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin) {
     throw new Error("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin in production.");
   }

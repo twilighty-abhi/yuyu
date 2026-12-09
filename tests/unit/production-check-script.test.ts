@@ -1,21 +1,26 @@
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
 const script = path.join(process.cwd(), "scripts/check-production-env.mjs");
-const key = Buffer.alloc(32, 7).toString("base64");
+/** What `openssl rand -base64 32` prints: a new value on every call. */
+const generated = () => randomBytes(32).toString("base64");
+const secretNames = ["AUTH_SECRET", "CRON_SECRET", "HEALTHCHECK_SECRET", "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "MFA_ENCRYPTION_KEY"];
 
 const base = {
   PATH: process.env.PATH ?? "",
   DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=require",
-  AUTH_SECRET: "a".repeat(32),
+  AUTH_SECRET: generated(),
   AUTH_URL: "https://events.example.test",
   NEXT_PUBLIC_BASE_URL: "https://events.example.test",
   REDIS_URL: "rediss://redis.example.test",
-  CRON_SECRET: "c".repeat(32),
-  HEALTHCHECK_SECRET: "h".repeat(32),
-  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: key,
-  MFA_ENCRYPTION_KEY: key,
+  CRON_SECRET: generated(),
+  HEALTHCHECK_SECRET: generated(),
+  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: generated(),
+  MFA_ENCRYPTION_KEY: generated(),
   TRUSTED_PROXY_IP_HEADER: "x-forwarded-for",
   S3_BUCKET: "private-assets",
   S3_REGION: "us-east-1",
@@ -24,6 +29,26 @@ const base = {
 function run(env: Record<string, string>) {
   return spawnSync(process.execPath, [script], { env: { NODE_ENV: "production", ...env }, encoding: "utf8" });
 }
+
+/**
+ * The literal values a shipped file assigns to one of the five secrets, from
+ * dotenv lines (`NAME="value"`) and YAML lines (`NAME: value`). Blank values
+ * and references such as `${VAR}` or `${{ secrets.X }}` are not literals.
+ */
+function shippedSecretValues(file: string) {
+  const found: Array<{ name: string; value: string }> = [];
+  for (const line of readFileSync(path.join(process.cwd(), file), "utf8").split("\n")) {
+    const match = /^\s*([A-Z_]+)\s*[:=]\s*(.*?)\s*$/.exec(line);
+    if (!match || !secretNames.includes(match[1])) continue;
+    const value = match[2].replace(/^["']|["']$/g, "");
+    if (value && !value.includes("${") && value !== match[1]) found.push({ name: match[1], value });
+  }
+  return found;
+}
+
+const workflowFiles = readdirSync(path.join(process.cwd(), ".github/workflows")).map((name) => `.github/workflows/${name}`);
+const templateFiles = [".env.example", ".env.staging.example"];
+const shippedFiles = [...templateFiles, ...workflowFiles, "docker-compose.yml", "compose.staging.yml", "charts/yuyu/values.yaml"];
 
 describe("npm run production:check", () => {
   it("passes without SMTP or Google environment values, noting that the panel must supply SMTP", () => {
@@ -57,5 +82,99 @@ describe("npm run production:check", () => {
     expect(refused.stderr).toMatch(/WEBHOOKS_ALLOW_PRIVATE_TARGETS/);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "" }).status).toBe(0);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" }).status).toBe(0);
+  });
+});
+
+describe("npm run production:check: secrets that are not secret", () => {
+  it("accepts the usual generator formats", () => {
+    expect(run({ ...base, AUTH_SECRET: randomBytes(32).toString("hex") }).status).toBe(0);
+    expect(run({ ...base, CRON_SECRET: randomBytes(16).toString("hex") }).status).toBe(0);
+    expect(run({ ...base, HEALTHCHECK_SECRET: randomBytes(32).toString("base64url") }).status).toBe(0);
+    expect(run({ ...base, NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(16).toString("base64") }).status).toBe(0);
+  });
+
+  it("rejects the AUTH_SECRET placeholder that .env.example printed, although it is long enough", () => {
+    const placeholder = "generate-with-openssl-rand-base64-32";
+    const result = run({ ...base, AUTH_SECRET: placeholder });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/AUTH_SECRET is a placeholder published in the Yuyu repository/);
+    expect(result.stderr).not.toContain(placeholder);
+  });
+
+  it("rejects every literal value that a shipped template, workflow, compose file or chart assigns to a secret", () => {
+    const shipped = shippedFiles.flatMap((file) => shippedSecretValues(file).map((entry) => ({ file, ...entry })));
+    // quality.yml alone assigns all five; an empty scan would prove nothing.
+    expect(shipped.length).toBeGreaterThanOrEqual(5);
+    for (const { file, name, value } of shipped) {
+      const result = run({ ...base, [name]: value });
+      expect(result.status, `${name} from ${file}`).toBe(1);
+      expect(result.stderr, `${name} from ${file}`).toContain(name);
+    }
+  });
+
+  it("does not pass for an operator who copies a template and fills in only the blank lines", () => {
+    // .env.example pre-fills none of the five secrets, so nothing can be left in by mistake.
+    expect(shippedSecretValues(".env.example")).toEqual([]);
+    for (const file of templateFiles) {
+      const prefilled = Object.fromEntries(shippedSecretValues(file).map(({ name, value }) => [name, value]));
+      if (Object.keys(prefilled).length === 0) continue;
+      expect(run({ ...base, ...prefilled }).status, file).toBe(1);
+    }
+  });
+
+  it("rejects placeholder wording and predictable values", () => {
+    for (const value of ["please-replace-me-with-a-real-secret-value", "Example-Secret-Value-For-The-Docs-000001"]) {
+      const result = run({ ...base, AUTH_SECRET: value });
+      expect(result.status, value).toBe(1);
+      expect(result.stderr).toMatch(/AUTH_SECRET looks like a template placeholder/);
+    }
+    for (const value of ["a".repeat(32), "passwordpasswordpasswordpassword", "8f3k2j9d1m".repeat(4), "abcdefghijklmnopqrstuvwxyz0123456789"]) {
+      const result = run({ ...base, CRON_SECRET: value });
+      expect(result.status, value).toBe(1);
+      expect(result.stderr).toMatch(/CRON_SECRET is predictable/);
+      expect(result.stderr).not.toContain(value);
+    }
+    for (const bytes of [Buffer.alloc(32, 7), Buffer.from(Array.from({ length: 32 }, (_, index) => index))]) {
+      const result = run({ ...base, MFA_ENCRYPTION_KEY: bytes.toString("base64") });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/MFA_ENCRYPTION_KEY is predictable/);
+    }
+  });
+
+  it("rejects one value used for two secrets", () => {
+    const shared = generated();
+    const bearer = run({ ...base, AUTH_SECRET: shared, CRON_SECRET: shared });
+    expect(bearer.status).toBe(1);
+    expect(bearer.stderr).toMatch(/AUTH_SECRET and CRON_SECRET have the same value/);
+    expect(bearer.stderr).not.toContain(shared);
+    const keys = run({ ...base, NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: shared, MFA_ENCRYPTION_KEY: shared });
+    expect(keys.status).toBe(1);
+    expect(keys.stderr).toMatch(/NEXT_SERVER_ACTIONS_ENCRYPTION_KEY and MFA_ENCRYPTION_KEY have the same value/);
+  });
+
+  it("rejects an application secret that doubles as another credential", () => {
+    const shared = randomBytes(24).toString("hex");
+    const database = run({ ...base, HEALTHCHECK_SECRET: shared, DATABASE_URL: `postgresql://yuyu:${shared}@db.example.test/yuyu?sslmode=require` });
+    expect(database.status).toBe(1);
+    expect(database.stderr).toMatch(/HEALTHCHECK_SECRET has the same value as the password in DATABASE_URL/);
+    const storage = run({ ...base, AUTH_SECRET: shared, S3_ACCESS_KEY_ID: "access", S3_SECRET_ACCESS_KEY: shared });
+    expect(storage.status).toBe(1);
+    expect(storage.stderr).toMatch(/AUTH_SECRET has the same value as S3_SECRET_ACCESS_KEY/);
+  });
+
+  it("lets the Quality gate run on its committed values in CI test mode only, and never on a shared value", () => {
+    const workflow = load(readFileSync(path.join(process.cwd(), ".github/workflows/quality.yml"), "utf8")) as { jobs: { verify: { env: Record<string, string> } } };
+    const ciEnvironment: Record<string, string> = { PATH: process.env.PATH ?? "", ...workflow.jobs.verify.env };
+    expect(ciEnvironment.ALLOW_INSECURE_PRODUCTION_TESTS).toBe("1");
+    // GitHub Actions sets CI=true itself; with it the gate's own step passes.
+    expect(run({ ...ciEnvironment, CI: "true" }).status).toBe(0);
+    // The same block copied into a deployment has no CI=true and is refused.
+    const copied = run(ciEnvironment);
+    expect(copied.status).toBe(1);
+    expect(copied.stderr).toMatch(/is a placeholder published in the Yuyu repository/);
+    // Test mode relaxes the placeholder rules, not the reuse rule.
+    const reused = run({ ...ciEnvironment, CI: "true", MFA_ENCRYPTION_KEY: ciEnvironment.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY });
+    expect(reused.status).toBe(1);
+    expect(reused.stderr).toMatch(/have the same value/);
   });
 });

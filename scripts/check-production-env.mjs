@@ -1,3 +1,5 @@
+import { applicationSecretProblems } from "./production-secret-rules.mjs";
+
 const required = [
   "DATABASE_URL",
   "AUTH_SECRET",
@@ -43,6 +45,17 @@ for (const key of ["NEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "MFA_ENCRYPTION_KEY"]) 
     console.error(`${key} must be valid base64 with the required AES key length.`);
     process.exit(1);
   }
+}
+
+// A long value is not yet a secret: refuse placeholders this repository
+// publishes, hand-typed values, and one value used for two secrets. The server
+// applies the same rules at startup (lib/env.ts). The CI production-build test
+// mode may run on the throwaway values committed in the workflow.
+const publishedTestValuesAllowed = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+const secretProblems = applicationSecretProblems(process.env, { allowPublishedTestValues: publishedTestValuesAllowed });
+if (secretProblems.length > 0) {
+  for (const problem of secretProblems) console.error(problem);
+  process.exit(1);
 }
 
 if (hasSmtpFallback && process.env.SMTP_ALLOW_UNAUTHENTICATED !== "1" && (!process.env.SMTP_USER?.trim() || !process.env.SMTP_PASSWORD?.trim())) {

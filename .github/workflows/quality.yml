@@ -35,7 +35,8 @@ jobs:
       CRON_SECRET: ci-cron-secret-not-for-production-0123456789
       HEALTHCHECK_SECRET: ci-health-secret-not-for-production-012345
       NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
-      MFA_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      # A second throwaway key: the production check refuses one value for two secrets.
+      MFA_ENCRYPTION_KEY: ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=
       EMAIL_FROM: Yuyu CI <noreply@example.test>
       SMTP_SERVICE: test
       SMTP_ALLOW_UNAUTHENTICATED: "1"

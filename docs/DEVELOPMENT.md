@@ -16,11 +16,12 @@ Redis, SMTP, and S3 are optional during ordinary local development. They are req
 npm install
 docker compose up -d
 cp .env.example .env
+# Set AUTH_SECRET in .env to the output of: openssl rand -base64 32
 npm run db:migrate
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Compose database defaults are already reflected in `.env.example`.
+Open `http://localhost:3000`. The Compose database defaults are already reflected in `.env.example`. `AUTH_SECRET` is blank in the template and sign-in does not work until you set it.
 
 Generate development secrets when needed:
 

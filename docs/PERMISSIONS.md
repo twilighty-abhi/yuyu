@@ -171,6 +171,28 @@ series grant never reaches a standalone event.
 | Attendees (first occurrence): approve, decline, give spot, edit, remove | RSVP cores: `MANAGE_REGISTRATIONS` on the series | Yes | — | Yes | — | — | — |
 | Occurrence report PDFs | `GET /api/reports/instance/:id`: admin | Yes | — | — | — | — | — |
 
+## Dashboard home and organisation overview
+
+`/dashboard` and `/dashboard/:orgSlug` list every event and series of the
+organisations the person belongs to, with title, date, place and programme.
+Attendee data on those two pages follows the event dashboard rows above, per
+event, through `lib/dashboardAttendeeScope.ts` (built on `eventCapabilities` /
+`seriesCapabilities`; `tests/unit/dashboard-attendee-scope.test.ts` and
+`tests/integration/dashboard-member-scope.db.test.ts` pin it). The queries are
+scoped, so data the person may not see is never loaded.
+
+| Widget | Rule | Admin | Member | `MANAGE_REGISTRATIONS` on the event or series | `CHECK_IN` on the event | Other grants |
+| --- | --- | --- | --- | --- | --- | --- |
+| Event and series rows: status chip, fill meter, "N going"; past rows "N of M came" and feedback count | `canManageRegistrations` (header live numbers, Analytics) | Yes | — | Yes | — | — |
+| Next up: going, capacity meter, sign-ups in the last day, attendee first names | `canManageRegistrations` | Yes | — | Yes | — | — |
+| Event day: checked-in and going totals, Arrivals, At the door (names) | `canManageRegistrations` or `canCheckIn` | Yes | — | Yes | Yes | — |
+| Event day: On stage now/next | programme (not attendee data) | Yes | Yes | Yes | Yes | Yes |
+| Activity: registered, joined the waitlist, asked to join (names) | `canManageRegistrations` | Yes | — | Yes | — | — |
+| Activity: checked in (names) | `canManageRegistrations` or `canCheckIn` | Yes | — | Yes | Yes | — |
+| Activity: sent feedback (names) | `canViewFeedbackResponses`: admin | Yes | — | — | — | — |
+| Stats: sign-ups, check-ins, turnout, feedback counts, and the "N people signed up" greeting sentence | the same rules, counted only over the events the person may see; "—" when there are none | Yes | — | Yes | Check-ins only | — |
+| Needs you (pending approvals, drafts), management and check-in links | organisation owner/admin | Yes | — | — | — | — |
+
 ## Organisation-level screens
 
 Creating events, series and event groups, organisation settings, members and invitations,

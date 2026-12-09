@@ -417,7 +417,7 @@ Phone-first. Heading "You're in, {firstName}!" (display, 34px). Stub card `r-2xl
 
 ### 5.3 Dashboard home & lists
 
-Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every number comes from a real query scoped to the person's memberships.
+Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every number comes from a real query scoped to the person's memberships. Attendee numbers and names are shown per event only to people who may see them on the event dashboard (owners and admins, `MANAGE_REGISTRATIONS`, and `CHECK_IN` for check-in data; see [Permissions](PERMISSIONS.md#dashboard-home-and-organisation-overview)). For anyone else a row has no status chip or meter, Next up and Event day show the event and programme only, a stat card shows "—" with "Not shown for your role", and Activity stays empty.
 
 - **Greeting:** a dot face (Happy normally, Cheering during an event, Sleepy when nothing is planned), a time-of-day greeting in the viewer's timezone, and one sentence built from real numbers ("Demo Summit is tomorrow, and 12 people signed up in the last day.").
 - **Needs you:** one warning callout for pending approvals and drafts, only from organisations the person manages (OWNER/ADMIN). The sidebar shows the same approval count as a badge per organisation.
@@ -436,7 +436,7 @@ Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every numb
 - **Stats:** upcoming events, sign-ups over 30 days, turnout (checked in ÷ going over the last five events) and feedback over 30 days. No invented scores.
 - **Events:** link tabs Upcoming (default) / Drafts (managers) / Past, a GET search (`?q=`), "Show more" (`?show=n`), privacy and status chips, a fill meter, and quick Check-in and Copy link actions. Past rows show "34 of 40 came" and feedback. No countdown timers.
 - **Series** (`#series`) with the recurrence in words and the next date; **Team** with member initials, a role breakdown and Invite (owners).
-- **Roles:** members see no management links, check-in or pending-approval counts; rows are not links for them.
+- **Roles:** members see no management links, check-in or pending-approval counts; rows are not links for them. Without a grant they also see no registration, check-in, turnout or feedback numbers and no attendee names, exactly as on the home page.
 - **New organisation:** with no events and no series, a four-step checklist (profile, first event, team, public page) replaces the page.
 
 ### 5.4 Event dashboard tabs

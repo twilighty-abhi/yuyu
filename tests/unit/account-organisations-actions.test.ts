@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   membershipFindUnique: vi.fn(),
   membershipCount: vi.fn(),
   membershipDeleteMany: vi.fn(),
+  orgInviteDeleteMany: vi.fn(),
+  collaboratorInviteDeleteMany: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -33,6 +35,8 @@ const tx = {
     count: mocks.membershipCount,
     deleteMany: mocks.membershipDeleteMany,
   },
+  organisationInvite: { deleteMany: mocks.orgInviteDeleteMany },
+  eventCollaboratorInvite: { deleteMany: mocks.collaboratorInviteDeleteMany },
 };
 
 beforeEach(() => {
@@ -42,6 +46,8 @@ beforeEach(() => {
   mocks.orgFindUnique.mockResolvedValue({ id: "org_1", slug: "acme" });
   mocks.transaction.mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
   mocks.queryRaw.mockResolvedValue([{ id: "org_1" }]);
+  mocks.orgInviteDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.collaboratorInviteDeleteMany.mockResolvedValue({ count: 0 });
   mocks.membershipFindUnique.mockResolvedValue({ id: "membership_1", role: "MEMBER" });
   mocks.membershipCount.mockResolvedValue(1);
   mocks.membershipDeleteMany.mockResolvedValue({ count: 1 });

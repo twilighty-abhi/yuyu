@@ -6,6 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
+import { revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -60,6 +61,8 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     // Scoped to the caller's own user id as well as the row id.
     const removed = await tx.membership.deleteMany({ where: { id: membership.id, userId, organisationId: org.id } });
     if (removed.count !== 1) return "not-member" as const;
+    // Invites the leaver created stop working with them (their own co-organiser grants stay).
+    await revokeInvitesCreatedBy(tx, org.id, userId);
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,

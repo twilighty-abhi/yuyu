@@ -20,6 +20,7 @@ import { isUserRateLimited } from "@/lib/actionRateLimit";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
 import { dayCheckInTime, dayCheckInTimes, deskCheckInDay } from "@/lib/checkInDayState";
@@ -63,7 +64,23 @@ export type CheckInResultData = {
    * for ordinary registrations. No tokens, emails or answers.
    */
   bookingCompanions?: BookingCompanion[];
+  /**
+   * Event-group activities only (docs/EVENT_GROUPS.md, "Main-entry note"):
+   * present and true when a main entry of the group runs today and this pass
+   * has no check-in there today. Informational; it never blocks entry.
+   */
+  notAtMainEntryToday?: true;
 };
+
+/** Adds the main-entry note to a successful desk result. */
+async function withMainEntryNote<T extends CheckInResultData>(
+  result: ActionResult<T>,
+  event: Parameters<typeof mainEntryNoteFields>[0],
+  passId: string | null,
+): Promise<ActionResult<T>> {
+  if (!result.ok || !result.data) return result;
+  return { ...result, data: { ...result.data, ...(await mainEntryNoteFields(event, passId)) } };
+}
 
 export type BookingCompanion = { rsvpId: string; displayName: string; status: RsvpStatus; alreadyCheckedIn: boolean };
 
@@ -274,6 +291,7 @@ export async function previewCheckInByTokenForUser(
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
       ...(bookingCompanions.length ? { bookingCompanions } : {}),
+      ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate,
     },
   };
@@ -386,7 +404,7 @@ export async function checkInByTokenForUser(
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
+  return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
 }
 
 export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult> {
@@ -822,6 +840,7 @@ export async function previewCheckInByRsvpIdForUser(
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
       ...(bookingCompanions.length ? { bookingCompanions } : {}),
+      ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate: gateCheckInForStatus(rsvp.status, Boolean(force)),
     },
   };
@@ -876,7 +895,7 @@ export async function checkInByRsvpIdForUser(
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
+  return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
 }
 
 const checkInBookingSchema = z
@@ -968,7 +987,11 @@ export async function checkInBookingForUser(actorUserId: string | null, input: u
       continue;
     }
     people.push({ rsvpId: row.id, displayName, outcome: result.data!.alreadyCheckedIn ? "already" : "checked-in" });
-    if (row.id === scanned.id) scannedResult = result.data!;
+    // The scanned person's result carries the main-entry note, as a one-person check-in does.
+    if (row.id === scanned.id) {
+      const noted = await withMainEntryNote(result, ctx.event, row.passId);
+      scannedResult = noted.ok ? noted.data! : result.data!;
+    }
   }
   return { ok: true, data: { people, scanned: scannedResult } };
 }

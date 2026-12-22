@@ -13,6 +13,7 @@ import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInPr
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { dayCheckInTime, dayCheckInTimes, loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { CheckInDay } from "@/lib/checkInDays";
 
@@ -51,7 +52,7 @@ function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, f
 export async function POST(request: Request) {
   let input: z.infer<typeof bodySchema>;
   try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
-  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
+  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
   if (!event || !event.checkInStationPinHash) return failure();
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
@@ -124,7 +125,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true });
   }
   const shown = await dayCheckInTime(event.id, rsvp, day);
-  const data = toData(rsvp, shown, day, Boolean(input.force));
+  // Event-group activities: one boolean about today's main entry, nothing else about other events.
+  const data = { ...toData(rsvp, shown, day, Boolean(input.force)), ...(await mainEntryNoteFields(event, rsvp.passId)) };
   if (input.action.startsWith("preview")) return NextResponse.json({ ok: true, data });
   const gate = data.gate;
   if (!gate.ok) return NextResponse.json({ ok: false, error: gate.reason, needsForce: !gate.blocked });

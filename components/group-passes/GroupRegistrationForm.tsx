@@ -15,6 +15,7 @@ import { bookGroupPassesAction } from "@/app/actions/group-passes";
 import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
 import { passPrintPath, passViewPath } from "@/lib/passPaths";
 import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
+import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
 
 export type GroupFormEvent = {
   id: string;
@@ -22,6 +23,9 @@ export type GroupFormEvent = {
   role: "MAIN_ENTRY" | "ACTIVITY";
   /** Pre-formatted in the event's time zone on the server. */
   when: string;
+  /** ISO instants, for the overlap warning. */
+  startDateTime: string;
+  endDateTime: string;
   placesLeft: number | null;
   full: boolean;
 };
@@ -90,6 +94,7 @@ function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend
           {activities.map(option)}
         </div>
       ) : null}
+      <OverlapWarning activities={activities.filter((event) => chosen.has(event.id))} />
       {error ? <p className="text-caption text-danger-fg">{error}</p> : null}
     </fieldset>
   );
@@ -485,7 +490,9 @@ export function GroupRegistrationForm(props: {
               onCheckedChange={(value) => updatePerson(person.key, value === true ? { sameAsMe: true } : { sameAsMe: false, chosen: new Set(chosen) })}
               label={`Same events as ${contactLabel}`}
             />
-            {person.sameAsMe ? null : (
+            {person.sameAsMe ? (
+              <OverlapWarning activities={events.filter((event) => event.role === "ACTIVITY" && chosen.has(event.id))} />
+            ) : (
               <EventPicker
                 events={events}
                 chosen={person.chosen}

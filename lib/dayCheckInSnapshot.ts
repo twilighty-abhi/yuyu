@@ -1,7 +1,7 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { MAX_CHECK_IN_DAYS, checkInDayFromDbDate, checkInDayToDbDate, isCheckInDayDate } from "@/lib/checkInDays";
+import { MAX_CHECK_IN_DAYS, checkInDayForInstant, checkInDayFromDbDate, checkInDayToDbDate, eventCheckInDays, isCheckInDayDate } from "@/lib/checkInDays";
 
 /*
  * Per-day entry check-ins in registration and team undo snapshots
@@ -35,24 +35,51 @@ export function toDayCheckInSnapshot(rows: ReadonlyArray<{ day: Date; checkedInA
 }
 
 /**
- * Recreate a restored registration's day check-ins. Only days of an event
- * that still checks in each day separately come back; `RSVP.checkedInAt` is
- * restored from the snapshot by the caller.
+ * Recreate restored registrations' day check-ins against the event as it is
+ * now, inside the restore transaction (after the caller has created each RSVP
+ * with its snapshot `checkedInAt`):
+ * - an event without per-day check-in gets no day rows, and keeps the
+ *   whole-event `checkedInAt` from the snapshot;
+ * - a per-day event keeps only snapshot days that are still event days; a
+ *   registration that was checked in but has no surviving day (the event
+ *   switched to per-day after the delete, or its dates moved) gets one row
+ *   for the day its check-in time falls on (`enable-backfill`), as when the
+ *   setting is turned on;
+ * - `RSVP.checkedInAt` is then the earliest kept day (null when none).
  */
 export async function restoreDayCheckInsTx(
   tx: Prisma.TransactionClient,
   entries: ReadonlyArray<{ rsvpId: string; eventId: string; snapshot: DayCheckInSnapshot | undefined }>,
 ): Promise<void> {
-  const rows = entries.flatMap((entry) => (entry.snapshot ?? []).map((day) => ({
-    eventId: entry.eventId,
-    rsvpId: entry.rsvpId,
-    day: checkInDayToDbDate(day.day),
-    checkedInAt: new Date(day.checkedInAt),
-    source: day.source,
-  })));
-  if (rows.length === 0) return;
-  const eventIds = [...new Set(rows.map((row) => row.eventId))];
-  const daily = new Set((await tx.event.findMany({ where: { id: { in: eventIds }, dailyCheckIn: true }, select: { id: true } })).map((event) => event.id));
-  const keep = rows.filter((row) => daily.has(row.eventId));
-  if (keep.length) await tx.rsvpDayCheckIn.createMany({ data: keep, skipDuplicates: true });
+  if (entries.length === 0) return;
+  const eventIds = [...new Set(entries.map((entry) => entry.eventId))];
+  const events = await tx.event.findMany({
+    where: { id: { in: eventIds }, dailyCheckIn: true },
+    select: { id: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true },
+  });
+  if (events.length === 0) return;
+  const eventById = new Map(events.map((event) => [event.id, { event, days: new Set(eventCheckInDays(event).map((day) => day.date)) }]));
+  const dailyEntries = entries.filter((entry) => eventById.has(entry.eventId));
+  if (dailyEntries.length === 0) return;
+  const restored = await tx.rSVP.findMany({ where: { id: { in: dailyEntries.map((entry) => entry.rsvpId) } }, select: { id: true, checkedInAt: true } });
+  const checkedInAt = new Map(restored.map((rsvp) => [rsvp.id, rsvp.checkedInAt]));
+
+  for (const entry of dailyEntries) {
+    const { event, days } = eventById.get(entry.eventId)!;
+    let keep = (entry.snapshot ?? [])
+      .filter((day) => days.has(day.day))
+      .map((day) => ({ day: day.day, checkedInAt: new Date(day.checkedInAt), source: day.source as string }));
+    const whole = checkedInAt.get(entry.rsvpId) ?? null;
+    if (keep.length === 0 && whole) keep = [{ day: checkInDayForInstant(event, whole).date, checkedInAt: whole, source: "enable-backfill" }];
+    if (keep.length > 0) {
+      await tx.rsvpDayCheckIn.createMany({
+        data: keep.map((day) => ({ eventId: entry.eventId, rsvpId: entry.rsvpId, day: checkInDayToDbDate(day.day), checkedInAt: day.checkedInAt, source: day.source })),
+        skipDuplicates: true,
+      });
+    }
+    const earliest = keep.reduce<Date | null>((min, day) => (min === null || day.checkedInAt < min ? day.checkedInAt : min), null);
+    if ((earliest?.getTime() ?? null) !== (whole?.getTime() ?? null)) {
+      await tx.rSVP.update({ where: { id: entry.rsvpId }, data: { checkedInAt: earliest } });
+    }
+  }
 }

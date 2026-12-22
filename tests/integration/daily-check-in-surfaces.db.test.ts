@@ -226,4 +226,47 @@ describe.sequential("per-day check-in surfaces", () => {
     expect(teamRestore, JSON.stringify(teamRestore)).toMatchObject({ ok: true });
     expect((await prisma.rsvpDayCheckIn.findMany({ where: { rsvpId: leader.id } })).map((row) => row.day.toISOString().slice(0, 10))).toEqual([DAY2]);
   });
+
+  it("restores day check-ins only onto the event's current days", async () => {
+    const restore = async (eventId: string, rsvpId: string) => {
+      const removed = await deleteRsvpForUser(ownerId, { organisationSlug: orgSlug, eventId, rsvpId });
+      expect(removed.ok).toBe(true);
+      return removed.ok ? removed.data!.undoId : "";
+    };
+    const restoredRow = (eventId: string, checkInToken: string) =>
+      prisma.rSVP.findFirstOrThrow({ where: { eventId, checkInToken }, include: { dayCheckIns: { orderBy: { day: "asc" } } } });
+
+    // Dates moved a week later between delete and restore: the old days are dropped and
+    // the check-in comes back as one row for the day its time now falls on (clamped).
+    const moved = await createEvent();
+    const a = await register(moved.id);
+    await checkIn(a.id, DAY2, "2035-03-07T10:00:00Z");
+    const movedUndo = await restore(moved.id, a.id);
+    await prisma.event.update({ where: { id: moved.id }, data: { startDateTime: new Date("2035-03-13T09:00:00Z"), endDateTime: new Date("2035-03-14T18:00:00Z") } });
+    expect(await restoreRsvpForUser(ownerId, { organisationSlug: orgSlug, undoId: movedUndo })).toMatchObject({ ok: true });
+    const backA = await restoredRow(moved.id, a.checkInToken);
+    expect(backA.dayCheckIns.map((row) => [row.day.toISOString().slice(0, 10), row.source])).toEqual([["2035-03-13", "enable-backfill"]]);
+    expect(backA.checkedInAt?.toISOString()).toBe("2035-03-07T10:00:00.000Z");
+
+    // Switched to per-day after the delete of a whole-event check-in: one backfilled day.
+    const switched = await createEvent({ daily: false });
+    const b = await register(switched.id);
+    await checkIn(b.id, null, "2035-03-07T10:00:00Z");
+    const switchedUndo = await restore(switched.id, b.id);
+    await prisma.event.update({ where: { id: switched.id }, data: { dailyCheckIn: true } });
+    expect(await restoreRsvpForUser(ownerId, { organisationSlug: orgSlug, undoId: switchedUndo })).toMatchObject({ ok: true });
+    const backB = await restoredRow(switched.id, b.checkInToken);
+    expect(backB.dayCheckIns.map((row) => row.day.toISOString().slice(0, 10))).toEqual([DAY2]);
+
+    // Switched off after the delete: no day rows, the whole-event check-in stays.
+    const off = await createEvent();
+    const c = await register(off.id);
+    await checkIn(c.id, DAY1, "2035-03-06T10:00:00Z");
+    const offUndo = await restore(off.id, c.id);
+    await prisma.event.update({ where: { id: off.id }, data: { dailyCheckIn: false } });
+    expect(await restoreRsvpForUser(ownerId, { organisationSlug: orgSlug, undoId: offUndo })).toMatchObject({ ok: true });
+    const backC = await restoredRow(off.id, c.checkInToken);
+    expect(backC.dayCheckIns).toEqual([]);
+    expect(backC.checkedInAt?.toISOString()).toBe("2035-03-06T10:00:00.000Z");
+  });
 });

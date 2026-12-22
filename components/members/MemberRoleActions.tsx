@@ -11,6 +11,14 @@ import { Chip } from "@/components/ui/display";
 import { Dropdown } from "@/components/ui/field";
 import { ROLE_LABELS } from "@/components/members/memberSummary";
 
+/** The remove dialog names how many co-organiser roles end with the membership. */
+export function removeMessage(coOrganiserRoles: number) {
+  const base = "This person will immediately lose access to the organisation and its events.";
+  if (coOrganiserRoles <= 0) return base;
+  const roles = coOrganiserRoles === 1 ? "their co-organiser role on 1 event" : `their co-organiser roles on ${coOrganiserRoles} events`;
+  return `${base} This also ends ${roles} in this organisation.`;
+}
+
 const ROLE_TONES = { OWNER: "ink", ADMIN: "warning", MEMBER: "neutral" } as const satisfies Record<MembershipRole, string>;
 
 export function MemberRoleActions(props: {
@@ -20,8 +28,10 @@ export function MemberRoleActions(props: {
   actorRole: MembershipRole;
   /** Used to label the role select and removal dialog for this row. */
   memberName?: string;
+  /** Co-organiser grants on this organisation's events and series; removal ends them. */
+  coOrganiserRoles?: number;
 }) {
-  const { organisationSlug, targetUserId, role, actorRole, memberName } = props;
+  const { organisationSlug, targetUserId, role, actorRole, memberName, coOrganiserRoles = 0 } = props;
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -76,7 +86,7 @@ export function MemberRoleActions(props: {
       <ConfirmationDialog
         open={confirmRemove}
         title={memberName ? `Remove ${memberName}?` : "Remove organisation member?"}
-        message="This person will immediately lose access to the organisation and its events."
+        message={removeMessage(coOrganiserRoles)}
         confirmLabel="Remove member"
         loading={pending}
         onCancel={() => setConfirmRemove(false)}

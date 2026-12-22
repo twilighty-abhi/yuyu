@@ -379,10 +379,14 @@ model ApiCredential {
   @@index([expiresAt])
 }
 
+/// A single-use invite link. Only the SHA-256 digest of its token is stored.
 model OrganisationInvite {
   id              String         @id @default(cuid())
   organisationId  String
-  token           String         @unique
+  /// Legacy raw token: emptied by 20270103000700_org_invite_token_hash and never written since.
+  token           String?        @unique
+  /// SHA-256 hex digest of the link token (lib/organisationInviteToken.ts).
+  tokenHash       String?        @unique
   role            MembershipRole @default(MEMBER)
   createdByUserId String
   createdAt       DateTime       @default(now())
@@ -803,6 +807,8 @@ model EventCollaborator {
   userId        String
   permissions   EventPermission[]
   createdAt     DateTime          @default(now())
+  /// Last change of the grants; an invite created before it can no longer be accepted.
+  updatedAt     DateTime          @default(now()) @updatedAt
 
   event  Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
   series EventSeries? @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)

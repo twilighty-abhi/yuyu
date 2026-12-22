@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-import { revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -15,12 +15,13 @@ const leaveOrganisationSchema = z.object({
 });
 
 const NOT_A_MEMBER = "You are not a member of this organisation.";
-const SOLE_OWNER_ERROR = "You are the only owner. Transfer ownership or delete the organisation first.";
+// Ownership cannot be handed over in the app, so the only way out for a sole owner is deleting the organisation.
+const SOLE_OWNER_ERROR = "You are the only owner, so you can't leave. To stop using this organisation, delete it in its settings.";
 
 /**
- * The signed-in person leaves an organisation. Only their own membership is
- * removed; event co-organiser grants are separate per-event permissions and
- * are deliberately left untouched (an organisation admin can revoke them).
+ * The signed-in person leaves an organisation. Their own membership is
+ * removed, and with it their co-organiser grants on the organisation's events
+ * and series (leaving ends all their access there, as removal does).
  *
  * The last-owner check and the delete run in one transaction holding a row
  * lock on the organisation, so two co-owners leaving at the same time cannot
@@ -61,15 +62,21 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     // Scoped to the caller's own user id as well as the row id.
     const removed = await tx.membership.deleteMany({ where: { id: membership.id, userId, organisationId: org.id } });
     if (removed.count !== 1) return "not-member" as const;
-    // Invites the leaver created stop working with them (their own co-organiser grants stay).
-    await revokeInvitesCreatedBy(tx, org.id, userId);
+    // Invites the leaver created stop working with them, and their co-organiser access here ends.
+    const revoked = await revokeInvitesCreatedBy(tx, org.id, userId);
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
+    const access = await removeCoOrganiserAccess(tx, org.id, { id: userId, email: user?.email ?? null });
     await recordAuditEvent({
       action: "ORGANISATION_MEMBER_LEFT",
       actorUserId: userId,
       organisationId: org.id,
       targetType: "membership",
       targetId: membership.id,
-      metadata: { role: membership.role },
+      metadata: {
+        role: membership.role,
+        invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
+        coOrganiserGrantsRemoved: access.grantsRemoved,
+      },
       client: tx,
     });
     return "left" as const;

@@ -1,6 +1,5 @@
 "use server";
 
-import crypto from "crypto";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -10,11 +9,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-
-function randomToken(): string {
-  // 32 chars of base64url-ish entropy, no padding.
-  return crypto.randomBytes(24).toString("base64url");
-}
+import { createOrganisationInviteToken, hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
 
 export async function createOrgInvite(input: unknown): Promise<
   ActionResult<{ token: string; inviteId: string }>
@@ -52,21 +47,22 @@ export async function createOrgInvite(input: unknown): Promise<
 
   // Retry on token collision (very unlikely, but unique constraint exists).
   for (let attempt = 0; attempt < 3; attempt++) {
-    const token = randomToken();
+    // Only the digest is stored: this response is the one time the link exists in full.
+    const token = createOrganisationInviteToken();
     try {
       const invite = await prisma.organisationInvite.create({
         data: {
           organisationId: org.id,
-          token,
+          tokenHash: hashOrganisationInviteToken(token),
           role: "MEMBER",
           createdByUserId: session.user.id,
           expiresAt,
         },
-        select: { id: true, token: true },
+        select: { id: true },
       });
       await recordAuditEvent({ action: "ORGANISATION_INVITE_CREATED", actorUserId: session.user.id, organisationId: org.id, targetType: "OrganisationInvite", targetId: invite.id });
       revalidatePath(`/dashboard/${org.slug}/members`);
-      return { ok: true, data: { token: invite.token, inviteId: invite.id } };
+      return { ok: true, data: { token, inviteId: invite.id } };
     } catch (e: unknown) {
       if (
         typeof e === "object" &&

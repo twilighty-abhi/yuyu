@@ -29,3 +29,63 @@ export async function revokeInvitesCreatedBy(
   ]);
   return { organisationInvites: organisationInvites.count, collaboratorInvites: collaboratorInvites.count };
 }
+
+/** The co-organiser grants a person holds on one organisation's events and series. */
+export function coOrganiserGrantsWhere(organisationId: string, userId: string): Prisma.EventCollaboratorWhereInput {
+  return { userId, OR: [{ event: { organisationId } }, { series: { organisationId } }] };
+}
+
+/**
+ * Removing someone from an organisation, or them leaving it, ends all their
+ * access to it (owner decision D4 of the 2026-12 audit): their co-organiser
+ * grants on the organisation's events and series are deleted, and so are the
+ * unused co-organiser invites addressed to their email there, so a pending
+ * invite cannot hand the access straight back.
+ *
+ * Runs inside the caller's transaction, next to the membership delete.
+ */
+export async function removeCoOrganiserAccess(
+  tx: Prisma.TransactionClient,
+  organisationId: string,
+  user: { id: string; email: string | null },
+): Promise<{ grantsRemoved: number; invitesRevoked: number }> {
+  const [grants, invites] = await Promise.all([
+    tx.eventCollaborator.deleteMany({ where: coOrganiserGrantsWhere(organisationId, user.id) }),
+    user.email
+      ? tx.eventCollaboratorInvite.deleteMany({
+          where: {
+            email: { equals: user.email.trim(), mode: "insensitive" },
+            usedAt: null,
+            OR: [{ event: { organisationId } }, { series: { organisationId } }],
+          },
+        })
+      : Promise.resolve({ count: 0 }),
+  ]);
+  return { grantsRemoved: grants.count, invitesRevoked: invites.count };
+}
+
+export type CollaboratorTarget = { eventId: string } | { eventSeriesId: string };
+
+/**
+ * Unused co-organiser invites for one email and one event or series. Revoking
+ * or changing a co-organiser's grants, a newer invite, and an accepted invite
+ * each retire these, so an older invite still in someone's inbox can neither
+ * restore revoked access nor widen narrowed grants.
+ */
+export async function retireCollaboratorInvites(
+  tx: Prisma.TransactionClient,
+  target: CollaboratorTarget,
+  email: string | null | undefined,
+  exceptInviteId?: string,
+): Promise<number> {
+  if (!email) return 0;
+  const deleted = await tx.eventCollaboratorInvite.deleteMany({
+    where: {
+      ...("eventId" in target ? { eventId: target.eventId } : { eventSeriesId: target.eventSeriesId }),
+      email: { equals: email.trim(), mode: "insensitive" },
+      usedAt: null,
+      ...(exceptInviteId ? { id: { not: exceptInviteId } } : {}),
+    },
+  });
+  return deleted.count;
+}

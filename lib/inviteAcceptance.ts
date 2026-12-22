@@ -2,6 +2,8 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import { hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
+import { retireCollaboratorInvites, type CollaboratorTarget } from "@/lib/memberInviteCleanup";
+import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
 
 export type InviteAcceptance =
   | { ok: true; href: string }
@@ -10,7 +12,7 @@ export type InviteAcceptance =
 export async function acceptOrganisationInviteToken(token: string, userId: string): Promise<InviteAcceptance> {
   return prisma.$transaction(async (tx) => {
     const invite = await tx.organisationInvite.findUnique({
-      where: { token },
+      where: { tokenHash: hashOrganisationInviteToken(token) },
       select: { id: true, role: true, organisationId: true, usedAt: true, expiresAt: true, organisation: { select: { slug: true } } },
     });
     const now = new Date();
@@ -36,7 +38,7 @@ export async function acceptEventCollaboratorInviteToken(token: string, user: { 
     const invite = await tx.eventCollaboratorInvite.findUnique({
       where: { tokenHash },
       select: {
-        id: true, email: true, eventId: true, eventSeriesId: true, permissions: true, usedAt: true, expiresAt: true,
+        id: true, email: true, eventId: true, eventSeriesId: true, permissions: true, usedAt: true, expiresAt: true, createdAt: true,
         event: { select: { organisation: { select: { id: true, slug: true } } } },
         series: { select: { organisation: { select: { id: true, slug: true } } } },
       },
@@ -44,26 +46,33 @@ export async function acceptEventCollaboratorInviteToken(token: string, user: { 
     const now = new Date();
     if (!invite || invite.usedAt || invite.expiresAt <= now) return { ok: false, reason: "unavailable" };
     if (invite.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) return { ok: false, reason: "wrong-account" };
+    const target: CollaboratorTarget | null = invite.eventId ? { eventId: invite.eventId } : invite.eventSeriesId ? { eventSeriesId: invite.eventSeriesId } : null;
+    if (!target) throw new Error("Collaborator invite has no target.");
+    // An invite older than the latest change to this person's grants (an admin
+    // narrowed them, or a newer invite was accepted) must not overwrite it.
+    const existing = await tx.eventCollaborator.findFirst({ where: { ...target, userId: user.id }, select: { updatedAt: true } });
+    if (existing && invite.createdAt < existing.updatedAt) return { ok: false, reason: "unavailable" };
     const claim = await tx.eventCollaboratorInvite.updateMany({
       where: { id: invite.id, usedAt: null, expiresAt: { gt: now } },
       data: { usedAt: now, usedByUserId: user.id },
     });
     if (claim.count !== 1) return { ok: false, reason: "unavailable" };
-    if (invite.eventId) {
+    const acceptedAt = new Date();
+    if ("eventId" in target) {
       await tx.eventCollaborator.upsert({
-        where: { eventId_userId: { eventId: invite.eventId, userId: user.id } },
-        create: { eventId: invite.eventId, userId: user.id, permissions: invite.permissions },
-        update: { permissions: invite.permissions },
-      });
-    } else if (invite.eventSeriesId) {
-      await tx.eventCollaborator.upsert({
-        where: { eventSeriesId_userId: { eventSeriesId: invite.eventSeriesId, userId: user.id } },
-        create: { eventSeriesId: invite.eventSeriesId, userId: user.id, permissions: invite.permissions },
-        update: { permissions: invite.permissions },
+        where: { eventId_userId: { eventId: target.eventId, userId: user.id } },
+        create: { eventId: target.eventId, userId: user.id, permissions: invite.permissions, updatedAt: acceptedAt },
+        update: { permissions: invite.permissions, updatedAt: acceptedAt },
       });
     } else {
-      throw new Error("Collaborator invite has no target.");
+      await tx.eventCollaborator.upsert({
+        where: { eventSeriesId_userId: { eventSeriesId: target.eventSeriesId, userId: user.id } },
+        create: { eventSeriesId: target.eventSeriesId, userId: user.id, permissions: invite.permissions, updatedAt: acceptedAt },
+        update: { permissions: invite.permissions, updatedAt: acceptedAt },
+      });
     }
+    // Other unused invites for the same person and event are superseded by this one.
+    await retireCollaboratorInvites(tx, target, invite.email, invite.id);
     const organisation = invite.event?.organisation ?? invite.series?.organisation;
     if (!organisation) throw new Error("Collaborator invite target has no organisation.");
     await tx.auditEvent.create({ data: { action: "EVENT_COLLABORATOR_INVITE_ACCEPTED", actorUserId: user.id, organisationId: organisation.id, targetType: "EventCollaboratorInvite", targetId: invite.id } });

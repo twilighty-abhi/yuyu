@@ -18,7 +18,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
-import { revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 
 export async function updateMemberRole(
   input: unknown,
@@ -123,13 +123,19 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
     await tx.membership.delete({ where: { id: target.id } });
     // Invite links and co-organiser invites the removed person created stop working with them.
     const revoked = await revokeInvitesCreatedBy(tx, org.id, target.userId);
+    // Removing someone ends all their access here, co-organiser grants included (docs/PERMISSIONS.md).
+    const user = await tx.user.findUnique({ where: { id: target.userId }, select: { email: true } });
+    const access = await removeCoOrganiserAccess(tx, org.id, { id: target.userId, email: user?.email ?? null });
     await recordAuditEvent({
       action: "MEMBER_REMOVED",
       actorUserId: session.user.id,
       organisationId: org.id,
       targetType: "membership",
       targetId: target.id,
-      metadata: { invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites },
+      metadata: {
+        invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
+        coOrganiserGrantsRemoved: access.grantsRemoved,
+      },
       client: tx,
     });
   });
@@ -168,15 +174,20 @@ export async function deleteOrganisation(input: unknown): Promise<ActionResult> 
   }
 
   const slug = org.slug;
-  // Deliberately omit organisationId: deleting the organisation cascades its
-  // scoped records, while this event must survive as an instance-level record.
-  await recordAuditEvent({
-    action: "ORGANISATION_DELETED",
-    actorUserId: session.user.id,
-    targetType: "organisation",
-    targetId: org.id,
-  });
-  await prisma.organisation.delete({ where: { id: org.id } });
+  // One batch transaction (no interactive timeout: the delete cascades every
+  // event and registration), so a failed delete leaves no "deleted" record.
+  // The audit event deliberately omits organisationId: deleting the
+  // organisation cascades its scoped records, while this one must survive at
+  // instance level.
+  await prisma.$transaction([
+    recordAuditEvent({
+      action: "ORGANISATION_DELETED",
+      actorUserId: session.user.id,
+      targetType: "organisation",
+      targetId: org.id,
+    }),
+    prisma.organisation.delete({ where: { id: org.id } }),
+  ]);
 
   revalidatePath("/dashboard");
   revalidatePath(`/${slug}`);

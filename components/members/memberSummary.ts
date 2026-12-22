@@ -6,6 +6,8 @@ export type TeamMemberRow = {
   userId: string;
   name: string | null;
   email?: string | null;
+  /** Owner/admin view only: co-organiser grants on this organisation's events and series. */
+  coOrganiserRoles?: number;
   role: MembershipRole;
   joinedLabel: string;
   isYou: boolean;

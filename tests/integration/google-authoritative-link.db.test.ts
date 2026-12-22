@@ -6,7 +6,8 @@ import { completeGoogleSignIn, evaluateGoogleSignIn, type GoogleIdentity } from 
 
 // The policy and the linking transaction used by web and mobile Google
 // sign-in, against a real database: a Google identity is linked to an existing
-// password account only when Google is authoritative for the address.
+// password account, or to an account already linked to another Google
+// identity, only when Google is authoritative for the address.
 const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
 const passwordEmail = `g-link-password-${suffix}@example.test`;
 const googleOnlyEmail = `g-link-google-${suffix}@example.test`;
@@ -63,6 +64,16 @@ describe.sequential("Google linking to an existing password account", () => {
     expect(await evaluate(googleOnly)).toBe("allow");
     expect(await completeGoogleSignIn(googleOnly)).not.toBeNull();
     expect(await googleAccounts(googleOnlyEmail)).toBe(1);
+
+    // A Google-only account then refuses a different Google identity on an
+    // address Google does not host (the mailbox may have changed hands)...
+    const reassigned = identity(googleOnlyEmail, "reassigned-mailbox", false);
+    expect(await evaluate(reassigned)).toBe("deny");
+    expect(await completeGoogleSignIn(reassigned)).toBeNull();
+    expect(await googleAccounts(googleOnlyEmail)).toBe(1);
+    // ...but accepts one Google is authoritative for, and keeps signing in the original.
+    expect(await evaluate(identity(googleOnlyEmail, "workspace", true))).toBe("allow");
+    expect(await evaluate(googleOnly)).toBe("allow");
 
     const fresh = identity(newEmail, "fresh", false);
     expect(await evaluate(fresh)).toBe((await isNewUserRegistrationEnabled()) ? "allow" : "account_creation_disabled");

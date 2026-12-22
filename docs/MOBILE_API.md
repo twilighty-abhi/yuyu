@@ -143,9 +143,11 @@ Google links keep identity fields only. Success → `Session`.
 `FORBIDDEN` when Google sign-in is not configured on the instance (no web
 Google client, or no `GOOGLE_MOBILE_CLIENT_IDS`), account
 creation is disabled, or linking is refused (an unverified password account
-with that email, or a first link to a password account from an address Google
-is not authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to
-the email's domain; the person signs in with their password instead).
+with that email, or a first link to a password account, or to an account
+linked to another Google identity, from an address Google is not
+authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to the
+email's domain; the person signs in with their password or existing Google
+account instead).
 `UNAUTHENTICATED` when the token fails verification.
 
 ### `POST /auth/refresh`

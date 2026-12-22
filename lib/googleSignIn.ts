@@ -54,7 +54,8 @@ export async function evaluateGoogleSignIn(params: {
   const email = params.email?.trim().toLowerCase();
   if (!email) return "deny";
   const existing = await prisma.user.findUnique({
-    where: { email }, select: { passwordHash: true, emailVerified: true },
+    where: { email },
+    select: { passwordHash: true, emailVerified: true, accounts: { where: { provider: "google" }, select: { id: true }, take: 1 } },
   });
   // A pre-registered, unverified password must never survive linking to
   // the real inbox owner's Google identity.
@@ -66,10 +67,12 @@ export async function evaluateGoogleSignIn(params: {
   });
   if (existingAccount) return "allow";
   if (existing) {
-    // First link of this Google identity to a password account. A Google
-    // account on an address Google does not host proves only that someone
-    // once received mail there, so the password stays the way in.
-    if (existing.passwordHash && !params.emailAuthoritative) return "deny";
+    // First link of this Google identity to an account that already has a
+    // password or another Google identity. A Google account on an address
+    // Google does not host proves only that someone once received mail
+    // there (the mailbox may have changed hands since), so the existing
+    // sign-in method stays the way in.
+    if ((existing.passwordHash || existing.accounts.length > 0) && !params.emailAuthoritative) return "deny";
     return "allow";
   }
 
@@ -180,13 +183,13 @@ export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ 
     if (!userId) {
       const existing = await tx.user.findUnique({
         where: { email: identity.email },
-        select: { id: true, passwordHash: true, emailVerified: true },
+        select: { id: true, passwordHash: true, emailVerified: true, accounts: { where: { provider: "google" }, select: { id: true }, take: 1 } },
       });
       // Recheck at linking time, as the web adapter does: registration can
       // race the policy check.
       if (existing?.passwordHash && !existing.emailVerified) return null;
       // Same rule as evaluateGoogleSignIn, rechecked for the same reason.
-      if (existing?.passwordHash && !identity.emailAuthoritative) return null;
+      if (existing && (existing.passwordHash || existing.accounts.length > 0) && !identity.emailAuthoritative) return null;
       if (existing) {
         userId = existing.id;
       } else {

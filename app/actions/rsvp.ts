@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import type { ActionResult } from "./org";
 
 export async function submitRsvp(
@@ -14,7 +14,7 @@ export async function submitRsvp(
     typeof input === "object" && input !== null && "guestEmail" in input && typeof (input as { guestEmail?: unknown }).guestEmail === "string"
       ? (input as { guestEmail: string }).guestEmail
       : undefined;
-  if (await isActionRateLimited("rsvp", subject)) {
+  if (await isRegistrationRateLimited(subject)) {
     return { ok: false, error: "Too many registration attempts. Please try again shortly." };
   }
   const userId = session?.user?.id ?? null;

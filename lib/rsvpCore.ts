@@ -53,7 +53,9 @@ export const GROUPED_EVENT_REGISTRATION = "This event is part of an event group.
 /** The PASS_REQUIRED message, pointing at the group page when the group is published. */
 function groupedEventMessage(group: { slug: string; isPublished: boolean; organisation: { slug: string } } | null): string {
   if (!group?.isPublished) return GROUPED_EVENT_REGISTRATION;
-  return `This event is part of an event group. Register on the group page: ${groupPagePath(group.organisation.slug, group.slug)}`;
+  // Absolute when the public address is configured, so app clients get a usable link.
+  const base = process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/$/, "") ?? "";
+  return `This event is part of an event group. Register on the group page: ${base}${groupPagePath(group.organisation.slug, group.slug)}`;
 }
 
 function registrationRuleFailure(error: RegistrationRuleError): { ok: false; error: string; code?: "TEAM_REQUIRED" | "PASS_REQUIRED" } {

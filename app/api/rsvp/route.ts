@@ -83,7 +83,8 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
   }
 
   if (!result.ok) {
-    return NextResponse.json(result, { status: 400 });
+    // PASS_REQUIRED: the event registers only through its event group (docs/EVENT_GROUPS.md).
+    return NextResponse.json(result, { status: result.code === "PASS_REQUIRED" ? 409 : 400 });
   }
 
   return NextResponse.json(result);

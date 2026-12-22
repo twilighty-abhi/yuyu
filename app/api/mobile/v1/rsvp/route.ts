@@ -30,7 +30,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
 
   // No team intent: the app always registers solo (docs/TEAMS.md). A team
   // event that registers teams only fails with code TEAM_REQUIRED, which
-  // mobileActionError maps to the TEAM_REQUIRED error code.
+  // mobileActionError maps to the TEAM_REQUIRED error code. An event in an
+  // event group fails with PASS_REQUIRED (register on the group page).
   const result = await submitRsvpCore(body.value, { userId: auth?.userId ?? null });
   if (!result.ok) return mobileActionError(result);
   if (!result.data) return mobileError("INTERNAL_ERROR");

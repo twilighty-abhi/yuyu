@@ -528,12 +528,14 @@ and its rollback note.
 
 - **What it adds.** Nullable `EventScheduleItem.delayInstanceId`: the
   recurring-series occurrence a running-order delay was set for. No enum
-  changes, no constraints, no foreign key and no backfill. Existing delays
-  keep their value with no occurrence, so they stop showing; they were set
-  for a date that has in all likelihood passed.
+  changes, no constraints and no foreign key. Existing non-zero delays are
+  attached to their series' current or next occurrence, so a delay on a
+  series running during the upgrade keeps showing there; on a series with no
+  upcoming occurrence they stay unattached and stop showing.
 - **Locks.** `ALTER TABLE "EventScheduleItem"` takes a brief ACCESS EXCLUSIVE
-  lock; the column is nullable without a default, so nothing is rewritten or
-  scanned. `EventScheduleItem` is not a registration or check-in table.
+  lock (nullable column without a default: no rewrite), and the backfill
+  updates only items with a non-zero delay. `EventScheduleItem` is not a
+  registration or check-in table.
 - **Rollback.** The previous release's Prisma client never selects the
   column, so an image-only rollback keeps working: a delay shows on every
   occurrence of the series again, as before. The column can stay.

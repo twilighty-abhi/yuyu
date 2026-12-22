@@ -18,7 +18,12 @@ export default defineConfig({
     baseURL: testBaseUrl,
     trace: "on-first-retry",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /instance-branding\.spec\.ts/ },
+    // Instance-wide settings (the home page redirect) change what `/` does for
+    // every spec, so they run alone, after everything else.
+    { name: "instance-settings", use: { ...devices["Desktop Chrome"] }, testMatch: /instance-branding\.spec\.ts/, dependencies: ["chromium"] },
+  ],
   webServer: {
     command: process.env.PLAYWRIGHT_SERVER_COMMAND || defaultServerCommand,
     url: `${testBaseUrl}/api/health`,

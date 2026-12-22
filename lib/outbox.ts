@@ -13,6 +13,7 @@ import { broadcastHtmlToText, formatBroadcastEventDate, renderBroadcastHtml, ren
 import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
 import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
+import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
@@ -595,6 +596,9 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   await requeueKindsRejectedByOlderRelease();
 
   const messages = await dueMessages(Math.min(Math.max(limit, 1), 100));
+  // Email templates read the instance name and logo synchronously; load them
+  // (cached for a minute, never throws) before rendering this batch.
+  if (messages.length > 0) await getInstanceBranding();
 
   let sent = 0;
   let failed = 0;

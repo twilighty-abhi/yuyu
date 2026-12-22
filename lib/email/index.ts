@@ -2,7 +2,7 @@ import type { RsvpStatus } from "@prisma/client";
 import { getEmailTransport } from "./transporter";
 import { calendarInviteFilename, createCalendarInvite, googleCalendarEventUrl } from "@/lib/calendarInvite";
 import { safeTimeZone } from "@/lib/timeZone";
-import { emailBrandHeader } from "./brand";
+import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
 
 function escapeHtml(value: string) {
@@ -141,15 +141,14 @@ export async function sendRSVPConfirmation(params: {
             }
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
-            This email was sent by Yuyu Events.<br>
-            © ${new Date().getFullYear()} Yuyu. All rights reserved.
+            ${emailFooterHtml()}
           </div>
         </div>
       </body>
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}\n\nBest regards,\nYuyu Events`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // Email bodies can contain attendee PII and bearer ticket links. Mock
@@ -220,15 +219,14 @@ export async function sendApprovalNotification(params: {
             </p>
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
-            This email was sent by Yuyu Events.<br>
-            © ${new Date().getFullYear()} Yuyu. All rights reserved.
+            ${emailFooterHtml()}
           </div>
         </div>
       </body>
     </html>
   `;
 
-  const text = `RSVP Update: ${statusText}\n\n${salutation.text}\n\n${params.approved ? `Your RSVP for "${params.eventTitle}"${textTeam} was approved!` : `Your RSVP for "${params.eventTitle}"${textTeam} was declined.`}\n\nBest regards,\nYuyu Events`;
+  const text = `RSVP Update: ${statusText}\n\n${salutation.text}\n\n${params.approved ? `Your RSVP for "${params.eventTitle}"${textTeam} was approved!` : `Your RSVP for "${params.eventTitle}"${textTeam} was declined.`}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     console.log("[EMAIL MOCK] RSVP update queued");
@@ -259,7 +257,7 @@ export async function sendEventInvitation(params: {
   const safeOrganisationName = escapeHtml(params.organisationName);
   const safeEventUrl = escapeHtml(eventUrl);
   const subject = `You’re invited: ${headerText(params.eventTitle)}`;
-  const text = `You’re invited to "${params.eventTitle}" by ${params.organisationName}.\n\nOpen the event and register with this email address:\n${eventUrl}\n\nYuyu Events`;
+  const text = `You’re invited to "${params.eventTitle}" by ${params.organisationName}.\n\nOpen the event and register with this email address:\n${eventUrl}\n\n${emailSenderName()}`;
   const html = `
     <!DOCTYPE html>
     <html><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title></head>
@@ -293,8 +291,7 @@ function teamEmailShell(title: string, bodyHtml: string) {
         ${emailBrandHeader()}
         <div style="padding:32px; font-size:16px; line-height:1.5; color:#49454f;">${bodyHtml}</div>
         <div style="background-color:#f4f4f2; padding:16px; text-align:center; font-size:12px; color:#79747e; border-top:1px solid #e0e0e0;">
-          This email was sent by Yuyu Events.<br>
-          © ${new Date().getFullYear()} Yuyu. All rights reserved.
+          ${emailFooterHtml()}
         </div>
       </div>
     </body></html>`;
@@ -351,7 +348,7 @@ export async function sendTeamCreatedEmail(params: {
           <h3 style="margin:24px 0 8px; color:#18181B; font-size:16px;">Invite teammates</h3>
           <p>Share this join link with your teammates so they can register into your team:</p>
           <p style="font-size:13px; color:#666; overflow-wrap:anywhere;"><a href="${escapeHtml(joinUrl)}" style="color:#18181B;">${escapeHtml(joinUrl)}</a></p>`);
-  const text = `${subject}\n\n${salutation.text}\n\n${introText}\n\nManage your team (keep this link private):\n${manageUrl}\n\nShare this join link with your teammates:\n${joinUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\n${introText}\n\nManage your team (keep this link private):\n${manageUrl}\n\nShare this join link with your teammates:\n${joinUrl}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // The management link is a bearer capability; never log it.
@@ -391,7 +388,7 @@ export async function sendTeamMemberAddedEmail(params: {
           <p>${salutation.html}<br><br>${who} to team <strong>${escapeHtml(params.teamName)}</strong> for <strong>${escapeHtml(params.eventTitle)}</strong>. ${statusLine}</p>
           <p>Your registration page shows your ticket, your team, and lets you leave the team if you can't make it.</p>
           ${teamButton(ticketUrl, "View your registration")}`);
-  const text = `${subject}\n\n${salutation.text}\n\n${whoText} to team "${params.teamName}" for "${params.eventTitle}". ${statusLine}\n\nView your registration: ${ticketUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\n${whoText} to team "${params.teamName}" for "${params.eventTitle}". ${statusLine}\n\nView your registration: ${ticketUrl}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     console.log("[EMAIL MOCK] team member ticket queued");
@@ -421,7 +418,7 @@ export async function sendSubmissionReceivedEmail(params: {
           <p>${salutation.html}<br><br>We received <strong>${escapeHtml(params.projectTitle)}</strong>${forTeam} for <strong>${escapeHtml(params.eventTitle)}</strong>.</p>
           <p>You can still edit or withdraw it until submissions close.</p>
           ${teamButton(eventUrl, "View the event")}`);
-  const text = `${subject}\n\n${salutation.text}\n\nWe received "${params.projectTitle}"${forTeamText} for "${params.eventTitle}".\nYou can still edit or withdraw it until submissions close.\n\n${eventUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\nWe received "${params.projectTitle}"${forTeamText} for "${params.eventTitle}".\nYou can still edit or withdraw it until submissions close.\n\n${eventUrl}\n\nBest regards,\n${emailSenderName()}`;
   if (!transporter) {
     console.log("[EMAIL MOCK] submission confirmation queued");
     return;
@@ -448,7 +445,7 @@ export async function sendSubmissionLinkEmail(params: {
           <h2 style="margin-top:0; color:#18181B; font-size:20px;">Submit your project</h2>
           <p>${salutation.html}<br><br>Use this private link to draft, submit, edit, or withdraw your project for <strong>${escapeHtml(params.eventTitle)}</strong>. Keep it to yourself: anyone with it can change your submission. Requesting a new link retires this one.</p>
           ${teamButton(submitUrl, "Open your submission")}`);
-  const text = `${subject}\n\n${salutation.text}\n\nUse this private link to draft, submit, edit, or withdraw your project for "${params.eventTitle}". Keep it to yourself: anyone with it can change your submission. Requesting a new link retires this one.\n\n${submitUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\nUse this private link to draft, submit, edit, or withdraw your project for "${params.eventTitle}". Keep it to yourself: anyone with it can change your submission. Requesting a new link retires this one.\n\n${submitUrl}\n\nBest regards,\n${emailSenderName()}`;
   if (!transporter) {
     console.log("[EMAIL MOCK] submission link queued");
     return;
@@ -472,7 +469,7 @@ export async function sendResultsPublishedEmail(params: {
           <h2 style="margin-top:0; color:#18181B; font-size:20px;">The results are in</h2>
           <p>${salutation.html}<br><br>The organisers of <strong>${escapeHtml(params.eventTitle)}</strong> have published the results. Thank you for taking part.</p>
           ${teamButton(resultsUrl, "See the results")}`);
-  const text = `${subject}\n\n${salutation.text}\n\nThe organisers of "${params.eventTitle}" have published the results. Thank you for taking part.\n\n${resultsUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\nThe organisers of "${params.eventTitle}" have published the results. Thank you for taking part.\n\n${resultsUrl}\n\nBest regards,\n${emailSenderName()}`;
   if (!transporter) {
     console.log("[EMAIL MOCK] results announcement queued");
     return;
@@ -545,7 +542,7 @@ export function buildAttendanceCheckEmail(params: AttendanceCheckEmailParams): {
     "Each link opens a short page where you confirm your answer. You can change it there until the event starts. This link is personal; please don't forward it.",
     "",
     "Best regards,",
-    "Yuyu Events",
+    emailSenderName(),
   ].join("\n");
   return { subject, html, text };
 }
@@ -602,15 +599,14 @@ export async function sendReminder(params: {
             </p>
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
-            This email was sent by Yuyu Events.<br>
-            © ${new Date().getFullYear()} Yuyu. All rights reserved.
+            ${emailFooterHtml()}
           </div>
         </div>
       </body>
     </html>
   `;
 
-  const text = `Upcoming Event Reminder: ${params.eventTitle}\n\nHello,\n\nThis is a reminder that "${params.eventTitle}" is starting at ${formattedDate}.\n\nBest regards,\nYuyu Events`;
+  const text = `Upcoming Event Reminder: ${params.eventTitle}\n\nHello,\n\nThis is a reminder that "${params.eventTitle}" is starting at ${formattedDate}.\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     console.log("[EMAIL MOCK] event reminder queued");
@@ -651,6 +647,7 @@ export function buildBroadcastEmail(params: {
     brand: params.brand ?? {},
     // Recipients need an absolute public address; without one, site images are left out.
     baseUrl: params.imageBaseUrl ?? (process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/$/, "") || null),
+    platformName: emailSenderName(),
   });
   const text = `${params.bodyText.replace(/\r\n?/g, "\n").trim()}\n\n—\nYou are receiving this because you registered for "${params.eventTitle}" with ${params.organisationName}.`;
   return { subject, html, text };
@@ -750,7 +747,7 @@ export async function sendGroupBookingEmail(params: {
           <h3 style="margin:24px 0 8px; color:#18181B; font-size:16px;">Change your booking</h3>
           <p>Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.${params.reason === "booked" ? "" : " Earlier manage links no longer work."}</p>
           ${teamButton(manageUrl, "Manage your booking")}`);
-  const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}${printUrl ? `\n\nPrint all passes: ${printUrl}` : ""}\n\nManage your booking (keep this link private${params.reason === "booked" ? "" : "; earlier links no longer work"}):\n${manageUrl}\n\nBest regards,\nYuyu Events`;
+  const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}${printUrl ? `\n\nPrint all passes: ${printUrl}` : ""}\n\nManage your booking (keep this link private${params.reason === "booked" ? "" : "; earlier links no longer work"}):\n${manageUrl}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // Pass and manage links are bearer capabilities; never log them.

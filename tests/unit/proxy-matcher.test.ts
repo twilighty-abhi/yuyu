@@ -77,4 +77,10 @@ describe("proxy matcher coverage", () => {
       expect(proxyRuns("/_next/static/chunks/main.js", headers), label).toBe(false);
     }
   });
+
+  it("runs for percent-encoded and mixed-case spellings of API and page paths", () => {
+    for (const path of ["/%61pi/rsvp", "/%61pi/mobile/v1/auth/login", "/%2561pi/rsvp", "/API/rsvp", "/Api/auth/callback/credentials", "/api%2Frsvp", "/%64iscover", "/%5Fnext/static/x.js", "/favicon%2Eico"]) {
+      expect(proxyRuns(path), path).toBe(true);
+    }
+  });
 });

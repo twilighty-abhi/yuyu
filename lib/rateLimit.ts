@@ -33,6 +33,7 @@ export type Bucket =
   | "checkinStationPinFailures"
   | "search"
   | "page"
+  | "pageVerified"
   | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
@@ -105,6 +106,7 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // (verified sessions and stations are exempt), and the router's own
   // prefetches, which Next answers without rendering the page body.
   page: { max: 240, windowMs: 60_000 },
+  pageVerified: { max: 1200, windowMs: 60_000 },
   pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
@@ -221,20 +223,30 @@ function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
   return incrementMemory(bucket, id) <= limits[bucket].max;
 }
 
+/**
+ * `memoryWhenUnavailable`: when Redis is missing or failing, count in this
+ * process instead of refusing. Only for limits whose refusal would take a
+ * public read path down with Redis (proxy.ts page renders); security limits
+ * such as sign-in keep failing closed.
+ */
+export type RateLimitOptions = { memoryWhenUnavailable?: boolean };
+
 /** Returns true if the request is allowed; false if rate limited. */
 export async function checkRateLimit(
   request: NextRequest,
   bucket: Bucket,
+  options: RateLimitOptions = {},
 ): Promise<boolean> {
-  return checkRateLimitById(bucket, getClientIp(request));
+  return checkRateLimitById(bucket, getClientIp(request), options);
 }
 
 /** Check a bucket using a privacy-safe, caller-provided subject key. */
-export async function checkRateLimitById(bucket: Bucket, id: string): Promise<boolean> {
+export async function checkRateLimitById(bucket: Bucket, id: string, options: RateLimitOptions = {}): Promise<boolean> {
   const redis = getRedisClient();
-  
+  const failClosed = process.env.NODE_ENV === "production" && !allowTestMemoryFallback() && !options.memoryWhenUnavailable;
+
   if (!redis) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -244,7 +256,7 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
   // While ioredis is between reconnect attempts, answer at once instead of
   // queueing behind the backoff (production fails closed, as below).
   if (UNAVAILABLE_STATES.has(redis.status)) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -260,9 +272,35 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
     return Number(count) <= max;
   } catch {
     console.warn("[rateLimit] Redis check failed");
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
+}
+
+const PAGE_REFUSAL_REPORT_MS = 5 * 60_000;
+const pageRefusals = { count: 0, shared: 0, reportedAt: Number.NEGATIVE_INFINITY };
+
+/**
+ * Note that proxy.ts refused an anonymous page render. The first refusal
+ * logs a warning (which reaches the operator alert channel when warnings are
+ * enabled) and later ones are summed into at most one line per five minutes
+ * per process, so a flood of refusals cannot flood the log. No address is
+ * logged. Refusals from the shared `unknown`/`invalid` identity usually mean
+ * a wrong TRUSTED_PROXY_IP_HEADER or TRUSTED_PROXY_HOPS (every visitor looks
+ * the same), not one heavy client. Returns whether a line was written.
+ */
+export function notePageLimitRefusal(clientAddress: string, now = Date.now()): boolean {
+  pageRefusals.count += 1;
+  if (clientAddress === "unknown" || clientAddress === "invalid") pageRefusals.shared += 1;
+  if (now - pageRefusals.reportedAt < PAGE_REFUSAL_REPORT_MS) return false;
+  const shared = pageRefusals.shared > 0
+    ? ` ${pageRefusals.shared} came from the shared "unknown"/"invalid" client identity: check TRUSTED_PROXY_IP_HEADER and TRUSTED_PROXY_HOPS (docs/CONFIGURATION.md, "Client address behind proxies").`
+    : " If real visitors share one address (a large NAT or proxy), check TRUSTED_PROXY_HOPS.";
+  console.warn(`[rateLimit] The anonymous page limit refused ${pageRefusals.count} request(s) in this process since the last report.${shared}`);
+  pageRefusals.count = 0;
+  pageRefusals.shared = 0;
+  pageRefusals.reportedAt = now;
+  return true;
 }
 
 /**

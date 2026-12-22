@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import crypto from "crypto";
-import { checkRateLimit, checkRateLimitById, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimit, checkRateLimitById, getClientIp, notePageLimitRefusal, type RateLimitOptions } from "@/lib/rateLimit";
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 import { SESSION_COOKIE_PATTERN } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
@@ -144,7 +144,7 @@ function hasSessionCookie(request: NextRequest): boolean {
  */
 function isPublicFile(pathname: string): boolean {
   return /^\/(?:robots\.txt|sitemap\.xml|manifest\.webmanifest|icon\.svg|apple-icon\.png|sw\.js|file\.svg|globe\.svg|next\.svg|vercel\.svg|window\.svg)$/.test(pathname)
-    || /^\/(?:brand|landing|help)\/(?:[\w.-]+\/)*[\w-]+\.(?:png|svg|ttf|txt|webp|jpe?g)$/.test(pathname);
+    || /^\/(?:brand|landing|help)\/(?:[\w-][\w.-]*\/)*[\w-]+\.(?:png|svg|ttf|txt|webp|jpe?g)$/.test(pathname);
 }
 
 /** Generated share images (`/{org}/{event}/opengraph-image`, `twitter-image`): rendered per request, cached by their route. */
@@ -162,17 +162,49 @@ function isRouterPrefetch(request: NextRequest): boolean {
  * bucket, plus a per-IP ceiling ten times the anonymous one so one network
  * still can't send without bound.
  */
-async function withinLimit(request: NextRequest, identity: string | null, anonymous: "global" | "action", verified: "globalVerified" | "actionVerified") {
-  if (!identity) return checkRateLimit(request, anonymous);
+async function withinLimit(
+  request: NextRequest,
+  identity: string | null,
+  anonymous: "global" | "action" | "page",
+  verified: "globalVerified" | "actionVerified" | "pageVerified",
+  options: RateLimitOptions = {},
+) {
+  if (!identity) return checkRateLimit(request, anonymous, options);
   const [own, network] = await Promise.all([
-    checkRateLimitById(verified, identity),
-    checkRateLimitById("verifiedIp", `ip:${getClientIp(request)}`),
+    checkRateLimitById(verified, identity, options),
+    checkRateLimitById("verifiedIp", `ip:${getClientIp(request)}`, options),
   ]);
   return own && network;
 }
 
+/**
+ * Page reads were never limited before the page buckets existed, so a Redis
+ * outage must not turn every page into a 429: these buckets count in the
+ * process while Redis is unavailable instead of failing closed.
+ */
+const PAGE_LIMIT_OPTIONS: RateLimitOptions = { memoryWhenUnavailable: true };
+
+function badRequest() {
+  return new NextResponse("Bad request.", { status: 400, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * The path every decision below is made on: percent-decoded once (as Next
+ * decodes it when it looks up a route, so `/%61pi/rsvp` is classified as the
+ * API route it may reach) and lower-cased, so no spelling of a path skips a
+ * limit or header meant for it. Null when the path cannot be decoded.
+ */
+function routingPath(rawPathname: string): string | null {
+  try {
+    return decodeURIComponent(rawPathname).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const pathname = routingPath(request.nextUrl.pathname);
+  if (pathname === null) return badRequest();
   // Route handlers live under `/api/`. A page path that only starts with the
   // letters "api" (an organisation slug such as `apidays`) is a page and gets
   // the page headers and limits below.
@@ -199,7 +231,8 @@ export async function proxy(request: NextRequest) {
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
   const isLimitedApi = isApiRoute && pathname !== "/api/health";
   // Anonymous page renders are limited per address; a verified session or
-  // station is exempt, so only look it up when such a cookie is present.
+  // station has its own wider bucket, so only look it up when such a cookie
+  // is present.
   const isPageRead = !isApiRoute && (request.method === "GET" || request.method === "HEAD") && !isPublicFile(pathname);
   const mayBeVerified = hasSessionCookie(request) || request.cookies.has(CHECK_IN_STATION_COOKIE);
   const identity = isServerAction || isLimitedApi || (isPageRead && mayBeVerified) ? await verifiedRateLimitIdentity(request) : null;
@@ -207,11 +240,22 @@ export async function proxy(request: NextRequest) {
     if (!(await withinLimit(request, identity, "action", "actionVerified"))) return tooMany();
   }
 
-  if (isPageRead && !identity) {
+  if (isPageRead) {
     // The router prefetches linked pages; Next answers those with the route
     // tree only, so they have their own, wider ceiling instead of using up
-    // the visitor's page allowance.
-    if (!(await checkRateLimit(request, isRouterPrefetch(request) ? "pagePrefetch" : "page"))) return tooManyText();
+    // the visitor's page allowance. A verified session or station gets a
+    // generous bucket of its own under the per-IP verified ceiling, so a
+    // throwaway account does not lift the limit altogether.
+    const prefetch = isRouterPrefetch(request);
+    if (identity) {
+      const allowed = prefetch
+        ? await checkRateLimitById("pagePrefetch", identity, PAGE_LIMIT_OPTIONS)
+        : await withinLimit(request, identity, "page", "pageVerified", PAGE_LIMIT_OPTIONS);
+      if (!allowed) return tooManyText();
+    } else if (!(await checkRateLimit(request, prefetch ? "pagePrefetch" : "page", PAGE_LIMIT_OPTIONS))) {
+      if (!prefetch) notePageLimitRefusal(getClientIp(request));
+      return tooManyText();
+    }
   }
 
   if (pathname === "/discover" && !isRouterPrefetch(request)) {

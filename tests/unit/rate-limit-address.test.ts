@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getClientIpFromHeaders, hasRateLimitRoom, rateLimitAddress, recordRateLimitHit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, hasRateLimitRoom, notePageLimitRefusal, rateLimitAddress, recordRateLimitHit } from "@/lib/rateLimit";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -39,5 +39,31 @@ describe("failure-only rate limits", () => {
     expect(await recordRateLimitHit("checkinStationPinFailures", id)).toEqual({ count: 50, max: 50 });
     expect(await hasRateLimitRoom("checkinStationPinFailures", id)).toBe(false);
     expect(await hasRateLimitRoom("checkinStationPinFailures", `${id}:other`)).toBe(true);
+  });
+});
+
+describe("page limit refusal notice", () => {
+  it("warns at most once per five minutes per process, summing refusals, without any address", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const start = 1_000_000_000_000;
+      expect(notePageLimitRefusal("invalid", start)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toMatch(/refused 1 request\(s\).*shared "unknown"\/"invalid".*TRUSTED_PROXY_HOPS/);
+
+      for (let i = 0; i < 500; i += 1) expect(notePageLimitRefusal(i % 2 ? "unknown" : "203.0.113.9", start + 1_000 + i)).toBe(false);
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      expect(notePageLimitRefusal("198.51.100.7", start + 5 * 60_000)).toBe(true);
+      expect(warn).toHaveBeenCalledTimes(2);
+      const line = String(warn.mock.calls[1]![0]);
+      expect(line).toMatch(/refused 501 request\(s\).*250 came from the shared/);
+      expect(line).not.toMatch(/203\.0\.113\.9|198\.51\.100\.7/);
+
+      expect(notePageLimitRefusal("198.51.100.7", start + 10 * 60_000)).toBe(true);
+      expect(String(warn.mock.calls[2]![0])).toMatch(/refused 1 request\(s\).*large NAT/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

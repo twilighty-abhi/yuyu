@@ -61,15 +61,22 @@ describe("anonymous page renders per client address", () => {
     expect((await get("/acme/other", { purpose: "prefetch" })).status).toBe(429);
   });
 
-  it("exempts a verified session or station and looks it up only when such a cookie is sent", async () => {
+  it("gives a verified session or station its own wider bucket and looks it up only when such a cookie is sent", async () => {
     for (let i = 0; i < 240; i += 1) await get("/acme/launch");
     expect(mocks.identity).not.toHaveBeenCalled();
     expect((await get("/acme/launch")).status).toBe(429);
 
-    mocks.identity.mockResolvedValue("user:abc");
+    const user = `user:${address}`;
+    mocks.identity.mockResolvedValue(user);
     expect((await get("/acme/launch", { cookie: "__Host-yuyu.session-token.v2=jwt" })).status).toBe(200);
+    mocks.identity.mockResolvedValue(`station:${address}`);
     expect((await get("/acme/launch", { cookie: "yuyu.check-in-station.v2=proof" })).status).toBe(200);
     expect(mocks.identity).toHaveBeenCalledTimes(2);
+
+    // Not unlimited: 1,200 renders a minute per verified identity.
+    mocks.identity.mockResolvedValue(user);
+    for (let i = 1; i < 1_200; i += 1) await get("/acme/launch", { cookie: "yuyu.session-token.v2=jwt" });
+    expect((await get("/acme/launch", { cookie: "yuyu.session-token.v2=jwt" })).status).toBe(429);
 
     // A cookie that does not verify stays on the per-address bucket.
     mocks.identity.mockResolvedValue(null);

@@ -51,7 +51,7 @@ describe("request methods on pages", () => {
     mocks.checkRateLimit.mockClear();
     const action = await proxy(new NextRequest(`${ORIGIN}/acme/launch`, { method: "POST", headers: { "next-action": "0123456789abcdef" } }));
     expect(action.headers.get("x-middleware-next")).toBe("1");
-    expect(mocks.checkRateLimit).toHaveBeenCalledWith(expect.anything(), "action");
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith(expect.anything(), "action", {});
   });
 });
 

@@ -204,6 +204,11 @@ export function JudgingPanelResults({
           disabled={scoreMethod.pending}
           onCheckedChange={(on) => changeMethod(on ? "ZSCORE" : "RAW")}
         />
+        {(initialPage.lateConflictReviews ?? 0) > 0 ? (
+          <Callout tone="warning" className="mb-4">
+            {initialPage.lateConflictReviews === 1 ? "1 counted review was" : `${initialPage.lateConflictReviews} counted reviews were`} written by a judge who was later added to that entry under their email address. The review still counts; check the entry&apos;s team list and, if the judge really belongs to it, remove their Judge permission.
+          </Callout>
+        ) : null}
         {initialPage.rankedTotal === 0 ? (
           <EmptyState title="No submitted projects">The ranking fills in as judges submit their reviews.</EmptyState>
         ) : (

@@ -25,6 +25,7 @@ import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { groupPagePath } from "@/lib/passTokens";
+import { TEAM_ENTRY_LOCKED, teamEntryLockedTx } from "@/lib/core/submissionLifecycle";
 import {
   isValidInternationalPhone,
   normalizeInternationalPhone,
@@ -197,6 +198,7 @@ async function reserveRsvp(params: {
       });
       if (!joined) throw new RegistrationRuleError("This team link is no longer valid. Ask your team leader for a new one.");
       if (joined.status === RsvpStatus.REJECTED) throw new RegistrationRuleError("This team can no longer be joined.");
+      if (await teamEntryLockedTx(tx, { eventId, teamId: joined.id })) throw new RegistrationRuleError(TEAM_ENTRY_LOCKED);
       const size = await tx.rSVP.count({ where: { teamId: joined.id } });
       if (teamEvent.teamMaxSize == null || size >= teamEvent.teamMaxSize) throw new RegistrationRuleError("This team is already full.");
       // Joining never changes capacity: the member takes the team's status.

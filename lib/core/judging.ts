@@ -830,9 +830,13 @@ export async function setAwardWinner(ctx: JudgingOrganiserContext, input: unknow
     const submission = await tx.submission.findFirst({ where: { id: parsed.data.submissionId, eventId: event.id }, select: { id: true, status: true } });
     if (!submission) return fail(NOT_FOUND);
     if (submission.status !== SubmissionStatus.SUBMITTED) return fail("Only submitted projects can win an award.");
+    const replaced = await tx.eventAwardWinner.findMany({ where: { awardId: award.id, OR: [{ place: parsed.data.place }, { submissionId: submission.id }] }, select: { submissionId: true, place: true } });
     await tx.eventAwardWinner.deleteMany({ where: { awardId: award.id, OR: [{ place: parsed.data.place }, { submissionId: submission.id }] } });
     await tx.eventAwardWinner.create({ data: { awardId: award.id, submissionId: submission.id, place: parsed.data.place } });
-    await auditJudgingChange(tx, ctx, "AWARD_WINNER_SET", { type: "Submission", id: submission.id }, { awardId: award.id, place: parsed.data.place, resultsPublished: event.resultsPublishedAt != null });
+    // Who held this place before, and the place this project moved from, so the trail stays complete.
+    const displaced = replaced.find((row) => row.place === parsed.data.place && row.submissionId !== submission.id)?.submissionId ?? null;
+    const previousPlace = replaced.find((row) => row.submissionId === submission.id)?.place ?? null;
+    await auditJudgingChange(tx, ctx, "AWARD_WINNER_SET", { type: "Submission", id: submission.id }, { awardId: award.id, place: parsed.data.place, resultsPublished: event.resultsPublishedAt != null, replacedSubmissionId: displaced, previousPlace });
     return okEmpty();
   });
 }
@@ -910,7 +914,18 @@ async function isEligibleJudge(tx: Prisma.TransactionClient, organisationId: str
   return Boolean((membership && isOrgAdmin(membership.role)) || grant);
 }
 
-export type ConflictKeys = { rsvpIds: Set<string>; teamIds: Set<string> };
+export type ConflictKeys = {
+  rsvpIds: Set<string>;
+  teamIds: Set<string>;
+  /**
+   * Entrants (`team:<id>` or `rsvp:<id>`) the judge conflicts with only
+   * through registrations without an account, mapped to when the first such
+   * registration was created. Entrants control those registrations, so a
+   * conflict that appeared after a judge submitted their review must not void
+   * the review (see `reviewCountsDespiteConflict`).
+   */
+  emailOnlySince?: Map<string, Date>;
+};
 
 /**
  * Registrations on this event that are the judge's own: those entrants are
@@ -922,8 +937,9 @@ export type ConflictKeys = { rsvpIds: Set<string>; teamIds: Set<string> };
  * account id alone would let a judge score their own team.
  */
 export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: string, userIds: string[]): Promise<Map<string, ConflictKeys>> {
-  const result = new Map<string, ConflictKeys>(userIds.map((id) => [id, { rsvpIds: new Set<string>(), teamIds: new Set<string>() }]));
+  const result = new Map<string, ConflictKeys>(userIds.map((id) => [id, { rsvpIds: new Set<string>(), teamIds: new Set<string>(), emailOnlySince: new Map<string, Date>() }]));
   if (userIds.length === 0) return result;
+  const accountEntrants = new Map<string, Set<string>>(userIds.map((id) => [id, new Set<string>()]));
   const [rows, judges] = await Promise.all([
     tx.rSVP.findMany({ where: { eventId, userId: { in: userIds } }, select: { id: true, teamId: true, userId: true } }),
     tx.user.findMany({ where: { id: { in: userIds }, email: { not: null } }, select: { id: true, email: true } }),
@@ -934,7 +950,21 @@ export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: str
     keys.rsvpIds.add(row.id);
     if (row.teamId) keys.teamIds.add(row.teamId);
   };
-  for (const row of rows) add(row.userId, row);
+  for (const row of rows) {
+    add(row.userId, row);
+    const owned = row.userId ? accountEntrants.get(row.userId) : undefined;
+    owned?.add(`rsvp:${row.id}`);
+    if (row.teamId) owned?.add(`team:${row.teamId}`);
+  }
+  const addEmailOnly = (judgeId: string | undefined, row: { id: string; teamId: string | null; createdAt: Date }) => {
+    add(judgeId, row);
+    const since = judgeId ? result.get(judgeId)?.emailOnlySince : undefined;
+    if (!since) return;
+    for (const entrant of [`rsvp:${row.id}`, ...(row.teamId ? [`team:${row.teamId}`] : [])]) {
+      const earlier = since.get(entrant);
+      if (!earlier || row.createdAt < earlier) since.set(entrant, row.createdAt);
+    }
+  };
   // Registrations without an account, by the judges' account emails.
   const judgeByEmail = new Map<string, string>();
   for (const judge of judges) {
@@ -952,16 +982,36 @@ export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: str
           ...emails.map((email) => ({ guestEmail: { equals: email, mode: "insensitive" as const } })),
         ],
       },
-      select: { id: true, teamId: true, attendeeKey: true, guestEmail: true },
+      select: { id: true, teamId: true, attendeeKey: true, guestEmail: true, createdAt: true },
     });
     for (const row of guestRows) {
       const byKey = row.attendeeKey.startsWith("guest:") ? judgeByEmail.get(row.attendeeKey.slice("guest:".length)) : undefined;
-      add(byKey, row);
+      addEmailOnly(byKey, row);
       const byEmail = row.guestEmail ? judgeByEmail.get(row.guestEmail.trim().toLowerCase()) : undefined;
-      if (byEmail !== byKey) add(byEmail, row);
+      if (byEmail !== byKey) addEmailOnly(byEmail, row);
     }
   }
+  // A judge's own account registration on the entrant is always a conflict.
+  for (const [judgeId, owned] of accountEntrants) {
+    const since = result.get(judgeId)?.emailOnlySince;
+    for (const entrant of owned) since?.delete(entrant);
+  }
   return result;
+}
+
+/**
+ * Whether a submitted review still counts although its author now conflicts
+ * with the entrant: yes when the conflict comes only from registrations
+ * without an account that were all created after the review was submitted.
+ * Entrants decide who registers under which address, so otherwise a team could
+ * void a judge's review by adding that judge's email after being scored. Such
+ * reviews are reported to organisers (`lateConflictReviewKeys`).
+ */
+export function reviewCountsDespiteConflict(submission: { teamId: string | null; rsvpId: string | null }, keys: ConflictKeys | undefined, reviewSubmittedAt: Date | null): boolean {
+  if (!keys?.emailOnlySince || !reviewSubmittedAt) return false;
+  const entrant = submission.teamId ? `team:${submission.teamId}` : submission.rsvpId ? `rsvp:${submission.rsvpId}` : null;
+  const since = entrant ? keys.emailOnlySince.get(entrant) : undefined;
+  return Boolean(since && since > reviewSubmittedAt);
 }
 
 /** True when one of the judge's own registrations (see `conflictKeysFor`) is on this entrant. */
@@ -1793,6 +1843,12 @@ export type JudgingResultsDto = {
   rows: ResultRowDto[];
   /** `submissionId\0judgeUserId` of every review counted in the scores (server-side only, for the CSV export). */
   countedReviewKeys: string[];
+  /**
+   * Counted reviews whose judge became registered on that entry (without an
+   * account, under the judge's email) only after submitting the review. They
+   * count, and organisers are told to check them.
+   */
+  lateConflictReviewKeys: string[];
 };
 
 /**
@@ -1875,9 +1931,9 @@ export async function judgeWorkOnSubmitted(client: Prisma.TransactionClient, eve
 }
 
 /** Submitted reviews of SUBMITTED projects with their scores (eligibility and conflicts still to apply). */
-async function submittedReviewScores(client: Prisma.TransactionClient, eventId: string): Promise<CountedReview[]> {
+async function submittedReviewScores(client: Prisma.TransactionClient, eventId: string): Promise<Array<CountedReview & { submittedAt: Date | null }>> {
   const pairs = await judgeWorkOnSubmitted(client, eventId, { withScores: true });
-  return pairs.filter((pair) => pair.submittedAt != null).map((pair) => ({ submissionId: pair.submissionId, judgeUserId: pair.judgeUserId, scores: pair.scores }));
+  return pairs.filter((pair) => pair.submittedAt != null).map((pair) => ({ submissionId: pair.submissionId, judgeUserId: pair.judgeUserId, scores: pair.scores, submittedAt: pair.submittedAt }));
 }
 
 export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization } = {}): Promise<JudgingResultsDto | null> {
@@ -1902,10 +1958,18 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   // checked in SQL above), by someone who can still judge this event, with no
   // conflict of interest now. A revoked JUDGE grant or a judge who later
   // registered on that entrant drops out of the score (their rows stay, for
-  // the organiser's record).
+  // the organiser's record), unless the conflict is only a registration
+  // without an account created after the review: that review keeps counting
+  // and is listed for the organisers.
+  const lateConflictReviewKeys: string[] = [];
   const submittedReviews = reviews.filter((review) => {
     const row = byId.get(review.submissionId);
-    return Boolean(row?.status === SubmissionStatus.SUBMITTED && eligibleIds.has(review.judgeUserId) && !hasConflictOfInterest(row, authorConflicts.get(review.judgeUserId)));
+    if (row?.status !== SubmissionStatus.SUBMITTED || !eligibleIds.has(review.judgeUserId)) return false;
+    const keys = authorConflicts.get(review.judgeUserId);
+    if (!hasConflictOfInterest(row, keys)) return true;
+    if (!reviewCountsDespiteConflict(row, keys, review.submittedAt)) return false;
+    lateConflictReviewKeys.push(`${review.submissionId}\u0000${review.judgeUserId}`);
+    return true;
   });
   // The saved method ranks, unless the caller names one (the Results CSV
   // passes the method the organiser's table is showing).
@@ -1933,7 +1997,7 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   ];
 
   const countedReviewKeys = submittedReviews.map((review) => `${review.submissionId}\u0000${review.judgeUserId}`);
-  return { judgingStatus: event.judgingStatus, resultsPublishedAt: event.resultsPublishedAt, scoreNormalization: method, criteria, rows, countedReviewKeys };
+  return { judgingStatus: event.judgingStatus, resultsPublishedAt: event.resultsPublishedAt, scoreNormalization: method, criteria, rows, countedReviewKeys, lateConflictReviewKeys };
 }
 
 export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
@@ -1947,6 +2011,8 @@ export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
   scored: ResultsScoreFilter;
   /** Rows per score filter over the whole ranking (before the search), for the chips. */
   scoreCounts: Record<ResultsScoreFilter, number>;
+  /** Counted reviews whose judge was registered on the entry only after reviewing it (see `lateConflictReviewKeys`). */
+  lateConflictReviews: number;
 };
 
 /**
@@ -1969,6 +2035,7 @@ export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input
     rankedTotal: results.rows.length,
     scored,
     scoreCounts: countScoreFilters(results.rows),
+    lateConflictReviews: results.lateConflictReviewKeys.length,
   };
 }
 
@@ -2046,7 +2113,7 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
             teamId: true,
             rsvpId: true,
             assignments: { where: { judgeUserId: { in: [...counted] } }, select: { judgeUserId: true } },
-            reviews: { where: { judgeUserId: { in: [...counted] }, submittedAt: { not: null } }, select: { judgeUserId: true } },
+            reviews: { where: { judgeUserId: { in: [...counted] }, submittedAt: { not: null } }, select: { judgeUserId: true, submittedAt: true } },
           },
         });
   const formerNames =
@@ -2058,7 +2125,8 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
   const progress = (userId: string) => {
     const own = conflicted.filter((row) => hasConflictOfInterest(row, conflicts.get(userId)));
     const hidden = own.filter((row) => event.judgesSeeAll || row.assignments.some((assignment) => assignment.judgeUserId === userId)).length;
-    const hiddenReviews = own.filter((row) => row.reviews.some((review) => review.judgeUserId === userId)).length;
+    // A review written before the conflict appeared still counts (reviewCountsDespiteConflict).
+    const hiddenReviews = own.filter((row) => row.reviews.some((review) => review.judgeUserId === userId && !reviewCountsDespiteConflict(row, conflicts.get(userId), review.submittedAt))).length;
     return {
       visible: (event.judgesSeeAll ? submittedCount : assignedVisible.get(userId) ?? 0) - hidden,
       reviewsSubmitted: (reviewsCounted.get(userId) ?? 0) - hiddenReviews,

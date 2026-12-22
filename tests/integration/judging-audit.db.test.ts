@@ -145,17 +145,21 @@ describe.sequential("judging audit trail", () => {
     const organiser = await resolveJudgingOrganiser(organiserId, orgSlug, event.id);
     if (!organiser) throw new Error("organiser context missing");
     const submission = await submittedProject(event, organiser);
+    const runnerUp = await submittedProject(event, organiser);
     expect((await createJudgingCriterion(organiser, { name: "Impact", description: "", weight: 1, maxScore: 5 })).ok).toBe(true);
     expect((await setJudgingStatus(organiser, "OPEN")).ok).toBe(true);
     expect((await setJudgingStatus(organiser, "CLOSED")).ok).toBe(true);
     const award = await createEventAward(organiser, { name: "Overall", description: "" });
     if (!award.ok) throw new Error(award.error);
+    expect((await setAwardWinner(organiser, { awardId: award.data.id, submissionId: runnerUp.id, place: 1 })).ok).toBe(true);
+    // Replacing the first place records who held it.
     expect((await setAwardWinner(organiser, { awardId: award.data.id, submissionId: submission.id, place: 1 })).ok).toBe(true);
     expect((await publishResults(organiser)).ok).toBe(true);
     expect((await removeAwardWinner(organiser, { awardId: award.data.id, place: 1 })).ok).toBe(true);
 
     expect(await auditRows(event.id, "AWARD_WINNER_SET")).toEqual([
-      expect.objectContaining({ targetType: "Submission", targetId: submission.id, metadata: expect.objectContaining({ awardId: award.data.id, place: 1, resultsPublished: false }) }),
+      expect.objectContaining({ targetId: runnerUp.id, metadata: expect.objectContaining({ replacedSubmissionId: null, previousPlace: null }) }),
+      expect.objectContaining({ targetType: "Submission", targetId: submission.id, metadata: expect.objectContaining({ awardId: award.data.id, place: 1, resultsPublished: false, replacedSubmissionId: runnerUp.id }) }),
     ]);
     expect(await auditRows(event.id, "AWARD_WINNER_REMOVED")).toEqual([
       expect.objectContaining({ targetId: submission.id, metadata: expect.objectContaining({ awardId: award.data.id, place: 1, resultsPublished: true }) }),

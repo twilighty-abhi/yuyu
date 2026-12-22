@@ -24,6 +24,8 @@ import {
   captureSubmissionSnapshotTx,
   competitionRecordRemovalRefusalTx,
   restoreSubmissionSnapshotTx,
+  TEAM_ENTRY_LOCKED,
+  teamEntryLockedTx,
   retireSoloSubmissionForTeamTx,
   submissionSnapshotSchema,
 } from "@/lib/core/submissionLifecycle";
@@ -333,6 +335,7 @@ export async function addTeamMemberByLeader(
       const team = await lockedLeaderTeam(tx, auth);
       if (!team) return fail(TEAM_NOT_FOUND);
       if (team.status === RsvpStatus.REJECTED) return fail("This team can no longer take new members.");
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       // Same rule as public guest registration (rsvpCore): an entered address
       // on the invite list proves nothing, so invite-only events never issue a
       // guest ticket here. Invitees sign in with the invited account and use
@@ -438,7 +441,9 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
       if (!event) return fail(TEAM_NOT_FOUND);
       const team = await lockedLeaderTeam(tx, auth);
       if (!team) return fail(TEAM_NOT_FOUND);
-    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
+      if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
+      // The name is what judges, results and awards show (organiserRenameTeam stays open).
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       return renameTeamTx(tx, team, parsed.data.name);
     });
   } catch (error) {
@@ -599,6 +604,7 @@ export async function createJoinRequest(
       }
       const size = await tx.rSVP.count({ where: { teamId } });
       if (!hasFreeSpace(event, size)) return fail("This team is already full.");
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId })) return fail(TEAM_ENTRY_LOCKED);
       const request = await tx.teamJoinRequest.create({
         data: { teamId, rsvpId, direction: params.direction === "INVITE" ? TeamJoinRequestDirection.INVITE : TeamJoinRequestDirection.REQUEST },
         select: { id: true },
@@ -713,6 +719,7 @@ async function moveSoloRsvpIntoTeamTx(
   }
   const size = await tx.rSVP.count({ where: { teamId: team.id } });
   if (!hasFreeSpace(event, size)) return fail("This team is already full.");
+  if ((opts.by ?? "entrant") === "entrant" && (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id }))) return fail(TEAM_ENTRY_LOCKED);
   // An entrant is a team or a single RSVP: the solo project can't come along.
   const retired = await retireSoloSubmissionForTeamTx(tx, { rsvpId: rsvp.id, eventId: event.id, by: opts.by ?? "entrant" });
   if (!retired.ok) return fail(retired.error);

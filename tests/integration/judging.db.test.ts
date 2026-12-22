@@ -1108,9 +1108,11 @@ describe.sequential("hackathon judging integration", () => {
     expect(await updateJudgingSettings(ctx, { submissionsEnabled: false, submissionsOpenAt: "", submissionsCloseAt: "", judgesSeeAll: true, projectGalleryPublic: false })).toMatchObject({ ok: false, fieldErrors: { submissionsEnabled: [expect.any(String)] } });
     expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ submissionsEnabled: true });
 
-    // The JUDGE grant is revoked; another judge's account later joins the team.
+    // The JUDGE grant is revoked; another judge's own account later ends up on
+    // the team (entrants can't add anyone once judging has started, so this
+    // is set directly). An account registration always voids the review.
     await prisma.eventCollaborator.deleteMany({ where: { eventId: event.id, userId: revoked.userId } });
-    await joinTeam(event, teamId, { userId: conflicted.userId });
+    await prisma.rSVP.create({ data: { eventId: event.id, teamId, userId: conflicted.userId, attendeeKey: `user:${conflicted.userId}`, status: RsvpStatus.CONFIRMED } });
     const results = await loadJudgingResults(ctx);
     expect(results?.rows[0]).toMatchObject({ submissionId, score: 80, judgesCounted: 1 });
     const progress = await loadJudgeProgress(ctx);

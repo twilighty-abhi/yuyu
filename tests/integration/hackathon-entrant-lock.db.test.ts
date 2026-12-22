@@ -10,7 +10,18 @@ import { prisma } from "@/lib/db";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { hashTeamManageToken } from "@/lib/teamToken";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
-import { addTeamMemberByLeader, disbandTeam, leaveTeam, resolveTeamByManageToken } from "@/lib/core/teams";
+import {
+  addTeamMemberByLeader,
+  disbandTeam,
+  joinTeamByToken,
+  joinTeamWithExistingRsvp,
+  leaveTeam,
+  organiserRenameTeam,
+  renameTeam,
+  resolveOrganiserEvent,
+  resolveRsvpByTicketToken,
+  resolveTeamByManageToken,
+} from "@/lib/core/teams";
 import { resolveJudgeContext, resolveJudgingOrganiser } from "@/lib/judgingAccess";
 import {
   createEventAward,
@@ -175,15 +186,40 @@ describe.sequential("hackathon entries lock when judging opens", () => {
   });
 
   it("still lets a member who isn't the last one leave", async () => {
-    const { manageToken, teamId, submission } = await reviewedHackathon();
-    const leader = await resolveTeamByManageToken(manageToken);
-    if (!leader) throw new Error("leader auth missing");
-    const added = await addTeamMemberByLeader(leader, { name: "Second Member", email: `hack-lock-second-${suffix}@example.test` });
-    if (!added.ok || !added.data) throw new Error(added.ok ? "no data" : added.error);
-    const member = await prisma.rSVP.findUniqueOrThrow({ where: { id: added.data.rsvpId } });
+    const { event, teamId, submission } = await reviewedHackathon();
+    // A member who joined before judging opened.
+    const email = `hack-lock-second-${randomUUID().slice(0, 6)}@example.test`;
+    const member = await prisma.rSVP.create({ data: { eventId: event.id, teamId, userId: null, guestEmail: email, guestName: "Second Member", attendeeKey: `guest:${email}`, status: "CONFIRMED" } });
     expect(await leaveTeam(null, member.checkInToken)).toMatchObject({ ok: true });
     expect(await prisma.team.count({ where: { id: teamId } })).toBe(1);
     expect((await prisma.submission.findUniqueOrThrow({ where: { id: submission.id } })).status).toBe(SubmissionStatus.SUBMITTED);
+  });
+
+  it("refuses entrant roster changes and renames of a team in the competition; organisers keep theirs", async () => {
+    const { event, manageToken, teamId } = await reviewedHackathon();
+    const leader = await resolveTeamByManageToken(manageToken);
+    if (!leader) throw new Error("leader auth missing");
+    const before = await prisma.rSVP.count({ where: { teamId } });
+
+    // The leader adds someone by email.
+    expect((await addTeamMemberByLeader(leader, { name: "Late Member", email: `hack-lock-late-${randomUUID().slice(0, 6)}@example.test` })).ok).toBe(false);
+    // Someone registers through the team's join link.
+    const team = await prisma.team.findUniqueOrThrow({ where: { id: teamId } });
+    expect((await joinTeamByToken({ orgSlug, eventSlug: event.slug, guestEmail: `hack-lock-joiner-${randomUUID().slice(0, 6)}@example.test`, name: "Joiner", answers: {} }, { userId: null, joinToken: team.joinToken })).ok).toBe(false);
+    // A solo registrant pastes the join link on their ticket page.
+    const solo = await submitRsvpCore({ orgSlug, eventSlug: event.slug, guestEmail: `hack-lock-mover-${randomUUID().slice(0, 6)}@example.test`, name: "Mover", answers: {} }, { userId: null, team: { mode: "solo" } });
+    if (!solo.ok || !solo.data) throw new Error("solo registration failed");
+    const holder = await resolveRsvpByTicketToken(solo.data.ticketToken, null);
+    if (!holder) throw new Error("holder missing");
+    expect((await joinTeamWithExistingRsvp(holder, team.joinToken)).ok).toBe(false);
+    expect(await prisma.rSVP.count({ where: { teamId } })).toBe(before);
+
+    // The leader can't rename the entry; an organiser can.
+    expect((await renameTeam(leader, { name: "Renamed by leader" })).ok).toBe(false);
+    const organiser = await resolveOrganiserEvent(organiserId, orgSlug, event.id);
+    if (!organiser) throw new Error("organiser context missing");
+    expect(await organiserRenameTeam(organiser, teamId, "Renamed by organiser")).toMatchObject({ ok: true });
+    expect((await prisma.team.findUniqueOrThrow({ where: { id: teamId } })).name).toBe("Renamed by organiser");
   });
 
   it("refuses a solo entrant's cancellation once judging has started", async () => {

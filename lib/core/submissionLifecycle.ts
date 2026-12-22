@@ -84,6 +84,30 @@ export async function competitionRecordRemovalRefusalTx(
   return project ? "Judging has started and this entry's project is part of the competition, so it can't be removed now. Contact the organisers." : null;
 }
 
+/** Refusal for entrant-side roster changes and renames of a team in the competition. */
+export const TEAM_ENTRY_LOCKED = "Judging has started and this team's project is part of the competition, so the team can't be changed now. Contact the organisers.";
+
+/**
+ * Whether a team's entry is frozen for entrant-side changes: judging has
+ * started (or results are published) and the team has a project in the
+ * competition (`SUBMITTED` or `DISQUALIFIED`). Entrant-side roster additions
+ * (leader add, join link, joining with an existing registration, accepting
+ * an invitation or request) and renames are then refused: a judge's
+ * conflict of interest is matched by email (lib/core/judging.ts
+ * `conflictKeysFor`), so adding a judge's address after scoring would
+ * otherwise void their review, and the team name is what results and awards
+ * show. Organiser paths are unaffected. Call after the Event row lock.
+ */
+export async function teamEntryLockedTx(tx: Prisma.TransactionClient, params: { eventId: string; teamId: string }): Promise<boolean> {
+  const event = await tx.event.findUnique({ where: { id: params.eventId }, select: { judgingStatus: true, resultsPublishedAt: true } });
+  if (!event || (event.judgingStatus === JudgingStatus.NOT_STARTED && !event.resultsPublishedAt)) return false;
+  const project = await tx.submission.findFirst({
+    where: { eventId: params.eventId, teamId: params.teamId, status: { in: [SubmissionStatus.SUBMITTED, SubmissionStatus.DISQUALIFIED] } },
+    select: { id: true },
+  });
+  return project != null;
+}
+
 // ---------------------------------------------------------------------------
 // Deletion undo snapshots
 // ---------------------------------------------------------------------------

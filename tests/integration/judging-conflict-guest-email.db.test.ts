@@ -16,6 +16,7 @@ import {
   createJudgingCriterion,
   listSubmissionsForJudge,
   loadJudgingResults,
+  loadJudgingResultsPage,
   loadSubmissionForJudge,
   resolveEntrantByTeamManageToken,
   saveJudgeScores,
@@ -82,8 +83,13 @@ async function manageTokenFor(teamId: string) {
   return token;
 }
 
-/** A TEAM event with judging open, one criterion, and one submitted team project. Returns the leader's manage token. */
-async function hackathon() {
+type Setup = { event: Event; leader: Awaited<ReturnType<typeof register>>; manageToken: string };
+
+/**
+ * A TEAM event with judging open, one criterion, and one submitted team
+ * project. `beforeJudging` runs while entrants can still change the team.
+ */
+async function hackathon(beforeJudging?: (setup: Setup) => Promise<void>) {
   const event = await createEvent();
   const organiser = await resolveJudgingOrganiser(organiserId, orgSlug, event.id);
   if (!organiser) throw new Error("organiser context missing");
@@ -102,6 +108,7 @@ async function hackathon() {
   expect(await submitSubmission(entrant, { title: "Our project", summary: "A project.", repoUrl: "https://github.com/example/project" })).toMatchObject({ ok: true, data: { status: SubmissionStatus.SUBMITTED } });
   const criterion = await createJudgingCriterion(organiser, { name: "Impact", description: "", weight: 1, maxScore: 5 });
   if (!criterion.ok) throw new Error(criterion.error);
+  await beforeJudging?.({ event, leader, manageToken });
   expect((await setJudgingStatus(organiser, "OPEN")).ok).toBe(true);
   const submission = await prisma.submission.findFirstOrThrow({ where: { eventId: event.id, teamId: leader.teamId! } });
   const judge = await resolveJudgeContext(judgeId, orgSlug, event.id);
@@ -131,18 +138,20 @@ describe.sequential("judge conflict of interest covers guest registrations", () 
   });
 
   it("hides the project from a judge whose account owns a registration on the team", async () => {
-    const { event, leader, submission, criterionId, judge } = await hackathon();
-    const team = await prisma.team.findUniqueOrThrow({ where: { id: leader.teamId! } });
-    await register(event, "judge", { mode: "join", joinToken: team.joinToken }, judgeId);
+    const { submission, criterionId, judge } = await hackathon(async ({ event, leader }) => {
+      const team = await prisma.team.findUniqueOrThrow({ where: { id: leader.teamId! } });
+      await register(event, "judge", { mode: "join", joinToken: team.joinToken }, judgeId);
+    });
     expect(await loadSubmissionForJudge(judge, submission.id)).toBeNull();
     expect(await saveJudgeScores(judge, { submissionId: submission.id, scores: [{ criterionId, score: 5 }] })).toMatchObject({ ok: false, code: "NOT_VISIBLE" });
   });
 
   it("hides, refuses to assign and refuses to score when the leader added the judge to the team by email", async () => {
-    const { event, organiser, leader, manageToken, submission, criterionId, judge } = await hackathon();
-    const leaderAuth = await resolveTeamByManageToken(manageToken);
-    if (!leaderAuth) throw new Error("leader auth missing");
-    expect((await addTeamMemberByLeader(leaderAuth, { name: "COI judge", email: judgeEmail })).ok).toBe(true);
+    const { event, organiser, leader, submission, criterionId, judge } = await hackathon(async ({ manageToken }) => {
+      const leaderAuth = await resolveTeamByManageToken(manageToken);
+      if (!leaderAuth) throw new Error("leader auth missing");
+      expect((await addTeamMemberByLeader(leaderAuth, { name: "COI judge", email: judgeEmail })).ok).toBe(true);
+    });
     const memberRow = await prisma.rSVP.findFirstOrThrow({ where: { teamId: leader.teamId!, guestEmail: judgeEmail.toLowerCase() } });
     expect(memberRow.userId).toBeNull();
 
@@ -160,14 +169,17 @@ describe.sequential("judge conflict of interest covers guest registrations", () 
   });
 
   it("matches a registration whose guest email is the judge's even when its key differs", async () => {
-    const { organiser, leader, manageToken, submission, judge } = await hackathon();
-    const leaderAuth = await resolveTeamByManageToken(manageToken);
-    if (!leaderAuth) throw new Error("leader auth missing");
-    const added = await addTeamMemberByLeader(leaderAuth, { name: "Typo Person", email: `typo-${suffix}@example.test` });
-    if (!added.ok || !added.data) throw new Error(added.ok ? "no data" : added.error);
-    // The address was corrected later: the attendee key still carries the first one.
-    await prisma.rSVP.update({ where: { id: added.data.rsvpId }, data: { guestEmail: judgeEmail.toUpperCase() } });
-    const row = await prisma.rSVP.findUniqueOrThrow({ where: { id: added.data.rsvpId } });
+    let rsvpId = "";
+    const { organiser, leader, submission, judge } = await hackathon(async ({ manageToken }) => {
+      const leaderAuth = await resolveTeamByManageToken(manageToken);
+      if (!leaderAuth) throw new Error("leader auth missing");
+      const added = await addTeamMemberByLeader(leaderAuth, { name: "Typo Person", email: `typo-${suffix}@example.test` });
+      if (!added.ok || !added.data) throw new Error(added.ok ? "no data" : added.error);
+      rsvpId = added.data.rsvpId;
+      // The address was corrected later: the attendee key still carries the first one.
+      await prisma.rSVP.update({ where: { id: rsvpId }, data: { guestEmail: judgeEmail.toUpperCase() } });
+    });
+    const row = await prisma.rSVP.findUniqueOrThrow({ where: { id: rsvpId } });
     expect(row.attendeeKey).not.toBe(`guest:${judgeEmail.toLowerCase()}`);
     expect(row.teamId).toBe(leader.teamId);
 
@@ -175,15 +187,38 @@ describe.sequential("judge conflict of interest covers guest registrations", () 
     expect(await assignJudge(organiser, { submissionId: submission.id, judgeUserId: judgeId })).toMatchObject({ ok: false });
   });
 
-  it("does not count a review the judge submitted before joining the team as a guest", async () => {
+  it("refuses an entrant adding a judge's email to a scored team, so the review can't be voided", async () => {
     const { organiser, manageToken, submission, criterionId, judge } = await hackathon();
     expect(await saveJudgeScores(judge, { submissionId: submission.id, scores: [{ criterionId, score: 5 }] })).toMatchObject({ ok: true });
     expect(await submitJudgeReview(judge, { submissionId: submission.id, comment: "", submit: true })).toMatchObject({ ok: true });
-    expect((await loadJudgingResults(organiser))?.rows[0]).toMatchObject({ submissionId: submission.id, judgesCounted: 1 });
-
     const leaderAuth = await resolveTeamByManageToken(manageToken);
     if (!leaderAuth) throw new Error("leader auth missing");
-    expect((await addTeamMemberByLeader(leaderAuth, { name: "COI judge", email: judgeEmail })).ok).toBe(true);
-    expect((await loadJudgingResults(organiser))?.rows[0]).toMatchObject({ submissionId: submission.id, judgesCounted: 0 });
+    expect((await addTeamMemberByLeader(leaderAuth, { name: "COI judge", email: judgeEmail })).ok).toBe(false);
+    expect((await loadJudgingResults(organiser))?.rows[0]).toMatchObject({ submissionId: submission.id, judgesCounted: 1 });
+  });
+
+  it("keeps a review whose conflict appeared only after it was submitted, and flags it", async () => {
+    const { event, organiser, leader, submission, criterionId, judge } = await hackathon();
+    expect(await saveJudgeScores(judge, { submissionId: submission.id, scores: [{ criterionId, score: 5 }] })).toMatchObject({ ok: true });
+    expect(await submitJudgeReview(judge, { submissionId: submission.id, comment: "", submit: true })).toMatchObject({ ok: true });
+    // A registration under the judge's email appears on the team afterwards (any path that bypasses the entrant lock).
+    await prisma.rSVP.create({ data: { eventId: event.id, teamId: leader.teamId!, userId: null, guestEmail: judgeEmail.toLowerCase(), guestName: "COI judge", attendeeKey: `guest:${judgeEmail.toLowerCase()}`, status: leader.status } });
+
+    const results = await loadJudgingResults(organiser);
+    expect(results?.rows[0]).toMatchObject({ submissionId: submission.id, judgesCounted: 1 });
+    expect(results?.lateConflictReviewKeys).toEqual([`${submission.id}\u0000${judgeId}`]);
+    expect((await loadJudgingResultsPage(organiser))?.lateConflictReviews).toBe(1);
+    // The judge still can't open the entry.
+    expect(await loadSubmissionForJudge(judge, submission.id)).toBeNull();
+  });
+
+  it("drops a review when the email registration already existed before it was submitted", async () => {
+    const { event, organiser, leader, submission, criterionId, judge } = await hackathon();
+    expect(await saveJudgeScores(judge, { submissionId: submission.id, scores: [{ criterionId, score: 5 }] })).toMatchObject({ ok: true });
+    expect(await submitJudgeReview(judge, { submissionId: submission.id, comment: "", submit: true })).toMatchObject({ ok: true });
+    await prisma.rSVP.create({ data: { eventId: event.id, teamId: leader.teamId!, userId: null, guestEmail: judgeEmail.toLowerCase(), guestName: "COI judge", attendeeKey: `guest:${judgeEmail.toLowerCase()}`, status: leader.status, createdAt: new Date(Date.now() - 2 * HOUR) } });
+    const results = await loadJudgingResults(organiser);
+    expect(results?.rows[0]).toMatchObject({ submissionId: submission.id, judgesCounted: 0 });
+    expect(results?.lateConflictReviewKeys).toEqual([]);
   });
 });

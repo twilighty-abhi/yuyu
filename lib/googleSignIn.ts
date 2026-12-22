@@ -176,6 +176,15 @@ export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ 
       await tx.account.create({
         data: { userId, type: "oidc", provider: "google", providerAccountId: identity.sub },
       });
+      await tx.auditEvent.create({
+        data: {
+          action: "GOOGLE_ACCOUNT_LINKED",
+          actorUserId: userId,
+          targetType: "User",
+          targetId: userId,
+          metadata: { surface: "mobile" },
+        },
+      });
     }
     const user = await tx.user.update({
       where: { id: userId },

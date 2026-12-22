@@ -522,3 +522,19 @@ and its rollback note.
   The new enum values are only in the new columns, which the previous
   release never reads. The columns can stay; rolling forward picks the
   settings up again.
+
+### `20270102000000_legal_pages`
+
+- **What it adds.** [Editable legal pages](CONFIGURATION.md#legal-pages): on
+  `InstanceSetting`, nullable `privacyPolicyBody`,
+  `privacyPolicyBodyUpdatedAt`, `termsBody` and `termsUpdatedAt`. No enum
+  changes, no constraints, no backfill and no existing row changes: with
+  nothing saved, `/privacy` and `/terms` read exactly as before.
+- **Locks.** `ALTER TABLE "InstanceSetting"` takes a brief ACCESS EXCLUSIVE
+  lock on the one-row settings table; the columns have no default, so
+  nothing is rewritten.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working: `/privacy` and `/terms`
+  show the built-in text again (the privacy page with its saved privacy
+  settings) and the saved text is ignored. The columns can stay; rolling
+  forward shows the saved text again.

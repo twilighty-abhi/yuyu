@@ -29,7 +29,7 @@ import {
 } from "@/components/event-dashboard/guests/guestList";
 import { useDebouncedValue, useServerPages, type ServerPageResult } from "@/components/event-dashboard/guests/useServerPages";
 import { loadAttendeesPage } from "@/app/actions/guest-list";
-import { ATTENDEE_ATTENDANCE_FILTERS, attendeeViewSearchParams, type AttendeeAttendanceFilter } from "@/lib/attendeeListQuery";
+import { ATTENDEE_ATTENDANCE_FILTERS, attendeeViewSearchParams, groupAnswerParam, type AttendeeAttendanceFilter } from "@/lib/attendeeListQuery";
 import { ATTENDANCE_STATE_LABELS } from "@/lib/attendanceCheck";
 import { showingLabel } from "@/lib/keysetCursor";
 import type { AttendeeAttendanceCounts, AttendeeFilterCounts, AttendeesPage } from "@/lib/eventDashboard/attendees";
@@ -43,7 +43,10 @@ const SEARCH_DELAY_MS = 300;
 const NO_COUNTS: AttendeeFilterCounts = { all: 0, going: 0, waitlist: 0, approve: 0, declined: 0, checkedIn: 0, notCheckedIn: 0 };
 
 /** `day`: per-day check-in events only (docs/DAILY_CHECK_IN.md); the day the checked-in chips count. */
-type View = { status: GuestStatusFilter; kind: GuestKindFilter; team: GuestTeamFilter; attendance: AttendeeAttendanceFilter; query: string; day?: string };
+type View = { status: GuestStatusFilter; kind: GuestKindFilter; team: GuestTeamFilter; attendance: AttendeeAttendanceFilter; query: string; day?: string; answer?: string };
+
+/** An event group's choice question, for the answer filter (docs/EVENT_GROUPS.md). */
+export type GroupChoiceQuestion = { id: string; label: string; options: string[] };
 type Meta = { counts: AttendeeFilterCounts; total: number; matching: number; attendanceCounts: AttendeeAttendanceCounts | null };
 
 const FILTER_DOTS: Record<GuestStatusFilter, string> = {
@@ -85,6 +88,7 @@ export function GuestsPeople({
   canUndoCheckIn = true,
   canShareAttendanceLink = false,
   savedViews,
+  groupChoiceQuestions = [],
 }: {
   organisationSlug: string;
   target: GuestListTarget;
@@ -103,6 +107,8 @@ export function GuestsPeople({
   canShareAttendanceLink?: boolean;
   /** Saved views for this list (event dashboard only); omitted on a series date. */
   savedViews?: SavedViewDto[];
+  /** Events in an event group: the group's choice questions, for the answer filter. */
+  groupChoiceQuestions?: GroupChoiceQuestion[];
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -116,6 +122,8 @@ export function GuestsPeople({
   // Per-day check-in events: "" means any day (the whole-event "checked in").
   const checkInDays = initialPage.checkInDays ?? null;
   const [day, setDay] = useState(viewParam(fromUrl, "day"));
+  const [answer, setAnswer] = useState(viewParam(fromUrl, "answer"));
+  const answerFilter = target.kind === "event" && groupChoiceQuestions.length > 0 ? answer : "";
   const { openTab } = useEventTabs();
   const [query, setQuery] = useState(viewParam(fromUrl, "q"));
   const [pending, startTransition] = useTransition();
@@ -137,9 +145,10 @@ export function GuestsPeople({
     if (teamMode && team !== "all") params.team = team;
     if (target.kind === "event" && attendance !== "all") params.attendance = attendance;
     if (checkInDays && day) params.day = day;
+    if (answerFilter) params.answer = answerFilter;
     if (searchedQuery) params.q = searchedQuery;
     return params;
-  }, [status, kind, team, teamMode, attendance, target.kind, checkInDays, day, searchedQuery]);
+  }, [status, kind, team, teamMode, attendance, target.kind, checkInDays, day, answerFilter, searchedQuery]);
   useSyncViewToUrl("GUESTS_PEOPLE", viewParams);
   const applyView = useCallback((params: ViewParams) => {
     setStatus(viewParam(params, "status") as GuestStatusFilter);
@@ -147,16 +156,17 @@ export function GuestsPeople({
     setTeam(viewParam(params, "team") as GuestTeamFilter);
     setAttendance(viewParam(params, "attendance") as AttendeeAttendanceFilter);
     setDay(viewParam(params, "day"));
+    setAnswer(viewParam(params, "answer"));
     setQuery(viewParam(params, "q"));
   }, []);
   // Series dates are never asked to confirm attendance, so the filter applies to one-off events only.
   const attendanceFilter: AttendeeAttendanceFilter = target.kind === "event" ? attendance : "all";
   const view: View = useMemo(
-    () => ({ status, kind, team: teamMode ? team : "all", attendance: attendanceFilter, query: searchedQuery, ...(checkInDays && day ? { day } : {}) }),
-    [status, kind, team, teamMode, attendanceFilter, searchedQuery, checkInDays, day],
+    () => ({ status, kind, team: teamMode ? team : "all", attendance: attendanceFilter, query: searchedQuery, ...(checkInDays && day ? { day } : {}), ...(answerFilter ? { answer: answerFilter } : {}) }),
+    [status, kind, team, teamMode, attendanceFilter, searchedQuery, checkInDays, day, answerFilter],
   );
   const viewKey = JSON.stringify(view);
-  const isDefaultView = view.status === "all" && view.kind === "all" && view.team === "all" && view.attendance === "all" && !view.query && !view.day;
+  const isDefaultView = view.status === "all" && view.kind === "all" && view.team === "all" && view.attendance === "all" && !view.query && !view.day && !view.answer;
   const initial = useMemo(
     () => ({
       rows: initialPage.rows as AttendeeRow[],
@@ -332,6 +342,23 @@ export function GuestsPeople({
                         {value === "all" ? "Any attendance reply" : ATTENDANCE_STATE_LABELS[value]}
                         {attendanceCounts && value !== "all" ? ` (${attendanceCounts[value]})` : ""}
                       </option>
+                    ))}
+                  </Dropdown>
+                </div>
+              ) : null}
+              {target.kind === "event" && groupChoiceQuestions.length > 0 ? (
+                <div className="min-w-0 flex-1 sm:w-[200px] sm:flex-none">
+                  <label htmlFor="guest-answer" className="sr-only">Answer to a group question</label>
+                  <Dropdown id="guest-answer" value={answer} onChange={(event) => setAnswer(event.target.value)} className="py-2 sm:text-sm">
+                    <option value="">Any answer</option>
+                    {groupChoiceQuestions.map((question) => (
+                      <optgroup key={question.id} label={question.label}>
+                        {question.options.map((option) => (
+                          <option key={option} value={groupAnswerParam(question.id, option)}>
+                            {option}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </Dropdown>
                 </div>

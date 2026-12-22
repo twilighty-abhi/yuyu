@@ -1,6 +1,6 @@
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { loadRegistrationFields } from "@/lib/eventDashboard/data";
-import { loadAttendeesFirstPage } from "@/lib/eventDashboard/attendees";
+import { loadAttendeesFirstPage, loadGroupChoiceQuestions } from "@/lib/eventDashboard/attendees";
 import { loadEventInvitesFirstPage } from "@/lib/eventDashboard/invites";
 import { loadEventTeams } from "@/lib/eventDashboard/teams";
 import { loadEventCrew } from "@/lib/eventDashboard/crew";
@@ -17,13 +17,14 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const teamMode = event.registrationMode === "TEAM";
   const teamsAllowed = teamMode && permissions.canManageRegistrations;
   // Every list here is paged on the server; only first pages load with the panel.
-  const [attendees, fields, invites, teamsPage, savedViews, crew] = await Promise.all([
+  const [attendees, fields, invites, teamsPage, savedViews, crew, groupChoiceQuestions] = await Promise.all([
     permissions.canManageRegistrations ? loadAttendeesFirstPage(ctx) : Promise.resolve(null),
     loadRegistrationFields(event.id),
     permissions.canManageInvitations ? loadEventInvitesFirstPage(event.id, organisation.id) : Promise.resolve(null),
     teamsAllowed ? loadEventTeams(ctx) : Promise.resolve(null),
     loadSavedViewsForDashboard(ctx),
     permissions.canManageRegistrations ? loadEventCrew(ctx) : Promise.resolve(null),
+    permissions.canManageRegistrations ? loadGroupChoiceQuestions(ctx) : Promise.resolve([]),
   ]);
   const teamsTab: SubTab[] = teamMode
     ? [
@@ -64,6 +65,7 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
               canUndoCheckIn={permissions.canCheckIn}
               canShareAttendanceLink={permissions.canSendEmails && event.status !== "CANCELLED" && event.startDateTime > ctx.now && !event.eventGroupId}
               savedViews={savedViews.GUESTS_PEOPLE ?? []}
+              groupChoiceQuestions={groupChoiceQuestions}
             />
           ) : (
             <NoPermission>You do not have permission to view or manage attendee registrations.</NoPermission>

@@ -30,6 +30,16 @@ export async function revokeInvitesCreatedBy(
   return { organisationInvites: organisationInvites.count, collaboratorInvites: collaboratorInvites.count };
 }
 
+/**
+ * Row lock on the person whose access changes. Removal, leaving and
+ * co-organiser invite acceptance all take it first, so an acceptance that
+ * races a removal either commits before it (and its grant is then removed)
+ * or reads the invites after it (and finds them gone).
+ */
+export async function lockUserRow(tx: Prisma.TransactionClient, userId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+}
+
 /** The co-organiser grants a person holds on one organisation's events and series. */
 export function coOrganiserGrantsWhere(organisationId: string, userId: string): Prisma.EventCollaboratorWhereInput {
   return { userId, OR: [{ event: { organisationId } }, { series: { organisationId } }] };

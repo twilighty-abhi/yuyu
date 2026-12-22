@@ -15,7 +15,7 @@ import { ROLE_LABELS } from "@/components/members/memberSummary";
 export function removeMessage(coOrganiserRoles: number) {
   const base = "This person will immediately lose access to the organisation and its events.";
   if (coOrganiserRoles <= 0) return base;
-  const roles = coOrganiserRoles === 1 ? "their co-organiser role on 1 event" : `their co-organiser roles on ${coOrganiserRoles} events`;
+  const roles = coOrganiserRoles === 1 ? "their co-organiser role on 1 event or series" : `their co-organiser roles on ${coOrganiserRoles} events or series`;
   return `${base} This also ends ${roles} in this organisation.`;
 }
 

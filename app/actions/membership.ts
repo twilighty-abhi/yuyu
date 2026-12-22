@@ -18,7 +18,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
-import { removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 
 export async function updateMemberRole(
   input: unknown,
@@ -120,6 +120,7 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
   }
 
   await prisma.$transaction(async (tx) => {
+    await lockUserRow(tx, target.userId);
     await tx.membership.delete({ where: { id: target.id } });
     // Invite links and co-organiser invites the removed person created stop working with them.
     const revoked = await revokeInvitesCreatedBy(tx, org.id, target.userId);

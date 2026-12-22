@@ -6,7 +6,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-import { removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 
@@ -59,6 +59,7 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
       const owners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER" } });
       if (owners <= 1) return "sole-owner" as const;
     }
+    await lockUserRow(tx, userId);
     // Scoped to the caller's own user id as well as the row id.
     const removed = await tx.membership.deleteMany({ where: { id: membership.id, userId, organisationId: org.id } });
     if (removed.count !== 1) return "not-member" as const;

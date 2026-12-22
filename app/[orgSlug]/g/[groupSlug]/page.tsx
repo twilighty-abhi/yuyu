@@ -154,7 +154,7 @@ export default async function EventGroupPage({ params }: Props) {
           </Card>
           <Card as="section" padding="lg" aria-labelledby="group-lost-title" className="flex flex-col gap-3">
             <h2 id="group-lost-title" className="text-h4 text-ink">Lost your pass?</h2>
-            <LostPassForm orgSlug={group.organisationSlug} groupSlug={group.slug} />
+            <LostPassForm orgSlug={group.organisationSlug} groupSlug={group.slug} preview={!group.isPublished} />
           </Card>
         </div>
       </div>

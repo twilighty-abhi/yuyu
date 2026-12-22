@@ -7,7 +7,7 @@ import { Field, Input } from "@/components/ui/field";
 import { lostPassAction } from "@/app/actions/group-passes";
 
 /** "Lost your pass?" on the public group page. The reply never says whether the email has a booking. */
-export function LostPassForm({ orgSlug, groupSlug }: { orgSlug: string; groupSlug: string }) {
+export function LostPassForm({ orgSlug, groupSlug, preview = false }: { orgSlug: string; groupSlug: string; preview?: boolean }) {
   const [email, setEmail] = useState("");
   const [reply, setReply] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +30,8 @@ export function LostPassForm({ orgSlug, groupSlug }: { orgSlug: string; groupSlu
         });
       }}
     >
-      <p className="text-body-ui text-ink-muted">Enter the email you registered with and we&apos;ll send a new link to your passes. Earlier links stop working.</p>
+      <p className="text-body-ui text-ink-muted">Enter the email you registered with and we&apos;ll send a new link to manage your booking, with links to your passes. Earlier manage links stop working; pass links keep working.</p>
+      {preview ? <p className="text-caption text-ink-muted">Preview: lost-pass emails are sent only once the group is published.</p> : null}
       {reply ? <Callout tone="success" role="status">{reply}</Callout> : null}
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
       <Field label="Email" required>

@@ -17,7 +17,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 ## Help centre
 
-- An in-app guide at `/help` for guests, organisers, door staff, developers and the instance administrator: 69 articles in 14 sections, from getting started and registering to judging, check-in and troubleshooting, with screenshots and an "On this page" outline. It replaces the PDF user manual.
+- An in-app guide at `/help` for guests, organisers, door staff, developers and the instance administrator: 70 articles in 14 sections, from getting started and registering to judging, check-in and troubleshooting, with screenshots and an "On this page" outline. It replaces the PDF user manual.
 - Search across every article the viewer may read, jumping to the matching section.
 - Dashboard screens have **Help** links to the matching article.
 - Most sections are public. *Connecting other tools* (machine API and webhooks) is shown only to owners and admins of any organisation, and *Instance administration* only to the super-admin; for anyone else those pages are a real 404, and the search index leaves them out.

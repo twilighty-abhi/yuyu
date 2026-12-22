@@ -6,7 +6,8 @@ import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { useActiveTabIntoView } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
 import { clearViewParamsFromUrl } from "@/lib/savedViews";
-import { resolveTab, useEventTabs } from "./EventDashboardTabs";
+import { resolveTab } from "@/lib/eventDashboard/tabs";
+import { useEventTabs } from "./EventDashboardTabs";
 
 export type SubTab = { value: string; label: string; count?: number; content: ReactNode };
 

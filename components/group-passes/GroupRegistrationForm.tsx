@@ -95,8 +95,9 @@ function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend
   );
 }
 
-function MinorFields({ who, minorAgeLimit, state, onChange, problems }: {
-  who: string;
+function MinorFields({ question, minorAgeLimit, state, onChange, problems }: {
+  /** "Is Ben under", "Are you under": completed with the age limit. */
+  question: string;
   minorAgeLimit: number;
   state: MinorState;
   onChange: (next: Partial<MinorState>) => void;
@@ -104,7 +105,7 @@ function MinorFields({ who, minorAgeLimit, state, onChange, problems }: {
 }) {
   return (
     <fieldset className="flex flex-col gap-3">
-      <legend className="mb-2 text-label text-ink">Is {who} under {minorAgeLimit}?</legend>
+      <legend className="mb-2 text-label text-ink">{question} {minorAgeLimit}?</legend>
       <div data-question-key="__minor">
         <RadioGroup value={state.isMinor} onValueChange={(value) => onChange({ isMinor: value as "yes" | "no" })} aria-invalid={problems.minor ? true : undefined}>
           <Radio value="no" label="No" />
@@ -425,7 +426,7 @@ export function GroupRegistrationForm(props: {
         <RegistrationQuestions controller={answers} />
 
         {collectMinorDetails ? (
-          <MinorFields who={groupMode ? "you" : "this person"} minorAgeLimit={minorAgeLimit} state={minor} onChange={(change) => setMinor((current) => ({ ...current, ...change }))} problems={problems} />
+          <MinorFields question={groupMode ? "Are you under" : "Is this person under"} minorAgeLimit={minorAgeLimit} state={minor} onChange={(change) => setMinor((current) => ({ ...current, ...change }))} problems={problems} />
         ) : null}
 
         <EventPicker
@@ -477,7 +478,7 @@ export function GroupRegistrationForm(props: {
               />
             ) : null}
             {collectMinorDetails ? (
-              <MinorFields who={person.name.trim() || "this person"} minorAgeLimit={minorAgeLimit} state={person} onChange={(change) => setPersonMinor(person.key, change)} problems={issues} />
+              <MinorFields question={`Is ${person.name.trim() || "this person"} under`} minorAgeLimit={minorAgeLimit} state={person} onChange={(change) => setPersonMinor(person.key, change)} problems={issues} />
             ) : null}
             <CheckboxField
               checked={person.sameAsMe}

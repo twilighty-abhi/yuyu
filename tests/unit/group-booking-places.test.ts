@@ -36,3 +36,9 @@ describe("group booking places", () => {
     expect(parsePassPrintTokens(path.slice("/pass/print/".length))).toEqual(tokens);
   });
 });
+
+describe("print link parsing", () => {
+  it("returns nothing for a malformed segment instead of throwing", () => {
+    expect(parsePassPrintTokens("%E0%A4%A")).toEqual([]);
+  });
+});

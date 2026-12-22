@@ -37,7 +37,7 @@ ingress:
   className: ""
   annotations: {}
   hosts:
-    - host: events.dev.idliapps.com
+    - host: events.example.com
       paths:
         - path: /
           pathType: Prefix

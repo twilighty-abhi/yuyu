@@ -2,15 +2,27 @@
 
 [Documentation index](README.md)
 
-This guide describes the disposable staging/test deployment at
-`https://events.dev.idliapps.com`. The application and all backing services run
-on the same VM under Docker Compose; Nginx remains installed directly on the
-Ubuntu host as the TLS reverse proxy.
+This guide describes a disposable staging/test deployment, here called
+`https://events.example.com` (replace it with your staging hostname). The
+application and all backing services run on the same VM under Docker Compose;
+Nginx remains installed directly on the Ubuntu host as the TLS reverse proxy.
 
-It is deliberately **not** a real production topology. The staging template
-sets `CI=true` and `ALLOW_INSECURE_PRODUCTION_TESTS=1`, allowing non-TLS
-PostgreSQL, Redis, and MinIO traffic on the private Docker network. Never use
-those values for production or real user data.
+It is deliberately **not** a real production topology: PostgreSQL, Redis,
+MinIO and Mailpit run without TLS on the private Docker network. The staging
+template therefore sets `ALLOW_PLAINTEXT_LOCAL_SERVICES=1`, which allows
+plaintext only to a loopback address or a single-label service name
+(`postgres`, `redis`, `minio`, `mailpit`). Every other production check stays
+on: HTTPS origins, the webhook SSRF guard, the Redis-backed rate limiter. Never
+use this template for production or real user data.
+
+Do not set `CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1` on this host.
+Earlier versions of the template did. That pair is the test mode of the
+automated production-build tests and switches off all transport checks; a
+server started with it now logs an error at every start, reports it to the
+operational alerts webhook and shows "Insecure test mode ON" under
+Super admin → Monitoring. To move an existing staging host over, replace the
+two lines in `.env.staging` with `ALLOW_PLAINTEXT_LOCAL_SERVICES="1"` and
+recreate the `app` container.
 
 ## Server layout
 
@@ -52,9 +64,10 @@ alerts directly to the configured webhook, so the VM must allow outbound HTTPS
 (and outbound SMTP for a real relay).
 
 The application runs with `NODE_ENV=production`, so its SMTP transport requires
-TLS with a verified certificate. Mailpit listens on plain SMTP (port 1025), so
-delivery to it is rejected unless the transport applies the staging/CI
-exception; to test real delivery, save an external TLS relay in the panel.
+TLS with a verified certificate. Mailpit listens on plain SMTP (port 1025);
+`ALLOW_PLAINTEXT_LOCAL_SERVICES=1` permits that because `mailpit` is a service
+name on the same Docker network. A relay on another machine saved in the panel
+is still used only over verified TLS.
 
 ## First deployment
 
@@ -99,7 +112,7 @@ The expected result of both checks is HTTP 200:
 
 ```bash
 curl -I http://127.0.0.1:3001/api/health
-curl -I https://events.dev.idliapps.com/api/health
+curl -I https://events.example.com/api/health
 ```
 
 PostgreSQL, Redis, and MinIO intentionally have no host ports. Mailpit's UI is
@@ -113,7 +126,7 @@ staging hostname to the loopback-only application port:
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name events.dev.idliapps.com;
+    server_name events.example.com;
 
     # ssl_certificate and ssl_certificate_key are managed by Certbot.
 

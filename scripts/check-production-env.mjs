@@ -1,5 +1,6 @@
 import { applicationSecretProblems } from "./production-secret-rules.mjs";
 import { databaseTlsStatus } from "./database-tls-rules.mjs";
+import { insecureTestModeEnabled, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "./transport-relaxations.mjs";
 
 const required = [
   "DATABASE_URL",
@@ -77,22 +78,26 @@ if (!["cf-connecting-ip", "x-forwarded-for", "x-real-ip"].includes(process.env.T
 try {
   const authUrl = new URL(process.env.AUTH_URL);
   const baseUrl = new URL(process.env.NEXT_PUBLIC_BASE_URL);
-  new URL(process.env.DATABASE_URL);
+  const databaseUrl = new URL(process.env.DATABASE_URL);
   const redisUrl = new URL(process.env.REDIS_URL);
   const s3Endpoint = process.env.S3_ENDPOINT ? new URL(process.env.S3_ENDPOINT) : null;
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  const insecureCiTest = insecureTestModeEnabled();
+  // ALLOW_PLAINTEXT_LOCAL_SERVICES=1 lifts TLS for a backing service on the same host or container network, and nothing else.
+  const localPlaintext = (url) => plaintextLocalServicesEnabled() && isLocalServiceHost(url.hostname);
   if ((!insecureCiTest && (authUrl.protocol !== "https:" || baseUrl.protocol !== "https:")) || authUrl.origin !== baseUrl.origin) {
     throw new Error("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin.");
   }
-  const databaseTls = databaseTlsStatus(process.env.DATABASE_URL, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
+  const databaseTls = localPlaintext(databaseUrl)
+    ? { error: null, warning: null }
+    : databaseTlsStatus(process.env.DATABASE_URL, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
   if (!insecureCiTest && databaseTls.error) {
     throw new Error(databaseTls.error);
   }
   if (!insecureCiTest && databaseTls.warning) console.warn(databaseTls.warning);
-  if (!insecureCiTest && redisUrl.protocol !== "rediss:") {
+  if (!insecureCiTest && redisUrl.protocol !== "rediss:" && !(redisUrl.protocol === "redis:" && localPlaintext(redisUrl))) {
     throw new Error("REDIS_URL must use TLS (rediss://) in production.");
   }
-  if (!insecureCiTest && s3Endpoint && s3Endpoint.protocol !== "https:") {
+  if (!insecureCiTest && s3Endpoint && s3Endpoint.protocol !== "https:" && !(s3Endpoint.protocol === "http:" && localPlaintext(s3Endpoint))) {
     throw new Error("S3_ENDPOINT must use HTTPS in production.");
   }
   // Development/test only: lets organisation webhooks reach http and private
@@ -109,4 +114,10 @@ if (!hasSmtpFallback) {
   console.warn("Note: no SMTP_SERVICE/SMTP_HOST fallback is set. Email is sent only once SMTP is configured in Super admin -> Settings.");
 }
 
-console.log("Production environment preflight passed.");
+// A passed preflight must not hide that the checks above were switched off.
+const relaxed = relaxedTransportNotice();
+if (relaxed) console.warn(`${relaxed.loud ? "WARNING: " : ""}${relaxed.text}`);
+
+console.log(relaxed && insecureTestModeEnabled()
+  ? "Production environment preflight passed IN INSECURE TEST MODE: transport security was not checked."
+  : "Production environment preflight passed.");

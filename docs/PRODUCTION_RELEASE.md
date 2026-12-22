@@ -320,6 +320,24 @@ and its rollback note.
   tables and types can stay; a later migration of the same feature will
   build on them.
 
+### `20261222010000_hosting_credit`
+
+- **What it adds.** The configurable "Hosted on" credit
+  (`lib/hostingCredit.ts`, Super admin → Settings → **Hosting credit**):
+  `InstanceSetting.hostingCreditEnabled` and
+  `InstanceSetting.hostingCreditShowLogo` (both `NOT NULL DEFAULT true`) and
+  nullable `hostingCreditName`, `hostingCreditUrl` and
+  `hostingCreditDescription`. No enum changes, no constraints, no new
+  tables, and no existing row changes: with nothing saved, every instance
+  keeps showing the built-in credit.
+- **Locks.** `ALTER TABLE "InstanceSetting"` takes a brief ACCESS EXCLUSIVE
+  lock on the one-row settings table; the defaults are constants, so nothing
+  is rewritten.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working and shows the built-in
+  credit again, ignoring any saved change. The columns can stay; rolling
+  forward picks the saved values up again.
+
 ### `20261223000000_group_passes`
 
 - **What it adds.** [Event-group passes](EVENT_GROUPS.md#bookings-and-passes):
@@ -345,9 +363,10 @@ and its rollback note.
   the contact's email; their attendee keys (`pass:<id>`) don't collide with
   anything the old release writes; the `/pass/` pages and the group page
   404; and `group-booking` emails still queued fail permanently on the old
-  worker (they are requeued once by the next release). Groups can't be
-  published yet, so on a real instance only organiser previews have created
-  bookings. Detach grouped events first, as for `20261222000000_event_groups`
+  worker (they are requeued once by the next release). Once a group has
+  been published, real bookings exist: the old release reads only ticket
+  codes, so pass QR codes don't scan, and door staff check pass holders in
+  by searching their name. Detach grouped events first, as for `20261222000000_event_groups`
   above, so they stop refusing ordinary registrations under the old code.
   On the old release, editing a pass registration in Guests rebuilds its
   attendee key as `guest:<email>`, which the `RSVP_pass_attendee_key` CHECK
@@ -363,6 +382,22 @@ and its rollback note.
   SELECT "id", "organisationId", "slug" FROM "Event" WHERE "slug" IN ('g', 'i');
   SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'pass';
   ```
+
+### `20261224000000_outbox_rate`
+
+- **What it adds.** The configurable email **Sending rate**
+  ([Configuration](CONFIGURATION.md), docs/DECISIONS.md 2026-12-22):
+  nullable `InstanceSetting.emailSendRatePerMinute` and the
+  `InstanceSetting_email_send_rate_range` CHECK (1 to 600). No enum changes,
+  no new tables, and no existing row changes: with nothing saved the outbox
+  uses `EMAIL_SEND_RATE_PER_MINUTE`, then the existing 20 a minute.
+- **Locks.** `ALTER TABLE "InstanceSetting"` and the CHECK validation take a
+  brief ACCESS EXCLUSIVE lock on the one-row settings table only.
+- **Rollback.** The previous release's Prisma client never selects the
+  column, so an image-only rollback keeps working and sends at its fixed 20
+  a minute, ignoring the saved rate and the environment value. A large
+  broadcast queued at a higher rate simply takes longer to drain. The column
+  can stay; rolling forward picks the saved rate up again.
 
 ### `20261225000000_daily_check_in`
 

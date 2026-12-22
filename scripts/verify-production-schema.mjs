@@ -182,6 +182,8 @@ try {
   missing.push(...[
     "InstanceSetting.privacyOperatorName", "InstanceSetting.privacyContactEmail", "InstanceSetting.privacyChildrenEnabled",
     "InstanceSetting.privacyChildrenText", "InstanceSetting.privacyUpdatedAt", "EventGroup.personalDataRemovedAt", "PassBooking.dataRemovedAt",
+    // Editable legal pages (20270102000000_legal_pages).
+    "InstanceSetting.privacyPolicyBody", "InstanceSetting.privacyPolicyBodyUpdatedAt", "InstanceSetting.termsBody", "InstanceSetting.termsUpdatedAt",
   ].filter((column) => !privacyColumnNames.has(column)));
   // Event-group passes (20261223000000_group_passes) and walk-in registrations
   // (20261230000000_walk_in_entry; its Event columns and CHECKs are above).

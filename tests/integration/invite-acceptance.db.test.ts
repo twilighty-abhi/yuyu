@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { EventPermission } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { acceptEventCollaboratorInviteToken, acceptOrganisationInviteToken } from "@/lib/inviteAcceptance";
+import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
 import { createEventCollaboratorToken, hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
 
 const suffix = randomUUID().replace(/-/g, "");
@@ -43,7 +44,7 @@ describe.sequential("single-use invite concurrency", () => {
   it("grants membership to only one concurrent claimant", async () => {
     const token = `org_${suffix}`;
     await prisma.organisationInvite.create({
-      data: { organisationId, token, role: "MEMBER", createdByUserId: firstUserId, expiresAt: new Date(Date.now() + 60_000) },
+      data: { organisationId, tokenHash: hashOrganisationInviteToken(token), role: "MEMBER", createdByUserId: firstUserId, expiresAt: new Date(Date.now() + 60_000) },
     });
     const results = await Promise.all([
       acceptOrganisationInviteToken(token, firstUserId),

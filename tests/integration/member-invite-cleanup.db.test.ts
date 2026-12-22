@@ -12,6 +12,7 @@ import { prisma } from "@/lib/db";
 import { removeMember, updateMemberRole } from "@/app/actions/membership";
 import { leaveOrganisation } from "@/app/actions/account-organisations";
 import { acceptEventCollaboratorInviteToken, acceptOrganisationInviteToken } from "@/lib/inviteAcceptance";
+import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
 import { createEventCollaboratorToken, hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
 
 /*
@@ -43,7 +44,7 @@ async function admin() {
 async function invitesBy(creatorId: string) {
   counter += 1;
   const orgToken = `cleanup_${suffix}_${counter}_org_invite`;
-  await prisma.organisationInvite.create({ data: { organisationId, token: orgToken, role: "MEMBER", createdByUserId: creatorId, expiresAt: new Date(Date.now() + WEEK) } });
+  await prisma.organisationInvite.create({ data: { organisationId, tokenHash: hashOrganisationInviteToken(orgToken), role: "MEMBER", createdByUserId: creatorId, expiresAt: new Date(Date.now() + WEEK) } });
   const collaboratorToken = createEventCollaboratorToken();
   await prisma.eventCollaboratorInvite.create({
     data: { eventId, email: altEmail, tokenHash: hashEventCollaboratorToken(collaboratorToken), permissions: [EventPermission.MANAGE_REGISTRATIONS], createdByUserId: creatorId, expiresAt: new Date(Date.now() + WEEK) },

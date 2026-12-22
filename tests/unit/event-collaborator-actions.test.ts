@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   deleteMany: vi.fn(),
   updateMany: vi.fn(),
   inviteDeleteMany: vi.fn(),
+  findFirst: vi.fn(),
   rateLimited: vi.fn(),
   audit: vi.fn(),
 }));
@@ -16,11 +17,15 @@ vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: (role: string) => role === "OWNER" || role === "ADMIN" }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
-vi.mock("@/lib/db", () => ({ prisma: {
-  organisation: { findUnique: mocks.orgFind },
-  eventCollaborator: { deleteMany: mocks.deleteMany, updateMany: mocks.updateMany },
-  eventCollaboratorInvite: { deleteMany: mocks.inviteDeleteMany },
-} }));
+vi.mock("@/lib/db", () => {
+  const prisma: Record<string, unknown> = {
+    organisation: { findUnique: mocks.orgFind },
+    eventCollaborator: { deleteMany: mocks.deleteMany, updateMany: mocks.updateMany, findFirst: mocks.findFirst },
+    eventCollaboratorInvite: { deleteMany: mocks.inviteDeleteMany },
+  };
+  prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
+  return { prisma };
+});
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { cancelEventCollaboratorInvite, revokeEventCollaborator, updateEventCollaboratorPermissions } from "@/app/actions/event-collaborators";
@@ -33,6 +38,7 @@ beforeEach(() => {
   mocks.deleteMany.mockResolvedValue({ count: 1 });
   mocks.updateMany.mockResolvedValue({ count: 1 });
   mocks.inviteDeleteMany.mockResolvedValue({ count: 1 });
+  mocks.findFirst.mockResolvedValue({ id: "grant_found", user: { email: "Helper@Example.test" } });
   mocks.rateLimited.mockResolvedValue(false);
 });
 
@@ -40,11 +46,30 @@ describe("event collaborator tenant binding", () => {
   it("binds event collaborator revocation to the authorised organisation", async () => {
     await expect(revokeEventCollaborator({ organisationSlug: "org-a", eventId: "event_b", collaboratorId: "grant_b" }))
       .resolves.toEqual({ ok: true });
-    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: {
-      id: "grant_b",
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { id: "grant_b", eventId: "event_b", event: { organisationId: "org_a" } },
+      select: { id: true, user: { select: { email: true } } },
+    });
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id: "grant_found" } });
+  });
+
+  it("retires the revoked co-organiser's unused invites for that event in the same transaction", async () => {
+    await expect(revokeEventCollaborator({ organisationSlug: "org-a", eventId: "event_b", collaboratorId: "grant_b" }))
+      .resolves.toEqual({ ok: true });
+    expect(mocks.inviteDeleteMany).toHaveBeenCalledWith({ where: {
       eventId: "event_b",
-      event: { organisationId: "org_a" },
+      email: { equals: "Helper@Example.test", mode: "insensitive" },
+      usedAt: null,
     } });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "EVENT_COLLABORATOR_REVOKED", metadata: { invitesRevoked: 1 } }));
+  });
+
+  it("reports a collaborator from another organisation as not found and deletes nothing", async () => {
+    mocks.findFirst.mockResolvedValueOnce(null);
+    await expect(revokeEventCollaborator({ organisationSlug: "org-a", eventId: "event_b", collaboratorId: "grant_b" }))
+      .resolves.toEqual({ ok: false, error: "Collaborator not found." });
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.inviteDeleteMany).not.toHaveBeenCalled();
   });
 
   it("binds series collaborator permission changes to the authorised organisation", async () => {
@@ -54,10 +79,14 @@ describe("event collaborator tenant binding", () => {
       collaboratorId: "grant_b",
       permissions: [EventPermission.EDIT_DETAILS],
     })).resolves.toEqual({ ok: true });
-    expect(mocks.updateMany).toHaveBeenCalledWith({
+    expect(mocks.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "grant_b", eventSeriesId: "series_b", series: { organisationId: "org_a" } },
-      data: { permissions: [EventPermission.EDIT_DETAILS] },
+    }));
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "grant_found" },
+      data: { permissions: [EventPermission.EDIT_DETAILS], updatedAt: expect.any(Date) },
     });
+    expect(mocks.inviteDeleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ eventSeriesId: "series_b", usedAt: null }) });
   });
 
   it("grants JUDGE on a one-off event but never on a series, and refuses duplicates", async () => {
@@ -67,7 +96,7 @@ describe("event collaborator tenant binding", () => {
       collaboratorId: "grant_a",
       permissions: [EventPermission.JUDGE],
     })).resolves.toEqual({ ok: true });
-    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { permissions: [EventPermission.JUDGE] } }));
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { permissions: [EventPermission.JUDGE], updatedAt: expect.any(Date) } }));
 
     mocks.updateMany.mockClear();
     await expect(updateEventCollaboratorPermissions({

@@ -24,6 +24,9 @@ What ships now:
 - The public group page at `/{orgSlug}/g/{groupSlug}`, registering through
   it, one pass per person with its own QR code, the pass page, the booking's
   manage page, one confirmation email per booking, and lost-pass recovery.
+- Registering others: with **People per booking** above 1, one contact
+  registers several people, each with their own pass, places and events, and
+  can print every pass at once.
 - Rules that keep a grouped event compatible with the group, and the
   `PASS_REQUIRED` refusal for registrations that bypass the group.
 
@@ -32,8 +35,7 @@ Pass scanning and publishing are built (see [Scanning](#scanning) and
 and lost-pass form answer "not found" to everyone except the organisation's
 owners and admins, who see an unpublished group as a preview and can register
 on it to try the flow, and an event in a group **accepts no registrations
-outside the group**. Registering several people in one booking comes later: a
-booking holds exactly one person for now.
+outside the group**.
 
 ## Main entry and activities
 
@@ -63,9 +65,8 @@ sign-up for one person at a time.
 
 The limits are enforced by the input schema (`eventGroupInputSchema` in
 `lib/validators.ts`) and by CHECK constraints in the database. The settings
-apply when people register through the group: minor details, the age limit
-and the main-entry rule now; **People per booking** is stored, but a booking
-holds one person until registering others ships.
+apply when people register through the group (see [Registering
+others](#registering-others) for **People per booking**).
 
 Group details mirror an event's: title, description, cover image (an upload
 in the organisation's `event-covers` category), start and end (wall-clock
@@ -119,7 +120,7 @@ change anything. Each pass therefore has three independent random secrets
 
 | Secret | Where it lives | What it allows |
 | --- | --- | --- |
-| Scan code (`Pass.scanCode`, `yyp_` plus 160 random bits) | The QR code | Check-in by the event's authorised staff only (scanning arrives with [Planned](#planned) work) |
+| Scan code (`Pass.scanCode`, `yyp_` plus 160 random bits) | The QR code | Check-in by the event's authorised staff only (see [Scanning](#scanning)) |
 | View token (`Pass.viewToken`, 256 bits) | The link to one pass, `/pass/{viewToken}` | Seeing that one pass, its QR code and its events, read-only |
 | Manage token (256 bits, stored only as `PassBooking.manageTokenHash`, a SHA-256 digest) | The contact's emails, `/pass/manage/{token}` | Adding and cancelling events for everyone in the booking |
 
@@ -172,6 +173,54 @@ already registered, and the booking's manage link is emailed to it (with a
 fresh manage token). A second request racing the first is caught by the
 unique constraint and handled the same way.
 
+## Registering others
+
+With **People per booking** (`maxPeoplePerBooking`) above 1, the form asks
+**Just me** or **Me and others**. At 1 (the default) the form is the
+one-person form above, unchanged.
+
+- **The contact gives their details once**: name, email, "once per
+  booking" questions and their own "each person" questions and events. Only
+  the contact gives an email; every pass registration in the booking carries
+  the contact's email and the person's own name.
+- **Each other person** has a name, the "each person" questions, guardian
+  details when the group asks about minors, and their own events. **Same
+  events as me** (on by default) follows the contact's choice; unticking it
+  starts from the contact's choice and lets the person pick their own.
+  People can be added up to the limit and removed before registering.
+- The same name twice in one booking (ignoring case and spaces) is refused,
+  as is a booking with more people than the limit.
+- With **Collect details for minors**, each person is asked separately;
+  the consent is given once, by the contact, when anyone in the booking is a
+  minor. A newly marked minor starts with the guardian details already typed
+  for someone else in the booking, which can be changed.
+- **Places**: each person takes one place at each event they chose. A
+  booking is **never split**: if an event has some places left but fewer
+  than the people in this booking who chose it, the whole booking is refused
+  before anything is saved, naming the event and the places left
+  (`lib/groupBookingPlaces.ts`, checked under the event row locks; the form
+  warns first from the places it was shown). An event that is already full
+  waitlists everyone in the booking who chose it; their other events are
+  unaffected. Waitlisted people then move up one at a time, like any other
+  waitlist. Bookings that race for the last places lock the same rows in the
+  same order, so capacity is never exceeded and a pair that no longer fits is
+  refused rather than split.
+- After registering, the form lists every pass with its own link and a
+  **Print all passes** link; a one-person booking still opens its pass.
+- **One email** goes to the contact with every pass (each with its own
+  link) and, for several passes, a **Print all passes** link.
+
+### Print all passes
+
+`/pass/print/{viewToken}.{viewToken}…` (`getPrintPasses`) shows every pass of
+one booking on one page, one pass per printed page, with each person's name,
+QR code and events, and no site header or footer. The link is built from the
+passes' read-only view tokens, never the manage token, so the link (which a
+browser may print in the page margin) reveals only what the printed passes
+show. Tokens from more than one booking, more than 20, or any unknown token
+give "not found". The email and the manage page link to it when the booking
+has several passes.
+
 ## The pass page
 
 `/pass/{viewToken}` (`getPassView`) shows one person's pass: their name, a
@@ -199,6 +248,14 @@ or not the group is published, because the token itself is the permission.
   cancel path (`cancelRsvpForUser` in `lib/core/rsvpCancel.ts`), so the
   oldest waitlisted person moves up exactly as for any other cancellation.
   A registration that has checked in can't be cancelled.
+- **Cancelling one person or the whole booking** (`cancelManyWithManageToken`)
+  cancels each of that person's (or everyone's) registrations through the
+  same path, activities before main entries so the main-entry rule never
+  blocks it. Registrations already checked in, and a main entry a
+  checked-in activity still needs, are kept and listed in the reply. The
+  request is rate limited once (per manage token and IP), not per
+  registration. Passes are never deleted: their links keep working and show
+  no events.
 
 ## Lost passes
 
@@ -224,7 +281,9 @@ One outbox message of kind `group-booking` per booking event
 holds only the recipient, the booking id, the raw manage token and why it
 was sent: `booked` (the confirmation), `existing` (someone registered again
 with this email) or `lost` (a lost-pass request). The email links every
-pass in the booking and the manage page. At send time the worker re-reads
+pass in the booking and the manage page, plus the print page when the
+booking has several passes (built from view tokens at send time; the
+payload is unchanged). At send time the worker re-reads
 the booking and drops the message if its manage token has been replaced
 since, so it never sends a dead link. The kind is a capability (deleted
 after delivery) and is listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`. It is
@@ -454,9 +513,6 @@ the number of detached events), `EVENT_GROUP_EVENT_ADDED` and
 These parts are designed but not built. Until they ship, this page is the
 only promise.
 
-- **Registering others.** With **People per booking** above 1, one contact
-  will register several people (such as their children), each with their own
-  pass, QR code, events and check-in history.
 - **Walk-ins and fast scanning**, using the settings above.
 
 ## Testing
@@ -471,7 +527,11 @@ only promise.
   isolation, eligibility under the lock, the grouped-event guards, delete
   and remove rules, questions), `tests/integration/group-passes.db.test.ts`
   (booking, places and waitlist under concurrent registrations, repeat
-  emails, lost passes, the pass and manage pages) and
+  emails, lost passes, the pass and manage pages),
+  `tests/integration/group-booking-others.db.test.ts` (several people per
+  booking, never splitting a booking, races for the last places, minors,
+  cancelling one person or the whole booking, print links, tenant
+  isolation) and
   `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
   slugs, guest edits, Undo, feedback, attendance confirmation).
 - PostgreSQL: `tests/integration/pass-scan.db.test.ts` (one pass at three
@@ -482,7 +542,11 @@ only promise.
   including rosters saved before pass codes).
 - End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
   `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
-  a waitlist for one full activity, cancelling from the manage link).
+  a waitlist for one full activity, cancelling from the manage link) and
+  `tests/e2e/group-booking-others.spec.ts` (a contact registers two others
+  with different activities; three passes and the print page).
+- Unit: `tests/unit/group-booking-places.test.ts` (the never-split rule and
+  print links).
 
 ## Known limits
 

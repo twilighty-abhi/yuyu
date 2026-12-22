@@ -1,6 +1,6 @@
 import "server-only";
 
-import { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { EventPermission, EventStatus, MembershipRole, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isScanCodeShape } from "@/lib/passPaths";
@@ -37,9 +37,11 @@ export type WalkInEvent = Prisma.EventGetPayload<{ select: typeof walkInEventSel
 
 /**
  * Who is scanning. A signed-in desk user already passed the CHECK_IN grant
- * check and may override a full event (audited). The PIN door station may add
- * walk-ins only with `stationCanAdmitWalkIns`, and override capacity only
- * with `stationCanOverrideCapacity` as well.
+ * check and may add walk-ins while there is room; overriding a full event
+ * (audited) also needs organisation OWNER/ADMIN or the event's
+ * MANAGE_REGISTRATIONS grant. The PIN door station may add walk-ins only with
+ * `stationCanAdmitWalkIns`, and override capacity only with
+ * `stationCanOverrideCapacity` as well.
  */
 export type WalkInActor = { kind: "desk"; userId: string } | { kind: "station" };
 
@@ -48,8 +50,23 @@ function actorCanAdmit(event: WalkInEvent, actor: WalkInActor): boolean {
   return actor.kind === "desk" || event.stationCanAdmitWalkIns;
 }
 
-function actorCanOverride(event: WalkInEvent, actor: WalkInActor): boolean {
-  return actorCanAdmit(event, actor) && (actor.kind === "desk" || event.stationCanOverrideCapacity);
+/**
+ * Registration managers only: organisation OWNER/ADMIN, or a collaborator
+ * with MANAGE_REGISTRATIONS on this event (the rule `canManageRegistrationsFor`
+ * applies). Read through the caller's client, so `admitWalkIn` decides under
+ * the Event row lock and a grant removed mid-scan is honoured.
+ */
+async function deskManagesRegistrations(client: Prisma.TransactionClient | typeof prisma, event: WalkInEvent, userId: string): Promise<boolean> {
+  const membership = await client.membership.findUnique({ where: { userId_organisationId: { userId, organisationId: event.organisationId } }, select: { role: true } });
+  if (membership?.role === MembershipRole.OWNER || membership?.role === MembershipRole.ADMIN) return true;
+  const grant = await client.eventCollaborator.findFirst({ where: { userId, eventId: event.id, permissions: { has: EventPermission.MANAGE_REGISTRATIONS } }, select: { id: true } });
+  return Boolean(grant);
+}
+
+async function actorCanOverride(client: Prisma.TransactionClient | typeof prisma, event: WalkInEvent, actor: WalkInActor): Promise<boolean> {
+  if (!actorCanAdmit(event, actor)) return false;
+  if (actor.kind === "station") return event.stationCanOverrideCapacity;
+  return deskManagesRegistrations(client, event, actor.userId);
 }
 
 export type WalkInPreview = {
@@ -61,7 +78,7 @@ export type WalkInPreview = {
   placesTaken: number;
   capacity: number | null;
   full: boolean;
-  /** Whether this desk or station may add them although the event is full. */
+  /** Whether this desk user (a registration manager) or station may add them although the event is full. */
   canOverride: boolean;
 };
 
@@ -100,7 +117,7 @@ export async function previewWalkIn(event: WalkInEvent, code: string, actor: Wal
     placesTaken,
     capacity: event.capacity,
     full: !walkInRoom(event, placesTaken),
-    canOverride: actorCanOverride(event, actor),
+    canOverride: await actorCanOverride(prisma, event, actor),
   };
 }
 
@@ -177,7 +194,7 @@ export async function admitWalkIn(
         if (existing && existing.status !== RsvpStatus.WAITLISTED) return { outcome: { state: "ineligible", status: existing.status }, afterCommit: () => {}, webhooks: [] };
         const taken = await countConfirmedPlaces(tx, event.id);
         if (!walkInRoom(event, taken)) {
-          if (!opts.overrideCapacity || !actorCanOverride(event, actor)) {
+          if (!opts.overrideCapacity || !(await actorCanOverride(tx, event, actor))) {
             return { outcome: { state: "full", placesTaken: taken, capacity: event.capacity }, afterCommit: () => {}, webhooks: [] };
           }
           overridden = true;

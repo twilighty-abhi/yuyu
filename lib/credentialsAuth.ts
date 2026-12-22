@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
+import { attemptSecondFactor } from "@/lib/mfaLockout";
 
 /*
  * Email + password verification shared by the web Auth.js Credentials
@@ -37,6 +38,8 @@ export type CredentialVerification =
   | { ok: false; reason: "rate_limited" }
   /** Only after a correct password. */
   | { ok: false; reason: "mfa_required" }
+  /** Only after a correct password: too many wrong second-factor codes, the code was not looked at. */
+  | { ok: false; reason: "mfa_locked"; retryAfterSeconds: number }
   /** Only after a correct password. */
   | { ok: false; reason: "email_verification_required" };
 
@@ -81,8 +84,16 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
     const code = parsed.data.totp ?? "";
     if (!user.email) return { ok: false, reason: "invalid" };
     if (!code) return { ok: false, reason: "mfa_required" };
-    const validTotp = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: user.id, purpose: "seed" }), user.email, code);
-    if (!validTotp && !(await consumeRecoveryCodeAtSignIn(user.id, code))) return { ok: false, reason: "invalid" };
+    const userId = user.id;
+    const accountEmail = user.email;
+    const mfaSecretEncrypted = user.mfaSecretEncrypted;
+    // Counted per account only from here on, after the password was correct.
+    const attempt = await attemptSecondFactor(userId, "sign_in", async () => {
+      const validTotp = await consumeMfaCode(decryptMfaSecret(mfaSecretEncrypted, { userId, purpose: "seed" }), accountEmail, code);
+      return validTotp || consumeRecoveryCodeAtSignIn(userId, code);
+    });
+    if (attempt.status === "locked") return { ok: false, reason: "mfa_locked", retryAfterSeconds: attempt.retryAfterSeconds };
+    if (attempt.status !== "ok") return { ok: false, reason: "invalid" };
   }
 
   return {

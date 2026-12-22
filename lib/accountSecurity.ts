@@ -8,6 +8,7 @@
 export const SECURITY_ACTIVITY_LABELS = {
   MFA_ENABLED: "Two-step verification turned on",
   MFA_DISABLED: "Two-step verification turned off",
+  MFA_CHALLENGE_LOCKED: "Code entry paused after repeated incorrect codes",
   ACCOUNT_PASSWORD_ADDED: "Password added",
   ACCOUNT_PASSWORD_CHANGED: "Password changed",
   ACCOUNT_PASSWORD_RESET: "Password reset by email link",

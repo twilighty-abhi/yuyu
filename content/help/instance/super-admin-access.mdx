@@ -44,7 +44,7 @@ A few things to know:
 - Each authenticator code works only once. If Yuyu says **Invalid authenticator code**, wait for the next code to appear.
 - Recovery codes **don't** work for this check. They only help you sign in.
 - Signing out everywhere, or turning two-step verification off and on, ends the check straight away.
-- After several wrong codes, Yuyu shows **Too many attempts. Please try again later.**
+- After five wrong codes in a row, Yuyu shows **Too many incorrect codes** and makes you wait: one minute at first, doubling up to 15 minutes. The count is shared with the code you enter when signing in. Sending codes very quickly shows **Too many attempts. Please try again later.** instead.
 
 Every successful check is recorded in the audit log, so you can see when the area was opened.
 

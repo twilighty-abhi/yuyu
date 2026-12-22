@@ -217,6 +217,10 @@ model User {
   mfaSecretEncrypted String?
   mfaEnabledAt       DateTime?
   recoveryCodeHashes String[]  @default([])
+  /// Consecutive wrong second-factor codes (lib/mfaLockout.ts). A correct code resets it.
+  mfaFailedAttempts  Int       @default(0)
+  /// Time of the latest counted attempt; the delay before the next one runs from here.
+  mfaLastFailedAt    DateTime?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]

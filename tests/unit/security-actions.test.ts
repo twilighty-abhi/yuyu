@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(), recent: vi.fn(), createEnrollment: vi.fn(), decrypt: vi.fn(), encrypt: vi.fn(), generateCodes: vi.fn(), hashCode: vi.fn(), verify: vi.fn(),
-  rateLimit: vi.fn(),
+  rateLimit: vi.fn(), attempt: vi.fn(),
   pending: vi.fn(), userFind: vi.fn(), userUpdate: vi.fn(), sessionDelete: vi.fn(), tokenDelete: vi.fn(), tokenCreate: vi.fn(), auditCreate: vi.fn(), transaction: vi.fn(), mobileRevoke: vi.fn(),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireAuth: mocks.requireAuth }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
+vi.mock("@/lib/mfaLockout", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mfaLockout")>()), attemptSecondFactor: mocks.attempt }));
 vi.mock("@/lib/mfa", () => ({
   createMfaEnrollment: mocks.createEnrollment, decryptMfaSecret: mocks.decrypt, encryptMfaSecret: mocks.encrypt,
   generateRecoveryCodes: mocks.generateCodes, hashRecoveryCode: mocks.hashCode, verifyMfaCode: mocks.verify, consumeMfaCode: mocks.verify,
@@ -32,6 +33,8 @@ beforeEach(() => {
   mocks.requireAuth.mockResolvedValue({ user: { id: "user_1", email: "person@example.com" } });
   mocks.recent.mockResolvedValue(true);
   mocks.rateLimit.mockResolvedValue(false);
+  // No delay running: the real module's contract with the count left out.
+  mocks.attempt.mockImplementation(async (_userId: string, _surface: string, verify: () => Promise<boolean>) => ({ status: (await verify()) ? "ok" : "invalid" }));
   mocks.createEnrollment.mockReturnValue({ secret: "SECRET", uri: "otpauth://test" });
   mocks.encrypt.mockReturnValue("encrypted");
   mocks.decrypt.mockReturnValue(JSON.stringify({ secret: "SECRET", sessionVersion: 0 }));
@@ -90,6 +93,22 @@ describe("account security actions", () => {
     await expect(revokeAllSessions()).resolves.toEqual({ ok: true });
     expect(mocks.sessionDelete).toHaveBeenCalledWith({ where: { userId: "user_1" } });
     expect(mocks.mobileRevoke).toHaveBeenCalledWith({ where: { userId: "user_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(mocks.attempt).toHaveBeenCalledWith("user_1", "disable_mfa", expect.any(Function));
+  });
+
+  it("does not look at the code or disable MFA while second-factor attempts are paused", async () => {
+    mocks.attempt.mockResolvedValue({ status: "locked", retryAfterSeconds: 240 });
+    await expect(disableMfa({ code: "123456" })).resolves.toEqual({ ok: false, error: "Too many incorrect codes. Try again in 4 minutes." });
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("counts a wrong disable code against the account", async () => {
+    mocks.verify.mockReturnValue(false);
+    await expect(disableMfa({ code: "000000" })).resolves.toEqual({ ok: false, error: "Invalid authenticator or recovery code." });
+    expect(mocks.attempt).toHaveBeenCalledOnce();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
   });
 });
 

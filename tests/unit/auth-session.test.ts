@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextAuthConfig } from "next-auth";
 import type { CredentialsConfig } from "next-auth/providers/credentials";
 
-const mocks = vi.hoisted(() => ({ config: null as unknown, find: vi.fn(), accountFind: vi.fn(), compare: vi.fn(), limit: vi.fn(), registrationEnabled: vi.fn(), consume: vi.fn(), recovery: vi.fn() }));
+const mocks = vi.hoisted(() => ({ config: null as unknown, find: vi.fn(), accountFind: vi.fn(), compare: vi.fn(), limit: vi.fn(), registrationEnabled: vi.fn(), consume: vi.fn(), recovery: vi.fn(), attempt: vi.fn() }));
 vi.mock("next-auth", () => ({
   default: (factory: unknown) => { mocks.config = factory; return {}; },
   CredentialsSignin: class extends Error {},
@@ -13,6 +13,7 @@ vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, account
 vi.mock("bcryptjs", () => ({ default: { compare: mocks.compare } }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limit }));
 vi.mock("@/lib/mfa", () => ({ consumeMfaCode: mocks.consume, consumeRecoveryCode: mocks.recovery, decryptMfaSecret: () => "synthetic-seed" }));
+vi.mock("@/lib/mfaLockout", () => ({ attemptSecondFactor: mocks.attempt }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: async () => null, isNewUserRegistrationEnabled: mocks.registrationEnabled }));
 import "@/lib/auth";
 let config: NextAuthConfig;
@@ -49,6 +50,26 @@ describe("authentication boundary", () => {
   });
   it("binds successful password proof to its session version", async () => {
     expect(await authorize({ email: "person@example.test", password: "password" })).toMatchObject({ id: "user_1", sessionVersion: 2 });
+  });
+  it("counts second-factor attempts per account only after a correct password", async () => {
+    mocks.find.mockResolvedValue({ id: "user_1", email: "person@example.test", emailVerified: new Date(), passwordHash: "hash", sessionVersion: 2, mfaSecretEncrypted: "encrypted" });
+    mocks.attempt.mockImplementation(async (_userId: string, _surface: string, verify: () => Promise<boolean>) => ({ status: (await verify()) ? "ok" : "invalid" }));
+    mocks.consume.mockResolvedValue(false);
+    mocks.recovery.mockResolvedValue(false);
+    expect(await authorize({ email: "person@example.test", password: "password", totp: "000000" })).toBeNull();
+    expect(mocks.attempt).toHaveBeenCalledWith("user_1", "sign_in", expect.any(Function));
+
+    mocks.attempt.mockClear();
+    mocks.compare.mockResolvedValue(false);
+    expect(await authorize({ email: "person@example.test", password: "wrong", totp: "000000" })).toBeNull();
+    expect(mocks.attempt).not.toHaveBeenCalled();
+  });
+  it("reports paused second-factor attempts with their own code and does not look at the code", async () => {
+    mocks.find.mockResolvedValue({ id: "user_1", email: "person@example.test", emailVerified: new Date(), passwordHash: "hash", sessionVersion: 2, mfaSecretEncrypted: "encrypted" });
+    mocks.attempt.mockResolvedValue({ status: "locked", retryAfterSeconds: 60 });
+    await expect(authorize({ email: "person@example.test", password: "password", totp: "123456" })).rejects.toMatchObject({ code: "mfa_locked" });
+    expect(mocks.consume).not.toHaveBeenCalled();
+    expect(mocks.recovery).not.toHaveBeenCalled();
   });
   it("rejects a login racing credential revocation", async () => {
     expect(await jwt({ token: {}, user: { id: "user_1", sessionVersion: 1 } })).toBeNull();

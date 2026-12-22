@@ -6,6 +6,7 @@ import { requireAuth } from "@/lib/permissions";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { consumeMfaCode, createMfaEnrollment, decryptMfaSecret, encryptMfaSecret, generateRecoveryCodes, hashRecoveryCode, recoveryCodeHashCandidates, verifyMfaCode } from "@/lib/mfa";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
 import type { ActionResult } from "./org";
 import { revokeAllSessionsForUser } from "@/lib/core/accountSecurity";
 import { revokeUserMobileSessions } from "@/lib/mobileAuth";
@@ -88,11 +89,19 @@ export async function disableMfa(input: unknown): Promise<ActionResult> {
   if (!(await hasRecentAuthentication())) return { ok: false, error: "Sign in again before disabling MFA." };
   const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { mfaSecretEncrypted: true, recoveryCodeHashes: true, sessionVersion: true } });
   if (!user?.mfaSecretEncrypted) return { ok: false, error: "MFA is not enabled." };
-  const validTotp = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), session.user.email, parsed.data.code);
+  const email = session.user.email;
+  const mfaSecretEncrypted = user.mfaSecretEncrypted;
+  const proof = { validTotp: false };
   // The current hash, or the one stored before recovery codes were keyed from MFA_ENCRYPTION_KEY.
   const recoveryHashes = recoveryCodeHashCandidates(session.user.id, parsed.data.code);
-  const validRecovery = recoveryHashes.some((hash) => user.recoveryCodeHashes.includes(hash));
-  if (!validTotp && !validRecovery) return { ok: false, error: "Invalid authenticator or recovery code." };
+  // Shares the per-account count of wrong codes with sign-in (lib/mfaLockout.ts).
+  const attempt = await attemptSecondFactor(session.user.id, "disable_mfa", async () => {
+    proof.validTotp = await consumeMfaCode(decryptMfaSecret(mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), email, parsed.data.code);
+    return proof.validTotp || recoveryHashes.some((hash) => user.recoveryCodeHashes.includes(hash));
+  });
+  if (attempt.status === "locked") return { ok: false, error: mfaLockedMessage(attempt.retryAfterSeconds) };
+  if (attempt.status !== "ok") return { ok: false, error: "Invalid authenticator or recovery code." };
+  const { validTotp } = proof;
   const disabled = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.user.id} FOR UPDATE`;
     const updated = await tx.user.updateMany({ where: { id: session.user.id, mfaSecretEncrypted: user.mfaSecretEncrypted, sessionVersion: user.sessionVersion, ...(!validTotp ? { recoveryCodeHashes: { hasSome: recoveryHashes } } : {}) }, data: { mfaSecretEncrypted: null, mfaEnabledAt: null, recoveryCodeHashes: [], sessionVersion: { increment: 1 } } });

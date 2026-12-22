@@ -251,7 +251,7 @@ content is returned.
 
 ```json
 {
-  "event": EventSummary & { "description", "tags", "capacity|null", "showRegistrationCount", "confirmedCount|null", "privacyType", "registrationOpen", "registrationFull", "registrationClosedReason|null", "onlineUrl": null },
+  "event": EventSummary & { "description", "tags", "capacity|null", "showRegistrationCount", "confirmedCount|null", "privacyType", "registrationOpen", "registrationFull", "registrationClosedReason|null", "onlineUrl": null, "eventGroup?": EventGroupLink },
   "registration": { "requiresApproval": false, "fields": [RegistrationField], "myRsvp": { "rsvpId", "status", "ticketToken|null" } | null },
   "schedule": [{ "trackName|null", "sessions": [{ "id", "title", "startDateTime", "endDateTime", "delayMinutes", "room": null, "speakers": ["name"] }] }],
   "speakers": [{ "name", "title|null", "photoUrl|null" }],
@@ -262,6 +262,25 @@ content is returned.
 `confirmedCount` is null when the organiser hides counts. Schedule times
 already include live delays; `delayMinutes` says how late that session is
 running. `onlineUrl` and `room` are always null (Yuyu stores neither).
+
+#### Event-group link (contract 1.3.0)
+
+An event in an event group ([Event groups](EVENT_GROUPS.md)) registers only
+through the group. When the group's public page is published and the event is
+published and has not ended, `event.eventGroup` says where to go:
+
+`EventGroupLink = { "title", "url", "entry": "registration|walk_in|both" }`
+
+`url` is the absolute address of the group page (`/:orgSlug/g/:groupSlug` on
+`NEXT_PUBLIC_BASE_URL`); open it in a browser. `entry` follows the event's
+entry mode: `registration` and `both` take online registration on the group
+page (show "Register on the <title> page"); `walk_in` takes none (show "No
+registration needed – show your pass at the door", still linking the group
+page, which explains how to get a pass). The event still reports
+`registrationOpen: false` with the grouped `registrationClosedReason`, so
+1.2.0 apps keep showing it as closed. `eventGroup` is absent for ordinary
+events and while the group is unpublished, so a hidden group is never
+revealed. It carries no tokens or pass data.
 
 `RegistrationField = { "id", "key", "label", "type": "TEXT|TEXTAREA|EMAIL|PHONE|SELECT|MULTI_SELECT|RADIO|CHECKBOX|NUMBER|DATE", "required", "helpText|null", "placeholder|null", "options": ["…"], "settings": { "minLength?", "maxLength?", "min?", "max?", "minDate?", "maxDate?", "maxSelections?", "allowOther?" }, "showIf": { "fieldKey", "values": ["…"] } | null }`
 
@@ -290,7 +309,11 @@ Events in an event group ([Event groups](EVENT_GROUPS.md)) take
 registrations only through the group, so this endpoint answers
 `PASS_REQUIRED` (409) for them, and the event's public DTO already reports
 `registrationOpen: false` with the reason "Registration for this event is
-through its event group." Send people to the group page on the web.
+through its event group." Send people to the group page on the web: from
+contract 1.3.0 its address is `event.eventGroup.url` on the public event
+(present once the group is published). When the group is published the
+`PASS_REQUIRED` message also ends with that address; the error envelope has no
+separate field for it.
 
 ### `GET /public/events/:orgSlug/:eventSlug/feedback`
 

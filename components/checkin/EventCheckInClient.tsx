@@ -31,6 +31,7 @@ import {
   loadRecentCheckIns,
   undoCheckIn,
   type CheckInPreviewData,
+  type BookingCheckInData,
   type CheckInResultData,
   type LookupRow,
   type WalkInPreviewData,
@@ -50,8 +51,10 @@ import {
   isQueuedOffline,
   markOfflineCheckIn,
   offlineCheckedInAt,
+  offlineBookingCompanions,
   offlineRosterDay,
   offlineRosterNeedsRefresh,
+  planOfflineBookingCheckIn,
   offlineSyncEntries,
   type OfflineAttendee,
   type OfflineRoster,
@@ -240,6 +243,13 @@ export function EventCheckInClient(props: {
   const [scanPreview, setScanPreview] = useState<CheckInPreviewData | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [scanIsOffline, setScanIsOffline] = useState(false);
+  /**
+   * The PIN station's "Check in all" sends the code it scanned, never an RSVP
+   * id (docs/SECURITY.md): the scanned or typed input behind the open preview,
+   * or null for a guest found by search.
+   */
+  const [scanRawInput, setScanRawInput] = useState<string | null>(null);
+  const offlineBookingBusy = useRef(false);
   const [offlineRoster, setOfflineRoster] = useState<OfflineRoster | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const [isOnline, setIsOnline] = useState(true);
@@ -487,9 +497,11 @@ export function EventCheckInClient(props: {
             registrationDetails: attendee.registrationDetails ?? [],
             teamName: attendee.teamName ?? null,
             attendance: attendee.attendance ?? null,
+            bookingCompanions: offlineBookingCompanions(roster, attendee, day),
             gate,
           });
           setScanIsOffline(true);
+          setScanRawInput(null);
           setScanOpen(true);
         })();
         return;
@@ -523,6 +535,7 @@ export function EventCheckInClient(props: {
         }
         setScanPreview(res.data!);
         setScanIsOffline(false);
+        setScanRawInput(stationMode ? text : null);
         setScanOpen(true);
       });
     },
@@ -716,34 +729,78 @@ export function EventCheckInClient(props: {
   /**
    * "Check in all" for an event-group booking (docs/EVENT_GROUPS.md): checks
    * in the scanned person and everyone else in their booking registered for
-   * this event, each with their own record. Online desk only; never overrides.
+   * this event, each with their own record; never overrides. Online at the
+   * desk, at the PIN station (by the scanned code only), and offline from the
+   * saved roster, where each person is queued as an ordinary offline check-in.
    */
   const confirmBooking = useCallback(() => {
-    if (!scanPreview || scanIsOffline || stationMode) return;
-    startTransition(async () => {
-      const res = await checkInBooking({ organisationSlug, eventId, rsvpId: scanPreview.rsvpId, ...dayInput });
-      if (!res.ok) {
-        showToast(res.error, "error");
-        return;
-      }
-      const { people, scanned } = res.data!;
-      const done = people.filter((person) => person.outcome === "checked-in").length;
+    if (!scanPreview) return;
+    const summarise = (people: Array<{ displayName: string; outcome: "checked-in" | "queued" | "already" | "skipped"; reason?: string }>, offline: boolean) => {
+      const done = people.filter((person) => person.outcome === "checked-in" || person.outcome === "queued").length;
       const already = people.filter((person) => person.outcome === "already").length;
       const skipped = people.filter((person) => person.outcome === "skipped");
       const parts = [
-        done ? `Checked in ${done} ${done === 1 ? "person" : "people"}` : "Nobody new to check in",
+        done ? `${offline ? "Saved offline" : "Checked in"} ${done} ${done === 1 ? "person" : "people"}` : "Nobody new to check in",
         already ? `${already} already in` : null,
         skipped.length ? `not checked in: ${skipped.map((person) => `${person.displayName} (${person.reason ?? "skipped"})`).join(", ")}` : null,
       ].filter(Boolean);
       showToast(`${parts.join("; ")}.`, skipped.length ? "warning" : done ? "success" : "info");
       if (done) playSuccessFeedback();
-      if (scanned) setLastResult({ ...scanned, kind: scanned.alreadyCheckedIn ? "already" : "success" });
       setScanOpen(false);
       setScanPreview(null);
+      setScanRawInput(null);
       setManual("");
+    };
+    if (scanIsOffline) {
+      // A second tap while this one is queueing would queue the same people twice.
+      if (offlineBookingBusy.current) return;
+      offlineBookingBusy.current = true;
+      void (async () => {
+        try {
+          const roster = await getOfflineRoster(eventId);
+          const attendee = roster?.rows.find((row) => row.rsvpId === scanPreview.rsvpId);
+          if (!roster || !attendee) {
+            showToast("This attendee is no longer in the offline roster.", "error");
+            return;
+          }
+          const day = offlineDayFor(roster);
+          const plan = planOfflineBookingCheckIn(roster, attendee, await getPendingOfflineCheckIns(eventId), day);
+          const people: Parameters<typeof summarise>[0] = [];
+          for (const entry of plan) {
+            if (entry.outcome !== "queue") {
+              people.push({ displayName: entry.attendee.displayName, outcome: entry.outcome, reason: entry.reason });
+              continue;
+            }
+            // One ordinary queued check-in per person; the sync validates each.
+            const queued = await queueLocalCheckIn(entry.attendee, { quiet: true, force: false });
+            people.push({ displayName: entry.attendee.displayName, outcome: queued === "queued" ? "queued" : queued === "already" ? "already" : "skipped", reason: queued === "none" ? "no offline roster" : undefined });
+          }
+          if (plan[0]?.outcome !== "skipped") {
+            const checkedInAt = offlineCheckedInAt((await getOfflineRoster(eventId))?.rows.find((row) => row.rsvpId === attendee.rsvpId) ?? attendee, day);
+            setLastResult({ ...scanPreview, bookingCompanions: undefined, alreadyCheckedIn: plan[0]?.outcome === "already", checkedInAt, kind: plan[0]?.outcome === "already" ? "already" : "success" });
+          }
+          summarise(people, true);
+        } finally {
+          offlineBookingBusy.current = false;
+        }
+      })();
+      return;
+    }
+    if (stationMode && !scanRawInput) return;
+    startTransition(async () => {
+      const res = stationMode
+        ? ((await stationRequest("checkInBooking", { rawInput: scanRawInput })) as unknown as { ok: true; data: BookingCheckInData } | { ok: false; error: string })
+        : await checkInBooking({ organisationSlug, eventId, rsvpId: scanPreview.rsvpId, ...dayInput });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return;
+      }
+      const { people, scanned } = res.data!;
+      if (scanned) setLastResult({ ...scanned, kind: scanned.alreadyCheckedIn ? "already" : "success" });
+      summarise(people, false);
       router.refresh();
     });
-  }, [dayInput, eventId, organisationSlug, router, scanIsOffline, scanPreview, showToast, stationMode]);
+  }, [dayInput, eventId, offlineDayFor, organisationSlug, queueLocalCheckIn, router, scanIsOffline, scanPreview, scanRawInput, showToast, stationMode, stationRequest]);
 
   const confirmScan = useCallback(() => {
     if (!scanPreview) return;
@@ -887,9 +944,11 @@ export function EventCheckInClient(props: {
           registrationDetails: attendee.registrationDetails ?? [],
           teamName: attendee.teamName ?? null,
           attendance: attendee.attendance ?? null,
+          bookingCompanions: offlineBookingCompanions(roster!, attendee, offlineDayFor(roster)),
           gate,
         });
         setScanIsOffline(true);
+        setScanRawInput(null);
         setScanOpen(true);
       })();
       return;
@@ -908,6 +967,7 @@ export function EventCheckInClient(props: {
       }
       setScanPreview(res.data!);
       setScanIsOffline(false);
+      setScanRawInput(null);
       setScanOpen(true);
     });
   };
@@ -990,6 +1050,7 @@ export function EventCheckInClient(props: {
   const closeScan = () => {
     setScanOpen(false);
     setScanPreview(null);
+    setScanRawInput(null);
   };
 
   return (
@@ -1256,7 +1317,7 @@ export function EventCheckInClient(props: {
                 </div>
                 {!scanPreview.gate.ok ? <Callout tone={scanPreview.gate.blocked ? "danger" : "warning"}>{scanPreview.gate.reason}</Callout> : null}
                 <div className="text-ink"><CheckInDetailsList details={scanPreview.checkInDetails} /></div>
-                {scanPreview.bookingCompanions?.length && !scanIsOffline && !stationMode ? (
+                {scanPreview.bookingCompanions?.length ? (
                   <section aria-label="Also in this booking" className="mt-1 flex flex-col gap-1.5 rounded-lg border border-line p-3">
                     <h3 className="text-label text-ink">Also in this booking</h3>
                     <ul className="flex flex-col gap-1">
@@ -1275,7 +1336,7 @@ export function EventCheckInClient(props: {
           </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={closeScan}>Cancel</Button>
-            {scanPreview?.bookingCompanions?.length && !scanIsOffline && !stationMode ? (
+            {scanPreview?.bookingCompanions?.length && (scanIsOffline || !stationMode || scanRawInput) ? (
               <Button
                 variant="secondary"
                 onClick={confirmBooking}

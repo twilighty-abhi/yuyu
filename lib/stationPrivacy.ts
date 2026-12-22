@@ -37,3 +37,12 @@ export function maskRecentRowsForStation<T extends { displayName: string; email:
     email: maskOptionalEmail(row.email),
   }));
 }
+
+/**
+ * "Also in this booking" at the station (docs/EVENT_GROUPS.md, "Check in a
+ * whole booking"): names, statuses and check-in state only. A name that is
+ * an email is masked; nothing else about a companion is ever sent.
+ */
+export function maskNameForStation(displayName: string): string {
+  return displayName.includes("@") ? maskEmail(displayName) : displayName;
+}

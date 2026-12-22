@@ -20,6 +20,15 @@ import {
   parseHostingCreditUrl,
 } from "@/lib/hostingCredit";
 import { invalidateHostingCredit } from "@/lib/hostingCreditSettings";
+import {
+  PRIVACY_CHILDREN_TEXT_MAX,
+  PRIVACY_CONTACT_EMAIL_MAX,
+  PRIVACY_OPERATOR_NAME_MAX,
+  isPlainPrivacyName,
+  isPlainPrivacyText,
+  parsePrivacyContactEmail,
+} from "@/lib/privacyPolicy";
+import { invalidatePrivacyPolicy } from "@/lib/privacySettings";
 import type { ActionResult } from "./org";
 
 const signupSettingSchema = z.object({ allowNewUserSignups: z.boolean() });
@@ -338,5 +347,76 @@ export async function resetHostingCreditSettings(): Promise<ActionResult> {
   });
   await recordAuditEvent({ action: "HOSTING_CREDIT_RESET", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID });
   afterHostingCreditChange();
+  return { ok: true };
+}
+
+/* ---------- Privacy page (lib/privacyPolicy.ts) ---------- */
+
+const privacySettingsSchema = z.object({
+  operatorName: optionalText(PRIVACY_OPERATOR_NAME_MAX).refine((value) => !value || isPlainPrivacyName(value), "Enter the operator name as plain text on one line."),
+  contactEmail: optionalText(PRIVACY_CONTACT_EMAIL_MAX).refine((value) => !value || parsePrivacyContactEmail(value) !== null, "Enter the privacy contact as an email address."),
+  childrenEnabled: z.boolean(),
+  childrenText: optionalText(PRIVACY_CHILDREN_TEXT_MAX).refine((value) => !value || isPlainPrivacyText(value), "Enter the children's section as plain text."),
+});
+
+const PRIVACY_DEFAULTS = {
+  privacyOperatorName: null,
+  privacyContactEmail: null,
+  privacyChildrenEnabled: false,
+  privacyChildrenText: null,
+  privacyUpdatedAt: null,
+};
+
+function afterPrivacyChange() {
+  invalidatePrivacyPolicy();
+  revalidatePath("/privacy");
+  revalidatePath("/super-admin/settings");
+}
+
+/**
+ * Save the operator's privacy page details: name, privacy contact email and
+ * an optional children's section (blank text uses the built-in wording).
+ * Public plain text, never HTML. The audit records which parts are set, not
+ * the values.
+ */
+export async function savePrivacySettings(input: unknown): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
+  const parsed = privacySettingsSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid privacy settings." };
+  const value = parsed.data;
+  const customised = Boolean(value.operatorName || value.contactEmail || value.childrenEnabled);
+  const data = {
+    privacyOperatorName: value.operatorName ?? null,
+    privacyContactEmail: value.contactEmail ? parsePrivacyContactEmail(value.contactEmail) : null,
+    privacyChildrenEnabled: value.childrenEnabled,
+    privacyChildrenText: value.childrenText ?? null,
+    // The page shows this as its date only while something changes the wording.
+    privacyUpdatedAt: customised ? new Date() : null,
+  };
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, ...data },
+    update: data,
+  });
+  await recordAuditEvent({
+    action: "PRIVACY_SETTINGS_UPDATED", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
+    metadata: { operatorName: Boolean(data.privacyOperatorName), contactEmail: Boolean(data.privacyContactEmail), childrenSection: value.childrenEnabled, customChildrenText: Boolean(data.privacyChildrenText) },
+  });
+  afterPrivacyChange();
+  return { ok: true };
+}
+
+/** Put the built-in privacy page back. */
+export async function resetPrivacySettings(): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, ...PRIVACY_DEFAULTS },
+    update: PRIVACY_DEFAULTS,
+  });
+  await recordAuditEvent({ action: "PRIVACY_SETTINGS_RESET", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID });
+  afterPrivacyChange();
   return { ok: true };
 }

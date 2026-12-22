@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
+import { rateLimitAddress, resolveClientIp } from "@/lib/clientIp";
 
 export type Bucket =
   | "global"
@@ -31,6 +32,8 @@ export type Bucket =
   | "checkinStationPin"
   | "checkinStationPinFailures"
   | "search"
+  | "page"
+  | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
   | "dataExport"
@@ -98,6 +101,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // and already-unlocked devices are not affected.
   checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
   search: { max: 60, windowMs: 60_000 },
+  // proxy.ts: anonymous page and share-image renders per client address
+  // (verified sessions and stations are exempt), and the router's own
+  // prefetches, which Next answers without rendering the page body.
+  page: { max: 240, windowMs: 60_000 },
+  pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
@@ -176,67 +184,20 @@ function keyFor(bucket: Bucket, id: string) {
   return `ratelimit:${bucket}:${id}`;
 }
 
+/**
+ * The client address for per-address limits: what a trusted proxy wrote,
+ * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
+ * (lib/clientIp.ts). A client cannot choose it.
+ */
 export function getClientIp(request: NextRequest): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  if (isTrustedProxyHeader(configuredHeader)) return readConfiguredIp(request.headers, configuredHeader);
-  return "unknown";
+  return resolveClientIp(request.headers);
 }
 
 export function getClientIpFromHeaders(headers: Headers): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  return isTrustedProxyHeader(configuredHeader) ? readConfiguredIp(headers, configuredHeader) : "unknown";
+  return resolveClientIp(headers);
 }
 
-function isTrustedProxyHeader(value: string | undefined): value is "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip" {
-  return value === "cf-connecting-ip" || value === "x-forwarded-for" || value === "x-real-ip";
-}
-
-function readConfiguredIp(headers: Headers, header: "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip") {
-  const value = headers.get(header)?.trim();
-  if (!value) return "unknown";
-  return rateLimitAddress(header === "x-forwarded-for" ? value.split(",")[0]?.trim() || "unknown" : value);
-}
-
-/**
- * The rate-limit subject for a client address. IPv4 is used as is. An IPv6
- * client usually controls a whole /64 (one home or phone network), so it is
- * grouped by that prefix; otherwise one client could rotate through millions
- * of addresses to dodge every per-IP limit. IPv4-mapped IPv6 counts as IPv4.
- * Anything unparseable is returned unchanged.
- */
-export function rateLimitAddress(value: string): string {
-  const groups = expandIpv6(value);
-  if (!groups) return value;
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-    return [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff].join(".");
-  }
-  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
-}
-
-/** Parse an IPv6 address (optionally with a zone or embedded IPv4) into eight 16-bit groups. */
-function expandIpv6(raw: string): number[] | null {
-  let value = raw.trim();
-  if (value.startsWith("[") && value.includes("]")) value = value.slice(1, value.indexOf("]"));
-  value = value.split("%")[0] ?? "";
-  if (!value.includes(":") || !/^[0-9a-fA-F:.]+$/.test(value)) return null;
-  let tail: number[] = [];
-  const ipv4 = value.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (ipv4) {
-    const octets = ipv4[2]!.split(".").map(Number);
-    if (octets.some((o) => o > 255)) return null;
-    tail = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
-    value = ipv4[1]!.endsWith("::") ? ipv4[1]! : ipv4[1]!.slice(0, -1);
-  }
-  const halves = value.split("::");
-  if (halves.length > 2) return null;
-  const parse = (part: string) => (part ? part.split(":") : []).map((g) => (/^[0-9a-fA-F]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
-  const head = parse(halves[0]!);
-  const rest = halves.length === 2 ? parse(halves[1]!) : [];
-  if ([...head, ...rest].some(Number.isNaN)) return null;
-  const known = head.length + rest.length + tail.length;
-  if (halves.length === 1 ? known !== 8 : known > 7) return null;
-  return [...head, ...Array<number>(8 - known).fill(0), ...rest, ...tail];
-}
+export { rateLimitAddress };
 
 function incrementMemory(bucket: Bucket, id: string): number {
   const k = keyFor(bucket, id);

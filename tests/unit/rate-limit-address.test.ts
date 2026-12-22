@@ -4,37 +4,29 @@ import { getClientIpFromHeaders, hasRateLimitRoom, rateLimitAddress, recordRateL
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("rate-limit client address", () => {
-  it("keeps IPv4 addresses unchanged", () => {
-    expect(rateLimitAddress("203.0.113.9")).toBe("203.0.113.9");
-    expect(rateLimitAddress("unknown")).toBe("unknown");
-  });
-
-  it("groups IPv6 addresses by their /64 so one network cannot rotate past per-IP limits", () => {
-    const key = rateLimitAddress("2001:db8:1:2:3:4:5:6");
-    expect(key).toBe("2001:db8:1:2::/64");
-    expect(rateLimitAddress("2001:db8:1:2::1")).toBe(key);
-    expect(rateLimitAddress("2001:DB8:1:2:ffff:ffff:ffff:ffff")).toBe(key);
-    expect(rateLimitAddress("[2001:db8:1:2::9]")).toBe(key);
-    expect(rateLimitAddress("2001:db8:1:2::9%eth0")).toBe(key);
-    expect(rateLimitAddress("2001:db8:1:3::1")).not.toBe(key);
-    expect(rateLimitAddress("::1")).toBe("0:0:0:0::/64");
-  });
-
-  it("treats IPv4-mapped IPv6 as the IPv4 address", () => {
-    expect(rateLimitAddress("::ffff:192.0.2.1")).toBe("192.0.2.1");
-    expect(rateLimitAddress("::ffff:c000:201")).toBe("192.0.2.1");
-  });
-
-  it("leaves values it cannot parse unchanged", () => {
-    expect(rateLimitAddress("1:2:3:4:5:6:7:8:9")).toBe("1:2:3:4:5:6:7:8:9");
-    expect(rateLimitAddress("garbage:zz")).toBe("garbage:zz");
-    expect(rateLimitAddress("1::2::3")).toBe("1::2::3");
-  });
-
-  it("applies the grouping to the trusted proxy header", () => {
+  it("does not use a client-supplied left-most X-Forwarded-For entry as the identity", () => {
     vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for");
-    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "2001:db8:aa:bb:1:2:3:4, 10.0.0.1" }))).toBe("2001:db8:aa:bb::/64");
-    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "198.51.100.7, 10.0.0.1" }))).toBe("198.51.100.7");
+    // An appending proxy (nginx $proxy_add_x_forwarded_for, HAProxy, Traefik) adds the real peer last.
+    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" }))).toBe("203.0.113.9");
+    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "198.51.100.7, 203.0.113.9" }))).not.toBe("198.51.100.7");
+  });
+
+  it("gives one client the same identity however it rotates the value it sends", () => {
+    vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for");
+    const identities = new Set(
+      ["10.8.2.1", "10.8.2.2", "192.0.2.77", "2001:db8:ffff:1::1", "not-an-ip"].map((spoof) => getClientIpFromHeaders(new Headers({ "x-forwarded-for": `${spoof}, 203.0.113.9` }))),
+    );
+    expect([...identities]).toEqual(["203.0.113.9"]);
+  });
+
+  it("keeps a single value written by an overwriting edge, grouping IPv6 by /64", () => {
+    vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for");
+    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
+    expect(getClientIpFromHeaders(new Headers({ "x-forwarded-for": "10.0.0.1, 2001:db8:aa:bb:1:2:3:4" }))).toBe("2001:db8:aa:bb::/64");
+  });
+
+  it("is still exported for the IPv6 grouping", () => {
+    expect(rateLimitAddress("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
   });
 });
 

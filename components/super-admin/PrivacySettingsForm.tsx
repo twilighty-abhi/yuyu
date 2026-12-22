@@ -23,7 +23,7 @@ const EMPTY: PrivacyFormValues = { operatorName: "", contactEmail: "", childrenE
  * field blank and the children's section off, the page shows the built-in
  * policy unchanged.
  */
-export function PrivacySettingsForm({ initial }: { initial: PrivacyFormValues }) {
+export function PrivacySettingsForm({ initial, customPolicySaved = false }: { initial: PrivacyFormValues; customPolicySaved?: boolean }) {
   const [values, setValues] = useState(initial);
   const [status, setStatus] = useState<Status>(null);
   const [pending, startTransition] = useTransition();
@@ -55,6 +55,9 @@ export function PrivacySettingsForm({ initial }: { initial: PrivacyFormValues })
       }}
       className="flex flex-col gap-5"
     >
+      {customPolicySaved ? (
+        <Callout tone="info">Your own privacy policy text is saved under Legal pages and replaces the built-in policy, so these settings do not change the public page until you reset that text.</Callout>
+      ) : null}
       {status ? <Callout tone={status.tone} role={status.tone === "success" ? "status" : "alert"}>{status.text}</Callout> : null}
       <Card padding="none" className="rounded-2xl px-5">
         <SettingsRow

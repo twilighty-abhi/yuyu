@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.1.0"
+  version: "1.2.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -14,6 +14,12 @@ info:
     an optional `day` on check-in requests and optional per-day fields on
     responses. Every addition is optional and present only for events with
     per-day check-in, so 1.0.0 clients keep working unchanged.
+
+    1.2.0 adds an optional `notAtMainEntryToday` (always `true` when present)
+    to check-in results and previews at event-group activities: the group has
+    a main entry running today and the scanned pass has no check-in there
+    today. It is a note for staff and never blocks entry; it is absent
+    everywhere else, so earlier clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -1607,6 +1613,7 @@ components:
         teamName: { type: string, description: TEAM events only; absent for solo registrants. }
         checkInDay: { $ref: "#/components/schemas/CheckInDay", description: "Per-day check-in only: the day this result is about; `alreadyCheckedIn` and `checkedInAt` describe that day." }
         firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in only: the first entry on any day." }
+        notAtMainEntryToday: { const: true, description: "1.2.0, event-group activities only: a main entry of the group runs today and this pass has no check-in there today. A note for staff; never blocks entry." }
 
     CheckInPreview:
       unevaluatedProperties: false

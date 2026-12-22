@@ -1,6 +1,7 @@
 import "server-only";
 
 import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { enqueueEmailVerification } from "@/lib/outbox";
@@ -35,23 +36,46 @@ export async function issueEmailVerification(user: { id: string; email: string }
   });
 }
 
-export async function verifyEmail(token: string) {
-  const tokenHash = hashToken(token);
-  return prisma.$transaction(async (tx) => {
-    const verification = await tx.verificationToken.findUnique({
-      where: { token: tokenHash },
-      select: { identifier: true, expires: true },
-    });
-    if (!verification || !verification.identifier.startsWith("email-verification:") || verification.expires <= new Date()) return false;
+/**
+ * `wrong_password` leaves the link usable, so a typing mistake can be retried;
+ * the caller rate-limits those retries per link.
+ */
+export type EmailVerificationOutcome = "verified" | "invalid" | "wrong_password";
 
-    const userId = verification.identifier.slice("email-verification:".length);
+/**
+ * Activate a password account from its emailed link. The person confirming
+ * must also know the account's password. Without that check, someone who
+ * registered another person's address first would have the mailbox owner
+ * activate a password only the registrant knows. A mailbox owner who did not
+ * choose the password uses password recovery instead, which verifies the
+ * inbox and replaces the password.
+ */
+export async function verifyEmail(token: string, password: string): Promise<EmailVerificationOutcome> {
+  const tokenHash = hashToken(token);
+  const verification = await prisma.verificationToken.findUnique({
+    where: { token: tokenHash },
+    select: { identifier: true, expires: true },
+  });
+  if (!verification || !verification.identifier.startsWith("email-verification:") || verification.expires <= new Date()) return "invalid";
+
+  const userId = verification.identifier.slice("email-verification:".length);
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+  if (!account?.passwordHash) return "invalid";
+  // Compared before the transaction so bcrypt never runs under a row lock.
+  if (!(await bcrypt.compare(password, account.passwordHash))) return "wrong_password";
+
+  return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    // Activate only the password that was just proven. A reset that raced this
+    // request has already verified the inbox and removed the link.
+    const current = await tx.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+    if (current?.passwordHash !== account.passwordHash) return "invalid";
     const consumed = await tx.verificationToken.deleteMany({
       where: { identifier: verification.identifier, token: tokenHash, expires: { gt: new Date() } },
     });
-    if (consumed.count !== 1) return false;
+    if (consumed.count !== 1) return "invalid";
     await tx.user.update({ where: { id: userId }, data: { emailVerified: new Date() } });
     await tx.verificationToken.deleteMany({ where: { identifier: verification.identifier } });
-    return true;
+    return "verified";
   });
 }

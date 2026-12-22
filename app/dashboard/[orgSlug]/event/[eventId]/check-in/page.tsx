@@ -14,6 +14,7 @@ import { loadCheckInListRosterPage, loadCheckInLists } from "@/lib/eventDashboar
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
+import { allowsWalkIns } from "@/lib/walkInRules";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
@@ -129,6 +130,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         recent={recentPage.rows}
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
+        walkIns={allowsWalkIns(event) ? { canOverride: true } : null}
       />
       {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash)} /> : null}
     </div>

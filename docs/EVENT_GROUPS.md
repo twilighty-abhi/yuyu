@@ -469,6 +469,10 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
+| `Event.entryMode` | `REGISTRATION_ONLY` (default), `WALK_IN` or `BOTH`; see [Walk-in entry](#walk-in-entry). Ignored outside a group. |
+| `Event.walkInPlaces` | `BOTH` only: places held back from online registration (1–1,000,000), or null. |
+| `Event.stationCanAdmitWalkIns`, `Event.stationCanOverrideCapacity` | What the PIN door station may do with walk-ins; both default to false. |
+| `RSVP.isWalkIn` | Added at the door by a pass scan; default false. Always a pass registration. |
 
 Migration `20261222000000_event_groups` is additive. CHECK constraints:
 `EventGroup_max_people_range` (1–20), `EventGroup_minor_age_range` (1–25),
@@ -480,6 +484,14 @@ Migration `20261223000000_group_passes` is additive too: the `PassBooking`,
 `Pass` and `PassAnswer` tables, `RSVP.passId` and `EventGroup.accentColor`,
 with CHECK constraints `RSVP_pass_attendee_key` (a pass registration's key is
 `pass:<passId>`), `RSVP_crew_without_pass` and `EventGroup_accent_color_hex`.
+
+Migration `20261230000000_walk_in_entry` is additive: the `EventEntryMode`
+enum, the four `Event` columns and `RSVP.isWalkIn`, with CHECK constraints
+`Event_walk_in_places_range` (null or 1–1,000,000),
+`Event_walk_in_places_mode` (only in `BOTH`) and `RSVP_walk_in_needs_pass`
+(a walk-in is always a pass registration, so the pass attendee key and the
+no-crew rule above apply to it too). Every existing event stays
+`REGISTRATION_ONLY`.
 
 ## Locking
 
@@ -497,6 +509,10 @@ change on the same event. All of them lock the same `Event` row:
 - Registering through a group, and adding events from the manage page, lock
   every chosen `Event` row in one statement ordered by id, then count places
   and create the registrations in the same transaction.
+- A walk-in scan locks the one `Event` row `FOR UPDATE`, counts places and
+  creates and checks in the registration in the same transaction. Undoing a
+  walk-in holds the `Event` row `FOR SHARE` (as every check-in commit does)
+  while it deletes the registration. Walk-in paths take no group lock.
 
 Locks are always taken group first, then events in id order, so these paths
 never deadlock with each other.
@@ -506,8 +522,8 @@ never deadlock with each other.
 Owners and admins publish or unpublish a group from its page
 (`setEventGroupPublished` in `lib/core/eventGroups.ts`). Publishing needs at
 least one **open** event in the group (published, website released, not
-ended, sign-ups not closed: the same rule as the public page), so the page
-never opens with nothing to register for. When **Activities need a main-entry
+ended, sign-ups not closed, and not walk-in only: the same rule as the
+public page), so the page never opens with nothing to register for. When **Activities need a main-entry
 event** is on, at least one open main-entry event is needed too.
 Unpublishing closes the group page, new bookings and lost-pass requests
 (which only work on published groups): existing passes keep scanning at
@@ -586,6 +602,101 @@ note never blocks or delays entry, and it appears whether or not
   [MOBILE_API.md](MOBILE_API.md)). Offline scans and check-in lists don't
   show it, and offline rosters gain nothing.
 
+## Walk-in entry
+
+Open events need no registration: the host scans each pass at the door, and
+each scan adds the person to the event and checks them in. Core in
+`lib/core/walkInEntry.ts` (admission) and `lib/core/walkInSettings.ts`
+(settings), rules in `lib/walkInRules.ts`.
+
+### Settings
+
+On the event's **Check-in** tab, **Check-in settings**, for events in a group
+only (people carry a pass only there):
+
+| Setting | Default | Who | Meaning |
+| --- | --- | --- | --- |
+| **Entry** (`entryMode`) | Registration only | Event **Edit details** grant (owners and admins have it) | `REGISTRATION_ONLY`: a scan never adds anyone. `WALK_IN`: no online registration; the group page shows "No registration needed" and the form doesn't offer the event. `BOTH`: online registration and walk-ins. |
+| **Places held for walk-ins** (`walkInPlaces`) | none | same | `BOTH` only, below the capacity. Online registration stops at `capacity - walkInPlaces`. |
+| **Door station can add walk-ins** | off | organisation owners and admins (like the station itself) | Lets the PIN station add walk-ins. |
+| **Door station can add walk-ins when full** | off | same | Lets the station override capacity; needs the switch above. |
+
+An event outside a group is always registration only, whatever its stored
+mode (`effectiveEntryMode`), so leaving a group switches walk-ins off.
+Changes are audited (`EVENT_ENTRY_MODE_UPDATED`,
+`EVENT_STATION_WALK_INS_UPDATED`) and take the `Event` row lock.
+
+### Places
+
+- Walk-ins use any free place up to `Event.capacity` (unlimited when there
+  is none). Confirmed places count every confirmed registration except crew.
+- In `BOTH`, an online registration (group page or manage page) waits when
+  the event is full **or** the confirmed registrations that are not walk-ins
+  have reached `capacity - walkInPlaces`. The group page shows the smaller
+  of the two as places left. Walk-ins never use up the online share, and
+  online registrations never use the held places.
+- `reserveRsvp` needs no change: grouped events take registrations only
+  through the group (`PASS_REQUIRED`).
+
+### Admitting a pass at the door
+
+`admitWalkIn` runs in one transaction under `SELECT … FOR UPDATE` on the
+`Event` row:
+
+1. Re-read the entry settings, and resolve the code as this group's pass
+   (another group or organisation: the unknown-ticket answer).
+2. An existing confirmed registration is simply checked in (whatever the
+   mode), so a repeat scan, or a second device, answers "Already checked
+   in" and never creates a second registration (`(eventId, passId)` is also
+   unique).
+3. Otherwise walk-ins must be allowed (`WALK_IN`/`BOTH`; at the station also
+   `stationCanAdmitWalkIns`) and the event published, or the answer stays
+   **Not registered for this event**.
+4. Count confirmed places. With room: create a `CONFIRMED` registration
+   with `isWalkIn = true` (or confirm a waitlisted one, which keeps
+   `isWalkIn = false`) and check it in through `commitCheckInProjectionTx`
+   in the same transaction. Full: answer **Full: 20 of 20 places taken.**
+   (`CAPACITY_FULL`) and write nothing.
+5. An override past capacity is allowed for signed-in desk users with the
+   `CHECK_IN` grant, and at the station only with
+   `stationCanOverrideCapacity`. It is recorded as
+   `EVENT_WALK_IN_CAPACITY_OVERRIDE` (event id, places taken, capacity,
+   whether by the station) in the same transaction.
+6. After commit: `registration.created` (or `registration.status_changed`
+   for a waitlist confirmation), then the live ticket update and
+   `checkin.created`. If the check-in can't be written (per-day settings
+   changed mid-scan), the whole transaction rolls back.
+
+Per-day events ([DAILY_CHECK_IN.md](DAILY_CHECK_IN.md)) check the walk-in
+in for the desk's chosen day or the station's today, with the same
+future-day refusal as other check-ins.
+
+Surfaces: the desk calls `previewWalkIn`/`admitWalkIn`
+(`app/actions/checkin.ts`) when a scan answers `NOT_REGISTERED`, or when the
+preview of a waitlisted pass carries `walkInPromotion`; the PIN station has
+the `previewWalkIn` and `admitWalkIn` actions (409 `NOT_REGISTERED` when not
+allowed, 409 `CAPACITY_FULL` with `placesTaken` and `capacity`). The mobile
+API is unchanged: it still answers `NOT_REGISTERED` and never adds walk-ins.
+
+### Undo
+
+Undoing the check-in of a walk-in registration (`isWalkIn`) also deletes the
+registration once no check-in is left (on per-day events, no day), which
+frees the place. This happens inside the undo transaction
+(`commitUndoCheckInProjectionTx`), so the desk, station and mobile undo all
+behave the same; it is audited as `EVENT_WALK_IN_REMOVED` and raises
+`registration.status_changed` (`CANCELLED`) after commit. Undoing a
+registration made online, or confirmed from the waitlist at the door, keeps
+the registration. An undo does not move the waitlist: the freed place is for
+the next person at the door.
+
+### Offline
+
+Walk-ins need a connection, because places are counted under the lock. The
+offline roster carries `walkIns`; offline, scanning a pass that isn't in the
+roster at such an event says "Walk-ins need a connection" and nothing is
+queued. Registered people still check in offline as before.
+
 ## Audit
 
 Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
@@ -595,7 +706,9 @@ the number of detached events), `EVENT_GROUP_EVENT_ADDED` and
 `EVENT_GROUP_FIELD_CREATED`, `EVENT_GROUP_FIELD_UPDATED`,
 `EVENT_GROUP_FIELD_DELETED`, `EVENT_GROUP_FIELDS_REORDERED`,
 `EVENT_GROUP_PUBLISHED`, `EVENT_GROUP_UNPUBLISHED` and
-`EVENT_GROUP_PERSONAL_DATA_REMOVED` (counts only).
+`EVENT_GROUP_PERSONAL_DATA_REMOVED` (counts only). Walk-in entry adds
+`EVENT_ENTRY_MODE_UPDATED`, `EVENT_STATION_WALK_INS_UPDATED`,
+`EVENT_WALK_IN_CAPACITY_OVERRIDE` and `EVENT_WALK_IN_REMOVED`.
 
 ## Removing personal details
 
@@ -642,7 +755,7 @@ step to the people registering.
 These parts are designed but not built. Until they ship, this page is the
 only promise.
 
-- **Walk-ins and fast scanning**, using the settings above.
+- **Fast scanning** at the desk and the door station.
 
 ## Testing
 
@@ -670,6 +783,12 @@ only promise.
   events, already checked in, `NOT_REGISTERED`, other groups and
   organisations, old tickets, PIN station, lists, offline roster, badges,
   publishing).
+- PostgreSQL: `tests/integration/walk-in-entry.db.test.ts` (10
+  simultaneous scans for 5 places admit exactly 5, double scans, the full
+  answer and audited override, waitlist confirmation, `BOTH` quota,
+  registration-only refusal, tenant isolation, undo freeing the place, per-day
+  walk-ins, the PIN station switches, settings permissions, publishing).
+- Unit: `tests/unit/walk-in-rules.test.ts` (place rules).
 - Unit: `tests/unit/offline-pass-match.test.ts` (offline roster matching,
   including rosters saved before pass codes).
 - Unit: `tests/unit/activity-overlap.test.ts` (overlap rules: touching

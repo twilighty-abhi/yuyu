@@ -10,6 +10,8 @@ export type EventClientDto = Omit<Event,
   | "emailEntrantsOnResults" | "emailSubmissionReceipts"
   // Attendance confirmation has its own status DTO (lib/core/attendanceCheck.ts).
   | "attendanceCheckReleaseOnDecline"
+  // Walk-in entry settings live on the Check-in tab (components/event-dashboard/check-in/WalkInSettings.tsx).
+  | "entryMode" | "walkInPlaces" | "stationCanAdmitWalkIns" | "stationCanOverrideCapacity"
 >;
 
 export function toEventClientDto(event: Event): EventClientDto {

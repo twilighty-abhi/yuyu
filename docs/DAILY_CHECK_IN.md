@@ -209,6 +209,14 @@ by registration id.
 per-day events only; other events' payloads are unchanged
 ([Webhooks](WEBHOOKS.md)).
 
+### Walk-ins
+
+A walk-in at an event group's event (docs/EVENT_GROUPS.md, "Walk-in entry")
+is checked in for the desk's chosen day or the station's today, with the
+same future-day refusal, inside the transaction that creates it. Undoing a
+walk-in's day removes the walk-in registration only when no other day's
+check-in is left.
+
 ### Undo snapshots
 
 Deleting a registration or a team keeps its day check-ins in the undo

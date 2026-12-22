@@ -9,7 +9,9 @@ import { getClientIpFromHeaders, checkRateLimitById } from "@/lib/rateLimit";
 import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
-import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
+import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
+import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
@@ -19,14 +21,16 @@ import type { CheckInDay } from "@/lib/checkInDays";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
-  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo"]),
+  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn"]),
   pin: z.string().trim().regex(/^\d{8}$/).optional(), rawInput: z.string().trim().min(1).max(2048).optional(),
   rsvpId: z.string().trim().min(1).max(128).optional(), query: z.string().trim().min(2).max(200).optional(), force: z.boolean().optional(),
   /** "recent": the keyset cursor from the previous page of Recent check-ins. */
   cursor: z.string().trim().min(1).max(160).optional(),
+  /** "admitWalkIn": add the walk-in although the event is full (only with the station's override setting; audited). */
+  overrideCapacity: z.boolean().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.action === "unlock" && !value.pin) ctx.addIssue({ code: "custom", path: ["pin"], message: "PIN is required." });
-  if (value.action === "previewToken" && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
+  if (["previewToken", "previewWalkIn", "admitWalkIn"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
   if (["previewRsvp", "checkInRsvp", "undo"].includes(value.action) && !value.rsvpId) ctx.addIssue({ code: "custom", path: ["rsvpId"], message: "RSVP is required." });
   if (value.action === "lookup" && !value.query) ctx.addIssue({ code: "custom", path: ["query"], message: "Search query is required." });
 });
@@ -52,7 +56,7 @@ function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, f
 export async function POST(request: Request) {
   let input: z.infer<typeof bodySchema>;
   try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
-  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
+  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
   if (!event || !event.checkInStationPinHash) return failure();
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
@@ -87,6 +91,38 @@ export async function POST(request: Request) {
     ]);
     return NextResponse.json({ ok: true, data: { organisationName: event.organisation.name, organisationLogoUrl: event.organisation.logoUrl, eventId: event.id, eventTitle: event.title, registrationFields: form?.fields ?? [], stats, ...(day ? { checkInDay: day } : {}), recent: recent.rows, recentNextCursor: recent.nextCursor } });
   }
+  if (input.action === "previewWalkIn" || input.action === "admitWalkIn") {
+    // Walk-in entry (docs/EVENT_GROUPS.md): only when the event takes walk-ins
+    // and an admin allowed this station to add them; otherwise the same
+    // "Not registered" answer as the ordinary preview.
+    const token = parseCheckInPayload(input.rawInput!);
+    if (!token) return failure("Could not read a ticket code from that input.");
+    const notRegistered = () => NextResponse.json({ ok: false, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" }, { status: 409 });
+    if (!allowsWalkIns(event) || !event.stationCanAdmitWalkIns) return notRegistered();
+    if (input.action === "previewWalkIn") {
+      const preview = await previewWalkIn(event, token, { kind: "station" });
+      return preview ? NextResponse.json({ ok: true, data: preview }) : notRegistered();
+    }
+    const outcome = await admitWalkIn(event.id, token, { kind: "station" }, { overrideCapacity: Boolean(input.overrideCapacity), day: day?.date ?? null, source: "venue-station" });
+    switch (outcome.state) {
+      case "full": return NextResponse.json({ ok: false, error: walkInFullMessage(outcome.placesTaken, outcome.capacity), code: "CAPACITY_FULL", placesTaken: outcome.placesTaken, capacity: outcome.capacity }, { status: 409 });
+      case "not-allowed": return notRegistered();
+      case "unknown": return failure("RSVP not found.", 404);
+      case "closed": return failure(WALK_IN_CLOSED, 409);
+      case "settings-changed": return failure(CHECK_IN_SETTINGS_CHANGED, 409);
+      case "ineligible": {
+        const gate = gateCheckInForStatus(outcome.status, false);
+        return failure(gate.ok ? "Check-in could not be completed." : gate.reason, 409);
+      }
+    }
+    const admitted = await prisma.rSVP.findFirst({ where: { id: outcome.rsvpId, eventId: event.id }, include: rsvpInclude });
+    if (!admitted) return failure("RSVP not found.", 404);
+    const walkIn = outcome.state === "added" ? "added" : outcome.state === "promoted" ? "promoted" : null;
+    const data = toData(admitted, outcome.checkedInAt, day);
+    data.alreadyCheckedIn = outcome.state === "already-checked-in";
+    revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
+    return NextResponse.json({ ok: true, data: { ...data, ...(await mainEntryNoteFields(event, admitted.passId)), gate: undefined, walkIn, placesTaken: outcome.state === "added" || outcome.state === "promoted" ? outcome.placesTaken : null, capacity: event.capacity } });
+  }
   if (input.action === "recent") {
     // The next page of Recent check-ins for this station's event (and day) only.
     const page = await listRecentCheckIns(event.id, input.cursor ?? null, day?.date ?? null);
@@ -113,21 +149,26 @@ export async function POST(request: Request) {
   }
   if (!rsvp) return failure("RSVP not found.");
   if (input.action === "undo") {
-    let undone: boolean;
+    let undone: { undone: boolean; walkInRemoved: boolean };
     try {
-      undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null });
+      // Undoing a walk-in's only check-in also removes its registration, freeing the place.
+      undone = await commitUndoCheckInProjectionDetailed({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null });
     } catch (error) {
       if (error instanceof CheckInSettingsChangedError) return failure(CHECK_IN_SETTINGS_CHANGED, 409);
       throw error;
     }
-    if (!undone) return failure(day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in.", 409);
+    if (!undone.undone) return failure(day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in.", 409);
     revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, data: { walkInRemoved: undone.walkInRemoved } });
   }
   const shown = await dayCheckInTime(event.id, rsvp, day);
   // Event-group activities: one boolean about today's main entry, nothing else about other events.
   const data = { ...toData(rsvp, shown, day, Boolean(input.force)), ...(await mainEntryNoteFields(event, rsvp.passId)) };
-  if (input.action.startsWith("preview")) return NextResponse.json({ ok: true, data });
+  if (input.action.startsWith("preview")) {
+    // A waitlisted pass at an event that takes walk-ins: the station can confirm them at the door.
+    const walkInPromotion = input.action === "previewToken" && rsvp.status === "WAITLISTED" && rsvp.pass && event.stationCanAdmitWalkIns ? await previewWalkIn(event, rsvp.pass.scanCode, { kind: "station" }) : null;
+    return NextResponse.json({ ok: true, data: { ...data, ...(walkInPromotion ? { walkInPromotion } : {}) } });
+  }
   const gate = data.gate;
   if (!gate.ok) return NextResponse.json({ ok: false, error: gate.reason, needsForce: !gate.blocked });
   if (!shown) {

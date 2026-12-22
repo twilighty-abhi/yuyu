@@ -52,6 +52,11 @@ export type OfflineRoster = {
    * this field existed; those ask for a refresh when a pass QR isn't found.
    */
   isGrouped?: boolean;
+  /**
+   * The event takes walk-ins (docs/EVENT_GROUPS.md, "Walk-in entry"). Walk-ins
+   * need a connection and are never queued; offline the desk says so.
+   */
+  walkIns?: boolean;
 };
 
 export type OfflineMatch =

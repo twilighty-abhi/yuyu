@@ -63,7 +63,7 @@ export default async function ManageBookingPage({ params }: Props) {
           })),
         }))}
         printHref={view.passes.length > 1 ? passPrintPath(view.passes.map((pass) => pass.viewToken)) : null}
-        openEvents={group.events.map((event) => ({ id: event.id, title: event.title, role: event.role, when: formatDayTime(event.startDateTime, event.timezone), startDateTime: event.startDateTime, endDateTime: event.endDateTime, full: event.full }))}
+        openEvents={group.events.filter((event) => !event.noRegistration).map((event) => ({ id: event.id, title: event.title, role: event.role, when: formatDayTime(event.startDateTime, event.timezone), startDateTime: event.startDateTime, endDateTime: event.endDateTime, full: event.full }))}
       />
     </div>
   );

@@ -189,6 +189,13 @@ enum EventGroupRole {
 
 /// Whether an event-group question is answered once for the whole booking
 /// (by the contact) or once for every person in it.
+/// How people get into a grouped event (docs/EVENT_GROUPS.md, "Walk-in entry").
+enum EventEntryMode {
+  REGISTRATION_ONLY
+  WALK_IN
+  BOTH
+}
+
 enum GroupQuestionScope {
   BOOKING
   PERSON
@@ -497,6 +504,18 @@ model Event {
   /// When a new check-in day starts, in minutes after local midnight in the
   /// event's time zone (240 = 04:00). A CHECK constraint keeps it in 0..720.
   checkInDayStartMinute               Int                @default(240)
+  /// Grouped events only (docs/EVENT_GROUPS.md, "Walk-in entry"): whether a
+  /// pass holder can be added at the door by a scan. REGISTRATION_ONLY (the
+  /// default, and the only mode used outside a group) never adds anyone by
+  /// scan; WALK_IN takes no online registration; BOTH takes both.
+  entryMode                           EventEntryMode     @default(REGISTRATION_ONLY)
+  /// BOTH only: places held back from online registration for the door.
+  /// A CHECK keeps it in 1..1000000 and null outside BOTH.
+  walkInPlaces                        Int?
+  /// Whether the PIN door station may add walk-ins, and may add them past
+  /// capacity. Both off by default; signed-in desks follow the CHECK_IN grant.
+  stationCanAdmitWalkIns              Boolean            @default(false)
+  stationCanOverrideCapacity          Boolean            @default(false)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -1127,6 +1146,10 @@ model RSVP {
   /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
   /// booking can share the contact's email. One RSVP per pass per event.
   passId          String?
+  /// Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry").
+  /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
+  /// check-in deletes it, which frees the place.
+  isWalkIn        Boolean    @default(false)
   createdAt       DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)

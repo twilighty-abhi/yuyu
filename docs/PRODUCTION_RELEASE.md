@@ -436,3 +436,39 @@ and its rollback note.
   removed stay removed; on the old release a booking's export shows the
   cleared fields as blank (`isMinor: false`) instead of "removed". The
   columns can stay; rolling forward picks the saved settings up again.
+
+### `20261230000000_walk_in_entry`
+
+- **What it adds.** [Walk-in entry](EVENT_GROUPS.md#walk-in-entry) for events
+  in an event group: the new enum type `EventEntryMode`
+  (`REGISTRATION_ONLY`, `WALK_IN`, `BOTH`), `Event.entryMode` (default
+  `REGISTRATION_ONLY`), nullable `Event.walkInPlaces`,
+  `Event.stationCanAdmitWalkIns` and `Event.stationCanOverrideCapacity`
+  (both default `false`), and `RSVP.isWalkIn` (default `false`), with the
+  CHECK constraints `Event_walk_in_places_range`,
+  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass`. No existing row
+  changes: every event stays registration only and nobody is added by a scan
+  until an organiser picks another entry mode.
+- **Locks.** `ALTER TABLE` on `Event` and `RSVP` takes ACCESS EXCLUSIVE on
+  each, held until commit through the CHECK validations (one scan of `Event`
+  and one of `RSVP`). The new columns have constant defaults or none, so
+  nothing is rewritten, but reads and writes of both tables, including
+  registration and check-in, wait for it: typically a few seconds on a large
+  instance. Run it outside doors-open hours and follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working, with these effects:
+  every event behaves as registration only again (scans answer "Not
+  registered for this event"), walk-in-only events take online registrations
+  again through the group page, held walk-in places are released to online
+  registration, and undoing a walk-in's check-in keeps its registration.
+  Walk-in registrations stay as ordinary confirmed pass registrations. To see
+  which events use walk-ins first:
+
+  ```sql
+  SELECT count(*) FROM "Event" WHERE "entryMode" <> 'REGISTRATION_ONLY';
+  ```
+
+  The new enum values are only in the new columns, which the previous
+  release never reads. The columns can stay; rolling forward picks the
+  settings up again.

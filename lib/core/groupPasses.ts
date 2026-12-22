@@ -1,10 +1,11 @@
 import "server-only";
-import { EventGroupRole, EventStatus, GroupQuestionScope, Prisma, RsvpStatus, type RegistrationFieldType } from "@prisma/client";
+import { EventGroupRole, EventStatus, GroupQuestionScope, Prisma, RsvpStatus, type EventEntryMode, type RegistrationFieldType } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { decideRsvpStatus, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { takesCapacity } from "@/lib/teamUnits";
+import { onlinePlacesLeft, onlineRegistrationFull, takesOnlineRegistration } from "@/lib/walkInRules";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { enqueueGroupBooking } from "@/lib/outbox";
@@ -70,9 +71,11 @@ export type PublicGroupEvent = {
   endDateTime: string;
   timezone: string;
   location: string;
-  /** Null when the event has no limit. */
+  /** Online places left; null when the event has no limit. */
   placesLeft: number | null;
   full: boolean;
+  /** Walk-in only (docs/EVENT_GROUPS.md, "Walk-in entry"): shown as "No registration needed" and not offered in the form. */
+  noRegistration: boolean;
 };
 
 export type PublicGroup = {
@@ -130,6 +133,9 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
           timezone: true,
           location: true,
           capacity: true,
+          eventGroupId: true,
+          entryMode: true,
+          walkInPlaces: true,
           status: true,
           registrationClosesAt: true,
           registrationLeadMinutes: true,
@@ -143,11 +149,16 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
   const confirmed = open.length
     ? await prisma.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: open.map((event) => event.id) }, status: RsvpStatus.CONFIRMED, ...takesCapacity }, _count: { _all: true } })
     : [];
+  const walkIns = open.some((event) => event.entryMode === "BOTH")
+    ? await prisma.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: open.map((event) => event.id) }, status: RsvpStatus.CONFIRMED, isWalkIn: true }, _count: { _all: true } })
+    : [];
   const counts = new Map(confirmed.map((row) => [row.eventId, row._count._all]));
+  const walkInCounts = new Map(walkIns.map((row) => [row.eventId, row._count._all]));
   const events = open
     .map((event) => {
       const taken = counts.get(event.id) ?? 0;
-      const placesLeft = event.capacity == null ? null : Math.max(0, event.capacity - taken);
+      const noRegistration = !takesOnlineRegistration(event);
+      const placesLeft = noRegistration ? null : onlinePlacesLeft(event, { confirmed: taken, confirmedOnline: taken - (walkInCounts.get(event.id) ?? 0) });
       return {
         id: event.id,
         title: event.title,
@@ -159,6 +170,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         location: event.location,
         placesLeft,
         full: placesLeft === 0,
+        noRegistration,
       };
     })
     .sort(byGroupOrder);
@@ -277,6 +289,8 @@ type LockedEvent = {
   privacyType: Prisma.EventGetPayload<{ select: { privacyType: true } }>["privacyType"];
   eventGroupId: string | null;
   groupRole: EventGroupRole | null;
+  entryMode: EventEntryMode;
+  walkInPlaces: number | null;
   startDateTime: Date;
   endDateTime: Date;
   status: EventStatus;
@@ -306,12 +320,13 @@ async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string
   await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`;
   const events = await tx.event.findMany({
     where: { id: { in: ids } },
-    select: { id: true, title: true, capacity: true, privacyType: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, status: true, registrationClosesAt: true, registrationLeadMinutes: true, page: { select: { isPublished: true } } },
+    select: { id: true, title: true, capacity: true, privacyType: true, eventGroupId: true, groupRole: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, status: true, registrationClosesAt: true, registrationLeadMinutes: true, page: { select: { isPublished: true } } },
   });
   if (events.length !== ids.length) throw new PassRefusal("One of the chosen events is no longer available. Refresh the page and try again.");
   for (const event of events) {
     if (event.eventGroupId !== groupId || !event.groupRole) throw new PassRefusal("One of the chosen events is no longer part of this group. Refresh the page and try again.");
     if (!isEventOpen(event, now)) throw new PassRefusal(`Registration for “${event.title}” has closed.`);
+    if (!takesOnlineRegistration(event)) throw new PassRefusal(`“${event.title}” needs no registration: come along and show your pass at the door.`);
   }
   return events.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
@@ -327,8 +342,16 @@ async function reservePassPlaces(
   for (const event of events) {
     const existing = await tx.rSVP.findUnique({ where: { eventId_passId: { eventId: event.id, passId: pass.id } }, select: { id: true } });
     if (existing) continue;
-    const confirmedCount = await tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } });
-    const status = decideRsvpStatus({ capacity: event.capacity, confirmedCount, privacyType: event.privacyType });
+    // Under the Event lock. For "registration and walk-in" events, online
+    // registrations stop at capacity minus the places held for the door
+    // (lib/walkInRules.ts); walk-ins themselves never count against that share.
+    const [confirmed, confirmedWalkIns] = await Promise.all([
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
+    ]);
+    const full = onlineRegistrationFull(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns });
+    // decideRsvpStatus with the place rule above: full means "no place left".
+    const status = full ? RsvpStatus.WAITLISTED : decideRsvpStatus({ capacity: null, confirmedCount: confirmed, privacyType: event.privacyType });
     const rsvp = await tx.rSVP.create({
       data: { eventId: event.id, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestEmail: contactEmail, guestName: pass.name, status },
       select: { id: true },
@@ -349,8 +372,13 @@ async function assertRoomForEveryone(tx: Prisma.TransactionClient, events: reado
   for (const event of events) {
     const wanted = demand.get(event.id) ?? 0;
     if (event.capacity == null || wanted <= 1) continue;
-    const confirmedCount = await tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } });
-    const left = event.capacity - confirmedCount;
+    // Places this booking may take online: for "registration and walk-in"
+    // events, the share not held for the door (lib/walkInRules.ts).
+    const [confirmed, confirmedWalkIns] = await Promise.all([
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
+    ]);
+    const left = onlinePlacesLeft(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns })!;
     if (isShortOfPlaces(left, wanted)) throw new PassRefusal(shortOfPlacesMessage({ title: event.title, left, wanted }));
   }
 }

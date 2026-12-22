@@ -284,3 +284,38 @@ COMMIT;
 Mark it with `npx prisma migrate resolve --rolled-back <migration_name>`, fix
 the cause (usually a lock held by another session), and run
 `npm run db:deploy` again.
+
+## Migrations after the 2026-10-27 release
+
+These apply on top of the release above, in order, with `npm run db:deploy`.
+Each entry gives its lock profile (details in
+[Recent schema migrations](production-operations.md#recent-schema-migrations))
+and its rollback note.
+
+### `20261222000000_event_groups`
+
+- **What it adds.** [Event groups](EVENT_GROUPS.md): two new enum types,
+  `EventGroupRole` (`MAIN_ENTRY`, `ACTIVITY`) and `GroupQuestionScope`
+  (`BOOKING`, `PERSON`); the `EventGroup` and `EventGroupField` tables; and
+  nullable `Event.eventGroupId` and `Event.groupRole`. No existing enum gains
+  a value, and no existing row changes.
+- **Locks.** `ALTER TABLE "Event"` takes a brief ACCESS EXCLUSIVE lock (no
+  rewrite). The foreign key and the `Event_group_role_pair` CHECK are
+  validated in the same transaction, a scan of `Event` under that lock, and
+  `Event_eventGroupId_idx` builds on an all-NULL column; on any realistic
+  event table this is well under a second. Follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or tables, so an image-only rollback keeps working. It does not
+  know about groups, though: grouped events would accept ordinary
+  registrations again and could be switched to team, invite-only or approval
+  registration. Before rolling back, detach the events if any group exists:
+
+  ```sql
+  SELECT count(*) FROM "EventGroup";
+  UPDATE "Event" SET "eventGroupId" = NULL, "groupRole" = NULL WHERE "eventGroupId" IS NOT NULL;
+  ```
+
+  Re-adding them after rolling forward is done from the dashboard. The
+  tables and types can stay; a later migration of the same feature will
+  build on them.

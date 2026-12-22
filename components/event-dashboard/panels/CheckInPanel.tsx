@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { doorsStatus, seatDots, type DoorsTone } from "@/components/event-dashboard/check-in/doors";
 import { DoorStationControls } from "@/components/event-dashboard/check-in/DoorStationControls";
 import { DailyCheckInSettings } from "@/components/event-dashboard/check-in/DailyCheckInSettings";
+import { WalkInSettings } from "@/components/event-dashboard/check-in/WalkInSettings";
 import { dailyCheckInIneligibility, formatCheckInDate } from "@/lib/checkInDays";
 import { NoPermission } from "./shared";
 import { loadCheckInLists, type CheckInListView } from "@/lib/eventDashboard/checkInLists";
@@ -164,14 +165,29 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
 function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation } = ctx;
   const ineligible = dailyCheckInIneligibility(event);
-  if (!permissions.canManageCheckInLists || (ineligible && !event.dailyCheckIn)) return null;
+  const showDaily = !ineligible || event.dailyCheckIn;
+  // Walk-in entry: only events in an event group, where people carry a pass (docs/EVENT_GROUPS.md).
+  const showWalkIns = Boolean(event.eventGroupId);
+  if (!permissions.canManageCheckInLists || (!showDaily && !showWalkIns)) return null;
   return (
     <section aria-labelledby="checkin-settings-title" className={cardClass}>
       <div className="flex items-center gap-1">
         <h2 id="checkin-settings-title" className="text-h4 text-ink">Check-in settings</h2>
-        <HelpLink article="check-in/daily-check-in" />
+        <HelpLink article={showWalkIns ? "check-in/walk-ins" : "check-in/daily-check-in"} />
       </div>
-      <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} />
+      {showWalkIns ? (
+        <WalkInSettings
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          entryMode={event.entryMode}
+          walkInPlaces={event.walkInPlaces}
+          capacity={event.capacity}
+          stationCanAdmitWalkIns={event.stationCanAdmitWalkIns}
+          stationCanOverrideCapacity={event.stationCanOverrideCapacity}
+          canManageStation={permissions.canManageCheckInStation}
+        />
+      ) : null}
+      {showDaily ? <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} /> : null}
     </section>
   );
 }

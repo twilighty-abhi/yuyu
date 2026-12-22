@@ -60,7 +60,7 @@ export default async function ManageBookingPage({ params }: Props) {
             checkedInLabel: event.checkedInAt ? `Checked in at ${formatTime(event.checkedInAt, event.timezone)}` : null,
           })),
         }))}
-        openEvents={group.events.map((event) => ({ id: event.id, title: event.title, when: formatDayTime(event.startDateTime, event.timezone), full: event.full }))}
+        openEvents={group.events.filter((event) => !event.noRegistration).map((event) => ({ id: event.id, title: event.title, when: formatDayTime(event.startDateTime, event.timezone), full: event.full }))}
       />
     </div>
   );

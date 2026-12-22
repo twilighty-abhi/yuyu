@@ -54,7 +54,8 @@ export default async function EventGroupPage({ params }: Props) {
   if (!loaded) notFound();
   const { group, preview } = loaded;
   const mapUrl = group.mapLinkUrl ? safeHttpUrl(group.mapLinkUrl) : null;
-  const formEvents: GroupFormEvent[] = group.events.map((event) => ({
+  // Walk-in-only events need no registration: listed, but not offered in the form.
+  const formEvents: GroupFormEvent[] = group.events.filter((event) => !event.noRegistration).map((event) => ({
     id: event.id,
     title: event.title,
     role: event.role,
@@ -116,7 +117,7 @@ export default async function EventGroupPage({ params }: Props) {
                 <li key={event.id} className="flex flex-col gap-1 rounded-lg border border-line bg-canvas p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <Chip size="sm" tone={event.role === "MAIN_ENTRY" ? "accent" : "neutral"}>{event.role === "MAIN_ENTRY" ? "Main entry" : "Activity"}</Chip>
-                    {event.full ? <Chip size="sm" tone="warning">Full</Chip> : event.placesLeft != null ? <Chip size="sm">{event.placesLeft === 1 ? "1 place left" : `${event.placesLeft} places left`}</Chip> : null}
+                    {event.noRegistration ? <Chip size="sm" tone="success">No registration needed</Chip> : event.full ? <Chip size="sm" tone="warning">Full</Chip> : event.placesLeft != null ? <Chip size="sm">{event.placesLeft === 1 ? "1 place left" : `${event.placesLeft} places left`}</Chip> : null}
                   </div>
                   <p className="font-semibold text-ink">{event.title}</p>
                   <p className="text-caption text-ink-muted">

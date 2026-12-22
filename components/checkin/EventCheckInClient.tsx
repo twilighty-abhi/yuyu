@@ -21,12 +21,16 @@ import {
   lookupAttendeesForCheckIn,
   previewCheckInByRsvpId,
   previewCheckInByToken,
+  previewWalkIn,
+  admitWalkIn,
   syncOfflineCheckIns,
   loadRecentCheckIns,
   undoCheckIn,
   type CheckInPreviewData,
   type CheckInResultData,
   type LookupRow,
+  type WalkInPreviewData,
+  type WalkInResultData,
 } from "@/app/actions/checkin";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import {
@@ -58,6 +62,7 @@ import { playSuccessFeedback } from "@/components/checkin/checkInFeedback";
 import { CheckInDayPicker } from "@/components/checkin/CheckInDayPicker";
 import type { CheckInDay } from "@/lib/checkInDays";
 import { checkInDayHeading } from "@/lib/checkInDayPicker";
+import { placesTakenLabel } from "@/lib/walkInRules";
 
 export type CheckInRecentRow = {
   rsvpId: string;
@@ -66,8 +71,19 @@ export type CheckInRecentRow = {
   checkedInAt: string;
 };
 type StationResponse =
-  | { ok: true; data: CheckInPreviewData & CheckInResultData & { rows: LookupRow[] } }
-  | { ok: false; error: string; needsForce?: boolean };
+  | { ok: true; data: CheckInPreviewData & CheckInResultData & Partial<WalkInResultData> & { rows: LookupRow[]; walkInRemoved?: boolean } }
+  | { ok: false; error: string; needsForce?: boolean; code?: string };
+
+/** The walk-in confirm dialog (docs/EVENT_GROUPS.md, "Walk-in entry"): the scanned input and what adding them would do. */
+type WalkInDialog = { rawInput: string; preview: WalkInPreviewData };
+
+/** The heading of a check-in result. */
+function resultHeading(result: { kind?: "success" | "already"; walkIn?: WalkInResultData["walkIn"] }): string {
+  if (result.kind === "already") return "Already checked in";
+  if (result.walkIn === "added") return "Added and checked in";
+  if (result.walkIn === "promoted") return "Confirmed from the waitlist and checked in";
+  return "Checked in";
+}
 
 function DetailRows({ rows }: { rows: Array<{ key: string; label: string; value: string }> }) {
   if (rows.length === 0) return null;
@@ -168,8 +184,14 @@ export function EventCheckInClient(props: {
   recentNextCursor: string | null;
   /** The full attendee CSV, for operators allowed to export it; null hides the download. */
   attendeeExportHref: string | null;
+  /**
+   * Walk-in entry (docs/EVENT_GROUPS.md): this desk or station may add pass
+   * holders who aren't registered, and may add them past capacity. Absent:
+   * a scan never adds anyone. The server decides again on every scan.
+   */
+  walkIns?: { canOverride: boolean } | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null } = props;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
   const selectedDate = !stationMode && checkInDay ? checkInDay.date : null;
@@ -188,9 +210,10 @@ export function EventCheckInClient(props: {
   const [manual, setManual] = useState("");
   const [override, setOverride] = useState(false);
   const [lastResult, setLastResult] = useState<
-    | (CheckInResultData & { kind?: "success" | "already" })
+    | (CheckInResultData & { kind?: "success" | "already"; walkIn?: WalkInResultData["walkIn"] })
     | null
   >(null);
+  const [walkInDialog, setWalkInDialog] = useState<WalkInDialog | null>(null);
   const [lookupQuery, setLookupQuery] = useState("");
   const [lookupRows, setLookupRows] = useState<LookupRow[]>([]);
   const [scanPreview, setScanPreview] = useState<CheckInPreviewData | null>(null);
@@ -404,7 +427,9 @@ export function EventCheckInClient(props: {
               match.kind === "stale-roster"
                 ? "This pass QR isn't in the roster saved on this device. Connect and select Refresh roster."
                 : match.kind === "pass-not-in-roster"
-                  ? "This pass isn't in the offline roster. Check it in online when you're connected."
+                  ? roster.walkIns
+                    ? "Walk-ins need a connection. This pass isn't registered here yet: connect to the internet to add them."
+                    : "This pass isn't in the offline roster. Check it in online when you're connected."
                   : "This ticket is not in the offline roster.",
               "error",
             );
@@ -439,9 +464,26 @@ export function EventCheckInClient(props: {
           ? await stationRequest("previewToken", { rawInput: text, force: override })
           : await previewCheckInByToken({ organisationSlug, eventId, rawInput: text, force: override, ...dayInput });
         if (!res.ok) {
+          // A pass with no registration here, at an event that takes walk-ins.
+          if (walkIns && res.code === "NOT_REGISTERED") {
+            const walkIn = stationMode
+              ? ((await stationRequest("previewWalkIn", { rawInput: text })) as unknown as { ok: true; data: WalkInPreviewData } | { ok: false; error: string })
+              : await previewWalkIn({ organisationSlug, eventId, rawInput: text, ...dayInput });
+            if (walkIn.ok) {
+              setScanPreview(null);
+              setScanOpen(false);
+              setWalkInDialog({ rawInput: text, preview: walkIn.data! });
+              return;
+            }
+          }
           showToast(res.error, "error");
           setScanPreview(null);
           setScanOpen(false);
+          return;
+        }
+        if (walkIns && res.data!.walkInPromotion) {
+          // Waitlisted at an event that takes walk-ins: confirm them at the door.
+          setWalkInDialog({ rawInput: text, preview: res.data!.walkInPromotion });
           return;
         }
         setScanPreview(res.data!);
@@ -449,17 +491,54 @@ export function EventCheckInClient(props: {
         setScanOpen(true);
       });
     },
-    [dayInput, eventId, offlineDayFor, organisationSlug, override, showToast, stationMode, stationRequest],
+    [dayInput, eventId, offlineDayFor, organisationSlug, override, showToast, stationMode, stationRequest, walkIns],
   );
+
+  /** Adds the walk-in (or confirms them from the waitlist) and checks them in, in one server transaction. */
+  const confirmWalkIn = useCallback((overrideCapacity: boolean) => {
+    if (!walkInDialog) return;
+    const { rawInput } = walkInDialog;
+    startTransition(async () => {
+      if (!navigator.onLine) {
+        showToast("Walk-ins need a connection. Connect to the internet and scan again.", "warning");
+        return;
+      }
+      const res = stationMode
+        ? await stationRequest("admitWalkIn", { rawInput, overrideCapacity })
+        : await admitWalkIn({ organisationSlug, eventId, rawInput, overrideCapacity, ...dayInput });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        if (res.code === "CAPACITY_FULL") {
+          // Someone else took the last place: show it as full so an allowed host can override.
+          setWalkInDialog((current) => (current ? { ...current, preview: { ...current.preview, full: true } } : current));
+        } else {
+          setWalkInDialog(null);
+        }
+        return;
+      }
+      const d = res.data!;
+      setWalkInDialog(null);
+      setLastResult({ ...d, kind: d.alreadyCheckedIn ? "already" : "success", walkIn: d.walkIn ?? null });
+      if (d.alreadyCheckedIn) {
+        showToast("Already checked in", "info");
+      } else {
+        showToast(`${resultHeading({ kind: "success", walkIn: d.walkIn ?? null })}: ${d.displayName}`, "success");
+        playSuccessFeedback();
+      }
+      if (idCardPrintingEnabled) showIdCard(d);
+      setManual("");
+      router.refresh();
+    });
+  }, [dayInput, eventId, idCardPrintingEnabled, organisationSlug, router, showIdCard, showToast, stationMode, stationRequest, walkInDialog]);
 
   const onScan = useCallback(
     (text: string) => {
       // Keep a scanned ticket from being replaced while staff confirm or print
       // the attendee currently at the desk.
-      if (scanOpen || idCardOpen) return;
+      if (scanOpen || idCardOpen || walkInDialog) return;
       openPreviewForScan(text);
     },
-    [idCardOpen, openPreviewForScan, scanOpen],
+    [idCardOpen, openPreviewForScan, scanOpen, walkInDialog],
   );
 
   const confirmScan = useCallback(() => {
@@ -681,7 +760,7 @@ export function EventCheckInClient(props: {
         return;
       }
       setRecentList((current) => ({ ...current, rows: current.rows.filter((row) => row.rsvpId !== rsvpId) }));
-      showToast("Check-in removed", "success");
+      showToast(res.data?.walkInRemoved ? "Check-in removed. The walk-in registration was removed too, so the place is free again." : "Check-in removed", "success");
       router.refresh();
     });
   };
@@ -827,7 +906,7 @@ export function EventCheckInClient(props: {
               )}
               <div>
                 <p className="text-[15px] font-semibold">
-                  {lastResult.kind === "already" ? "Already checked in" : "Checked in"}
+                  {resultHeading(lastResult)}
                   {lastResult.checkInDay ? ` · ${lastResult.checkInDay.label}` : null}
                 </p>
                 <p className="break-words font-display text-[34px] font-extrabold leading-none tracking-[-0.03em]">{lastResult.displayName}</p>
@@ -946,6 +1025,57 @@ export function EventCheckInClient(props: {
             >
               Confirm
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(walkInDialog)} onOpenChange={(next) => { if (!next) setWalkInDialog(null); }}>
+        <DialogContent
+          size="sm"
+          hideClose={stationMode}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              if (walkInDialog && !walkInDialog.preview.full && !pending) confirmWalkIn(false);
+            }
+          }}
+        >
+          <DialogHeader title={walkInDialog?.preview.registration === "waitlisted" ? "Confirm from the waitlist" : "Add walk-in"} />
+          <DialogBody className="flex flex-col gap-2">
+            {walkInDialog ? (
+              <>
+                <p className="font-display text-[24px] font-extrabold leading-tight text-ink">{walkInDialog.preview.name}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {walkInDialog.preview.registration === "waitlisted" ? <Chip size="sm" tone="warning">Waitlisted</Chip> : <Chip size="sm" tone="neutral">Not registered for this event</Chip>}
+                </div>
+                <p className="text-sm text-ink-secondary">{placesTakenLabel(walkInDialog.preview.placesTaken, walkInDialog.preview.capacity)}</p>
+                {walkInDialog.preview.full ? (
+                  <Callout tone="danger">
+                    Full: {placesTakenLabel(walkInDialog.preview.placesTaken, walkInDialog.preview.capacity)}.
+                    {walkInDialog.preview.canOverride ? " You can still add them over capacity; this is recorded in the audit log." : " Nobody more can be added at the door."}
+                  </Callout>
+                ) : (
+                  <p className="text-sm text-ink">
+                    {walkInDialog.preview.registration === "waitlisted"
+                      ? "There is room: confirming takes a place and checks them in."
+                      : "Adding them registers them for this event and checks them in."}
+                  </p>
+                )}
+                {!walkInDialog.preview.full ? <p className="text-caption text-ink-muted">Press Enter to confirm.</p> : null}
+              </>
+            ) : null}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setWalkInDialog(null)}>Cancel</Button>
+            {walkInDialog?.preview.full ? (
+              walkInDialog.preview.canOverride ? (
+                <Button variant="danger" onClick={() => confirmWalkIn(true)} disabled={pending}>Add over capacity</Button>
+              ) : null
+            ) : (
+              <Button variant="primary" onClick={() => confirmWalkIn(false)} disabled={pending} autoFocus>
+                {walkInDialog?.preview.registration === "waitlisted" ? "Confirm and check in" : "Add and check in"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

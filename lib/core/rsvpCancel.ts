@@ -10,6 +10,7 @@ import { RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
+import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core/passMainEntry";
 
 const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(256) }).strict();
 
@@ -103,6 +104,11 @@ export async function cancelRsvpForUser(
     const current = await tx.rSVP.findUnique({ where: { id: rsvp.id } });
     if (!current) return { error: "RSVP not found." };
     if (current.checkedInAt) return { error: "Cannot cancel — you have already checked in." };
+    // An event-group pass: a main entry an activity still needs stays (docs/EVENT_GROUPS.md).
+    if (current.passId && current.eventId) {
+      const blocking = await mainEntryCancelBlockTx(tx, { passId: current.passId, eventId: current.eventId });
+      if (blocking) return { error: cancelActivitiesFirstMessage(blocking) };
+    }
     let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };
     await tx.rSVP.delete({ where: { id: current.id } });

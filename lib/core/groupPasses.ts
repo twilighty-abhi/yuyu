@@ -11,12 +11,13 @@ import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { enqueueGroupBooking } from "@/lib/outbox";
 import { isValidAttendeeName } from "@/lib/validators";
 import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/phone";
-import { zonedDatetimeLocalValue } from "@/lib/timeZone";
 import { compareGroupEvents } from "@/lib/core/eventGroups";
 import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { isShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
+import { activityLeftWithoutMainEntry, groupDateOf, lockPassTx } from "@/lib/core/passMainEntry";
+import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 
 /**
  * Event-group passes (docs/EVENT_GROUPS.md): the public group page, booking,
@@ -25,10 +26,15 @@ import { generatePassManageToken, generateScanCode, generateViewToken, hashPassM
  * `pass:<passId>`, so each event keeps its own places, waitlist, guest list
  * and check-in.
  *
- * Capacity: a booking locks every chosen Event row in id order (the same
- * row lock reserveRsvp, updateEvent and the group membership changes take),
- * then counts places exactly as reserveRsvp does. Each person takes one
- * place. A booking is never split: an event with some places left but fewer
+ * Capacity: a booking locks every chosen Event row in id order
+ * (`FOR NO KEY UPDATE`, which still excludes reserveRsvp, walk-ins,
+ * cancellations, updateEvent and the group membership changes, but not a
+ * door check-in's `FOR KEY SHARE`), then counts places exactly as
+ * reserveRsvp does, once per event, and creates the registrations in one
+ * statement. Each person takes one place. A booking holds at most
+ * MAX_REGISTRATIONS_PER_BOOKING registrations (people x events) and each
+ * person at most MAX_EVENTS_PER_PERSON events, so it never holds those
+ * locks for long; bigger groups book in batches. A booking is never split: an event with some places left but fewer
  * than the people who chose it refuses the whole booking before anything is
  * saved, and an event that is already full waitlists everyone who chose it.
  * An event that filled in the meantime waitlists only that event, never the
@@ -215,10 +221,7 @@ function byGroupOrder(a: { role: EventGroupRole; startDateTime: string; title: s
   return compareGroupEvents({ ...a, groupRole: a.role }, { ...b, groupRole: b.role });
 }
 
-/** The group date (in the group's time zone) an event starts on, as YYYY-MM-DD. */
-export function groupDateOf(startDateTime: Date | string, groupTimeZone: string): string {
-  return zonedDatetimeLocalValue(new Date(startDateTime), groupTimeZone).slice(0, 10);
-}
+export { groupDateOf };
 
 /**
  * With `activitiesNeedMainEntry`, every chosen activity needs a main-entry
@@ -236,10 +239,17 @@ export function activitiesWithoutMainEntry(
 
 /* ---------- Booking ---------- */
 
+/** Registrations (people x events) one booking may create: larger groups book in batches. */
+export const MAX_REGISTRATIONS_PER_BOOKING = 40;
+/** Events one person may choose in one booking, or add in one go from the manage page. */
+export const MAX_EVENTS_PER_PERSON = 20;
+const TOO_MANY_EVENTS = `Choose at most ${MAX_EVENTS_PER_PERSON} events for one person at a time.`;
+const TOO_MANY_REGISTRATIONS = `One booking can hold at most ${MAX_REGISTRATIONS_PER_BOOKING} registrations (people × events). Book the rest in a second booking with another contact email, or add events later from the manage link.`;
+
 const personSchema = z
   .object({
     name: z.string().trim().min(1, "Enter a name.").max(200).refine(isValidAttendeeName, "Enter a valid name."),
-    eventIds: z.array(z.string().trim().min(1).max(64)).min(1, "Choose at least one event.").max(200),
+    eventIds: z.array(z.string().trim().min(1).max(64)).min(1, "Choose at least one event.").max(MAX_EVENTS_PER_PERSON, TOO_MANY_EVENTS),
     answers: z.record(z.string(), z.unknown()).default({}),
     isMinor: z.boolean().optional(),
     guardianName: z.string().trim().max(200).optional().default(""),
@@ -317,7 +327,10 @@ async function lockGroupShared(tx: Prisma.TransactionClient, groupId: string): P
 async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string, eventIds: readonly string[], now: Date): Promise<LockedEvent[]> {
   const ids = [...new Set(eventIds)].sort();
   if (ids.length === 0) return [];
-  await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`;
+  // NO KEY UPDATE: exclusive against every other capacity path (they take
+  // FOR UPDATE or FOR NO KEY UPDATE), but door check-ins (FOR KEY SHARE,
+  // lib/checkInMutations.ts) never queue behind a booking.
+  await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR NO KEY UPDATE`;
   const events = await tx.event.findMany({
     where: { id: { in: ids } },
     select: { id: true, title: true, capacity: true, privacyType: true, eventGroupId: true, groupRole: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, status: true, registrationClosesAt: true, registrationLeadMinutes: true, page: { select: { isPublished: true } } },
@@ -331,34 +344,65 @@ async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string
   return events.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-/** Registers one pass for each locked event, waitlisting only events that are full. */
+type PlaceCounts = Map<string, { confirmed: number; confirmedWalkIns: number }>;
+
+/**
+ * Places taken at each locked event, counted once per event (two grouped
+ * reads) under the Event row locks. For "registration and walk-in" events,
+ * online registrations stop at capacity minus the places held for the door
+ * (lib/walkInRules.ts); walk-ins themselves never count against that share.
+ */
+async function countPlaces(tx: Prisma.TransactionClient, events: readonly LockedEvent[]): Promise<PlaceCounts> {
+  const ids = events.map((event) => event.id);
+  const [confirmed, walkIns] = await Promise.all([
+    tx.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: ids }, status: RsvpStatus.CONFIRMED, ...takesCapacity }, _count: { _all: true } }),
+    tx.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: ids }, status: RsvpStatus.CONFIRMED, isWalkIn: true }, _count: { _all: true } }),
+  ]);
+  const walkInCounts = new Map(walkIns.map((row) => [row.eventId, row._count._all]));
+  return new Map(ids.map((id) => [id, { confirmed: confirmed.find((row) => row.eventId === id)?._count._all ?? 0, confirmedWalkIns: walkInCounts.get(id) ?? 0 }]));
+}
+
+/**
+ * Registers each pass for its locked events in one statement, waitlisting
+ * only events that are full. `counts` (from countPlaces, under the locks) is
+ * updated as places are taken, so later people in the same booking see the
+ * earlier ones. A pass already registered for an event is skipped.
+ */
 async function reservePassPlaces(
   tx: Prisma.TransactionClient,
-  pass: { id: string; name: string },
+  wanted: ReadonlyArray<{ pass: { id: string; name: string }; events: readonly LockedEvent[] }>,
   contactEmail: string,
-  events: readonly LockedEvent[],
+  counts: PlaceCounts,
 ): Promise<Array<{ rsvpId: string; eventId: string; title: string; status: RsvpStatus }>> {
-  const created: Array<{ rsvpId: string; eventId: string; title: string; status: RsvpStatus }> = [];
-  for (const event of events) {
-    const existing = await tx.rSVP.findUnique({ where: { eventId_passId: { eventId: event.id, passId: pass.id } }, select: { id: true } });
-    if (existing) continue;
-    // Under the Event lock. For "registration and walk-in" events, online
-    // registrations stop at capacity minus the places held for the door
-    // (lib/walkInRules.ts); walk-ins themselves never count against that share.
-    const [confirmed, confirmedWalkIns] = await Promise.all([
-      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
-      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
-    ]);
-    const full = onlineRegistrationFull(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns });
-    // decideRsvpStatus with the place rule above: full means "no place left".
-    const status = full ? RsvpStatus.WAITLISTED : decideRsvpStatus({ capacity: null, confirmedCount: confirmed, privacyType: event.privacyType });
-    const rsvp = await tx.rSVP.create({
-      data: { eventId: event.id, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestEmail: contactEmail, guestName: pass.name, status },
-      select: { id: true },
-    });
-    created.push({ rsvpId: rsvp.id, eventId: event.id, title: event.title, status });
+  const passIds = wanted.map((entry) => entry.pass.id);
+  const eventIds = [...new Set(wanted.flatMap((entry) => entry.events.map((event) => event.id)))];
+  const held = passIds.length && eventIds.length
+    ? await tx.rSVP.findMany({ where: { passId: { in: passIds }, eventId: { in: eventIds } }, select: { passId: true, eventId: true } })
+    : [];
+  const heldKeys = new Set(held.map((row) => `${row.passId}:${row.eventId}`));
+  const rows: Prisma.RSVPCreateManyInput[] = [];
+  const titles = new Map<string, string>();
+  for (const { pass, events } of wanted) {
+    for (const event of events) {
+      if (heldKeys.has(`${pass.id}:${event.id}`)) continue;
+      heldKeys.add(`${pass.id}:${event.id}`);
+      const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0 };
+      const full = onlineRegistrationFull(event, { confirmed: count.confirmed, confirmedOnline: count.confirmed - count.confirmedWalkIns });
+      // decideRsvpStatus with the place rule above: full means "no place left".
+      const status = full ? RsvpStatus.WAITLISTED : decideRsvpStatus({ capacity: null, confirmedCount: count.confirmed, privacyType: event.privacyType });
+      if (status === RsvpStatus.CONFIRMED) counts.set(event.id, { ...count, confirmed: count.confirmed + 1 });
+      rows.push({ eventId: event.id, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestEmail: contactEmail, guestName: pass.name, status });
+      titles.set(event.id, event.title);
+    }
   }
-  return created;
+  if (rows.length === 0) return [];
+  const created = await tx.rSVP.createManyAndReturn({ data: rows, select: { id: true, eventId: true, passId: true, status: true } });
+  const byKey = new Map(created.map((row) => [`${row.passId}:${row.eventId}`, row]));
+  // In the order the registrations were asked for (people, then their events).
+  return rows.map((row) => {
+    const saved = byKey.get(`${row.passId}:${row.eventId}`)!;
+    return { rsvpId: saved.id, eventId: row.eventId!, title: titles.get(row.eventId!)!, status: saved.status };
+  });
 }
 
 /**
@@ -368,17 +412,14 @@ async function reservePassPlaces(
  * everyone who chose it, as for one person. Runs under the event row locks,
  * before anything is saved.
  */
-async function assertRoomForEveryone(tx: Prisma.TransactionClient, events: readonly LockedEvent[], demand: ReadonlyMap<string, number>): Promise<void> {
+function assertRoomForEveryone(events: readonly LockedEvent[], demand: ReadonlyMap<string, number>, counts: PlaceCounts): void {
   for (const event of events) {
     const wanted = demand.get(event.id) ?? 0;
     if (event.capacity == null || wanted <= 1) continue;
     // Places this booking may take online: for "registration and walk-in"
     // events, the share not held for the door (lib/walkInRules.ts).
-    const [confirmed, confirmedWalkIns] = await Promise.all([
-      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
-      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
-    ]);
-    const left = onlinePlacesLeft(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns })!;
+    const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0 };
+    const left = onlinePlacesLeft(event, { confirmed: count.confirmed, confirmedOnline: count.confirmed - count.confirmedWalkIns })!;
     if (isShortOfPlaces(left, wanted)) throw new PassRefusal(shortOfPlacesMessage({ title: event.title, left, wanted }));
   }
 }
@@ -486,6 +527,10 @@ export async function bookGroupPasses(
   }
   if (anyMinor && !data.guardianConsent) return fail("A parent or guardian must agree before a minor can be registered.");
 
+  // Before any lock: a booking's work, and the time it holds its events'
+  // row locks, is bounded by the registrations it creates.
+  if (registrationsInBooking(people) > MAX_REGISTRATIONS_PER_BOOKING) return fail(TOO_MANY_REGISTRATIONS);
+
   const manage = generatePassManageToken();
   const demand = new Map<string, number>();
   for (const person of people) for (const id of person.eventIds) demand.set(id, (demand.get(id) ?? 0) + 1);
@@ -497,7 +542,8 @@ export async function bookGroupPasses(
       if (existing) throw new ExistingBooking();
       const events = await lockOpenGroupEvents(tx, group.id, people.flatMap((person) => person.eventIds), now);
       const byId = new Map(events.map((event) => [event.id, event]));
-      await assertRoomForEveryone(tx, events, demand);
+      const counts = await countPlaces(tx, events);
+      assertRoomForEveryone(events, demand, counts);
       const created = await tx.passBooking.create({
         data: {
           eventGroupId: group.id,
@@ -511,8 +557,8 @@ export async function bookGroupPasses(
         },
         select: { id: true },
       });
-      const rsvps: Array<{ rsvpId: string; title: string; status: RsvpStatus }> = [];
       const passes: BookedPass[] = [];
+      const wanted: Array<{ pass: { id: string; name: string }; events: LockedEvent[] }> = [];
       for (const [index, person] of people.entries()) {
         const pass = await tx.pass.create({
           data: {
@@ -530,13 +576,15 @@ export async function bookGroupPasses(
           select: { id: true, name: true, viewToken: true },
         });
         passes.push({ name: pass.name, viewToken: pass.viewToken });
-        rsvps.push(...(await reservePassPlaces(tx, pass, data.contactEmail, person.eventIds.map((id) => byId.get(id)!))));
+        wanted.push({ pass, events: person.eventIds.map((id) => byId.get(id)!) });
       }
+      const rsvps = await reservePassPlaces(tx, wanted, data.contactEmail, counts);
       await enqueueGroupBooking(tx, { to: data.contactEmail, bookingId: created.id, manageToken: manage.raw, reason: "booked" });
       return { passes, created: rsvps };
-    });
+    }, CAPACITY_TRANSACTION_OPTIONS);
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
+    if (isTransactionBusyError(error)) return fail(REGISTRATION_BUSY_MESSAGE);
     if (error instanceof ExistingBooking || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("contactEmail"))) {
       const linkSent = (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) && (await sendManageLink(group.id, data.contactEmail, "existing"));
       return { ok: true, data: { kind: "existing", linkSent } };
@@ -556,6 +604,11 @@ export async function bookGroupPasses(
 }
 
 class ExistingBooking extends Error {}
+
+/** The registrations a booking asks for: each person's distinct events, summed. */
+export function registrationsInBooking(people: ReadonlyArray<{ eventIds: readonly string[] }>): number {
+  return people.reduce((sum, person) => sum + new Set(person.eventIds).size, 0);
+}
 
 /** A booking's manage link is reissued at most this often (its updatedAt moves on each reissue). */
 export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
@@ -723,14 +776,14 @@ export async function getManageView(rawToken: unknown): Promise<ManageView | nul
   };
 }
 
-const manageAddSchema = z.object({ passId: z.string().trim().min(1).max(64), eventIds: z.array(z.string().trim().min(1).max(64)).min(1).max(200) }).strict();
+const manageAddSchema = z.object({ passId: z.string().trim().min(1).max(64), eventIds: z.array(z.string().trim().min(1).max(64)).min(1).max(MAX_EVENTS_PER_PERSON) }).strict();
 
 /** Adds events to one pass in the booking. Full events waitlist only themselves. */
 export async function addEventsWithManageToken(rawToken: unknown, input: unknown, opts: { now?: Date } = {}): Promise<PassResult<{ waitlisted: string[] }>> {
   const booking = await bookingByManageToken(rawToken);
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageAddSchema.safeParse(input);
-  if (!parsed.success) return fail("Choose at least one event.");
+  if (!parsed.success) return fail(parsed.error.issues.some((issue) => issue.code === "too_big" && issue.path[0] === "eventIds") ? TOO_MANY_EVENTS : "Choose at least one event.");
   const pass = booking.passes.find((row) => row.id === parsed.data.passId);
   if (!pass) return fail("Pass not found.");
   const now = opts.now ?? new Date();
@@ -739,6 +792,8 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
     created = await prisma.$transaction(async (tx) => {
       await lockGroupShared(tx, booking.eventGroupId);
       const events = await lockOpenGroupEvents(tx, booking.eventGroupId, parsed.data.eventIds, now);
+      // Serialises with a cancellation of this pass's main entry (lib/core/passMainEntry.ts).
+      await lockPassTx(tx, pass.id);
       if (booking.eventGroup.activitiesNeedMainEntry) {
         const held = await tx.rSVP.findMany({
           where: { passId: pass.id, status: { not: RsvpStatus.REJECTED }, event: { groupRole: EventGroupRole.MAIN_ENTRY } },
@@ -751,31 +806,17 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
         );
         if (missing.length) throw new PassRefusal(`Also choose a main-entry event on the same day as “${missing[0]}”.`);
       }
-      const added = await reservePassPlaces(tx, pass, booking.contactEmail, events);
+      const added = await reservePassPlaces(tx, [{ pass, events }], booking.contactEmail, await countPlaces(tx, events));
       if (added.length === 0) throw new PassRefusal(`${pass.name} is already registered for ${events.length === 1 ? "that event" : "those events"}.`);
       return added;
-    });
+    }, CAPACITY_TRANSACTION_OPTIONS);
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
+    if (isTransactionBusyError(error)) return fail(REGISTRATION_BUSY_MESSAGE);
     throw error;
   }
   for (const row of created) emitWebhookEvent({ type: "registration.created", rsvpId: row.rsvpId });
   return { ok: true, data: { waitlisted: created.filter((row) => row.status === RsvpStatus.WAITLISTED).map((row) => row.title) } };
-}
-
-/**
- * The title of an activity this pass would hold on the cancelled main entry's
- * day with no other main entry left that day, or null.
- */
-async function activitiesLeftWithoutMainEntry(passId: string, cancelledEventId: string, mainEntryStart: Date, groupTimeZone: string): Promise<string | null> {
-  const day = groupDateOf(mainEntryStart, groupTimeZone);
-  const held = await prisma.rSVP.findMany({
-    where: { passId, eventId: { not: cancelledEventId }, status: { not: RsvpStatus.REJECTED } },
-    select: { event: { select: { title: true, groupRole: true, startDateTime: true } } },
-  });
-  const sameDay = held.flatMap((row) => (row.event && groupDateOf(row.event.startDateTime, groupTimeZone) === day ? [row.event] : []));
-  if (sameDay.some((event) => event.groupRole === EventGroupRole.MAIN_ENTRY)) return null;
-  return sameDay.find((event) => event.groupRole === EventGroupRole.ACTIVITY)?.title ?? null;
 }
 
 const manageCancelSchema = z.object({ passId: z.string().trim().min(1).max(64), eventId: z.string().trim().min(1).max(64) }).strict();
@@ -783,7 +824,9 @@ const manageCancelSchema = z.object({ passId: z.string().trim().min(1).max(64), 
 /**
  * Cancels one pass's registration for one event through the ordinary cancel
  * path (lib/core/rsvpCancel.ts), so the waitlist moves up exactly as for any
- * other registration. A checked-in registration can't be cancelled.
+ * other registration. A checked-in registration can't be cancelled, and that
+ * path also refuses a main entry an activity still needs
+ * (lib/core/passMainEntry.ts), under the pass lock.
  */
 export async function cancelEventWithManageToken(rawToken: unknown, input: unknown): Promise<PassResult> {
   const booking = await bookingByManageToken(rawToken);
@@ -793,15 +836,9 @@ export async function cancelEventWithManageToken(rawToken: unknown, input: unkno
   if (!booking.passes.some((pass) => pass.id === parsed.data.passId)) return fail("Pass not found.");
   const rsvp = await prisma.rSVP.findUnique({
     where: { eventId_passId: { eventId: parsed.data.eventId, passId: parsed.data.passId } },
-    select: { checkInToken: true, event: { select: { groupRole: true, startDateTime: true } } },
+    select: { checkInToken: true },
   });
   if (!rsvp) return fail("This pass isn't registered for that event.");
-  if (booking.eventGroup.activitiesNeedMainEntry && rsvp.event?.groupRole === EventGroupRole.MAIN_ENTRY) {
-    // Activities need a main entry on the same day; any held registration
-    // (confirmed or waitlisted) counts. Cancel the activities first.
-    const blocking = await activitiesLeftWithoutMainEntry(parsed.data.passId, parsed.data.eventId, rsvp.event.startDateTime, booking.eventGroup.timezone);
-    if (blocking) return fail(`Cancel “${blocking}” first: activities need a main-entry event on the same day.`);
-  }
   const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken });
   return result.ok ? { ok: true, data: undefined } : fail(result.error);
 }
@@ -848,8 +885,7 @@ export async function cancelManyWithManageToken(rawToken: unknown, input: unknow
         continue;
       }
       if (booking.eventGroup.activitiesNeedMainEntry && rsvp.event?.groupRole === EventGroupRole.MAIN_ENTRY && rsvp.eventId) {
-        const blocking = await activitiesLeftWithoutMainEntry(pass.id, rsvp.eventId, rsvp.event.startDateTime, booking.eventGroup.timezone);
-        if (blocking) {
+        if (await activityLeftWithoutMainEntry(prisma, pass.id, rsvp.eventId, rsvp.event.startDateTime, booking.eventGroup.timezone)) {
           kept.push(label);
           continue;
         }

@@ -4,11 +4,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { isPassManageLinkRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { isGroupBookingRateLimited, isPassManageLinkRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
   bookGroupPasses,
+  MAX_REGISTRATIONS_PER_BOOKING,
+  registrationsInBooking,
   cancelEventWithManageToken,
   cancelManyWithManageToken,
   type CancelManyOutcome,
@@ -25,7 +27,9 @@ import { groupPagePath } from "@/lib/passTokens";
  * requests, and a repeat registration that re-sends the manage link, email a
  * capability, so they also use the `passManageLinkEmail` limit (strict per
  * email) and `passManageLinkIp` (generous per venue network), never the
- * account password-reset budget. Manage actions
+ * account password-reset budget. Bookings are also limited per address by
+ * the registrations they create (`groupBookingPlacesIp`), not only per
+ * request. Manage actions
  * take the manage token as their capability and are limited per token.
  * Business rules live in lib/core/groupPasses.ts.
  */
@@ -46,6 +50,7 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   if (!target.success) return { ok: false, error: "Invalid registration." };
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
   if (await isRegistrationRateLimited(email)) return { ok: false, error: TOO_MANY };
+  if (await isGroupBookingRateLimited(Math.min(MAX_REGISTRATIONS_PER_BOOKING, requestedRegistrations(input)))) return { ok: false, error: TOO_MANY };
   const session = await auth();
   const userId = session?.user?.id ?? null;
   const result = await bookGroupPasses(input, {
@@ -57,6 +62,14 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   });
   if (result.ok) revalidatePath(groupPagePath(target.data.orgSlug, target.data.groupSlug));
   return result;
+}
+
+/** The registrations a booking request asks for, from its untrusted shape (at least 1). */
+function requestedRegistrations(input: unknown): number {
+  const people = (input as { people?: unknown })?.people;
+  if (!Array.isArray(people)) return 1;
+  const shaped = people.map((person) => ({ eventIds: Array.isArray((person as { eventIds?: unknown })?.eventIds) ? ((person as { eventIds: unknown[] }).eventIds.filter((id) => typeof id === "string") as string[]) : [] }));
+  return Math.max(1, registrationsInBooking(shaped));
 }
 
 export async function lostPassAction(input: unknown): Promise<PassResult<{ message: string }>> {

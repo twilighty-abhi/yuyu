@@ -7,6 +7,7 @@ import {
   checkPassManageLinkRateLimit,
   checkRegistrationRateLimit,
   getClientIpFromHeaders,
+  recordRateLimitHit,
   type Bucket,
 } from "@/lib/rateLimit";
 
@@ -47,4 +48,28 @@ export async function isPassManageLinkRateLimited(email?: string | null) {
  */
 export async function isUserRateLimited(bucket: Bucket, userId: string) {
   return !(await checkRateLimitById(bucket, `user:${fingerprint(userId)}`));
+}
+
+/**
+ * Charges `weight` more units of a per-user limit (the same key as
+ * `isUserRateLimited`) in one atomic step, for requests that carry many items
+ * (offline check-in sync). Returns how many of those units still fit in the
+ * caller's allowance, from 0 to `weight`; 0 when nothing could be recorded.
+ */
+export async function chargeUserRateLimit(bucket: Bucket, userId: string, weight: number): Promise<number> {
+  if (weight <= 0) return 0;
+  const hit = await recordRateLimitHit(bucket, `user:${fingerprint(userId)}`, weight);
+  if (!hit) return 0;
+  return Math.max(0, Math.min(weight, hit.max - (hit.count - weight)));
+}
+
+/**
+ * Event-group bookings per client address, weighted by the registrations a
+ * booking asks for (`groupBookingPlacesIp`), on top of the per-request
+ * `rsvpIp`/`rsvpEmail` limits. Returns true when limited.
+ */
+export async function isGroupBookingRateLimited(registrations: number) {
+  const ip = getClientIpFromHeaders(await headers());
+  const hit = await recordRateLimitHit("groupBookingPlacesIp", `ip:${ip}`, registrations);
+  return !hit || hit.count > hit.max;
 }

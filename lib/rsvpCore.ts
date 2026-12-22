@@ -20,6 +20,7 @@ import {
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { enqueueRegistrationSignIn, enqueueRsvpConfirmation, enqueueTeamCreated } from "@/lib/outbox";
+import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
 import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
@@ -78,12 +79,15 @@ export async function findPersonRegistrationTx(
   tx: Prisma.TransactionClient,
   target: { eventId: string } | { eventInstanceId: string },
   person: { email: string; userId?: string | null },
+  /** An organiser editing a registration's email: that registration itself does not count. */
+  excludeRsvpId?: string,
 ) {
   const email = normalizeGuestEmail(person.email);
   return tx.rSVP.findFirst({
     where: {
       ...target,
       passId: null,
+      ...(excludeRsvpId ? { id: { not: excludeRsvpId } } : {}),
       OR: [
         { attendeeKey: `guest:${email}` },
         { guestEmail: { equals: email, mode: "insensitive" } },
@@ -131,15 +135,16 @@ export function decideRsvpStatus(params: {
   confirmedCount: number;
   privacyType: EventPrivacyType;
   /**
-   * Someone is already on the waitlist. A newcomer then queues behind them
-   * even when a place is free (an organiser deleted a registration or raised
-   * the capacity; promotion after those is manual, docs/CREW.md), so a new
-   * sign-up never takes a place ahead of the people already waiting.
+   * Someone is already on the waitlist of an event with a place limit. A
+   * newcomer then queues behind them even when a place is free (an organiser
+   * deleted a registration or raised the capacity; promotion after those is
+   * manual, docs/CREW.md), so a new sign-up never takes a place ahead of the
+   * people already waiting. Ignored without a limit.
    */
   waitlistWaiting?: boolean;
 }): RsvpStatus {
   const { capacity, confirmedCount, privacyType } = params;
-  const full = (capacity != null && confirmedCount >= capacity) || params.waitlistWaiting === true;
+  const full = capacity != null && (confirmedCount >= capacity || params.waitlistWaiting === true);
 
   if (privacyType === EventPrivacyType.APPROVAL_REQUIRED) {
     return RsvpStatus.PENDING_APPROVAL;
@@ -228,14 +233,20 @@ async function reserveRsvp(params: {
     // One person, one registration: the other key counts too (account vs guest email).
     const existing = await findPersonRegistrationTx(tx, params.target, params.person);
     const accountHolder = params.onDuplicate === "answer-as-new" && !existing
-      // Account emails are stored lower-cased (sign-up, Google), so the unique index answers this.
-      ? await tx.user.findUnique({ where: { email: normalizeGuestEmail(params.person.email) }, select: { id: true } })
+      ? await tx.user.findFirst({ where: { email: { equals: normalizeGuestEmail(params.person.email), mode: "insensitive" } }, select: { id: true } })
       : null;
-    // Newcomers queue behind anyone already waiting (decideRsvpStatus).
-    const waitlistWaiting = Boolean(await tx.rSVP.findFirst({ where: { ...params.target, status: RsvpStatus.WAITLISTED, ...takesCapacity }, select: { id: true } }));
+    // Newcomers queue behind anyone already waiting (decideRsvpStatus), on an
+    // event with a place limit only: removing the limit lets everyone in.
+    const waitlistWaiting = capacity != null && Boolean(await tx.rSVP.findFirst({ where: { ...params.target, status: RsvpStatus.WAITLISTED, ...takesCapacity }, select: { id: true } }));
     /** No registration is made. `status` is what a new registration would have got. */
     const answerDuplicate = async (status: RsvpStatus) => {
       if (params.onDuplicate === "refuse") throw new DuplicateRegistrationError();
+      // One notice per address and event every 15 minutes, so repeating the
+      // form is no mailer; the caller's answer is the same either way.
+      const targetId = "eventId" in params.target ? params.target.eventId : params.target.eventInstanceId;
+      if (!(await checkRateLimitById("registrationNotice", `${targetId}:${rateLimitSubject(params.person.email)}`))) {
+        return { id: null, checkInToken: null, status, teamId: null, created: false as const };
+      }
       if (existing) {
         // The address gets its own ticket again; a declined registration gets nothing.
         if (existing.status !== RsvpStatus.REJECTED) {

@@ -18,7 +18,7 @@ import { publicRsvpResult } from "@/lib/rsvpPublicResult";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { deleteRsvpForUser } from "@/lib/core/rsvpAdmin";
 import { addCrewMemberAsOrganiser } from "@/lib/core/crew";
-import { addTeamMemberByLeader, resolveTeamByManageToken } from "@/lib/core/teams";
+import { addTeamMemberByLeader, disbandTeam, removeTeamMember, resolveTeamByManageToken } from "@/lib/core/teams";
 import { hashTeamManageToken } from "@/lib/teamToken";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { POST as rsvpPost } from "@/app/api/rsvp/route";
@@ -121,6 +121,11 @@ describe.sequential("registration integrity", () => {
       const tickets = await outbox("rsvp-confirmation", email);
       expect(tickets).toHaveLength(2);
       expect(tickets.every((m) => (m.payload as { checkInToken?: string }).checkInToken === original.checkInToken)).toBe(true);
+      // Repeating the form is no mailer: one resend per address and event every
+      // 15 minutes, with the same answer.
+      expect(await routeAnswer(event, email)).toEqual(first);
+      expect(await routeAnswer(event, email)).toEqual(first);
+      expect(await outbox("rsvp-confirmation", email)).toHaveLength(2);
     });
 
     it("does not register an account's address as a guest; the account gets a sign-in notice", async () => {
@@ -130,6 +135,9 @@ describe.sequential("registration integrity", () => {
       expect(await prisma.rSVP.count({ where: { eventId: event.id, guestEmail: accountEmail } })).toBe(0);
       const notices = await outbox("registration-sign-in", accountEmail);
       expect(notices.map((m) => m.payload)).toContainEqual({ to: accountEmail, eventTitle: event.title, eventPath: `/${orgSlug}/${event.slug}` });
+      // A repeat within 15 minutes gets the same answer and no second notice.
+      expect(await routeAnswer(event, accountEmail.toUpperCase())).toEqual(answer);
+      expect((await outbox("registration-sign-in", accountEmail)).filter((m) => (m.payload as { eventPath?: string }).eventPath === `/${orgSlug}/${event.slug}`)).toHaveLength(1);
     });
 
     it("re-sends the account registration's ticket when the account is already registered", async () => {
@@ -227,7 +235,43 @@ describe.sequential("registration integrity", () => {
     });
   });
 
+  describe("Y-25: a declined team stays declined", () => {
+    it("its leader can neither remove members nor disband it, and the leader's address cannot register again", async () => {
+      const event = await createEvent({ team: true, privacyType: EventPrivacyType.APPROVAL_REQUIRED });
+      const leaderEmail = fresh("declined-leader");
+      const created = await guest(event, leaderEmail, { mode: "create", name: `Declined ${suffix.slice(0, 6)}` });
+      if (!created.ok || !created.data?.teamId) throw new Error("team creation failed");
+      const teamId = created.data.teamId;
+      const team = await prisma.team.findUniqueOrThrow({ where: { id: teamId } });
+      expect(await guest(event, fresh("declined-member"), { mode: "join", joinToken: team.joinToken })).toMatchObject({ ok: true });
+      // What the organiser's decline writes: the team and every member.
+      await prisma.$transaction([
+        prisma.team.update({ where: { id: teamId }, data: { status: RsvpStatus.REJECTED } }),
+        prisma.rSVP.updateMany({ where: { teamId }, data: { status: RsvpStatus.REJECTED } }),
+      ]);
+      const leader = await resolveTeamByManageToken(await manageTokenFor(teamId));
+      if (!leader) throw new Error("leader auth missing");
+      const member = await prisma.rSVP.findFirstOrThrow({ where: { teamId, id: { not: team.leaderRsvpId ?? undefined } } });
+      const declined = { ok: false, error: "The organisers declined this team, so it can't be changed." };
+      expect(await removeTeamMember(leader, member.id)).toEqual(declined);
+      expect(await disbandTeam(leader)).toEqual(declined);
+      expect(await prisma.rSVP.count({ where: { teamId, status: RsvpStatus.REJECTED } })).toBe(2);
+      // The leader's address is still registered (declined): a new sign-up makes nothing.
+      expect(await guest(event, leaderEmail, { mode: "create", name: `Again ${suffix.slice(0, 6)}` })).toMatchObject({ ok: true, data: { ticketToken: null } });
+      expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(2);
+      expect(await prisma.team.count({ where: { eventId: event.id } })).toBe(1);
+    });
+  });
+
   describe("Y-26: newcomers queue behind the waitlist", () => {
+    it("but not once the organiser removes the limit", async () => {
+      const event = await createEvent({ capacity: 1 });
+      await guest(event, fresh("first"));
+      expect(await guest(event, fresh("waiter"))).toMatchObject({ ok: true, data: { status: RsvpStatus.WAITLISTED } });
+      await prisma.event.update({ where: { id: event.id }, data: { capacity: null } });
+      expect(await guest(event, fresh("unlimited"))).toMatchObject({ ok: true, data: { status: RsvpStatus.CONFIRMED } });
+    });
+
     it("after a capacity raise", async () => {
       const event = await createEvent({ capacity: 1 });
       await guest(event, fresh("first"));

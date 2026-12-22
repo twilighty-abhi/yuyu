@@ -8,6 +8,7 @@ import { enqueueRsvpConfirmation } from "@/lib/outbox";
 import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
 import { rsvpWebhookSnapshot, rsvpWebhookSnapshotSelect } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { findPersonRegistrationTx } from "@/lib/rsvpCore";
 
 /**
  * Event crew (docs/CREW.md): the people running an event. Every member owns
@@ -178,6 +179,8 @@ function uniqueViolationModel(error: unknown): string | undefined {
 /** Returned instead of a reason when a link sign-up must not change anything; the caller answers as for a duplicate. */
 const LINK_SIGNUP_IGNORED = "link-signup-ignored";
 const ALREADY_ON_CREW = "This email is already on the crew.";
+/** A crew edit's new email already holds another registration for the event. */
+class CrewEmailRegisteredError extends Error {}
 
 /**
  * Add one crew member and issue their ticket. When the email already has a
@@ -300,11 +303,17 @@ export async function updateCrewMemberAsOrganiser(ctx: OrganiserCrewContext, mem
       // Keep the ticket's name and email in step. An account-linked ticket
       // takes its identity from the account, so only guest tickets change.
       if (!member.rsvp.userId) {
+        // One person, one registration: the new address may not hold another one here.
+        if (data.email !== member.email) {
+          await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
+          if (await findPersonRegistrationTx(tx, { eventId: event.id }, { email: data.email }, member.rsvpId)) throw new CrewEmailRegisteredError();
+        }
         await tx.rSVP.update({ where: { id: member.rsvpId }, data: { guestName: data.name, guestEmail: data.email, attendeeKey: `guest:${data.email}` } });
       }
       return { ok: true as const, data: undefined };
     });
   } catch (error) {
+    if (error instanceof CrewEmailRegisteredError) return fail("This email is already registered for this event.");
     if (isUniqueViolation(error)) return fail(uniqueViolationModel(error) === "EventCrewMember" ? ALREADY_ON_CREW : "This email is already registered for this event.");
     throw error;
   }

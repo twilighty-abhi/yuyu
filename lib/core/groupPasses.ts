@@ -331,7 +331,17 @@ async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string
   return events.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-/** Registers one pass for each locked event, waitlisting only events that are full. */
+/**
+ * Someone is already on the waitlist of this limited event (organisers promote
+ * by hand after a delete or a capacity raise), so a new booking must not take
+ * a free place ahead of them. Called under the Event lock.
+ */
+async function hasWaitlistAhead(tx: Prisma.TransactionClient, event: Pick<LockedEvent, "id" | "capacity">): Promise<boolean> {
+  if (event.capacity == null) return false;
+  return Boolean(await tx.rSVP.findFirst({ where: { eventId: event.id, status: RsvpStatus.WAITLISTED, ...takesCapacity }, select: { id: true } }));
+}
+
+/** Registers one pass for each locked event, waitlisting events that are full or have people waiting. */
 async function reservePassPlaces(
   tx: Prisma.TransactionClient,
   pass: { id: string; name: string },
@@ -349,7 +359,9 @@ async function reservePassPlaces(
       tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
       tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
     ]);
-    const full = onlineRegistrationFull(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns });
+    // A limited event with people already waiting has no place for a newcomer
+    // either (D5, as in lib/rsvpCore.ts): the booking queues behind them.
+    const full = onlineRegistrationFull(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns }) || (await hasWaitlistAhead(tx, event));
     // decideRsvpStatus with the place rule above: full means "no place left".
     const status = full ? RsvpStatus.WAITLISTED : decideRsvpStatus({ capacity: null, confirmedCount: confirmed, privacyType: event.privacyType });
     const rsvp = await tx.rSVP.create({
@@ -372,6 +384,8 @@ async function assertRoomForEveryone(tx: Prisma.TransactionClient, events: reado
   for (const event of events) {
     const wanted = demand.get(event.id) ?? 0;
     if (event.capacity == null || wanted <= 1) continue;
+    // People already waiting: everyone in this booking joins the waitlist too.
+    if (await hasWaitlistAhead(tx, event)) continue;
     // Places this booking may take online: for "registration and walk-in"
     // events, the share not held for the door (lib/walkInRules.ts).
     const [confirmed, confirmedWalkIns] = await Promise.all([

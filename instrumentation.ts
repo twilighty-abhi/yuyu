@@ -10,6 +10,9 @@ export async function register() {
     reportOpsAlert({ level: "info", source: "lifecycle", title: "Instance started", context: { pid: process.pid, node: process.version } });
     const { startOutboxWorker } = await import("@/lib/outboxWorker");
     startOutboxWorker();
+    // Posture warning for the server log and the alerts webhook; not awaited.
+    const { warnIfSuperAdminHasNoAuthenticator } = await import("@/lib/superAdminPosture");
+    void warnIfSuperAdminHasNoAuthenticator();
   }
 }
 

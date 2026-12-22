@@ -4,7 +4,8 @@ import { prisma } from "@/lib/db";
 import { getApiMonitorSnapshot } from "@/lib/apiMonitor";
 import { Histogram } from "@/components/super-admin/Histogram";
 import { AdminPanel } from "@/components/super-admin/AdminPanel";
-import { Chip, EmptyState, PageHeader } from "@/components/ui/display";
+import { Callout, Chip, EmptyState, PageHeader } from "@/components/ui/display";
+import { getSuperAdminAuthenticatorState, SUPER_ADMIN_AUTHENTICATOR_WARNINGS } from "@/lib/superAdminPosture";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { insecureTestModeEnabled, plaintextLocalServicesEnabled } from "@/scripts/transport-relaxations.mjs";
 import { buildCommit } from "@/lib/buildInfo";
@@ -33,6 +34,8 @@ export default async function SuperAdminMonitoringPage() {
     dbOk = false;
   }
 
+  // Another account matching SUPER_ADMIN_EMAIL without an authenticator could enrol one with a sign-in alone.
+  const authenticatorWarning = SUPER_ADMIN_AUTHENTICATOR_WARNINGS[await getSuperAdminAuthenticatorState().catch(() => "enrolled" as const)];
   const configuredSuperAdmin = !!process.env.SUPER_ADMIN_EMAIL;
   const configuredAuthSecret = !!process.env.AUTH_SECRET;
   const configuredDbUrl = !!process.env.DATABASE_URL;
@@ -43,6 +46,12 @@ export default async function SuperAdminMonitoringPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Monitoring" description="Database health and configuration checks, plus API request stats from the server process that rendered this page." />
+
+      {authenticatorWarning ? (
+        <Callout tone="warning" role="alert" title="Super-admin account without an authenticator">
+          {authenticatorWarning}
+        </Callout>
+      ) : null}
 
       <AdminPanel title="Health checks">
         <div className="flex flex-col gap-3">

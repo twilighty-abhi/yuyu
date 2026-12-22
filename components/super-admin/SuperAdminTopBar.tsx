@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
+import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import { ArrowLeft, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { YuyuWordmark } from "@/components/chrome/SiteHeader";

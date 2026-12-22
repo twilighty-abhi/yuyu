@@ -1,5 +1,8 @@
 import type { RsvpStatus } from "@prisma/client";
 
+/** An offline item over the operator's per-minute sync allowance (`checkinSync`): it stays queued for the next sync. */
+export const OFFLINE_SYNC_RATE_LIMITED = "Too many check-ins to sync at once. The rest will sync in a minute.";
+
 /**
  * Extract opaque check-in token from pasted text (raw token, URL path, or query).
  */

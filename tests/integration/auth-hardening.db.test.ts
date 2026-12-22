@@ -37,7 +37,7 @@ describe.sequential("auth concurrency", () => {
   it("enables an enrollment once under concurrent confirmation", async () => {
     await prisma.verificationToken.create({ data: {
       identifier: `mfa:${identity.id}`,
-      token: encryptMfaSecret(JSON.stringify({ secret: enrollment.secret, sessionVersion: 0 })),
+      token: encryptMfaSecret(JSON.stringify({ secret: enrollment.secret, sessionVersion: 0 }), { userId: identity.id, purpose: "enrolment" }),
       expires: new Date(Date.now() + 60_000),
     } });
     const results = await Promise.all([confirmMfaEnrollment({ code: otp.generate() }), confirmMfaEnrollment({ code: otp.generate() })]);
@@ -50,7 +50,7 @@ describe.sequential("auth concurrency", () => {
     await prisma.user.update({ where: { id: identity.id }, data: { mfaSecretEncrypted: null, mfaEnabledAt: null, sessionVersion: 2 } });
     await prisma.verificationToken.create({ data: {
       identifier: `mfa:${identity.id}`,
-      token: encryptMfaSecret(JSON.stringify({ secret: enrollment.secret, sessionVersion: 1 })),
+      token: encryptMfaSecret(JSON.stringify({ secret: enrollment.secret, sessionVersion: 1 }), { userId: identity.id, purpose: "enrolment" }),
       expires: new Date(Date.now() + 60_000),
     } });
     expect((await confirmMfaEnrollment({ code: otp.generate() })).ok).toBe(false);

@@ -11,8 +11,8 @@ const mocks = vi.hoisted(() => ({
   rateLimit: vi.fn(),
   createProof: vi.fn(),
   verifyPin: vi.fn(),
-  hasRoom: vi.fn(),
   recordHit: vi.fn(),
+  releaseHit: vi.fn(),
   audit: vi.fn(),
   opsAlert: vi.fn(),
 }));
@@ -26,8 +26,8 @@ vi.mock("@/lib/db", () => ({ prisma: {
 vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.9",
   checkRateLimitById: mocks.rateLimit,
-  hasRateLimitRoom: mocks.hasRoom,
   recordRateLimitHit: mocks.recordHit,
+  releaseRateLimitHit: mocks.releaseHit,
 }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.opsAlert }));
@@ -55,6 +55,8 @@ const event = {
   organisationId: "org_1",
   startDateTime: new Date("2035-01-01T10:00:00.000Z"),
   endDateTime: new Date("2035-01-01T12:00:00.000Z"),
+  status: "PUBLISHED",
+  stationCanOverrideCapacity: false,
   checkInStationPinHash: "hash",
   checkInStationSecretVersion: 2,
   organisation: { slug: "org", name: "Org", logoUrl: null },
@@ -87,8 +89,8 @@ beforeEach(() => {
   mocks.rateLimit.mockResolvedValue(true);
   mocks.createProof.mockReturnValue("proof");
   mocks.verifyPin.mockResolvedValue(true);
-  mocks.hasRoom.mockResolvedValue(true);
   mocks.recordHit.mockResolvedValue({ count: 1, max: 50 });
+  mocks.releaseHit.mockResolvedValue(undefined);
   mocks.audit.mockResolvedValue({});
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     // The commit re-reads the event's check-in mode under FOR SHARE: a whole-event event here.
@@ -121,11 +123,16 @@ describe("venue check-in station route", () => {
     })();
     const unlock = await POST(request("unlock", { pin: "12345678" }));
     expect({ status: unlock.status, body: await unlock.json() }).toEqual(disabled);
-    expect(mocks.verifyPin).not.toHaveBeenCalled();
+    // Like a wrong PIN: one comparison against no hash, never the real one.
+    expect(mocks.verifyPin).not.toHaveBeenCalledWith(expect.anything(), "hash");
     expect(mocks.createProof).not.toHaveBeenCalled();
-    // A device unlocked before the cutoff (its proof is still valid) is refused too.
+    // A device unlocked before the cutoff (its proof is still valid) is refused
+    // too, exactly like one at a turned-off station.
+    mocks.eventFind.mockResolvedValueOnce({ ...event, checkInStationPinHash: null });
+    const disabledBootstrap = await POST(request("bootstrap"));
     const bootstrap = await POST(request("bootstrap"));
-    expect({ status: bootstrap.status, body: await bootstrap.json() }).toEqual(disabled);
+    expect({ status: bootstrap.status, body: await bootstrap.json() }).toEqual({ status: disabledBootstrap.status, body: await disabledBootstrap.json() });
+    expect(bootstrap.status).toBe(401);
     expect(mocks.rsvpFindFirst).not.toHaveBeenCalled();
   });
 
@@ -243,29 +250,86 @@ describe("venue check-in station route", () => {
   });
 
   it("refuses to unlock once the event's failed-PIN cap is reached, before checking the PIN", async () => {
-    mocks.hasRoom.mockResolvedValue(false);
+    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinFailures" ? { count: 51, max: 50 } : { count: 1, max: 20 }));
     const response = await POST(request("unlock", { pin: "12345678" }));
     expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
     expect((await response.json()).error).toMatch(/locked/i);
     expect(mocks.verifyPin).not.toHaveBeenCalled();
-    expect(mocks.hasRoom).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1");
+    // Keyed by the PIN version, so a new PIN reopens the station.
+    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1:v2");
   });
 
-  it("counts only wrong PINs against the event, and reports the lock once when the cap is reached", async () => {
+  it("one address can't use up the event's ceiling", async () => {
+    mocks.recordHit.mockImplementation(async (bucket: string) => (bucket === "checkinStationPinIpFailures" ? { count: 21, max: 20 } : { count: 10, max: 50 }));
+    const response = await POST(request("unlock", { pin: "12345678" }));
+    expect(response.status).toBe(429);
+    expect(mocks.verifyPin).not.toHaveBeenCalled();
+    // The event-wide reservation is given back: this address's guess never ran.
+    expect(mocks.releaseHit).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1:v2");
+  });
+
+  it("reserves each attempt before the PIN, gives it back when right, and reports the lock once when the cap is reached", async () => {
     const ok = await POST(request("unlock", { pin: "12345678" }));
     expect(ok.status).toBe(200);
-    expect(mocks.recordHit).not.toHaveBeenCalled();
+    expect(mocks.releaseHit).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1:v2");
+    expect(mocks.releaseHit).toHaveBeenCalledWith("checkinStationPinIpFailures", "ip:203.0.113.9:event:event_1:v2");
+    expect(mocks.audit).toHaveBeenCalledWith({ action: "CHECK_IN_STATION_UNLOCKED", organisationId: "org_1", targetType: "Event", targetId: "event_1" });
 
+    mocks.audit.mockClear();
+    mocks.releaseHit.mockClear();
     mocks.verifyPin.mockResolvedValue(false);
     const wrong = await POST(request("unlock", { pin: "00000000" }));
     expect(wrong.status).toBe(401);
-    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1");
+    expect(mocks.releaseHit).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
 
     mocks.recordHit.mockResolvedValue({ count: 50, max: 50 });
     await POST(request("unlock", { pin: "00000000" }));
-    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: "org_1", targetId: "event_1" }));
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: "org_1", targetId: "event_1", metadata: { version: 2 } }));
     expect(mocks.opsAlert).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(mocks.opsAlert.mock.calls[0])).not.toContain("00000000");
+  });
+
+  it("answers an unpublished event like an unknown station", async () => {
+    mocks.verifyPin.mockResolvedValue(false);
+    mocks.eventFind.mockResolvedValueOnce(null);
+    const missing = await POST(request("unlock", { pin: "12345678" }));
+    const expected = { status: missing.status, body: await missing.json() };
+    expect(expected).toEqual({ status: 401, body: { ok: false, error: "Unable to open this check-in station." } });
+    for (const status of ["DRAFT", "HIDDEN", "CANCELLED"]) {
+      mocks.verifyPin.mockResolvedValue(true);
+      mocks.eventFind.mockResolvedValueOnce({ ...event, status });
+      const response = await POST(request("unlock", { pin: "12345678" }));
+      expect({ status: response.status, body: await response.json() }).toEqual(expected);
+    }
+    expect(mocks.createProof).not.toHaveBeenCalled();
+  });
+
+  it("refuses the waitlist override unless the station may override capacity", async () => {
+    mocks.rsvpFindFirst.mockResolvedValue({ ...rsvp, status: "WAITLISTED" });
+    const refused = await POST(request("checkInRsvp", { rsvpId: rsvp.id, force: true }));
+    expect(await refused.json()).toMatchObject({ ok: false, needsForce: false });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+
+    mocks.eventFind.mockResolvedValue({ ...event, stationCanOverrideCapacity: true });
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.checkInEventCreate.mockResolvedValue({ id: "history_1" });
+    const allowed = await POST(request("checkInRsvp", { rsvpId: rsvp.id, force: true }));
+    expect(allowed.status).toBe(200);
+    expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: { in: ["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"] } }) }));
+  });
+
+  it("matches a whole email only, and shows other answers only for a scanned guest", async () => {
+    mocks.rsvpFindMany.mockResolvedValue([]);
+    await POST(request("lookup", { query: "ample.te" }));
+    expect(JSON.stringify(mocks.rsvpFindMany.mock.calls[0]![0].where)).not.toContain("guestEmail");
+    await POST(request("lookup", { query: "Guest@Example.test" }));
+    expect(mocks.rsvpFindMany.mock.calls[1]![0].where.OR).toContainEqual({ guestEmail: { equals: "guest@example.test", mode: "insensitive" } });
+
+    const answers = [{ valueText: "+91 90000 12345", field: { key: "phone", label: "Phone" } }];
+    mocks.rsvpFindFirst.mockResolvedValue({ ...rsvp, answers });
+    const searched = await (await POST(request("previewRsvp", { rsvpId: rsvp.id }))).json();
+    expect(searched.data.registrationDetails).toEqual([]);
   });
 });

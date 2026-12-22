@@ -9,9 +9,11 @@ function firstEntry(dayCheckIns: Record<string, string>): string | null {
   return times[0] ?? null;
 }
 
-/** The offline roster includes ticket tokens; it requires the exact CHECK_IN permission (checked in the core). */
+/** The offline roster includes ticket tokens (deprecated) and their hashes; it requires the exact CHECK_IN permission (checked in the core). */
 export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/check-in/roster", null, async (_request, _params, { auth, event }) => {
-  const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id });
+  // Raw ticket tokens and pass QR stay in the mobile roster until the Android
+  // release that matches the hashes (contract 1.4.0, docs/MOBILE_API.md).
+  const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id }, { includeRawTokens: true });
   if (!result.ok) return mobileActionError(result);
   if (!result.data) return mobileError("INTERNAL_ERROR");
   const data = result.data;
@@ -32,8 +34,10 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
       ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns, firstCheckedInAt: firstEntry(row.dayCheckIns) } : {}),
-      ticketToken: row.ticketToken,
+      ticketToken: row.ticketToken!,
+      ticketTokenHash: row.ticketTokenHash,
       ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
+      ...(row.passScanCodeHash ? { passScanCodeHash: row.passScanCodeHash } : {}),
       checkInDetails: row.checkInDetails,
       registrationDetails: row.registrationDetails.map(({ label, value }) => ({ label, value })),
     })),

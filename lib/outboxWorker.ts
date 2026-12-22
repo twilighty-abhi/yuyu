@@ -9,48 +9,77 @@ import {
 import { purgeExpiredOperationalData } from "@/lib/retention";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
+import { withPooledEmailTransport } from "@/lib/email/transporter";
+import { createSendBudget, getEmailSendRate, redisSendCounter, sendSpacingMs, type SendCounter } from "@/lib/email/sendRate";
 
 const OUTBOX_WORKER_INTERVAL_MS = 60_000;
-/** Messages claimed per batch inside one scheduler pass. */
-export const OUTBOX_DRAIN_BATCH = 20;
+/** Most messages claimed in one batch inside a pass. */
+export const OUTBOX_DRAIN_BATCH_MAX = 100;
 /**
- * Batches per scheduler pass. One batch of 20 a minute is deliberately gentle:
- * every message opens its own SMTP connection and login, and draining 50 at a
- * time for 40 s made Gmail/Workspace refuse logins mid-broadcast ("454 4.7.0
- * Too many login attempts"). Large sends take longer, which is acceptable.
- */
-export const OUTBOX_DRAIN_MAX_BATCHES = 1;
-/**
- * Upper bound on how long one pass keeps draining when more than one batch is
- * allowed. Well under the one-minute cadence and a typical proxy timeout for
- * `POST /api/internal/outbox`; overlapping passes (the worker and the external
- * scheduler, or several replicas) are safe because each message is claimed
- * individually.
+ * Upper bound on how long one pass keeps draining. Well under the one-minute
+ * cadence and a typical proxy timeout for `POST /api/internal/outbox`;
+ * overlapping passes (the worker and the external scheduler, or several
+ * replicas) are safe because each message is claimed individually and every
+ * pass draws on the same per-minute send budget.
  */
 export const OUTBOX_DRAIN_BUDGET_MS = 40_000;
 
+export type DrainOptions = {
+  /** Emails per clock minute; read from instance settings when omitted. */
+  perMinute?: number;
+  /** Shared send counter; Redis when REDIS_URL is set when omitted, null for local only. */
+  counter?: SendCounter | null;
+  budgetMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
- * Deliver batches until nothing is due, the batch or time budget is spent, or
- * a whole batch failed (the mail server is likely down: wait for the next pass
- * rather than burn through the retry schedule of the entire queue).
+ * Deliver due email at the configured rate (docs/DECISIONS.md, 2026-12-22):
+ * at most `perMinute` sends per clock minute across all replicas, spaced at
+ * least sendSpacingMs apart within this pass, over one pooled SMTP connection.
+ * The pass ends when nothing is due, the minute's allowance or the time budget
+ * is spent, the SMTP login or connection fails, or a whole batch failed (the
+ * mail server is likely down: wait for the next pass rather than burn through
+ * the retry schedule of the entire queue). Transactional kinds still go first.
  */
-export async function drainOutbox(options: { batch?: number; maxBatches?: number; budgetMs?: number; now?: () => number } = {}) {
-  const batch = options.batch ?? OUTBOX_DRAIN_BATCH;
-  const maxBatches = options.maxBatches ?? OUTBOX_DRAIN_MAX_BATCHES;
+export async function drainOutbox(options: DrainOptions = {}) {
+  const perMinute = options.perMinute ?? (await getEmailSendRate()).perMinute;
   const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? realSleep;
   const deadline = now() + (options.budgetMs ?? OUTBOX_DRAIN_BUDGET_MS);
-  let sent = 0;
-  let failed = 0;
-  for (let batches = 1; ; batches += 1) {
-    const result = await deliverOutboxBatchWithCount(batch);
-    sent += result.sent;
-    failed += result.failed;
-    if (result.due < batch) break;
-    if (batches >= maxBatches) break;
-    if (result.sent === 0 && result.failed > 0) break;
-    if (now() >= deadline) break;
-  }
-  return { sent, failed };
+  const spacing = sendSpacingMs(perMinute);
+  const budget = createSendBudget({ perMinute, counter: options.counter === undefined ? redisSendCounter() : options.counter, now });
+  const batch = Math.min(perMinute, OUTBOX_DRAIN_BATCH_MAX);
+  let lastSendAt = Number.NEGATIVE_INFINITY;
+
+  // Spend from the minute's allowance first, so a spent allowance ends the pass
+  // without waiting; then keep the spacing from the previous send.
+  const reserve = async () => {
+    const wait = Math.max(0, lastSendAt + spacing - now());
+    if (now() + wait >= deadline) return false;
+    if (!(await budget.take())) return false;
+    if (wait > 0) await sleep(wait);
+    lastSendAt = now();
+    return true;
+  };
+
+  return withPooledEmailTransport(async () => {
+    let sent = 0;
+    let failed = 0;
+    for (;;) {
+      const result = await deliverOutboxBatchWithCount(batch, { reserve });
+      sent += result.sent;
+      failed += result.failed;
+      if (result.stopped) break;
+      if (result.due < batch) break;
+      if (result.sent === 0 && result.failed > 0) break;
+      if (now() >= deadline) break;
+    }
+    return { sent, failed };
+  });
 }
 
 type OutboxWorkerState = {

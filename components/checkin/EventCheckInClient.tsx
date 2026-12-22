@@ -1073,7 +1073,7 @@ export function EventCheckInClient(props: {
             ) : null}
           </div>
           <p id="check-in-fast-scan-help" className="text-caption text-ink-muted">
-            {fastScanOn ? "Each scan checks in straight away, with no confirm step. Waitlisted and full need the normal flow." : "Check in on each scan without confirming. Saved on this device."}
+            {fastScanOn ? "Each scan checks in straight away, with no confirm step. At walk-in events a free place also confirms a waitlisted pass; otherwise waitlisted and full need the normal flow." : "Check in on each scan without confirming. Saved on this device."}
           </p>
         </div>
         <div className="flex items-center gap-2.5">

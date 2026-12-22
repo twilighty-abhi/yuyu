@@ -18,6 +18,7 @@ import { isProjectGalleryVisible } from "@/lib/core/judging";
 import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
+import { groupPagePath } from "@/lib/passPaths";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 
@@ -145,6 +146,16 @@ export default async function EventPage({ params }: Props) {
   // (pages without saved sections keep it off), and count crew tickets as
   // "going" only where the count is shown and the wording is per person.
   const crewSectionOn = page?.sections.some((section) => section.type === EventPageSectionType.CREW && section.isVisible) ?? false;
+  // A grouped event registers only through its group (docs/EVENT_GROUPS.md):
+  // point to the group page, but only once that page is published, so a
+  // hidden group is never revealed.
+  const group =
+    event.eventGroupId && event.status === "PUBLISHED" && event.endDateTime > new Date()
+      ? await prisma.eventGroup.findFirst({
+          where: { id: event.eventGroupId, organisationId: org.id, isPublished: true },
+          select: { title: true, slug: true },
+        })
+      : null;
   const [crew, crewCount] = await Promise.all([
     crewSectionOn ? listPublicCrew(event.id) : Promise.resolve([]),
     event.showRegistrationCount && event.registrationMode !== RegistrationMode.TEAM
@@ -224,6 +235,11 @@ export default async function EventPage({ params }: Props) {
         !isRegistrationClosed(event)
       }
       registrationFull={event.capacity != null && confirmed >= event.capacity}
+      groupEntry={
+        group
+          ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }
+          : null
+      }
       approvalRequired={event.privacyType === EventPrivacyType.APPROVAL_REQUIRED}
       team={publicTeamRegistrationConfig(event)}
       judging={{

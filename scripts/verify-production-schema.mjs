@@ -183,6 +183,42 @@ try {
     "InstanceSetting.privacyOperatorName", "InstanceSetting.privacyContactEmail", "InstanceSetting.privacyChildrenEnabled",
     "InstanceSetting.privacyChildrenText", "InstanceSetting.privacyUpdatedAt", "EventGroup.personalDataRemovedAt", "PassBooking.dataRemovedAt",
   ].filter((column) => !privacyColumnNames.has(column)));
+  // Event-group passes (20261223000000_group_passes) and walk-in registrations
+  // (20261230000000_walk_in_entry; its Event columns and CHECKs are above).
+  const [passTables, passColumns, passConstraints, passIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name IN ('Pass', 'PassBooking', 'PassAnswer')
+    `,
+    prisma.$queryRaw`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name IN ('RSVP', 'EventGroup')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype
+      FROM pg_constraint
+      WHERE conname IN ('RSVP_pass_attendee_key', 'RSVP_crew_without_pass', 'EventGroup_accent_color_hex', 'RSVP_passId_fkey')
+    `,
+    prisma.$queryRaw`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname IN ('RSVP_eventId_passId_key', 'Pass_scanCode_key', 'Pass_viewToken_key', 'PassBooking_manageTokenHash_key', 'PassBooking_eventGroupId_contactEmail_key')
+    `,
+  ]);
+  const passTableNames = new Set(passTables.map((row) => row.table_name));
+  const passColumnNames = new Set(passColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const passConstraintNames = new Set(passConstraints.map((row) => row.conname));
+  const passIndexNames = new Set(passIndexes.map((row) => row.indexname));
+  missing.push(
+    ...["Pass", "PassBooking", "PassAnswer"].filter((table) => !passTableNames.has(table)),
+    ...["RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor"].filter((column) => !passColumnNames.has(column)),
+    ...["RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex"].filter((name) => !passConstraintNames.has(name)),
+    // Deleting a pass that still has registrations is refused, never cascaded.
+    ...(passConstraints.some((row) => row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]),
+    ...["RSVP_eventId_passId_key", "Pass_scanCode_key", "Pass_viewToken_key", "PassBooking_manageTokenHash_key", "PassBooking_eventGroupId_contactEmail_key"].filter((name) => !passIndexNames.has(name)),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

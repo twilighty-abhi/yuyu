@@ -15,6 +15,8 @@ import { PublishEventGroupButton } from "@/components/event-groups/PublishEventG
 import { RemoveGroupPersonalDataButton } from "@/components/event-groups/RemoveGroupPersonalDataButton";
 import { getGroupPersonalDataStatus } from "@/lib/core/groupPersonalData";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
+import { GroupLinkShare } from "@/components/event-groups/GroupLinkShare";
+import { getRequestOrigin } from "@/lib/publicUrl";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
 
@@ -32,6 +34,8 @@ export default async function EventGroupPage({ params }: Props) {
   if (!personalData) notFound();
   const storedDetails = personalData.guardianDetails + personalData.consents + personalData.answers;
   const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
+  // Only a published group page is worth sharing: an unpublished one is a 404 for everyone else.
+  const publicUrl = group.isPublished ? `${await getRequestOrigin()}${groupPagePath(organisation.slug, group.slug)}` : null;
 
   return (
     <div className="flex flex-col gap-7">
@@ -44,7 +48,7 @@ export default async function EventGroupPage({ params }: Props) {
         <div className="flex flex-col gap-3 rounded-lg border border-line bg-subtle p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-body-ui text-ink" role="status">
             {group.isPublished
-              ? "Published: people can register on the group page. Each person's pass QR checks them in at each event they registered for."
+              ? "Published: people can register on the group page. Each person's pass QR checks them in at each event they registered for, and adds them at walk-in events."
               : "Not published: registration opens once you publish the group. Publish at least one of its events first."}{" "}
             <Link href={groupPagePath(organisation.slug, group.slug)} className="font-semibold underline underline-offset-4">
               {group.isPublished ? "Open the group page" : "Preview the group page"}
@@ -52,6 +56,7 @@ export default async function EventGroupPage({ params }: Props) {
           </p>
           <PublishEventGroupButton organisationSlug={organisation.slug} groupId={group.id} isPublished={group.isPublished} />
         </div>
+        {publicUrl ? <GroupLinkShare url={publicUrl} groupSlug={group.slug} /> : null}
       </div>
 
       <EventGroupDetailsForm

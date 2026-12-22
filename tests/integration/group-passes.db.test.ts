@@ -384,7 +384,7 @@ describe.sequential("event-group passes", () => {
       await ageBooking(first.booking.id);
 
       const again = await bookGroupPasses(booking(group, [{ name: "Someone Else", eventIds: [event.id] }], { contactEmail: first.contactEmail.toUpperCase() }), { userId: null });
-      expect(again).toEqual({ ok: true, data: { kind: "existing" } });
+      expect(again).toEqual({ ok: true, data: { kind: "existing", linkSent: true } });
       await expect(prisma.passBooking.count({ where: { eventGroupId: group.id } })).resolves.toBe(1);
       await expect(prisma.pass.count({ where: { eventGroupId: group.id } })).resolves.toBe(before.passes);
       await expect(prisma.rSVP.count({ where: { eventId: event.id } })).resolves.toBe(before.rsvps);
@@ -396,9 +396,9 @@ describe.sequential("event-group passes", () => {
       expect(stored.manageTokenHash).toBe(hashPassManageToken(emails[1]!.manageToken));
       await expect(getManageView(first.manageToken)).resolves.toBeNull();
 
-      // Within the cooldown a third attempt gets the same reply and sends nothing.
+      // Within the cooldown a third attempt sends nothing and says no link was sent.
       const third = await bookGroupPasses(booking(group, [{ eventIds: [event.id] }], { contactEmail: first.contactEmail }), { userId: null });
-      expect(third).toEqual({ ok: true, data: { kind: "existing" } });
+      expect(third).toEqual({ ok: true, data: { kind: "existing", linkSent: false } });
       expect((await outboxFor(first.booking.id)).map((row) => row.reason)).toEqual(["booked", "existing"]);
       await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: stored.manageTokenHash });
     });

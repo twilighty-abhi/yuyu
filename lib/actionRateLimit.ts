@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { headers } from "next/headers";
 import {
   checkRateLimitById,
+  checkPassManageLinkRateLimit,
   checkRegistrationRateLimit,
   getClientIpFromHeaders,
   type Bucket,
@@ -31,6 +32,12 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
 export async function isRegistrationRateLimited(email?: string | null) {
   const ip = getClientIpFromHeaders(await headers());
   return !(await checkRegistrationRateLimit(ip, email));
+}
+
+/** Event-group manage-link emails: `passManageLinkIp` per client address and `passManageLinkEmail` per email. */
+export async function isPassManageLinkRateLimited(email?: string | null) {
+  const ip = getClientIpFromHeaders(await headers());
+  return !(await checkPassManageLinkRateLimit(ip, email));
 }
 
 /**

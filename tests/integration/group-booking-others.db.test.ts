@@ -269,7 +269,7 @@ describe.sequential("registering others in an event group", () => {
     const first = input(group, [{ name: "Mia One", eventIds: [event.id] }]);
     await bookGroupPasses(first, { userId: null });
     const again = input(group, [{ name: "Mia One", eventIds: [event.id] }, { name: "Noa Two", eventIds: [event.id] }], { contactEmail: first.contactEmail });
-    expect(await bookGroupPasses(again, { userId: null })).toEqual({ ok: true, data: { kind: "existing" } });
+    expect(await bookGroupPasses(again, { userId: null })).toMatchObject({ ok: true, data: { kind: "existing" } });
     expect(await prisma.pass.count({ where: { eventGroupId: group.id } })).toBe(1);
   });
 

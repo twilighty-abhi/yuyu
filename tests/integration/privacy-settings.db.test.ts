@@ -16,7 +16,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
-import { BASE_PRIVACY_SECTIONS, BASE_PRIVACY_UPDATED, DEFAULT_PRIVACY_CHILDREN_TEXT, privacyParagraphs } from "@/lib/privacyPolicy";
+import { BASE_PRIVACY_SECTIONS, BASE_PRIVACY_UPDATED, BASE_PRIVACY_UPDATED_AT, DEFAULT_PRIVACY_CHILDREN_TEXT, privacyParagraphs } from "@/lib/privacyPolicy";
 import { getPrivacyPolicy, invalidatePrivacyPolicy } from "@/lib/privacySettings";
 import { resetPrivacySettings, savePrivacySettings, saveHostingCreditSettings } from "@/app/actions/instance-settings";
 
@@ -72,7 +72,10 @@ describe("privacy page instance settings", () => {
     expect(await children()).toEqual(privacyParagraphs(DEFAULT_PRIVACY_CHILDREN_TEXT));
     const policy = await getPrivacyPolicy();
     expect(policy.sections.find((section) => section.id === "contact")!.body).toContain("privacy@riverside.example");
-    expect(policy.updated).not.toBe(BASE_PRIVACY_UPDATED);
+    // A save after the built-in policy's date shows the save's date (UTC).
+    const savedAt = row!.privacyUpdatedAt!;
+    const savedLabel = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(savedAt);
+    expect(policy.updated).toBe(savedAt.getTime() > BASE_PRIVACY_UPDATED_AT ? savedLabel : BASE_PRIVACY_UPDATED);
 
     const [audit] = await audits("PRIVACY_SETTINGS_UPDATED");
     expect(audit).toMatchObject({ targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID });

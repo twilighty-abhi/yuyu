@@ -133,6 +133,8 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
     }),
     /** An event crew ticket: managed in Guests → Crew, never edited or removed here. */
     isCrew: rsvp.isCrew,
+    /** Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry"). */
+    isWalkIn: rsvp.isWalkIn,
     /** Custom check-in lists this guest is in (never changes entry check-in). */
     listCheckIns: rsvp.checkInListRecords.map((record) => ({
       listName: record.list.archived ? `${record.list.name} (archived)` : record.list.name,

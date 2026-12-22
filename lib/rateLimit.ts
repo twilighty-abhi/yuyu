@@ -14,6 +14,8 @@ export type Bucket =
   | "rsvp"
   | "rsvpIp"
   | "rsvpEmail"
+  | "passManageLinkIp"
+  | "passManageLinkEmail"
   | "feedback"
   | "upload"
   | "invite"
@@ -61,6 +63,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // email, which is what actually stops one person flooding an event.
   rsvpIp: { max: 100, windowMs: 60_000 },
   rsvpEmail: { max: 10, windowMs: 60_000 },
+  // Event-group manage-link emails (lost pass, repeat registration): strict
+  // per email, because each one goes to that inbox and rotates its link, and
+  // generous per address, because a whole venue's families share one network.
+  // Kept apart from `passwordReset` so neither can use up the other.
+  passManageLinkIp: { max: 100, windowMs: 60 * 60_000 },
+  passManageLinkEmail: { max: 5, windowMs: 60 * 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.
@@ -352,6 +360,19 @@ export function rateLimitSubject(value: string) {
 export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
   const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
   if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(email)));
+  const results = await Promise.all(checks);
+  return results.every(Boolean);
+}
+
+/**
+ * Event-group manage-link emails (docs/SECURITY.md): `passManageLinkIp` per
+ * client address and `passManageLinkEmail` per normalised email. Returns true
+ * if allowed. lib/core/groupPasses.ts also sends at most one link per booking
+ * an hour.
+ */
+export async function checkPassManageLinkRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
+  const checks = [checkRateLimitById("passManageLinkIp", `ip:${ip}`)];
+  if (email?.trim()) checks.push(checkRateLimitById("passManageLinkEmail", rateLimitSubject(email)));
   const results = await Promise.all(checks);
   return results.every(Boolean);
 }

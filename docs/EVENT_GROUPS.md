@@ -17,25 +17,35 @@ exactly as before.
 
 ## Status
 
-What ships now:
+Everything on this page is built:
 
-- Creating, editing and deleting groups, with their settings, accent colour
-  and questions; adding one-off events as **main entry** or **activity**.
+- Creating, editing and deleting groups, with their settings, cover image,
+  accent colour and questions; adding one-off events as **main entry** or
+  **activity**.
 - The public group page at `/{orgSlug}/g/{groupSlug}`, registering through
   it, one pass per person with its own QR code, the pass page, the booking's
   manage page, one confirmation email per booking, and lost-pass recovery.
 - Registering others: with **People per booking** above 1, one contact
   registers several people, each with their own pass, places and events, and
   can print every pass at once.
+- [Publishing](#publishing), and [scanning](#scanning) pass QR codes at the
+  check-in desk, the PIN door station, check-in lists, offline check-in and
+  the mobile API, with the [main-entry note](#main-entry-note).
+- The [organiser side of bookings](#organiser-side-of-bookings) (**Check in
+  all**, booking columns and filters), [walk-in entry](#walk-in-entry),
+  [fast scan mode](#fast-scan-mode) and [removing personal
+  details](#removing-personal-details) after a group ends.
 - Rules that keep a grouped event compatible with the group, and the
   `PASS_REQUIRED` refusal for registrations that bypass the group.
 
-Pass scanning and publishing are built (see [Scanning](#scanning) and
-[Publishing](#publishing)). Until a group is published, the public group page
-and lost-pass form answer "not found" to everyone except the organisation's
-owners and admins, who see an unpublished group as a preview and can register
-on it to try the flow, and an event in a group **accepts no registrations
-outside the group**.
+Until a group is published, the public group page and lost-pass form answer
+"not found" to everyone except the organisation's owners and admins, who see
+an unpublished group as a preview and can register on it to try the flow. An
+event in a group **accepts no registrations outside the group**: its own
+public page links to the group page once the group is published (or says no
+registration is needed at a walk-in-only event), and keeps a closed
+registration card while the group is unpublished, so a hidden group is never
+revealed.
 
 ## Main entry and activities
 
@@ -49,7 +59,7 @@ Every event in a group has a role (`Event.groupRole`):
 A group may have any mix, including no main entry at all (a college fest of
 independent competitions). The organiser screen lists main entry first, then
 activities, each by start time (`compareGroupEvents` in
-`lib/core/eventGroups.ts`); the public page will use the same order.
+`lib/core/eventGroups.ts`), and the public group page uses the same order.
 
 ## Settings
 
@@ -263,8 +273,9 @@ offline mode keep one-person check-in.
 
 For registration managers (organisation owners and admins, or the event's
 **Registrations** grant), Guests · People shows on a pass registration who
-booked it (**Booked by**, for people other than the contact), **Minor**, and
-under **Answers**: the contact's name and email, the guardian's name and
+booked it (**Booked by**, for people other than the contact), **Minor**,
+**Walk-in** for someone added at the door (`RSVP.isWalkIn`), and under
+**Answers**: the contact's name and email, the guardian's name and
 phone for a minor, and the group's answers (the pass's "each person" answers
 and the booking's "once per booking" answers), in the group's question
 order.
@@ -279,7 +290,8 @@ answer.
 The attendee CSV of a grouped event appends, after the existing columns:
 **Pass holder**, **Booking contact**, **Booking contact email**, **Minor**,
 **Parent or guardian**, **Guardian phone**, then one column per group
-question. Events outside a group keep their columns.
+question, then **Walk-in** (`Yes`/`No`). Events outside a group keep their
+columns.
 
 ## The pass page
 
@@ -320,19 +332,23 @@ or not the group is published, because the token itself is the permission.
 ## Lost passes
 
 The group page has a "lost your pass?" form (`requestLostPass`). It takes an
-email and always gives the same reply ("If that email has registered for
-this group, we've sent it a new link to its passes."), whether or not a
-booking exists. When one does, a new manage token replaces the old one and
-the new link is emailed. It answers only for published groups, and it is
-rate limited per IP address and per email. A booking's manage link is
-reissued at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for
-here or by registering again, and both draw on the same strict per-email
-budget (5 an hour, `pass-manage:` key in the `passwordReset` limit). Someone
-who knows an address can therefore send it only a few emails a day and
-rotate its manage link rarely; the reply here is the same either way. A
-new link replaces only the manage link: pass links and QR codes keep
-working. Registering again with an email that already has a booking says so
-on the form (see [Security](SECURITY.md)); the lost-pass form never does.
+email and always gives the same reply (`LOST_PASS_REPLY`: "If that email
+has registered for this group, we've sent it a new link to its passes. We
+send at most one an hour, …"), whether or not a booking exists. When one
+does, a new manage token replaces the old one and the new link is emailed.
+It answers only for published groups. A booking's manage link is reissued
+at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for here or by
+registering again, and both draw on their own limits: `passManageLinkEmail`
+(5 an hour per email) and `passManageLinkIp` (100 an hour per address, so a
+venue network full of families is not blocked). Neither is shared with
+account password resets. A request over the limit gets "Too many attempts",
+never the usual reply. Someone who knows an address can therefore send it
+only a few emails a day and rotate its manage link rarely; the reply here is
+the same either way. A new link replaces only the manage link: pass links
+and QR codes keep working. Registering again with an email that already has
+a booking says so on the form (see [Security](SECURITY.md)), and says
+whether a new manage link was emailed this time; the lost-pass form never
+reveals a booking.
 
 ## Emails
 
@@ -535,12 +551,6 @@ Unpublishing closes the group page, new bookings and lost-pass requests
 (which only work on published groups): existing passes keep scanning at
 every event they are registered for, and their manage links keep working.
 
-Offline check-in: a cancelled registration is not in the offline roster, so
-a pass whose registration for this event was cancelled shows "This pass isn't
-in the offline roster" offline, where the online desk shows the cancellation.
-A roster records whether the event is in a group (`isGrouped`), so offline
-pass codes at events outside any group are answered like unknown tickets.
-
 ## Scanning
 
 Every place that reads a ticket code uses one resolver,
@@ -558,7 +568,9 @@ Every place that reads a ticket code uses one resolver,
    "Already checked in".
 4. A valid pass of this group with no registration for this event answers
    **Not registered for this event** (`NOT_REGISTERED`; 409 on the mobile
-   API and the PIN station).
+   API and the PIN station), except at an event that takes walk-ins, where
+   the desk and an allowed station offer to add them (see [Walk-in
+   entry](#walk-in-entry)).
 5. An unknown code, and a pass from another group or organisation, get the
    same answer as an unknown ticket, so a scan never reveals whether a pass
    exists elsewhere. Events outside any group never resolve passes.
@@ -577,6 +589,12 @@ Offline rosters saved before this change carry no pass codes (and no
 `version`); scanning a pass against one asks the operator to refresh the
 roster instead of saying the ticket is unknown. The mobile roster DTO gains
 an optional `passScanCode`, handled like `ticketToken`.
+
+Offline check-in: a cancelled registration is not in the offline roster, so
+a pass whose registration for this event was cancelled shows "This pass isn't
+in the offline roster" offline, where the online desk shows the cancellation.
+A roster records whether the event is in a group (`isGrouped`), so offline
+pass codes at events outside any group are answered like unknown tickets.
 
 The scan code is a bearer value for staff check-in only: it never opens a
 page, and it is never logged, audited, or sent to analytics or webhooks.
@@ -815,8 +833,9 @@ Rules:
   when (shown on the group page) and each booking gets
   `PassBooking.dataRemovedAt`, so the personal data export reports
   `personalDetailsRemovedAt` and `isMinor: null` ("no longer known") rather
-  than blanks that look as if nothing was ever asked. Any future guest list
-  column or CSV that shows these fields must do the same.
+  than blanks that look as if nothing was ever asked. Guests · People
+  (**Personal details: Removed on …**) and the attendee CSV (**Minor**:
+  `Removed`) do the same; any new place that shows these fields must too.
 - **Audited without personal data**: `EVENT_GROUP_PERSONAL_DATA_REMOVED`
   with the three counts.
 

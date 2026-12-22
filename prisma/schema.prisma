@@ -572,7 +572,8 @@ model EventGroup {
   timezone                String
   location                String    @default("")
   mapLinkUrl              String?
-  /// Public group page switch. It stays false until pass scanning exists.
+  /// Public group page switch (docs/EVENT_GROUPS.md, "Publishing"): set by
+  /// setEventGroupPublished; false keeps the page to owners/admins as a preview.
   isPublished             Boolean   @default(false)
   /// People one contact may register in one booking; 1 turns off registering
   /// others. A CHECK constraint keeps it in 1..20.

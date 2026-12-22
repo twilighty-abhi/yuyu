@@ -284,10 +284,15 @@ describe.sequential("booking check-in and guest list", () => {
     const response = await csvFor(adminId);
     expect(response.status).toBe(200);
     const [header, ...lines] = (await response.text()).replace(/^﻿/, "").trim().split(/\r?\n/);
-    expect(header).toContain("Pass holder,Booking contact,Booking contact email,Minor,Parent or guardian,Guardian phone,Track,City");
+    // "Walk-in" comes last, after the group questions, so earlier columns keep their positions.
+    expect(header!.endsWith("Pass holder,Booking contact,Booking contact email,Minor,Parent or guardian,Guardian phone,Track,City,Walk-in")).toBe(true);
     const joLine = lines.find((line) => line.startsWith("Jo Tan"))!;
     // The phone cell is guarded against spreadsheet formulas, as every CSV cell is.
-    expect(joLine).toContain(`Jo Tan,Ivy Tan,${contactEmail},Yes,Ivy Tan,'+447700900123,Data,Springfield`);
+    expect(joLine.endsWith(`Jo Tan,Ivy Tan,${contactEmail},Yes,Ivy Tan,'+447700900123,Data,Springfield,No`)).toBe(true);
+    await prisma.rSVP.updateMany({ where: { eventId: event.id, guestName: "Jo Tan" }, data: { isWalkIn: true } });
+    const walkInLine = (await (await csvFor(adminId)).text()).split(/\r?\n/).find((line) => line.startsWith("Jo Tan"))!;
+    expect(walkInLine.endsWith(",Data,Springfield,Yes")).toBe(true);
+    await prisma.rSVP.updateMany({ where: { eventId: event.id, guestName: "Jo Tan" }, data: { isWalkIn: false } });
     const filtered = await (await csvFor(adminId, `?answer=${encodeURIComponent(groupAnswerParam(track.id, "Data"))}`)).text();
     expect(filtered).toContain("Jo Tan");
     expect(filtered).not.toContain("\nIvy Tan,");

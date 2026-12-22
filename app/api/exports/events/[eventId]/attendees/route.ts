@@ -33,9 +33,9 @@ function isFiltered(view: AttendeeListView) {
 
 /**
  * Events in an event group (docs/EVENT_GROUPS.md): pass holder, booking
- * contact and guardian columns, then one column per group question, last so
- * existing columns keep their positions. Empty cells for registrations
- * without a pass.
+ * contact and guardian columns, then one column per group question, then
+ * "Walk-in" (Yes for someone added at the door), last so existing columns
+ * keep their positions. Empty pass cells for registrations without a pass.
  */
 const PASS_COLUMNS = ["Pass holder", "Booking contact", "Booking contact email", "Minor", "Parent or guardian", "Guardian phone"];
 
@@ -163,7 +163,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label)] : [])],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in"] : [])],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -204,7 +204,7 @@ export async function GET(request: Request, context: RouteContext) {
             ...days.map((day) => dayCheckIns.get(day.date) ?? ""),
             ...lists.map((list) => listCheckIns.get(list.id) ?? ""),
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
-            ...(groupFields ? passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields) : []),
+            ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No"] : []),
           ];
         });
         yield rows;

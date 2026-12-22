@@ -12,6 +12,7 @@ import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails"
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
+import { isScanCodeShape } from "@/lib/passPaths";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
@@ -21,7 +22,7 @@ import type { CheckInDay } from "@/lib/checkInDays";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
-  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn"]),
+  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn", "fastScan"]),
   pin: z.string().trim().regex(/^\d{8}$/).optional(), rawInput: z.string().trim().min(1).max(2048).optional(),
   rsvpId: z.string().trim().min(1).max(128).optional(), query: z.string().trim().min(2).max(200).optional(), force: z.boolean().optional(),
   /** "recent": the keyset cursor from the previous page of Recent check-ins. */
@@ -30,7 +31,7 @@ const bodySchema = z.object({
   overrideCapacity: z.boolean().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.action === "unlock" && !value.pin) ctx.addIssue({ code: "custom", path: ["pin"], message: "PIN is required." });
-  if (["previewToken", "previewWalkIn", "admitWalkIn"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
+  if (["previewToken", "previewWalkIn", "admitWalkIn", "fastScan"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
   if (["previewRsvp", "checkInRsvp", "undo"].includes(value.action) && !value.rsvpId) ctx.addIssue({ code: "custom", path: ["rsvpId"], message: "RSVP is required." });
   if (value.action === "lookup" && !value.query) ctx.addIssue({ code: "custom", path: ["query"], message: "Search query is required." });
 });
@@ -91,7 +92,11 @@ export async function POST(request: Request) {
     ]);
     return NextResponse.json({ ok: true, data: { organisationName: event.organisation.name, organisationLogoUrl: event.organisation.logoUrl, eventId: event.id, eventTitle: event.title, registrationFields: form?.fields ?? [], stats, ...(day ? { checkInDay: day } : {}), recent: recent.rows, recentNextCursor: recent.nextCursor } });
   }
-  if (input.action === "previewWalkIn" || input.action === "admitWalkIn") {
+  // Fast scan mode (no confirm tap): a pass at an event this station may add
+  // walk-ins to goes through admitWalkIn, never overriding capacity; anything
+  // else is checked in like a confirmed preview, never with the waitlist override.
+  const fastWalkIn = input.action === "fastScan" && allowsWalkIns(event) && event.stationCanAdmitWalkIns && isScanCodeShape(parseCheckInPayload(input.rawInput!));
+  if (input.action === "previewWalkIn" || input.action === "admitWalkIn" || fastWalkIn) {
     // Walk-in entry (docs/EVENT_GROUPS.md): only when the event takes walk-ins
     // and an admin allowed this station to add them; otherwise the same
     // "Not registered" answer as the ordinary preview.
@@ -103,7 +108,7 @@ export async function POST(request: Request) {
       const preview = await previewWalkIn(event, token, { kind: "station" });
       return preview ? NextResponse.json({ ok: true, data: preview }) : notRegistered();
     }
-    const outcome = await admitWalkIn(event.id, token, { kind: "station" }, { overrideCapacity: Boolean(input.overrideCapacity), day: day?.date ?? null, source: "venue-station" });
+    const outcome = await admitWalkIn(event.id, token, { kind: "station" }, { overrideCapacity: input.action === "admitWalkIn" && Boolean(input.overrideCapacity), day: day?.date ?? null, source: "venue-station" });
     switch (outcome.state) {
       case "full": return NextResponse.json({ ok: false, error: walkInFullMessage(outcome.placesTaken, outcome.capacity), code: "CAPACITY_FULL", placesTaken: outcome.placesTaken, capacity: outcome.capacity }, { status: 409 });
       case "not-allowed": return notRegistered();
@@ -129,7 +134,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, data: page });
   }
   let rsvp: StationRsvp | null = null;
-  if (input.action === "previewToken") {
+  if (input.action === "previewToken" || input.action === "fastScan") {
     const token = input.rawInput ? parseCheckInPayload(input.rawInput) : null;
     if (!token) return failure("Could not read a ticket code from that input.");
     rsvp = await prisma.rSVP.findFirst({ where: { eventId: event.id, checkInToken: token }, include: rsvpInclude });

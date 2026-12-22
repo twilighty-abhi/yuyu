@@ -697,6 +697,51 @@ offline roster carries `walkIns`; offline, scanning a pass that isn't in the
 roster at such an event says "Walk-ins need a connection" and nothing is
 queued. Registered people still check in offline as before.
 
+## Fast scan mode
+
+A per-device switch, **Fast scan**, on the signed-in desk and the PIN door
+station (off by default; stored in the browser's `localStorage`, never on
+the server). When it is off, the desk works exactly as before.
+
+- **No confirm tap.** Each scan (camera or typed code) makes one call:
+  `fastScan` (`fastScanForUser` in `lib/core/checkin.ts`) at the desk, the
+  station's `fastScan` action at the station. A ticket, or a pass registered
+  here, is checked in as a confirmed preview would be. At an event that takes
+  walk-ins (and, at the station, only with **Door station can add
+  walk-ins**) a pass goes through `admitWalkIn`, so it is added, confirmed
+  from the waitlist or checked in under the Event lock. Fast scan **never**
+  uses the waitlist override or the capacity override: those stay in the
+  normal flow, so a host must turn fast scan off to let someone in past a
+  full event.
+- **Results.** A large result for about a second (`FAST_SCAN_RESULT_MS`),
+  then "Ready to scan": **Checked in** (green), **Added and checked in**
+  (dark), **Already checked in** (grey), **Full** with the count (red),
+  **Not registered** (marigold) and **Not checked in** with the reason. Each
+  has its own icon, words, tone and vibration pattern, so the status never
+  relies on colour alone; the result is an `aria-live` status. Sound can be
+  muted with the **Sound** switch (also per device); the entrance animation
+  only runs under `prefers-reduced-motion: no-preference`.
+- **Repeats.** The same scanned code is ignored for a few seconds
+  (`FAST_SCAN_REPEAT_MS`), and scans are ignored while a result is on screen
+  or a request is in flight, so one badge held up isn't read again and
+  again. A typed code is never held back.
+- **Count.** The event name and a live count stay on screen: "18 of 20
+  checked in", against the capacity at events that take walk-ins and the
+  confirmed guests otherwise, from the server's numbers plus this device's
+  own scans until the next refresh.
+- **Undo.** **Undo last scan** undoes the last check-in this device made in
+  fast scan (the ordinary undo, so a walk-in's registration is removed and
+  its place freed).
+- **Offline** (desk only): registered guests check in from the saved list
+  and queue as usual; a pass that isn't in the list says walk-ins need a
+  connection, and nothing is queued. Offline check-ins have no Undo until
+  they sync.
+- ID card printing is skipped in fast scan; the badge flow needs the normal
+  flow.
+
+Rules in `components/checkin/fastScan.ts` (unit tested); the screen is
+`components/checkin/FastScanStatus.tsx`.
+
 ## Audit
 
 Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
@@ -752,10 +797,7 @@ step to the people registering.
 
 ## Planned
 
-These parts are designed but not built. Until they ship, this page is the
-only promise.
-
-- **Fast scanning** at the desk and the door station.
+Nothing else is planned for event groups right now.
 
 ## Testing
 
@@ -788,7 +830,14 @@ only promise.
   answer and audited override, waitlist confirmation, `BOTH` quota,
   registration-only refusal, tenant isolation, undo freeing the place, per-day
   walk-ins, the PIN station switches, settings permissions, publishing).
-- Unit: `tests/unit/walk-in-rules.test.ts` (place rules).
+- Unit: `tests/unit/walk-in-rules.test.ts` (place rules) and
+  `tests/unit/fast-scan.test.ts` (fast scan results, repeats, count).
+- PostgreSQL: `tests/integration/fast-scan.db.test.ts` (tickets and passes
+  without a confirm step, walk-ins until full with no override, no waitlist
+  override, isolation, undo, the PIN station).
+- End to end: `tests/e2e/walk-in-entry.spec.ts` (a host with only the PIN
+  link fills an open event) and `tests/e2e/fast-scan.spec.ts` (the same in
+  fast scan mode, with the count, Full, Undo and the per-device switch).
 - Unit: `tests/unit/offline-pass-match.test.ts` (offline roster matching,
   including rosters saved before pass codes).
 - Unit: `tests/unit/activity-overlap.test.ts` (overlap rules: touching

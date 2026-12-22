@@ -16,6 +16,7 @@ import { cn } from "@/lib/cn";
 import { ATTENDANCE_STATE_LABELS, type AttendanceState } from "@/lib/attendanceCheck";
 import { DotFace } from "@/components/brand/DotFace";
 import { MainEntryNote } from "@/components/checkin/MainEntryNote";
+import { MAIN_ENTRY_NOTE_TEXT } from "@/lib/mainEntryNoteRules";
 import {
   checkInBooking,
   checkInByRsvpId,
@@ -25,6 +26,7 @@ import {
   previewCheckInByToken,
   previewWalkIn,
   admitWalkIn,
+  fastScan,
   syncOfflineCheckIns,
   loadRecentCheckIns,
   undoCheckIn,
@@ -65,6 +67,17 @@ import { CheckInDayPicker } from "@/components/checkin/CheckInDayPicker";
 import type { CheckInDay } from "@/lib/checkInDays";
 import { checkInDayHeading } from "@/lib/checkInDayPicker";
 import { placesTakenLabel } from "@/lib/walkInRules";
+import { FastScanStatus, type FastScanResult } from "@/components/checkin/FastScanStatus";
+import {
+  FAST_SCAN_RESULT_MS,
+  FAST_SCAN_SOUND_STORAGE_KEY,
+  FAST_SCAN_STORAGE_KEY,
+  canUndoFastScan,
+  createRepeatFilter,
+  fastScanOutcome,
+  playFastScanFeedback,
+  unlockFastScanAudio,
+} from "@/components/checkin/fastScan";
 
 export type CheckInRecentRow = {
   rsvpId: string;
@@ -192,8 +205,10 @@ export function EventCheckInClient(props: {
    * a scan never adds anyone. The server decides again on every scan.
    */
   walkIns?: { canOverride: boolean } | null;
+  /** The event's capacity, for the fast scan count ("18 of 20") at events that take walk-ins. */
+  capacity?: number | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null } = props;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
   const selectedDate = !stationMode && checkInDay ? checkInDay.date : null;
@@ -366,20 +381,29 @@ export function EventCheckInClient(props: {
     };
   }, [idCardOpen, isOnline, router, scanOpen]);
 
-  const queueLocalCheckIn = useCallback(async (attendee: OfflineAttendee) => {
+  /**
+   * Queues an offline check-in. `quiet` (fast scan mode) leaves the result,
+   * badge, sound and toast to the caller. Resolves "queued", or "already"
+   * when this device already holds one.
+   */
+  const queueLocalCheckIn = useCallback(async (attendee: OfflineAttendee, options: { quiet?: boolean; force?: boolean } = {}): Promise<"queued" | "already" | "none"> => {
     const checkedInAt = new Date().toISOString();
     const roster = await getOfflineRoster(eventId);
     if (!roster) {
       showToast("No offline roster is available for this event.", "error");
-      return;
+      return "none";
     }
     const day = offlineDayFor(roster);
     if (isQueuedOffline(await getPendingOfflineCheckIns(eventId), attendee.rsvpId, day)) {
-      showToast(`${attendee.displayName} is already waiting to sync${day ? ` for ${day.label}` : ""}.`, "info");
-      return;
+      if (!options.quiet) showToast(`${attendee.displayName} is already waiting to sync${day ? ` for ${day.label}` : ""}.`, "info");
+      return "already";
     }
     await saveOfflineRoster(markOfflineCheckIn(roster, attendee.rsvpId, checkedInAt, day));
-    await queueOfflineCheckIn({ eventId, rsvpId: attendee.rsvpId, checkedInAt, force: override, ...(day ? { day: day.date } : {}) });
+    await queueOfflineCheckIn({ eventId, rsvpId: attendee.rsvpId, checkedInAt, force: options.force ?? override, ...(day ? { day: day.date } : {}) });
+    if (options.quiet) {
+      await refreshOfflineState();
+      return "queued";
+    }
     setLastResult({
       rsvpId: attendee.rsvpId,
       displayName: attendee.displayName,
@@ -411,6 +435,7 @@ export function EventCheckInClient(props: {
     playSuccessFeedback();
     await refreshOfflineState();
     showToast(`Checked in offline: ${attendee.displayName}`, "success");
+    return "queued";
   }, [eventId, idCardPrintingEnabled, offlineDayFor, override, refreshOfflineState, showIdCard, showToast]);
 
   const openPreviewForScan = useCallback(
@@ -533,14 +558,151 @@ export function EventCheckInClient(props: {
     });
   }, [dayInput, eventId, idCardPrintingEnabled, organisationSlug, router, showIdCard, showToast, stationMode, stationRequest, walkInDialog]);
 
+  /* ---------- Fast scan mode (docs/EVENT_GROUPS.md, "Fast scan mode") ---------- */
+
+  // Opt-in per device, off by default; the existing confirm flow is unchanged when off.
+  const [fastScanOn, setFastScanOn] = useState(false);
+  const [fastScanSound, setFastScanSound] = useState(true);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        setFastScanOn(window.localStorage.getItem(FAST_SCAN_STORAGE_KEY) === "1");
+        setFastScanSound(window.localStorage.getItem(FAST_SCAN_SOUND_STORAGE_KEY) !== "0");
+      } catch {
+        /* storage unavailable: keep the defaults */
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+  const changeFastScan = (on: boolean) => {
+    setFastScanOn(on);
+    if (on) unlockFastScanAudio();
+    try {
+      window.localStorage.setItem(FAST_SCAN_STORAGE_KEY, on ? "1" : "0");
+    } catch {
+      /* storage unavailable: the switch still works for this visit */
+    }
+  };
+  const changeFastScanSound = (on: boolean) => {
+    setFastScanSound(on);
+    if (on) unlockFastScanAudio();
+    try {
+      window.localStorage.setItem(FAST_SCAN_SOUND_STORAGE_KEY, on ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const [fastShowing, setFastShowing] = useState<FastScanResult | null>(null);
+  const [fastLast, setFastLast] = useState<FastScanResult | null>(null);
+  const [fastBusy, setFastBusy] = useState(false);
+  const fastBusyRef = useRef(false);
+  const fastHoldUntil = useRef(0);
+  const fastClearTimer = useRef<number | null>(null);
+  const repeatFilter = useRef(createRepeatFilter());
+  // The live count: the server's numbers, nudged by this device's scans until the next refresh.
+  const [fastCount, setFastCount] = useState(() => ({ source: stats, delta: 0 }));
+  if (fastCount.source !== stats) setFastCount({ source: stats, delta: 0 });
+  useEffect(() => () => {
+    if (fastClearTimer.current) window.clearTimeout(fastClearTimer.current);
+  }, []);
+
+  const showFastResult = useCallback((result: FastScanResult) => {
+    setFastShowing(result);
+    // Undo stays on the last check-in this device made, until the next one.
+    if (result.rsvpId) setFastLast(result);
+    if (result.rsvpId && result.outcome !== "already") setFastCount((current) => ({ ...current, delta: current.delta + 1 }));
+    playFastScanFeedback(result.outcome, { sound: fastScanSound });
+    fastHoldUntil.current = Date.now() + FAST_SCAN_RESULT_MS;
+    if (fastClearTimer.current) window.clearTimeout(fastClearTimer.current);
+    fastClearTimer.current = window.setTimeout(() => setFastShowing(null), FAST_SCAN_RESULT_MS);
+  }, [fastScanSound]);
+
+  /** Offline fast scan: registered guests from the saved list only; walk-ins need a connection. */
+  const fastScanOffline = useCallback(async (token: string): Promise<FastScanResult> => {
+    const roster = await getOfflineRoster(eventId);
+    if (!roster) return { outcome: "error", name: null, detail: "No offline list on this device. Connect and select Make available offline.", rsvpId: null };
+    const match = matchOfflineAttendee(roster, token);
+    if (match.kind !== "found") {
+      if (match.kind === "pass-not-in-roster") {
+        return { outcome: "not-registered", name: null, detail: roster.walkIns ? "Walk-ins need a connection. Nothing was saved." : "Not in the offline list. Check it in when you're connected.", rsvpId: null };
+      }
+      return { outcome: "error", name: null, detail: match.kind === "stale-roster" ? "The saved list is out of date. Connect and select Refresh roster." : "This ticket is not in the offline list.", rsvpId: null };
+    }
+    const attendee = match.attendee;
+    const gate = gateCheckInForStatus(attendee.status as RsvpStatus, false);
+    if (!gate.ok) return { outcome: "error", name: attendee.displayName, detail: gate.reason, rsvpId: null };
+    if (offlineCheckedInAt(attendee, offlineDayFor(roster))) return { outcome: "already", name: attendee.displayName, detail: "On this device", rsvpId: null };
+    const queued = await queueLocalCheckIn(attendee, { quiet: true, force: false });
+    if (queued === "already") return { outcome: "already", name: attendee.displayName, detail: "Waiting to sync", rsvpId: null };
+    if (queued === "none") return { outcome: "error", name: attendee.displayName, detail: "No offline list on this device.", rsvpId: null };
+    // Offline check-ins can't be undone until they sync, so no Undo here.
+    return { outcome: "checked-in", name: attendee.displayName, detail: "Saved offline: syncs when connected", rsvpId: null };
+  }, [eventId, offlineDayFor, queueLocalCheckIn]);
+
+  /**
+   * One scan, no confirm tap: a large result for about a second, then ready
+   * again. The same code is ignored for a few seconds. Never uses the
+   * waitlist override or a capacity override: those stay in the normal flow.
+   */
+  const runFastScan = useCallback((text: string) => {
+    const token = parseCheckInPayload(text);
+    if (!token) return;
+    const now = Date.now();
+    if (fastBusyRef.current || now < fastHoldUntil.current || repeatFilter.current.seen(token, now)) return;
+    fastBusyRef.current = true;
+    setFastBusy(true);
+    void (async () => {
+      let result: FastScanResult;
+      try {
+        if (!navigator.onLine && !stationMode) {
+          result = await fastScanOffline(token);
+        } else {
+          const res = stationMode
+            ? await stationRequest("fastScan", { rawInput: text })
+            : await fastScan({ organisationSlug, eventId, rawInput: text, ...dayInput });
+          const outcome = fastScanOutcome(res);
+          if (res.ok) {
+            const d = res.data!;
+            result = {
+              outcome,
+              name: d.displayName,
+              detail: [d.walkIn === "promoted" ? "Confirmed from the waitlist" : d.checkInDay ? d.checkInDay.label : null, d.notAtMainEntryToday ? MAIN_ENTRY_NOTE_TEXT : null].filter(Boolean).join(" · ") || null,
+              rsvpId: canUndoFastScan(outcome) || outcome === "already" ? d.rsvpId : null,
+            };
+          } else {
+            result = {
+              outcome,
+              name: null,
+              detail: outcome === "not-registered" ? (walkIns ? "This pass can't be added here." : "Not registered for this event.") : res.error,
+              rsvpId: null,
+            };
+          }
+        }
+      } catch {
+        result = { outcome: "error", name: null, detail: "Check-in could not be completed. Try again.", rsvpId: null };
+        repeatFilter.current.forget(token);
+      }
+      // "Already checked in" shows the person but offers no Undo of someone else's check-in.
+      showFastResult(result.outcome === "already" ? { ...result, rsvpId: null } : result);
+      fastBusyRef.current = false;
+      setFastBusy(false);
+      setManual("");
+      if (result.outcome === "checked-in" || result.outcome === "added") router.refresh();
+    })();
+  }, [dayInput, eventId, fastScanOffline, organisationSlug, router, showFastResult, stationMode, stationRequest, walkIns]);
+
   const onScan = useCallback(
     (text: string) => {
+      if (fastScanOn) {
+        runFastScan(text);
+        return;
+      }
       // Keep a scanned ticket from being replaced while staff confirm or print
       // the attendee currently at the desk.
       if (scanOpen || idCardOpen || walkInDialog) return;
       openPreviewForScan(text);
     },
-    [idCardOpen, openPreviewForScan, scanOpen, walkInDialog],
+    [fastScanOn, idCardOpen, openPreviewForScan, runFastScan, scanOpen, walkInDialog],
   );
 
   /**
@@ -642,6 +804,12 @@ export function EventCheckInClient(props: {
 
   const onManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (fastScanOn) {
+      // A typed code is deliberate: don't hold it back as a repeat.
+      repeatFilter.current.forget(parseCheckInPayload(manual));
+      runFastScan(manual);
+      return;
+    }
     openPreviewForScan(manual);
   };
 
@@ -786,13 +954,14 @@ export function EventCheckInClient(props: {
     }
   };
 
-  const onUndo = (rsvpId: string) => {
+  const onUndo = (rsvpId: string, onDone?: () => void) => {
     startTransition(async () => {
       const res = stationMode ? await stationRequest("undo", { rsvpId }) : await undoCheckIn({ organisationSlug, eventId, rsvpId, ...dayInput });
       if (!res.ok) {
         showToast(res.error, "error");
         return;
       }
+      onDone?.();
       setRecentList((current) => ({ ...current, rows: current.rows.filter((row) => row.rsvpId !== rsvpId) }));
       showToast(res.data?.walkInRemoved ? "Check-in removed. The walk-in registration was removed too, so the place is free again." : "Check-in removed", "success");
       router.refresh();
@@ -880,7 +1049,22 @@ export function EventCheckInClient(props: {
         </section>
       ) : null}
 
-      <div className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Switch id="check-in-fast-scan" checked={fastScanOn} onCheckedChange={changeFastScan} aria-describedby="check-in-fast-scan-help" />
+            <label htmlFor="check-in-fast-scan" className="text-label text-ink">Fast scan</label>
+            {fastScanOn ? (
+              <>
+                <Switch id="check-in-fast-scan-sound" checked={fastScanSound} onCheckedChange={changeFastScanSound} />
+                <label htmlFor="check-in-fast-scan-sound" className="text-label text-ink">Sound</label>
+              </>
+            ) : null}
+          </div>
+          <p id="check-in-fast-scan-help" className="text-caption text-ink-muted">
+            {fastScanOn ? "Each scan checks in straight away, with no confirm step. Waitlisted and full need the normal flow." : "Check in on each scan without confirming. Saved on this device."}
+          </p>
+        </div>
         <div className="flex items-center gap-2.5">
           <Switch id="check-in-override" checked={override} onCheckedChange={setOverride} />
           <label htmlFor="check-in-override" className="text-label text-ink">Override waitlist</label>
@@ -905,6 +1089,21 @@ export function EventCheckInClient(props: {
               <h2 id="scan-title" className="text-h4 text-ink">Scan QR</h2>
               <p className="text-sm text-ink-muted">Point the camera at an attendee ticket QR. Codes contain only a secret ticket link — no personal data in the barcode.</p>
             </div>
+            {fastScanOn ? (
+              <FastScanStatus
+                eventTitle={eventTitle}
+                checkedIn={stats.checkedIn + fastCount.delta}
+                of={walkIns ? capacity : stats.confirmed}
+                showing={fastShowing}
+                last={fastLast}
+                pending={fastBusy || pending}
+                offline={!stationMode && !isOnline}
+                onUndo={(rsvpId) => onUndo(rsvpId, () => {
+                  setFastLast(null);
+                  setFastCount((current) => ({ ...current, delta: current.delta - 1 }));
+                })}
+              />
+            ) : null}
             <CheckInQrScanner onScan={onScan} disabled={pending} />
           </section>
 
@@ -916,8 +1115,8 @@ export function EventCheckInClient(props: {
             <form onSubmit={onManualSubmit} className="flex flex-col gap-2.5">
               <label htmlFor="check-in-manual" className="sr-only">URL or code</label>
               <Textarea id="check-in-manual" rows={2} placeholder="URL or code" value={manual} onChange={(e) => setManual(e.target.value)} disabled={pending} />
-              <Button type="submit" variant="primary" disabled={pending || !manual.trim()} className="self-start">
-                Preview
+              <Button type="submit" variant="primary" disabled={pending || fastBusy || !manual.trim()} className="self-start">
+                {fastScanOn ? "Check in" : "Preview"}
               </Button>
             </form>
           </section>

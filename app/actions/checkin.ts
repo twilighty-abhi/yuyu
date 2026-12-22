@@ -15,6 +15,7 @@ import {
   undoCheckInForUser,
   previewWalkInForUser,
   admitWalkInForUser,
+  fastScanForUser,
   type WalkInPreviewData,
   type WalkInResultData,
   type BookingCheckInData,
@@ -57,6 +58,11 @@ export async function previewWalkIn(input: unknown): Promise<ActionResult<WalkIn
 /** Walk-in entry: add (or confirm from the waitlist) and check in, in one transaction. */
 export async function admitWalkIn(input: unknown): Promise<ActionResult<WalkInResultData>> {
   return admitWalkInForUser(await currentUserId(), input);
+}
+
+/** Fast scan mode: check in (or add a walk-in) in one step, without a confirm tap. */
+export async function fastScan(input: unknown): Promise<ActionResult<WalkInResultData>> {
+  return fastScanForUser(await currentUserId(), input);
 }
 
 export async function downloadOfflineCheckInRoster(

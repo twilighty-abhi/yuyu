@@ -396,3 +396,43 @@ and its rollback note.
 
   The columns and table can stay; rolling forward picks the day rows up
   again.
+
+### `20261228000000_instance_branding`
+
+- **What it adds.** [Instance branding and home page](CONFIGURATION.md):
+  nullable `InstanceSetting.instanceName`, `InstanceSetting.instanceLogoKey`
+  and `InstanceSetting.instanceHomePath`. No enum changes, no new tables, and
+  no existing row changes: every instance keeps Yuyu's own name, logo and
+  marketing home page until a super-admin saves something.
+- **Locks.** `ALTER TABLE "InstanceSetting"` takes a brief ACCESS EXCLUSIVE
+  lock on the one-row settings table; the columns have no default, so
+  nothing is rewritten.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working: it shows Yuyu's own
+  branding and marketing page again and ignores the saved values. An
+  uploaded logo stays in storage (key `instance/instance-logos/…`); the old
+  release's upload route doesn't serve that key, which only matters if an
+  email sent by the new release is opened during the rollback. Rolling
+  forward picks the saved values up again.
+
+### `20261229000000_privacy_settings`
+
+- **What it adds.** [Privacy page settings](CONFIGURATION.md#privacy-page)
+  and [removing personal details](EVENT_GROUPS.md#removing-personal-details):
+  on `InstanceSetting`, nullable `privacyOperatorName`, `privacyContactEmail`,
+  `privacyChildrenText` and `privacyUpdatedAt`, and `privacyChildrenEnabled`
+  (default `false`); nullable `EventGroup.personalDataRemovedAt` and
+  `PassBooking.dataRemovedAt`. No enum changes, no constraints, and no
+  existing row changes: with nothing saved, `/privacy` reads exactly as
+  before. Personal details are only ever removed by an organiser's explicit
+  action, never by the migration.
+- **Locks.** `ALTER TABLE` on `InstanceSetting`, `EventGroup` and
+  `PassBooking` takes a brief ACCESS EXCLUSIVE lock on each. The new columns
+  are nullable or have a constant default, so nothing is rewritten or
+  scanned; the migration is effectively instant.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working: `/privacy` shows the
+  built-in policy again and the organiser action disappears. Details already
+  removed stay removed; on the old release a booking's export shows the
+  cleared fields as blank (`isMinor: false`) instead of "removed". The
+  columns can stay; rolling forward picks the saved settings up again.

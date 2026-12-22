@@ -13,6 +13,8 @@ export type UploadInput = {
   contentType?: string;
   organisationId?: string;
   userId?: string;
+  /** Instance-wide assets (the super-admin's instance logo) belong to no organisation or user. */
+  instance?: boolean;
 };
 
 const ORGANISATION_DERIVATIVE_KEY =
@@ -20,8 +22,12 @@ const ORGANISATION_DERIVATIVE_KEY =
 const USER_DERIVATIVE_KEY =
   /^users\/([A-Za-z0-9_-]{1,128})\/profile-images\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/i;
 
+/** The instance logo (lib/instanceBranding.ts), uploaded only by a super-admin. */
+const INSTANCE_DERIVATIVE_KEY =
+  /^instance\/instance-logos\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/i;
+
 export function isPublicDerivativeKey(key: string) {
-  return ORGANISATION_DERIVATIVE_KEY.test(key) || USER_DERIVATIVE_KEY.test(key);
+  return ORGANISATION_DERIVATIVE_KEY.test(key) || USER_DERIVATIVE_KEY.test(key) || INSTANCE_DERIVATIVE_KEY.test(key);
 }
 
 function storageConfigured() {
@@ -53,7 +59,8 @@ export async function uploadFile(input: UploadInput): Promise<{ key: string }> {
   const validOwner =
     (organisationKeyMatch &&
       input.organisationId === organisationKeyMatch[1]) ||
-    (userKeyMatch && input.userId === userKeyMatch[1]);
+    (userKeyMatch && input.userId === userKeyMatch[1]) ||
+    (INSTANCE_DERIVATIVE_KEY.test(input.key) && input.instance === true && !input.organisationId && !input.userId);
   if (!validOwner || input.contentType !== "image/webp") {
     throw new Error("Invalid public derivative storage metadata.");
   }

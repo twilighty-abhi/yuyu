@@ -20,6 +20,7 @@ import {
   type GroupResult,
   type OrganiserGroupContext,
 } from "@/lib/core/eventGroups";
+import { removeGroupPersonalData, type RemovedPersonalData } from "@/lib/core/groupPersonalData";
 
 /*
  * Event groups (docs/EVENT_GROUPS.md). Organisation OWNER/ADMIN only, like
@@ -163,5 +164,16 @@ export async function setEventGroupPublishedAction(input: unknown): Promise<Grou
     revalidateGroup(access.orgSlug, parsed.data.groupId);
     revalidatePath(`/${access.orgSlug}`, "layout");
   }
+  return result;
+}
+
+/** Remove guardian details and question answers once the group has ended (lib/core/groupPersonalData.ts). */
+export async function removeGroupPersonalDataAction(input: unknown): Promise<GroupResult<RemovedPersonalData>> {
+  const parsed = groupSchema.safeParse(input);
+  if (!parsed.success) return invalid;
+  const access = await gate(parsed.data.organisationSlug);
+  if (!access.ok) return access;
+  const result = await removeGroupPersonalData(access.ctx, parsed.data.groupId);
+  if (result.ok) revalidateGroup(access.orgSlug, parsed.data.groupId);
   return result;
 }

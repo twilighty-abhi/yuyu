@@ -1,5 +1,6 @@
 import { assertEmailAccepted, getEmailTransport } from "./transporter";
-import { emailBrandHeader } from "./brand";
+import { peekInstanceBranding } from "@/lib/instanceBranding";
+import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
@@ -44,15 +45,14 @@ export async function sendPasswordResetEmail(params: {
             </p>
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
-            This email was sent by Yuyu Events.<br>
-            &copy; ${new Date().getFullYear()} Yuyu. All rights reserved.
+            ${emailFooterHtml()}
           </div>
         </div>
       </body>
     </html>
   `;
 
-  const text = `Reset Your Password\n\nHello,\n\nWe received a request to reset your password. Visit the following link to set a new password (expires in 1 hour):\n\n${params.resetUrl}\n\nIf you didn't request this, you can safely ignore this email.\n\nBest regards,\nYuyu Events`;
+  const text = `Reset Your Password\n\nHello,\n\nWe received a request to reset your password. Visit the following link to set a new password (expires in 1 hour):\n\n${params.resetUrl}\n\nIf you didn't request this, you can safely ignore this email.\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // Never print reset capabilities or account identifiers, including in
@@ -65,7 +65,7 @@ export async function sendPasswordResetEmail(params: {
     messageId: params.messageId,
     from,
     to: params.to,
-    subject: "Reset your Yuyu password",
+    subject: `Reset your ${peekInstanceBranding().name} password`,
     text,
     html,
   });

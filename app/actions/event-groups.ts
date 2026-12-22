@@ -54,14 +54,18 @@ function revalidateGroup(orgSlug: string, groupId?: string, eventId?: string) {
 
 const invalid = { ok: false as const, error: "Invalid input." };
 
+/** The submitted fields without the routing keys, for the core's own strict schema. */
+function payload(data: Record<string, unknown>, ...omit: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(data).filter(([key]) => key !== "organisationSlug" && !omit.includes(key)));
+}
+
 export async function createEventGroupAction(input: unknown): Promise<GroupResult<{ id: string; slug: string }>> {
   const parsed = orgSchema.passthrough().safeParse(input);
   if (!parsed.success) return invalid;
   const access = await gate(parsed.data.organisationSlug, "create");
   if (!access.ok) return access;
   if (!(await isUserEmailVerified(access.ctx.actorUserId))) return { ok: false, error: "Verify your email before creating an event group." };
-  const { organisationSlug: _slug, ...details } = parsed.data;
-  const result = await createEventGroup(access.ctx, details);
+  const result = await createEventGroup(access.ctx, payload(parsed.data));
   if (result.ok) revalidateGroup(access.orgSlug, result.data.id);
   return result;
 }
@@ -71,8 +75,8 @@ export async function updateEventGroupAction(input: unknown): Promise<GroupResul
   if (!parsed.success) return invalid;
   const access = await gate(parsed.data.organisationSlug);
   if (!access.ok) return access;
-  const { organisationSlug: _slug, groupId, ...details } = parsed.data;
-  const result = await updateEventGroup(access.ctx, groupId, details);
+  const groupId = parsed.data.groupId;
+  const result = await updateEventGroup(access.ctx, groupId, payload(parsed.data, "groupId"));
   if (result.ok) revalidateGroup(access.orgSlug, groupId);
   return result;
 }
@@ -122,8 +126,8 @@ export async function upsertGroupFieldAction(input: unknown): Promise<GroupResul
   if (!parsed.success) return invalid;
   const access = await gate(parsed.data.organisationSlug);
   if (!access.ok) return access;
-  const { organisationSlug: _slug, groupId, ...field } = parsed.data;
-  const result = await upsertGroupField(access.ctx, groupId, field);
+  const groupId = parsed.data.groupId;
+  const result = await upsertGroupField(access.ctx, groupId, payload(parsed.data, "groupId"));
   if (result.ok) revalidateGroup(access.orgSlug, groupId);
   return result;
 }

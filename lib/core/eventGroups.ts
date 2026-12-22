@@ -602,10 +602,11 @@ export async function setEventGroupPublished(ctx: OrganiserGroupContext, groupId
       await lockGroup(tx, ctx, groupId);
       if (published) {
         // Same "open" rule as the public group page (lib/core/groupPasses.ts):
-        // published, website released, not ended, sign-ups not closed.
+        // published, website released, not ended, sign-ups not closed, and
+        // taking online registration (walk-in-only events hand out no passes).
         const now = new Date();
         const candidates = await tx.event.findMany({
-          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } }, endDateTime: { gt: now } },
+          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } }, endDateTime: { gt: now }, entryMode: { not: "WALK_IN" } },
           select: { groupRole: true, startDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true },
         });
         const open = candidates.filter((event) => !isRegistrationClosed(event, now));

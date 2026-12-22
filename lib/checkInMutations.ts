@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { Prisma, type RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { publishTicketCheckedIn } from "@/lib/ticketCheckInEvents";
-import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
+import { recordAuditEvent } from "@/lib/audit";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
 
@@ -249,24 +250,60 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
   return true;
 }
 
-/** The undo inside a caller's transaction; see `CommittedInTx`. */
-export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient, params: UndoParams): Promise<CommittedInTx<boolean>> {
+/**
+ * A walk-in registration (docs/EVENT_GROUPS.md, "Walk-in entry") exists only
+ * because of its check-in: once its last check-in is undone it is deleted,
+ * which frees the place. Runs in the undo transaction, which already holds the
+ * Event row FOR SHARE, so a walk-in admission (FOR UPDATE) can't count around
+ * it. Returns the snapshot for the cancellation webhook, or null.
+ */
+async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<RsvpWebhookSnapshot | null> {
+  const row = await tx.rSVP.findUnique({
+    where: { id: rsvpId },
+    select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true } } },
+  });
+  if (!row?.isWalkIn || row.checkedInAt) return null;
+  await tx.rSVP.delete({ where: { id: row.id } });
+  await recordAuditEvent({
+    client: tx,
+    action: "EVENT_WALK_IN_REMOVED",
+    actorUserId,
+    organisationId: row.event?.organisationId ?? null,
+    targetType: "RSVP",
+    targetId: row.id,
+    metadata: { eventId: row.eventId },
+  });
+  return { id: row.id, eventId: row.eventId, eventInstanceId: row.eventInstanceId, userId: row.userId, guestName: row.guestName, createdAt: row.createdAt, checkedInAt: null };
+}
+
+export type UndoOutcome = { undone: boolean; walkInRemoved: boolean };
+
+/** The undo inside a caller's transaction; see `CommittedInTx`. `walkInRemoved` says a walk-in registration was deleted with it. */
+export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient, params: UndoParams): Promise<CommittedInTx<boolean> & { walkInRemoved: boolean }> {
   const day = params.day ?? null;
   if (day !== null && !isCheckInDayDate(day)) throw new Error("Invalid check-in day.");
   const mode = await lockCheckInMode(tx, params.rsvpId);
   if (!modeMatches(mode, day)) throw new CheckInSettingsChangedError();
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
+  const removed = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId) : null;
   const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;
   return {
     result: undone,
+    walkInRemoved: removed !== null,
     afterCommit: () => {
       if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(committedDay ? { day: committedDay } : {}) });
+      if (removed) emitWebhookEvent({ type: "registration.status_changed", rsvpId: removed.id, status: "CANCELLED", previousStatus: "CONFIRMED", snapshot: removed });
     },
   };
 }
 
 export async function commitUndoCheckInProjection(params: UndoParams) {
+  return (await commitUndoCheckInProjectionDetailed(params)).undone;
+}
+
+/** Like `commitUndoCheckInProjection`, also saying whether a walk-in registration was removed. */
+export async function commitUndoCheckInProjectionDetailed(params: UndoParams): Promise<UndoOutcome> {
   const committed = await prisma.$transaction((tx) => commitUndoCheckInProjectionTx(tx, params));
   committed.afterCommit();
-  return committed.result;
+  return { undone: committed.result, walkInRemoved: committed.walkInRemoved };
 }

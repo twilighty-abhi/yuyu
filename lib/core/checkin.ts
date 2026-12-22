@@ -17,7 +17,9 @@ import {
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
+import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "@/lib/core/walkInEntry";
+import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { z } from "zod";
@@ -73,6 +75,12 @@ export type CheckInCoreOptions = { source?: "online" | "mobile-scan" | "mobile-m
 
 export type CheckInPreviewData = CheckInResultData & {
   gate: { ok: true } | { ok: false; reason: string; needsForce: boolean; blocked?: boolean };
+  /**
+   * A waitlisted pass registration at an event that takes walk-ins: the desk
+   * can confirm and check them in (admitWalkInForUser) instead of overriding
+   * the waitlist. Web desk only; the mobile DTO leaves it out.
+   */
+  walkInPromotion?: WalkInPreview;
 };
 
 function revalidateAfterCheckIn(
@@ -224,6 +232,7 @@ export async function previewCheckInByTokenForUser(
   const day = resolvedDay.day;
   const shown = await dayCheckInTime(ctx.event.id, rsvp, day);
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
+  const walkInPromotion = rsvp.status === "WAITLISTED" && rsvp.pass ? await previewWalkIn(ctx.event, rsvp.pass.scanCode, { kind: "desk", userId: ctx.actorUserId }) : null;
 
   return {
     ok: true,
@@ -242,6 +251,7 @@ export async function previewCheckInByTokenForUser(
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
       gate,
+      ...(walkInPromotion ? { walkInPromotion } : {}),
     },
   };
 }
@@ -356,7 +366,7 @@ export async function checkInByTokenForUser(
   return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
 }
 
-export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult> {
+export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult<{ walkInRemoved: boolean }>> {
   const parsed = undoCheckInSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -395,21 +405,124 @@ export async function undoCheckInForUser(actorUserId: string | null, input: unkn
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   const day = resolvedDay.day;
-  let undone: boolean;
+  let outcome: { undone: boolean; walkInRemoved: boolean };
   try {
-    undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
+    // Undoing a walk-in's only check-in also removes its registration (docs/EVENT_GROUPS.md).
+    outcome = await commitUndoCheckInProjectionDetailed({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
   } catch (error) {
     if (error instanceof CheckInSettingsChangedError) return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
     throw error;
   }
-  if (!undone) return { ok: false, error: day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in." };
+  if (!outcome.undone) return { ok: false, error: day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in." };
 
   revalidateAfterCheckIn(ctx.orgSlug, {
     eventId: rsvp.eventId,
     event: rsvp.event ? { slug: rsvp.event.slug } : null,
     eventInstanceId: rsvp.eventInstanceId,
   });
-  return { ok: true };
+  return { ok: true, data: { walkInRemoved: outcome.walkInRemoved } };
+}
+
+/* ---------- Walk-in entry (docs/EVENT_GROUPS.md, "Walk-in entry") ---------- */
+
+const walkInScanSchema = z
+  .object({
+    organisationSlug: z.string().trim().min(1).max(120),
+    eventId: z.string().trim().min(1).max(128),
+    rawInput: z.string().trim().min(1).max(2048),
+    /** Add them even though the event is full (recorded in the audit log). */
+    overrideCapacity: z.boolean().optional(),
+    day: checkInDayInputSchema,
+  })
+  .strict();
+
+export type WalkInPreviewData = WalkInPreview;
+
+/**
+ * The confirm dialog for a pass that isn't registered here, or is
+ * waitlisted, at an event that takes walk-ins. Answers NOT_REGISTERED when a
+ * walk-in isn't possible, exactly like the ordinary preview.
+ */
+export async function previewWalkInForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<WalkInPreviewData>> {
+  const parsed = walkInScanSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
+  const ctx = await requireOrgMemberForEvent(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
+  if (!ctx.ok) return { ok: false, error: ctx.error };
+  const token = parseCheckInPayload(parsed.data.rawInput);
+  if (!token) return { ok: false, error: "Could not read a ticket code from that input." };
+  const preview = await previewWalkIn(ctx.event, token, { kind: "desk", userId: ctx.actorUserId });
+  if (!preview) return { ok: false, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" };
+  return { ok: true, data: preview };
+}
+
+export type WalkInResultData = CheckInResultData & {
+  /** "added": a new walk-in registration; "promoted": confirmed from the waitlist; null: already registered. */
+  walkIn: "added" | "promoted" | null;
+  /** Confirmed places taken after this scan, and the capacity (null: unlimited). */
+  placesTaken: number | null;
+  capacity: number | null;
+};
+
+/**
+ * Admits a pass holder at the desk: adds and checks in a walk-in, confirms
+ * and checks in a waitlisted registration while there is room, or checks in
+ * an existing registration. Full answers CAPACITY_FULL with the count unless
+ * `overrideCapacity` is set; the override is audited.
+ */
+export async function admitWalkInForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<WalkInResultData>> {
+  const parsed = walkInScanSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
+  const ctx = await requireOrgMemberForEvent(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
+  if (!ctx.ok) return { ok: false, error: ctx.error };
+  const token = parseCheckInPayload(parsed.data.rawInput);
+  if (!token) return { ok: false, error: "Could not read a ticket code from that input." };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
+  const day = resolvedDay.day;
+
+  const outcome = await admitWalkIn(ctx.event.id, token, { kind: "desk", userId: ctx.actorUserId }, { overrideCapacity: Boolean(parsed.data.overrideCapacity), day: day?.date ?? null, source: "online" });
+  switch (outcome.state) {
+    case "full":
+      return { ok: false, error: walkInFullMessage(outcome.placesTaken, outcome.capacity), code: "CAPACITY_FULL" };
+    case "not-allowed":
+      return { ok: false, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" };
+    case "unknown":
+      return { ok: false, error: "No matching ticket found." };
+    case "closed":
+      return { ok: false, error: WALK_IN_CLOSED };
+    case "settings-changed":
+      return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
+    case "ineligible": {
+      const gate = gateCheckInForStatus(outcome.status, false);
+      return { ok: false, error: gate.ok ? "Check-in could not be completed." : gate.reason };
+    }
+  }
+  const rsvp = await prisma.rSVP.findUnique({ where: { id: outcome.rsvpId }, include: deskRsvpInclude });
+  if (!rsvp) return { ok: false, error: "RSVP not found." };
+  const walkIn = outcome.state === "added" ? "added" : outcome.state === "promoted" ? "promoted" : null;
+  if (outcome.state !== "already-checked-in") revalidateAfterCheckIn(ctx.orgSlug, { eventId: rsvp.eventId, event: rsvp.event, eventInstanceId: rsvp.eventInstanceId });
+  return {
+    ok: true,
+    data: {
+      rsvpId: rsvp.id,
+      displayName: attendeeLabel(rsvp),
+      email: rsvp.user?.email ?? rsvp.guestEmail,
+      status: rsvp.status,
+      alreadyCheckedIn: outcome.state === "already-checked-in",
+      checkedInAt: outcome.checkedInAt.toISOString(),
+      checkInQrToken: badgeQrValue(rsvp),
+      checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
+      registrationDetails: getRegistrationDetails(rsvp.answers),
+      teamName: rsvp.team?.name ?? null,
+      isCrew: rsvp.isCrew,
+      attendance: deskAttendanceState(rsvp.attendanceCheck),
+      ...dayFields(day, rsvp.checkedInAt),
+      walkIn,
+      placesTaken: walkIn ? (outcome as { placesTaken: number }).placesTaken : null,
+      capacity: ctx.event.capacity,
+    },
+  };
 }
 
 export type LookupRow = {
@@ -453,6 +566,8 @@ export type OfflineCheckInRoster = {
   generatedAt: string;
   /** Whether the event is in an event group, so pass QR codes can match. */
   isGrouped: boolean;
+  /** The event takes walk-ins (docs/EVENT_GROUPS.md): offline, the desk says they need a connection. */
+  walkIns: boolean;
   rows: OfflineCheckInRosterRow[];
   dailyCheckIn?: true;
   checkInDays?: CheckInDay[];
@@ -528,6 +643,8 @@ export async function downloadOfflineCheckInRosterForUser(
       // Lets the offline matcher answer "not found" for pass codes at events
       // outside any group, as the online desk does (lib/core/passScan.ts).
       isGrouped: ctx.event.eventGroupId != null,
+      // Walk-ins are never queued offline: they need the Event lock to count places.
+      walkIns: allowsWalkIns(ctx.event),
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];

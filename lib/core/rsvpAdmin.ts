@@ -155,6 +155,8 @@ const snapshotSchema = z.object({
   teamId: z.string().min(1).max(128).nullable().optional(),
   /** Event-group pass the RSVP belonged to; restored only onto that same pass (docs/EVENT_GROUPS.md). */
   passId: z.string().min(1).max(128).nullable().optional(),
+  /** Added at the door (docs/EVENT_GROUPS.md, "Walk-in entry"); optional for older snapshots. */
+  isWalkIn: z.boolean().optional(),
   answers: z.array(z.object({
     fieldId: z.string().min(1),
     valueText: z.string().nullable(),
@@ -233,6 +235,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     createdAt: rsvp.createdAt.toISOString(),
     ...(teamEvent ? { teamId: rsvp.teamId } : {}),
     ...(rsvp.passId ? { passId: rsvp.passId } : {}),
+    ...(rsvp.isWalkIn ? { isWalkIn: true } : {}),
     answers: rsvp.answers.map((answer) => ({
       fieldId: answer.fieldId,
       valueText: answer.valueText,
@@ -413,6 +416,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           status,
           ...(teamId ? { teamId } : {}),
           ...(snapshot.data.passId ? { passId: snapshot.data.passId } : {}),
+          ...(snapshot.data.passId && snapshot.data.isWalkIn ? { isWalkIn: true } : {}),
           attendeeKey: snapshot.data.attendeeKey,
           checkInToken: snapshot.data.checkInToken,
           checkedInAt: snapshot.data.checkedInAt ? new Date(snapshot.data.checkedInAt) : null,

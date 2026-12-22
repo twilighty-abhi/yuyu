@@ -12,6 +12,10 @@ import {
   previewCheckInByTokenForUser,
   syncOfflineCheckInsForUser,
   undoCheckInForUser,
+  previewWalkInForUser,
+  admitWalkInForUser,
+  type WalkInPreviewData,
+  type WalkInResultData,
   type CheckInPreviewData,
   type CheckInResultData,
   type LookupRow,
@@ -24,7 +28,7 @@ import type { RecentCheckInsPage } from "@/lib/checkInRecent";
  * and are shared with the mobile API, so both surfaces behave identically.
  */
 
-export type { CheckInPreviewData, CheckInResultData, LookupRow, OfflineCheckInRosterRow };
+export type { CheckInPreviewData, CheckInResultData, LookupRow, OfflineCheckInRosterRow, WalkInPreviewData, WalkInResultData };
 
 async function currentUserId() {
   const session = await auth();
@@ -39,8 +43,18 @@ export async function checkInByToken(input: unknown): Promise<ActionResult<Check
   return checkInByTokenForUser(await currentUserId(), input);
 }
 
-export async function undoCheckIn(input: unknown): Promise<ActionResult> {
+export async function undoCheckIn(input: unknown): Promise<ActionResult<{ walkInRemoved: boolean }>> {
   return undoCheckInForUser(await currentUserId(), input);
+}
+
+/** Walk-in entry (docs/EVENT_GROUPS.md): what adding this pass at the door would do. */
+export async function previewWalkIn(input: unknown): Promise<ActionResult<WalkInPreviewData>> {
+  return previewWalkInForUser(await currentUserId(), input);
+}
+
+/** Walk-in entry: add (or confirm from the waitlist) and check in, in one transaction. */
+export async function admitWalkIn(input: unknown): Promise<ActionResult<WalkInResultData>> {
+  return admitWalkInForUser(await currentUserId(), input);
 }
 
 export async function downloadOfflineCheckInRoster(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkInDayHeading, checkInDayStorageKey, dayStartOptions, deskUrlForDay, rememberedCheckInDay } from "@/lib/checkInDayPicker";
+import { checkInDayHeading, checkInDayStorageKey, checkInDayToStore, dayStartOptions, deskUrlForDay, rememberedCheckInDay } from "@/lib/checkInDayPicker";
 import { checkInByTokenSchema, checkInDayInputSchema, undoCheckInSchema } from "@/lib/validators";
 import { createCheckInListSchema, perDayListName } from "@/lib/checkInLists";
 
@@ -9,11 +9,22 @@ const days = [
 ];
 
 describe("check-in desk day picker", () => {
-  it("remembers only a day the event still has", () => {
+  it("remembers only a day the event still has, and only on the operating day it was chosen", () => {
     expect(checkInDayStorageKey("evt_1")).toBe("yuyu.checkInDay.evt_1");
-    expect(rememberedCheckInDay("2035-03-07", days)).toEqual(days[1]);
-    expect(rememberedCheckInDay("2035-03-09", days)).toBeNull();
-    expect(rememberedCheckInDay(null, days)).toBeNull();
+    const stored = checkInDayToStore("2035-03-07", "2035-03-06")!;
+    expect(rememberedCheckInDay(stored, days, "2035-03-06")).toEqual(days[1]);
+    // The next morning the choice has lapsed: the desk goes back to today.
+    expect(rememberedCheckInDay(stored, days, "2035-03-07")).toBeNull();
+    expect(rememberedCheckInDay(checkInDayToStore("2035-03-09", "2035-03-06"), days, "2035-03-06")).toBeNull();
+    expect(rememberedCheckInDay(null, days, "2035-03-06")).toBeNull();
+    // Values stored before choices lapsed (a bare date) or garbage are ignored.
+    expect(rememberedCheckInDay("2035-03-07", days, "2035-03-06")).toBeNull();
+    expect(rememberedCheckInDay("{not json", days, "2035-03-06")).toBeNull();
+  });
+
+  it("stores nothing when the chosen day is today", () => {
+    expect(checkInDayToStore("2035-03-06", "2035-03-06")).toBeNull();
+    expect(JSON.parse(checkInDayToStore("2035-03-06", "2035-03-07")!)).toEqual({ date: "2035-03-06", chosenOn: "2035-03-07" });
   });
 
   it("labels today and keeps other query parameters", () => {

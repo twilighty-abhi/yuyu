@@ -7,12 +7,19 @@ import { Field } from "@/components/ui/field";
 import { Dropdown } from "@/components/ui/select";
 import { Callout } from "@/components/ui/display";
 import type { CheckInDay } from "@/lib/checkInDays";
-import { checkInDayStorageKey, deskUrlForDay, rememberedCheckInDay } from "@/lib/checkInDayPicker";
+import { checkInDayStorageKey, checkInDayToStore, deskUrlForDay, rememberedCheckInDay } from "@/lib/checkInDayPicker";
+
+function remember(key: string, date: string, todayDate: string) {
+  const stored = checkInDayToStore(date, todayDate);
+  if (stored) window.localStorage.setItem(key, stored);
+  else window.localStorage.removeItem(key);
+}
 
 /**
  * Which event day the check-in desk is working on (docs/DAILY_CHECK_IN.md).
- * Today by default; a device remembers its last choice for this event, and a
- * warning stays up while the desk is on a day that isn't today.
+ * Today by default; a device remembers its last choice for this event until
+ * the operating day changes, and a warning stays up while the desk is on a
+ * day that isn't today.
  */
 export function CheckInDayPicker({ eventId, days, selected, todayDate, fromUrl }: {
   eventId: string;
@@ -25,16 +32,19 @@ export function CheckInDayPicker({ eventId, days, selected, todayDate, fromUrl }
   const router = useRouter();
 
   useEffect(() => {
+    const key = checkInDayStorageKey(eventId);
     if (fromUrl) {
-      window.localStorage.setItem(checkInDayStorageKey(eventId), selected.date);
+      // A day in the URL wins for this load but is remembered only until the operating day changes.
+      remember(key, selected.date, todayDate);
       return;
     }
-    const remembered = rememberedCheckInDay(window.localStorage.getItem(checkInDayStorageKey(eventId)), days);
-    if (remembered && remembered.date !== selected.date) router.replace(deskUrlForDay(window.location.search, remembered.date), { scroll: false });
-  }, [days, eventId, fromUrl, router, selected.date]);
+    const remembered = rememberedCheckInDay(window.localStorage.getItem(key), days, todayDate);
+    if (!remembered) window.localStorage.removeItem(key);
+    else if (remembered.date !== selected.date) router.replace(deskUrlForDay(window.location.search, remembered.date), { scroll: false });
+  }, [days, eventId, fromUrl, router, selected.date, todayDate]);
 
   const choose = (date: string) => {
-    window.localStorage.setItem(checkInDayStorageKey(eventId), date);
+    remember(checkInDayStorageKey(eventId), date, todayDate);
     router.replace(deskUrlForDay(window.location.search, date), { scroll: false });
   };
 

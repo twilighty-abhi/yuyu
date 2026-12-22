@@ -204,21 +204,26 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
 
 ## Backup and incident minimums
 
-- The repository provides database archives for operator-initiated backups and restores. Install PostgreSQL `psql`, `pg_dump`, and `pg_restore` clients compatible with the managed PostgreSQL server in the production release environment. The commands use a temporary owner-only PostgreSQL password file rather than placing the database URL/password in child-process arguments. The `backups/` directory is gitignored, must reside on encrypted host storage, and retains the newest seven complete archive pairs.
+- The repository provides database archives for operator-initiated backups and restores. Install PostgreSQL `psql`, `pg_dump`, and `pg_restore` clients compatible with the managed PostgreSQL server in the production release environment. The commands use a temporary owner-only PostgreSQL password file rather than placing the database URL/password in child-process arguments. They run with a `077` umask, so archives, metadata and unfinished dumps are readable by the owner only, and they remove the password file, unfinished dumps and downloaded restore archives when they are interrupted (Ctrl-C, `kill`, a closed terminal). After a hard kill (`kill -9`, power loss) the next backup removes such leftovers once they are more than two hours old. The `backups/` directory is gitignored, must reside on encrypted host storage, and retains the newest seven complete archive pairs.
+- **Encrypt archives with age.** Set `BACKUP_AGE_RECIPIENT` to an [age](https://age-encryption.org) public key (`age1...`; several keys separated by commas, or an SSH public key) and `npm run db:backup` encrypts every archive to it before storing or uploading it: the plaintext dump is removed at once and the archive is `yuyu-backup-<time>.dump.age`, with its checksum and `"encryption": "age"` in the metadata sidecar. The backup host needs only the `age` command and the public key. Keep the private key off that host (for example in the secrets manager or offline with the disaster-recovery documents): whoever holds a copy of the backups cannot read them without it, and **a lost private key means the encrypted backups cannot be restored**. Generate a key pair with `age-keygen -o yuyu-backup.key` and use the `Public key:` line it prints. To restore an encrypted archive (from `--file` or `--s3-key`), set `BACKUP_AGE_IDENTITY_FILE` to the private key file for that command only; the decrypted copy is owner-only and removed when the command ends, also when it is interrupted. Without `BACKUP_AGE_RECIPIENT`, archives stay plaintext `.dump` files, each a complete, readable copy of the database protected only by file permissions, the disk and the bucket. The pre-restore safety backup is encrypted the same way when the variable is set.
 - Create a local backup from the repository directory with `npm run db:backup`. The command loads `.env` when that file is present for local operation, while explicitly injected environment values retain precedence in CI and production. It reads only `DATABASE_URL` for the database connection, requires its TLS setting, queries the live database size to require 20% plus 256 MiB of free-space headroom, and writes a compressed custom PostgreSQL archive plus a SHA-256 metadata sidecar.
-- To additionally copy an archive to a **dedicated private backup bucket**, pass all S3 settings only to the command (never save them in application settings or repository files):
+- To additionally copy an archive to a **dedicated private backup bucket**, give the command the bucket settings as arguments and the credential through the environment (never save either in application settings or repository files):
 
   ```bash
+  read -r -s BACKUP_S3_SECRET_ACCESS_KEY   # type or paste; not echoed, not in shell history
+  export BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ACCESS_KEY_ID=short-lived-access-key
   npm run db:backup -- \
     --s3-bucket yuyu-production-backups \
     --s3-region region-name \
     --s3-endpoint https://s3.example.com \
-    --s3-access-key-id short-lived-access-key \
-    --s3-secret-access-key short-lived-secret \
-    --s3-prefix yuyu-production
+    --s3-prefix yuyu-production \
+    --s3-server-side-encryption AES256
+  unset BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ACCESS_KEY_ID
   ```
 
-  Add `--s3-force-path-style` only for providers that require it. The bucket must be private, use provider-side encryption at rest, and grant this credential only the object operations needed for the selected prefix. Prefer short-lived bucket-scoped credentials; command-line secrets can be exposed through shell history or process inspection.
+  The credential is read from `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY`. With neither set, the AWS SDK default chain applies (an instance or workload role, `AWS_*` variables, a shared profile). The application's own `S3_ACCESS_KEY_ID` is never used for backups. The older `--s3-access-key-id`/`--s3-secret-access-key` arguments still work but print a warning: a secret on the command line is visible to other users of the host through the process list and stays in the shell history.
+
+  `--s3-server-side-encryption AES256` (or `aws:kms`, optionally with `--s3-kms-key-id`) asks the provider to encrypt the uploaded archive and its metadata at rest. It is optional because some S3-compatible stores reject the request header; where it is not available, enable default encryption on the bucket instead. Add `--s3-force-path-style` only for providers that require it. The bucket must be private and grant this credential only the object operations needed for the selected prefix (plus use of the KMS key with `aws:kms`). Prefer short-lived bucket-scoped credentials.
 - Restore is deliberately destructive. It refuses development/test/localhost targets and requires both the parsed database name and an explicit production acknowledgement. To restore through a local proxy or tunnel to the production server (cloud-sql-proxy, an SSH port-forward), add `--via-local-tunnel`; development and test database names are still refused. It creates a local safety backup before replacing data, then runs the migration status and production schema verification checks:
 
   ```bash
@@ -228,7 +233,7 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
     --confirm-database yuyu
   ```
 
-  To restore a remote archive, replace `--file` with `--s3-key yuyu-production/yuyu-backup-2026-08-30T00-00-00-000Z.dump` and supply the same required S3 options used for upload. Archives are streamed for upload and download rather than loaded into process memory; remote restores are downloaded temporarily, checksum-verified, restored, and removed from local temporary storage. Keep the provider bucket as the disaster-recovery source and perform a documented restore drill at least quarterly.
+  To restore a remote archive, replace `--file` with `--s3-key yuyu-production/yuyu-backup-2026-08-30T00-00-00-000Z.dump`, supply the same bucket options used for upload, and export `BACKUP_S3_ACCESS_KEY_ID`/`BACKUP_S3_SECRET_ACCESS_KEY` as for the backup. An archive stored with provider-side encryption needs no extra option: the provider decrypts it for a credential that may read the object (and use the KMS key). Archives are streamed for upload, download and checksum rather than loaded into process memory; remote restores are downloaded temporarily, checksum-verified, restored, and removed from local temporary storage, also when the command is interrupted. Keep the provider bucket as the disaster-recovery source and perform a documented restore drill at least quarterly.
 
   ```bash
   npm run db:restore -- \
@@ -236,8 +241,6 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
     --s3-bucket yuyu-production-backups \
     --s3-region region-name \
     --s3-endpoint https://s3.example.com \
-    --s3-access-key-id short-lived-access-key \
-    --s3-secret-access-key short-lived-secret \
     --s3-prefix yuyu-production \
     --production \
     --confirm-database yuyu

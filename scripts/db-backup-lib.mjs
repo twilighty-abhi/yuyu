@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, lstat, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, rmSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,8 @@ export const backupDirectory = path.join(rootDirectory, "backups");
 const minimumFreeBytes = 256 * 1024 * 1024;
 const metadataMaximumBytes = 64 * 1024;
 const commandTimeoutMs = 60 * 60 * 1000;
+// No command runs longer than commandTimeoutMs, so a temporary file twice that old belongs to a run that died.
+const staleTemporaryFileMs = 2 * commandTimeoutMs;
 
 export class BackupOperationError extends Error {
   name = "BackupOperationError";
@@ -21,6 +23,68 @@ export class BackupOperationError extends Error {
 
 function fail(message) {
   throw new BackupOperationError(message);
+}
+
+/**
+ * Files that must not outlive the command: the PostgreSQL password file,
+ * unfinished dumps and downloaded restore archives. `finally` blocks remove
+ * them on normal paths; `removeTemporaryFilesSync` removes them when the
+ * process is interrupted or exits early, where `finally` does not run.
+ */
+const temporaryFiles = new Set();
+const activeChildren = new Set();
+
+function trackTemporaryFile(file) {
+  temporaryFiles.add(file);
+  return file;
+}
+
+async function removeTemporaryFile(file) {
+  await rm(file, { force: true }).catch(() => undefined);
+  temporaryFiles.delete(file);
+}
+
+/** Synchronous on purpose: it runs inside signal and exit handlers. */
+export function removeTemporaryFilesSync() {
+  for (const file of temporaryFiles) {
+    try { rmSync(file, { force: true }); } catch { /* best effort */ }
+  }
+  temporaryFiles.clear();
+}
+
+/**
+ * Stop child commands and remove temporary files when the command is
+ * interrupted (Ctrl-C, `kill`, a closed terminal) or exits for any other
+ * reason. Call once from a command-line entry point. SIGKILL cannot be
+ * handled; `removeStaleTemporaryFiles` cleans up after it on the next run.
+ *
+ * @param {{ once(event: string, listener: () => void): unknown, exit(code?: number): unknown }} [target]
+ */
+export function installInterruptCleanup(target = process) {
+  target.once("exit", removeTemporaryFilesSync);
+  for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    target.once(signal, () => {
+      for (const child of activeChildren) child.kill("SIGTERM");
+      removeTemporaryFilesSync();
+      target.exit(exitCode);
+    });
+  }
+}
+
+/** Temporary names this tool creates in `backups/`, once they are older than any run can be. */
+export function isStaleTemporaryFile(name, ageMs) {
+  if (ageMs <= staleTemporaryFileMs) return false;
+  return /^\.pgpass-[0-9a-f-]{36}$/.test(name) || /\.partial$/.test(name) || /^\.restore-[0-9a-f-]{36}\.dump(\.age)?(\.json)?$/.test(name);
+}
+
+async function removeStaleTemporaryFiles() {
+  for (const entry of await readdir(backupDirectory)) {
+    const file = path.join(backupDirectory, entry);
+    try {
+      const info = await lstat(file);
+      if (info.isFile() && isStaleTemporaryFile(entry, Date.now() - info.mtimeMs)) await rm(file, { force: true });
+    } catch { /* another run may have removed it */ }
+  }
 }
 
 /**
@@ -77,8 +141,9 @@ export async function createDatabaseEnvironment(database) {
   const user = decodeUrlPart(url.username);
   const password = decodeUrlPart(url.password);
   if (!host || !user || !password) fail("DATABASE_URL must include host, user, and password for backup operations.");
-  const passfile = path.join(backupDirectory, `.pgpass-${randomUUID()}`);
-  await writeFile(passfile, `${pgpassEscape(host)}:${pgpassEscape(port)}:${pgpassEscape(database.databaseName)}:${pgpassEscape(user)}:${pgpassEscape(password)}\n`, { mode: 0o600 });
+  const passfile = trackTemporaryFile(path.join(backupDirectory, `.pgpass-${randomUUID()}`));
+  // "wx": create the file, never write through something that already has this name.
+  await writeFile(passfile, `${pgpassEscape(host)}:${pgpassEscape(port)}:${pgpassEscape(database.databaseName)}:${pgpassEscape(user)}:${pgpassEscape(password)}\n`, { mode: 0o600, flag: "wx" });
   await chmod(passfile, 0o600).catch(() => undefined);
   const environment = { ...process.env };
   delete environment.DATABASE_URL;
@@ -100,7 +165,7 @@ export async function createDatabaseEnvironment(database) {
     const value = url.searchParams.get(queryKey);
     if (value) environment[environmentKey] = value;
   }
-  return { environment, dispose: async () => { await rm(passfile, { force: true }).catch(() => undefined); } };
+  return { environment, dispose: async () => { await removeTemporaryFile(passfile); } };
 }
 
 /** A loopback host, including `[::1]` (how URL spells IPv6) and a trailing-dot `localhost.`. */
@@ -121,14 +186,20 @@ export function isUnsafeRestoreDatabase(databaseUrl, options = {}) {
   return /(^|[_-])(dev|test)([_-]|$)/i.test(decodeURIComponent(url.pathname.slice(1)));
 }
 
+function toolName(command) {
+  return command === "age" ? "age" : "PostgreSQL";
+}
+
 async function run(command, argumentsList, environment = process.env) {
   await new Promise((resolve, reject) => {
     const child = spawn(command, argumentsList, { stdio: ["ignore", "ignore", "ignore"], env: environment });
+    activeChildren.add(child);
     const timeout = setTimeout(() => child.kill("SIGTERM"), commandTimeoutMs);
-    child.once("error", () => { clearTimeout(timeout); reject(new BackupOperationError("Required PostgreSQL command is unavailable.")); });
+    child.once("error", () => { clearTimeout(timeout); activeChildren.delete(child); reject(new BackupOperationError(`Required ${toolName(command)} command is unavailable.`)); });
     child.once("exit", (code) => {
       clearTimeout(timeout);
-      if (code === 0) resolve(); else reject(new BackupOperationError("PostgreSQL command failed."));
+      activeChildren.delete(child);
+      if (code === 0) resolve(); else reject(new BackupOperationError(`${toolName(command)} command failed.`));
     });
   });
 }
@@ -137,11 +208,13 @@ async function commandOutput(command, argumentsList, environment = process.env) 
   return await new Promise((resolve, reject) => {
     let output = "";
     const child = spawn(command, argumentsList, { stdio: ["ignore", "pipe", "ignore"], env: environment });
+    activeChildren.add(child);
     const timeout = setTimeout(() => child.kill("SIGTERM"), commandTimeoutMs);
     child.stdout.on("data", (chunk) => { output += chunk.toString(); });
-    child.once("error", () => { clearTimeout(timeout); reject(new BackupOperationError("Required PostgreSQL command is unavailable.")); });
+    child.once("error", () => { clearTimeout(timeout); activeChildren.delete(child); reject(new BackupOperationError("Required PostgreSQL command is unavailable.")); });
     child.once("exit", (code) => {
       clearTimeout(timeout);
+      activeChildren.delete(child);
       if (code === 0) resolve(output.trim()); else reject(new BackupOperationError("PostgreSQL command failed."));
     });
   });
@@ -155,13 +228,55 @@ async function ensureBackupDirectory(requiredBytes = minimumFreeBytes) {
   if (Number(space.bavail) * Number(space.bsize) < requiredBytes) fail("Backup directory has insufficient free space.");
 }
 
+/** Streamed, so the archive size is not limited by process memory or by the 2 GiB `readFile` ceiling. */
 export async function sha256(file) {
-  return createHash("sha256").update(await readFile(file)).digest("hex");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
 }
 
-function archivePaths(timestamp = new Date()) {
+/**
+ * Client-side archive encryption with age (https://age-encryption.org).
+ *
+ * With `BACKUP_AGE_RECIPIENT` set (an `age1...` public key, or several separated
+ * by commas), every new archive is encrypted to those recipients before it is
+ * stored or uploaded, and the plaintext dump never stays on disk: the local copy
+ * and the S3 object are `*.dump.age`. Only the public key is needed on the
+ * backup host. Restoring an encrypted archive needs the matching private key in
+ * the file named by `BACKUP_AGE_IDENTITY_FILE`. Without `BACKUP_AGE_RECIPIENT`
+ * archives stay plaintext `*.dump`, as before.
+ *
+ * @param {Record<string, string | undefined>} [environment]
+ * @returns {string[]}
+ */
+export function ageRecipients(environment = process.env) {
+  const recipients = (environment.BACKUP_AGE_RECIPIENT ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+  for (const recipient of recipients) {
+    if (!/^age1[02-9ac-hj-np-z]{58}$/.test(recipient) && !/^ssh-(ed25519|rsa) [A-Za-z0-9+/=]+( .*)?$/.test(recipient)) {
+      fail("BACKUP_AGE_RECIPIENT must be an age public key (age1...) or an SSH public key; never the private key.");
+    }
+  }
+  return recipients;
+}
+
+/** @param {Record<string, string | undefined>} [environment] */
+export function ageIdentityFile(environment = process.env) {
+  const file = environment.BACKUP_AGE_IDENTITY_FILE?.trim();
+  if (!file) fail("This backup is encrypted: set BACKUP_AGE_IDENTITY_FILE to the file that holds the age private key.");
+  return file;
+}
+
+async function encryptArchive(plaintext, encrypted, recipients) {
+  await run("age", ["--encrypt", ...recipients.flatMap((recipient) => ["--recipient", recipient]), "--output", encrypted, plaintext]);
+}
+
+async function decryptArchive(encrypted, plaintext) {
+  await run("age", ["--decrypt", "--identity", ageIdentityFile(), "--output", plaintext, encrypted]);
+}
+
+function archivePaths(timestamp = new Date(), { encrypted = false } = {}) {
   const stamp = timestamp.toISOString().replace(/[:.]/g, "-");
-  const name = `yuyu-backup-${stamp}.dump`;
+  const name = `yuyu-backup-${stamp}.dump${encrypted ? ".age" : ""}`;
   return { archive: path.join(backupDirectory, name), metadata: path.join(backupDirectory, `${name}.json`) };
 }
 
@@ -180,31 +295,85 @@ function validS3Prefix(prefix = "yuyu-backups") {
   return prefix.replace(/\/$/, "");
 }
 
+/**
+ * S3 credentials for backup upload and download, in this order:
+ * 1. `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY` in the environment;
+ * 2. the old `--s3-access-key-id`/`--s3-secret-access-key` arguments, kept so
+ *    existing scripts work, but visible in the process list and shell history;
+ * 3. neither: the AWS SDK default chain (instance or workload role, AWS_* variables, shared profile).
+ * The application's own `S3_ACCESS_KEY_ID` is deliberately not used: the backup
+ * bucket needs a separate credential.
+ *
+ * @param {Record<string, unknown>} options
+ * @param {Record<string, string | undefined>} [environment]
+ */
+export function s3Credentials(options, environment = process.env) {
+  const fromEnvironment = { accessKeyId: environment.BACKUP_S3_ACCESS_KEY_ID?.trim(), secretAccessKey: environment.BACKUP_S3_SECRET_ACCESS_KEY?.trim() };
+  if (Boolean(fromEnvironment.accessKeyId) !== Boolean(fromEnvironment.secretAccessKey)) fail("Set both BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY, or neither.");
+  if (fromEnvironment.accessKeyId) return { source: "environment", credentials: fromEnvironment };
+  const fromArguments = { accessKeyId: options["s3-access-key-id"], secretAccessKey: options["s3-secret-access-key"] };
+  if (Boolean(fromArguments.accessKeyId) !== Boolean(fromArguments.secretAccessKey)) fail("Pass both --s3-access-key-id and --s3-secret-access-key, or neither.");
+  if (fromArguments.accessKeyId) return { source: "arguments", credentials: fromArguments };
+  return { source: "default-chain", credentials: undefined };
+}
+
+/**
+ * Warning text when a secret was passed as a command-line argument, otherwise null.
+ *
+ * @param {Record<string, unknown>} options
+ * @param {Record<string, string | undefined>} [environment]
+ */
+export function commandLineSecretWarning(options, environment = process.env) {
+  if (!options["s3-secret-access-key"]) return null;
+  return environment.BACKUP_S3_SECRET_ACCESS_KEY?.trim()
+    ? "Warning: --s3-secret-access-key was ignored because BACKUP_S3_SECRET_ACCESS_KEY is set. Remove the argument: other users of this host can read command lines, and the shell history keeps them."
+    : "Warning: --s3-secret-access-key puts the secret in the process list and the shell history. Set BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY in the environment instead.";
+}
+
+/**
+ * Optional provider-side encryption for uploaded objects:
+ * `--s3-server-side-encryption AES256` or `aws:kms` (with an optional
+ * `--s3-kms-key-id`). Off by default because some S3-compatible stores reject
+ * the header.
+ */
+export function s3EncryptionParameters(options) {
+  const mode = options["s3-server-side-encryption"];
+  const keyId = options["s3-kms-key-id"];
+  if (mode === undefined) {
+    if (keyId !== undefined) fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
+    return {};
+  }
+  if (mode !== "AES256" && mode !== "aws:kms") fail("--s3-server-side-encryption must be AES256 or aws:kms.");
+  if (keyId !== undefined && mode !== "aws:kms") fail("--s3-kms-key-id needs --s3-server-side-encryption aws:kms.");
+  return { ServerSideEncryption: mode, ...(keyId ? { SSEKMSKeyId: keyId } : {}) };
+}
+
 export function s3Options(options) {
-  const keys = ["s3-bucket", "s3-region", "s3-endpoint", "s3-access-key-id", "s3-secret-access-key"];
+  const keys = ["s3-bucket", "s3-region", "s3-endpoint"];
   if (!keys.every((key) => typeof options[key] === "string" && options[key])) fail("All S3 options are required for S3 operations.");
   let endpoint;
   try { endpoint = new URL(options["s3-endpoint"]); } catch { fail("S3 endpoint must be a valid HTTPS URL."); }
   if (endpoint.protocol !== "https:") fail("S3 endpoint must use HTTPS.");
+  const { credentials } = s3Credentials(options);
   return {
-    bucket: options["s3-bucket"], prefix: validS3Prefix(options["s3-prefix"]),
+    bucket: options["s3-bucket"], prefix: validS3Prefix(options["s3-prefix"]), encryption: s3EncryptionParameters(options),
     client: new S3Client({ region: options["s3-region"], endpoint: endpoint.toString(), forcePathStyle: options["s3-force-path-style"] === true,
-      credentials: { accessKeyId: options["s3-access-key-id"], secretAccessKey: options["s3-secret-access-key"] } }),
+      ...(credentials ? { credentials } : {}) }),
   };
 }
 
 export async function uploadBackup(archive, metadata, options) {
   const s3 = s3Options(options);
   const key = `${s3.prefix}/${path.basename(archive)}`;
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream" }));
-  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json" }));
+  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: key, Body: createReadStream(archive), ContentType: "application/octet-stream", ...s3.encryption }));
+  await s3.client.send(new PutObjectCommand({ Bucket: s3.bucket, Key: `${key}.json`, Body: createReadStream(metadata), ContentType: "application/json", ...s3.encryption }));
   return key;
 }
 
 async function pruneBackups() {
   const entries = await readdir(backupDirectory);
   const complete = [];
-  for (const entry of entries.filter((name) => name.endsWith(".dump"))) {
+  for (const entry of entries.filter((name) => /^yuyu-backup-.*\.dump(\.age)?$/.test(name))) {
     const archive = path.join(backupDirectory, entry);
     const metadata = `${archive}.json`;
     try {
@@ -219,29 +388,41 @@ async function pruneBackups() {
 export async function createBackup({ options = {}, purpose = "manual" } = {}) {
   const database = databaseDetails();
   await ensureBackupDirectory();
+  await removeStaleTemporaryFiles();
   const connection = await createDatabaseEnvironment(database);
   try {
+    const recipients = ageRecipients();
     const clientVersion = await commandOutput("pg_dump", ["--version"]);
-    await ensureBackupDirectory(await requiredBackupSpace(connection.environment));
-    const { archive, metadata } = archivePaths();
-    const partial = `${archive}.${randomUUID()}.partial`;
+    await ensureBackupDirectory(await requiredBackupSpace(connection.environment) * (recipients.length > 0 ? 2 : 1));
+    const { archive, metadata } = archivePaths(new Date(), { encrypted: recipients.length > 0 });
+    const plaintextPartial = trackTemporaryFile(`${archive}.${randomUUID()}.partial`);
+    const encryptedPartial = trackTemporaryFile(`${archive}.${randomUUID()}.partial`);
+    const metadataPartial = trackTemporaryFile(`${metadata}.partial`);
     try {
-      await run("pg_dump", ["--format=custom", "--compress=9", `--file=${partial}`], connection.environment);
-      await verifyArchive(partial);
+      await run("pg_dump", ["--format=custom", "--compress=9", `--file=${plaintextPartial}`], connection.environment);
+      await verifyArchive(plaintextPartial);
+      // Encrypt before anything is kept or uploaded; the plaintext partial is removed below.
+      let partial = plaintextPartial;
+      if (recipients.length > 0) {
+        await encryptArchive(plaintextPartial, encryptedPartial, recipients);
+        await removeTemporaryFile(plaintextPartial);
+        partial = encryptedPartial;
+      }
       const digest = await sha256(partial);
       const size = (await stat(partial)).size;
-      const details = { version: 1, createdAt: new Date().toISOString(), databaseName: database.databaseName, byteSize: size, sha256: digest, pgDumpVersion: clientVersion, purpose };
+      const details = { version: 1, createdAt: new Date().toISOString(), databaseName: database.databaseName, byteSize: size, sha256: digest, pgDumpVersion: clientVersion, purpose, ...(recipients.length > 0 ? { encryption: "age" } : {}) };
       await rename(partial, archive);
-      await writeFile(`${metadata}.partial`, `${JSON.stringify(details, null, 2)}\n`, { mode: 0o600 });
-      await rename(`${metadata}.partial`, metadata);
       await chmod(archive, 0o600).catch(() => undefined);
+      await writeFile(metadataPartial, `${JSON.stringify(details, null, 2)}\n`, { mode: 0o600 });
+      await rename(metadataPartial, metadata);
       await chmod(metadata, 0o600).catch(() => undefined);
       if (options.upload) await uploadBackup(archive, metadata, options);
       await pruneBackups();
       return { archive, metadata, s3Key: options.upload ? `${validS3Prefix(options["s3-prefix"])}/${path.basename(archive)}` : null };
     } finally {
-      await rm(partial, { force: true }).catch(() => undefined);
-      await rm(`${metadata}.partial`, { force: true }).catch(() => undefined);
+      await removeTemporaryFile(plaintextPartial);
+      await removeTemporaryFile(encryptedPartial);
+      await removeTemporaryFile(metadataPartial);
     }
   } finally {
     await connection.dispose();
@@ -259,21 +440,37 @@ export async function readVerifiedBackup(archive) {
   if (!metadataInfo.isFile() || metadataInfo.isSymbolicLink()) fail("Backup metadata must be a regular file.");
   let metadata;
   try { metadata = JSON.parse(await readFile(metadataPath, "utf8")); } catch { fail("Backup metadata is missing or invalid."); }
-  if (!metadata || metadata.version !== 1 || typeof metadata.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(metadata.sha256) || typeof metadata.databaseName !== "string" || !Number.isSafeInteger(metadata.byteSize) || metadata.byteSize < 1 || typeof metadata.createdAt !== "string" || Number.isNaN(Date.parse(metadata.createdAt)) || typeof metadata.pgDumpVersion !== "string") fail("Backup metadata is invalid.");
+  if (!metadata || metadata.version !== 1 || (metadata.encryption !== undefined && metadata.encryption !== "age") || typeof metadata.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(metadata.sha256) || typeof metadata.databaseName !== "string" || !Number.isSafeInteger(metadata.byteSize) || metadata.byteSize < 1 || typeof metadata.createdAt !== "string" || Number.isNaN(Date.parse(metadata.createdAt)) || typeof metadata.pgDumpVersion !== "string") fail("Backup metadata is invalid.");
   if ((await stat(resolved)).size !== metadata.byteSize) fail("Backup size does not match metadata.");
   if (metadata.sha256 !== await sha256(resolved)) fail("Backup checksum does not match metadata.");
+  if ((metadata.encryption === "age") !== resolved.endsWith(".age")) fail("Backup metadata does not match the archive name.");
+  if (metadata.encryption === "age") {
+    // pg_restore needs the plaintext. It goes to an owner-only temporary file
+    // that is removed when the command ends, also when it is interrupted.
+    const plaintext = trackTemporaryFile(path.join(path.dirname(resolved), `.restore-${randomUUID()}.dump`));
+    try {
+      await decryptArchive(resolved, plaintext);
+      await verifyArchive(plaintext);
+    } catch (error) {
+      await removeTemporaryFile(plaintext);
+      throw error;
+    }
+    return { archive: plaintext, metadata, encryptedArchive: resolved, decryptedCopy: true };
+  }
   await verifyArchive(resolved);
   return { archive: resolved, metadata };
 }
 
 export async function downloadBackup(key, options) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}\.dump$/.test(key) || key.includes("..") || key.startsWith("/")) fail("Invalid S3 backup key.");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}\.dump(\.age)?$/.test(key) || key.includes("..") || key.startsWith("/")) fail("Invalid S3 backup key.");
   await ensureBackupDirectory();
   const s3 = s3Options(options);
   if (!key.startsWith(`${s3.prefix}/`)) fail("S3 backup key is outside the configured prefix.");
-  const archive = path.join(backupDirectory, `.restore-${randomUUID()}.dump`);
-  const partial = `${archive}.partial`;
-  const metadataPartial = `${archive}.json.partial`;
+  // Tracked for the whole restore: the downloaded copy is removed even when the command is interrupted.
+  const archive = trackTemporaryFile(path.join(backupDirectory, `.restore-${randomUUID()}.dump${key.endsWith(".age") ? ".age" : ""}`));
+  const partial = trackTemporaryFile(`${archive}.partial`);
+  const metadataPartial = trackTemporaryFile(`${archive}.json.partial`);
+  trackTemporaryFile(`${archive}.json`);
   try {
     const [archiveObject, metadataObject] = await Promise.all([s3.client.send(new GetObjectCommand({ Bucket: s3.bucket, Key: key })), s3.client.send(new GetObjectCommand({ Bucket: s3.bucket, Key: `${key}.json` }))]);
     if (!archiveObject.Body || !metadataObject.Body) fail("S3 backup is incomplete.");
@@ -289,10 +486,10 @@ export async function downloadBackup(key, options) {
     await rename(metadataPartial, `${archive}.json`);
     return await readVerifiedBackup(archive);
   } catch (error) {
-    await rm(archive, { force: true }).catch(() => undefined);
-    await rm(`${archive}.json`, { force: true }).catch(() => undefined);
-    await rm(partial, { force: true }).catch(() => undefined);
-    await rm(metadataPartial, { force: true }).catch(() => undefined);
+    await removeTemporaryFile(archive);
+    await removeTemporaryFile(`${archive}.json`);
+    await removeTemporaryFile(partial);
+    await removeTemporaryFile(metadataPartial);
     throw error;
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { createSafeWebpDerivative, validateEventCoverImage } from "@/lib/imageValidation";
+import { CERTIFICATE_ASSET_DERIVATIVE, CERTIFICATE_BACKGROUND_DERIVATIVE, createSafeWebpDerivative, validateEventCoverImage } from "@/lib/imageValidation";
 
 describe("image validation", () => {
   it("uses binary content, decodes under a pixel limit, and re-encodes a metadata-free WebP", async () => {
@@ -38,5 +38,39 @@ describe("image validation", () => {
     await expect(validateEventCoverImage(new File([lossless], "cover.webp", { type: "image/webp" }))).resolves.toMatchObject({ width: 1200, height: 1200 });
     const derivative = await createSafeWebpDerivative(new File([lossy], "cover.webp", { type: "image/webp" }), { width: 2400, height: 2400, fit: "inside" });
     expect(derivative).not.toHaveProperty("error");
+  });
+
+  it("encodes a large, detailed certificate background quickly and at no more than A4 print size", async () => {
+    // High-entropy 25 MP input: lossless encoding of this took 10-14 s of the
+    // shared libuv pool per upload, stalling file and DNS work for everyone.
+    // Alone it now takes about 1.3 s; the bound leaves room for a busy runner.
+    const raw = Buffer.alloc(5000 * 5000 * 3);
+    for (let i = 0; i < raw.length; i += 1) raw[i] = (i * 2654435761) >>> 24;
+    const jpeg = await sharp(raw, { raw: { width: 5000, height: 5000, channels: 3 } }).jpeg({ quality: 20 }).toBuffer();
+    const started = performance.now();
+    const result = await createSafeWebpDerivative(new File([jpeg], "background.jpg", { type: "image/jpeg" }), CERTIFICATE_BACKGROUND_DERIVATIVE);
+    const elapsed = performance.now() - started;
+    expect(result).not.toHaveProperty("error");
+    if ("error" in result) return;
+    const metadata = await sharp(result.body).metadata();
+    expect(Math.max(metadata.width ?? 0, metadata.height ?? 0)).toBeLessThanOrEqual(3508);
+    expect(elapsed).toBeLessThan(4000);
+  }, 60_000);
+
+  it("keeps certificate layers small and their transparency", async () => {
+    const png = await sharp({ create: { width: 3000, height: 1000, channels: 4, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer();
+    const result = await createSafeWebpDerivative(new File([png], "seal.png", { type: "image/png" }), CERTIFICATE_ASSET_DERIVATIVE);
+    expect(result).not.toHaveProperty("error");
+    if ("error" in result) return;
+    expect(await sharp(result.body).metadata()).toMatchObject({ width: 2000, height: 667, hasAlpha: true });
+  });
+
+  it("never upscales a small crew photo", async () => {
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: "#336699" } }).png().toBuffer();
+    const result = await createSafeWebpDerivative(new File([png], "tiny.png", { type: "image/png" }), { width: 1200, height: 1200, fit: "cover", position: "attention", withoutEnlargement: true });
+    expect(result).not.toHaveProperty("error");
+    if ("error" in result) return;
+    const metadata = await sharp(result.body).metadata();
+    expect(Math.max(metadata.width ?? 0, metadata.height ?? 0)).toBeLessThanOrEqual(64);
   });
 });

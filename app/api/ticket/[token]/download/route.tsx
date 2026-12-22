@@ -2,18 +2,25 @@ import { notFound } from "next/navigation";
 import QRCode from "qrcode";
 import sharp from "sharp";
 import { prisma } from "@/lib/db";
+import { cachedRender, renderCacheKey, withHeavyImageSlot } from "@/lib/imageWork";
+import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { safeTimeZone } from "@/lib/timeZone";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const esc = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c] ?? c);
+/** Ticket images are about 100 KB: keep the recent ones per process. */
+const TICKET_CACHE = { maxEntries: 64, maxBytes: 16 * 1024 * 1024, ttlMs: 30 * 60_000 };
 const file = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 72) || "event";
 
-export async function GET(_request: Request, context: RouteContext<"/api/ticket/[token]/download">) {
+export async function GET(request: Request, context: RouteContext<"/api/ticket/[token]/download">) {
   const { token } = await context.params;
   const safeToken = token.trim();
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(safeToken)) notFound();
+  if (!(await checkRateLimitById("ticketDownload", `ip:${getClientIpFromHeaders(request.headers)}`))) {
+    return new Response("Too many ticket downloads. Try again shortly.", { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "60", "X-Content-Type-Options": "nosniff" } });
+  }
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: safeToken },
     include: {
@@ -32,8 +39,12 @@ export async function GET(_request: Request, context: RouteContext<"/api/ticket/
   const start = event?.startDateTime ?? instance!.startDateTime;
   const when = start.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short" });
   const attendee = rsvp.user?.name?.trim() || rsvp.guestName?.trim() || rsvp.guestEmail?.split("@")[0] || "Guest";
-  const qr = await QRCode.toString(safeToken, { type: "svg", width: 520, margin: 0, color: { dark: "#111111", light: "#ffffff" } });
-  const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1400" viewBox="0 0 1200 1400"><style>text{font-family:'DejaVu Sans',sans-serif}.title{font-size:64px;font-weight:700;fill:#1d1b20}.label{font-size:28px;fill:#49454f}.detail{font-size:42px;fill:#1d1b20}</style><rect width="1200" height="1400" fill="#ffffff"/><text x="80" y="95" fill="#1d1b20" font-size="40">${esc(org)}</text><text x="80" y="180" fill="#1d1b20" font-size="70" font-weight="700">EVENT TICKET</text><text class="title" x="80" y="340">${esc(title)}</text><text class="label" x="80" y="450">ATTENDEE</text><text class="detail" x="80" y="510">${esc(attendee)}</text><text class="label" x="80" y="610">WHEN</text><text class="detail" x="80" y="670">${esc(when)}</text><text class="label" x="80" y="750">${esc(event?.location || "")}</text><rect x="310" y="790" width="580" height="580" rx="18" fill="#fff" stroke="#cac4d0" stroke-width="3"/><g transform="translate(340 820)">${qr}</g></svg>`;
-  const jpeg = await sharp(Buffer.from(svg)).flatten({ background: "#ffffff" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer();
-  return new Response(jpeg, { headers: { "Content-Type": "image/jpeg", "Content-Disposition": `attachment; filename="${file(title)}-ticket.jpg"`, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" } });
+  // Everything drawn on the ticket is in the key (hashed, never stored as is).
+  const key = renderCacheKey({ token: safeToken, title, org, when, attendee, location: event?.location || "" });
+  const jpeg = await cachedRender("ticket", key, TICKET_CACHE, async () => {
+    const qr = await QRCode.toString(safeToken, { type: "svg", width: 520, margin: 0, color: { dark: "#111111", light: "#ffffff" } });
+    const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1400" viewBox="0 0 1200 1400"><style>text{font-family:'DejaVu Sans',sans-serif}.title{font-size:64px;font-weight:700;fill:#1d1b20}.label{font-size:28px;fill:#49454f}.detail{font-size:42px;fill:#1d1b20}</style><rect width="1200" height="1400" fill="#ffffff"/><text x="80" y="95" fill="#1d1b20" font-size="40">${esc(org)}</text><text x="80" y="180" fill="#1d1b20" font-size="70" font-weight="700">EVENT TICKET</text><text class="title" x="80" y="340">${esc(title)}</text><text class="label" x="80" y="450">ATTENDEE</text><text class="detail" x="80" y="510">${esc(attendee)}</text><text class="label" x="80" y="610">WHEN</text><text class="detail" x="80" y="670">${esc(when)}</text><text class="label" x="80" y="750">${esc(event?.location || "")}</text><rect x="310" y="790" width="580" height="580" rx="18" fill="#fff" stroke="#cac4d0" stroke-width="3"/><g transform="translate(340 820)">${qr}</g></svg>`;
+    return withHeavyImageSlot(() => sharp(Buffer.from(svg)).flatten({ background: "#ffffff" }).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer());
+  });
+  return new Response(new Uint8Array(jpeg), { headers: { "Content-Type": "image/jpeg", "Content-Disposition": `attachment; filename="${file(title)}-ticket.jpg"`, "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" } });
 }

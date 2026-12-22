@@ -135,7 +135,7 @@ export async function manageCrewJoinLink(input: unknown): Promise<ActionResult<{
 async function storeCrewPhoto(file: File, organisationId: string): Promise<ActionResult<{ url: string }>> {
   if (file.size === 0 || file.size > MAX_CREW_PHOTO_BYTES) return { ok: false, error: "Crew photos must be 5 MB or smaller." };
   try {
-    const derivative = await createSafeWebpDerivative(file, { width: 1200, height: 1200, fit: "cover", position: "attention" });
+    const derivative = await createSafeWebpDerivative(file, { width: 1200, height: 1200, fit: "cover", position: "attention", withoutEnlargement: true });
     if ("error" in derivative) return { ok: false, error: derivative.error };
     const key = `organisations/${organisationId}/${CREW_PHOTO_CATEGORY}/${crypto.randomUUID()}.webp`;
     await uploadFile({ key, body: derivative.body, contentType: "image/webp", organisationId });

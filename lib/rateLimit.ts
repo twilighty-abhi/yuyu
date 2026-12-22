@@ -45,7 +45,11 @@ export type Bucket =
   | "attendanceCheckSend"
   | "attendanceCheckSettings"
   | "attendanceCheckLink"
-  | "attendanceCheckReply";
+  | "attendanceCheckReply"
+  | "certificateDownload"
+  | "ticketDownload"
+  | "ogImage"
+  | "certificateMail";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -127,6 +131,13 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   attendanceCheckLink: { max: 60, windowMs: 10 * 60_000 },
   // Public replies on /attend/{token}, per link and per client address.
   attendanceCheckReply: { max: 10, windowMs: 60_000 },
+  // Rendered images (lib/imageWork.ts): certificate and ticket downloads per
+  // IP, and share-card renders per IP that miss the in-process cache.
+  certificateDownload: { max: 20, windowMs: 60_000 },
+  ticketDownload: { max: 20, windowMs: 60_000 },
+  ogImage: { max: 60, windowMs: 60_000 },
+  // Certificate links e-mailed after feedback (lib/feedback.ts), per registration.
+  certificateMail: { max: 3, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

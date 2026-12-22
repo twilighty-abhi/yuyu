@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireOrgRole } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { createSafeWebpDerivative } from "@/lib/imageValidation";
+import { CERTIFICATE_ASSET_DERIVATIVE, CERTIFICATE_BACKGROUND_DERIVATIVE, createSafeWebpDerivative } from "@/lib/imageValidation";
 import { uploadFile } from "@/lib/storage";
 import { recordAuditEvent } from "@/lib/audit";
 import { certificateTemplateSchema } from "@/lib/certificateTemplate";
@@ -21,14 +21,15 @@ async function access(input: z.infer<typeof scope>) {
 }
 
 /** Shared by backgrounds and image layers: validated, re-encoded WebP stored under the organisation. */
-async function uploadCertificateImage(data: FormData, folder: "certificate-backgrounds" | "certificate-assets", maxSide: number): Promise<ActionResult<{ key: string }>> {
+async function uploadCertificateImage(data: FormData, folder: "certificate-backgrounds" | "certificate-assets"): Promise<ActionResult<{ key: string }>> {
   const parsed = scope.safeParse({ organisationSlug: data.get("organisationSlug"), eventId: data.get("eventId") });
   if (!parsed.success) return { ok: false, error: "Invalid event." };
   const context = await access(parsed.data);
   if (!context) return { ok: false, error: "Upload unavailable. Check access or try again shortly." };
   const file = data.get("file");
   if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) return { ok: false, error: "Choose a JPEG, PNG, or WebP up to 5 MB." };
-  const image = await createSafeWebpDerivative(file, { width: maxSide, height: maxSide, fit: "inside", lossless: true });
+  // Lossy and A4-sized: lossless WebP of a large photo took 10-14 s of the shared thread pool per upload.
+  const image = await createSafeWebpDerivative(file, folder === "certificate-backgrounds" ? CERTIFICATE_BACKGROUND_DERIVATIVE : CERTIFICATE_ASSET_DERIVATIVE);
   if ("error" in image) return { ok: false, error: image.error };
   try {
     const key = `organisations/${context.organisation.id}/${folder}/${crypto.randomUUID()}.webp`;
@@ -41,12 +42,12 @@ async function uploadCertificateImage(data: FormData, folder: "certificate-backg
 }
 
 export async function uploadCertificateBackground(data: FormData): Promise<ActionResult<{ key: string }>> {
-  return uploadCertificateImage(data, "certificate-backgrounds", 6000);
+  return uploadCertificateImage(data, "certificate-backgrounds");
 }
 
 /** A logo, signature or seal placed on the certificate. PNG transparency is kept. */
 export async function uploadCertificateAsset(data: FormData): Promise<ActionResult<{ key: string }>> {
-  return uploadCertificateImage(data, "certificate-assets", 3000);
+  return uploadCertificateImage(data, "certificate-assets");
 }
 
 export async function previewCertificate(input: unknown): Promise<ActionResult<{ image: string }>> {

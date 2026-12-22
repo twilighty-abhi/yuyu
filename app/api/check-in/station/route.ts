@@ -11,6 +11,7 @@ import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
+import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { dayCheckInTime, dayCheckInTimes, loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { CheckInDay } from "@/lib/checkInDays";
@@ -70,7 +71,10 @@ export async function POST(request: Request) {
   // station page rather than manually parsing a duplicate-cookie header.
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
   if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return failure("Station access has expired.", 401);
-  if (!(await checkRateLimitById("checkin", `station:${event.id}:${getClientIpFromHeaders(request.headers)}`))) return failure("Too many check-in requests. Please try again shortly.", 429);
+  // Per unlocked device, not per venue IP (docs/SECURITY.md). The proof is
+  // valid for this event, so its device key is too.
+  const signed = readSignedStationProof(proof);
+  if (!signed || !(await checkRateLimitById("checkinStation", stationRateLimitKey(signed)))) return failure("Too many check-in requests. Please try again shortly.", 429);
   // Per-day check-in: the station always works on today's event day, decided
   // here on the server; it never takes a day from the client.
   const day = stationCheckInDay(event);

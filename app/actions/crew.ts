@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { isUserEmailVerified } from "@/lib/permissions";
 import { getPublicUrl, uploadFile } from "@/lib/storage";
@@ -178,7 +178,7 @@ export async function joinCrew(input: unknown): Promise<ActionResult<{ eventTitl
   const parsed = z.object({ token: z.string().max(256), member: z.unknown() }).safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid input." };
   const email = typeof parsed.data.member === "object" && parsed.data.member && "email" in parsed.data.member ? String((parsed.data.member as { email: unknown }).email) : undefined;
-  if (await isActionRateLimited("rsvp", email)) return { ok: false, error: "Too many sign-up attempts. Please try again shortly." };
+  if (await isRegistrationRateLimited(email)) return { ok: false, error: "Too many sign-up attempts. Please try again shortly." };
   const result = await joinCrewWithLink(parsed.data.token, parsed.data.member);
   if (!result.ok) return result;
   const page = await loadCrewJoinPage(parsed.data.token);

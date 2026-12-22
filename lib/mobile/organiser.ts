@@ -5,6 +5,7 @@ import { decodeCursor, encodeCursor } from "@/lib/api/v1/pagination";
 import { BROADCAST_PLACEHOLDERS, BROADCAST_STARTER_TEMPLATES } from "@/lib/broadcastTemplate";
 import { getRegistrationDetails } from "@/lib/checkInDetails";
 import { registrationWindowState } from "@/lib/core/registrationWindow";
+import { escapeLikePattern } from "@/lib/core/teams";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { BROADCAST_DESIGNS, DEFAULT_BROADCAST_DESIGN, isBroadcastDesign } from "@/lib/email/broadcastDesigns";
@@ -198,7 +199,8 @@ export async function listGuests(ctx: MobileEventContext, query: GuestQuery) {
   const daily = await loadDailyEvent(ctx.event.id);
   const day = daily && query.day !== undefined ? eventDay(daily, query.day) : undefined;
   if (daily && query.day !== undefined && !day) return null;
-  const q = query.q?.trim();
+  // Prisma `contains` passes `%` and `_` through as wildcards; match them literally.
+  const q = query.q?.trim() ? escapeLikePattern(query.q.trim()) : undefined;
   const and: Prisma.RSVPWhereInput[] = [];
   if (q) {
     and.push({ OR: [

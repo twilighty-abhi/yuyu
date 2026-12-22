@@ -12,6 +12,8 @@ import { EventGroupDetailsForm } from "@/components/event-groups/EventGroupDetai
 import { GroupEventsManager } from "@/components/event-groups/GroupEventsManager";
 import { DeleteEventGroupButton } from "@/components/event-groups/DeleteEventGroupButton";
 import { PublishEventGroupButton } from "@/components/event-groups/PublishEventGroupButton";
+import { RemoveGroupPersonalDataButton } from "@/components/event-groups/RemoveGroupPersonalDataButton";
+import { getGroupPersonalDataStatus } from "@/lib/core/groupPersonalData";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
@@ -26,7 +28,9 @@ export default async function EventGroupPage({ params }: Props) {
   const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
-  const candidates = await listGroupCandidates(organisation.id);
+  const [candidates, personalData] = await Promise.all([listGroupCandidates(organisation.id), getGroupPersonalDataStatus(organisation.id, group.id)]);
+  if (!personalData) notFound();
+  const storedDetails = personalData.guardianDetails + personalData.consents + personalData.answers;
   const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
 
   return (
@@ -98,6 +102,20 @@ export default async function EventGroupPage({ params }: Props) {
         </div>
         <EventRegistrationFormEditor organisationSlug={organisation.slug} groupId={group.id} fields={group.fields} />
       </section>
+
+      <DangerZone
+        title="Remove personal details"
+        description={
+          !personalData.ended
+            ? `After the group ends (${formatDayTime(personalData.endsAt, group.timezone)}), you can delete guardian details, minor flags, consent records and answers to the group's questions. Attendance and check-ins are kept.`
+            : storedDetails > 0
+              ? `${storedDetails} stored item${storedDetails === 1 ? "" : "s"}: guardian details, minor flags, consent records and answers to the group's questions. Remove them once you no longer need them; attendance and check-ins are kept.${personalData.removedAt ? ` Last removed ${formatDayTime(personalData.removedAt, group.timezone)}.` : ""}`
+              : personalData.removedAt
+                ? `Removed ${formatDayTime(personalData.removedAt, group.timezone)}. Attendance and check-ins are kept.`
+                : "This group holds no guardian details or answers to remove."
+        }
+        action={<RemoveGroupPersonalDataButton organisationSlug={organisation.slug} groupId={group.id} disabled={!personalData.ended || storedDetails === 0} />}
+      />
 
       <DangerZone
         title="Delete this group"

@@ -184,7 +184,7 @@ function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
           capacity={event.capacity}
           stationCanAdmitWalkIns={event.stationCanAdmitWalkIns}
           stationCanOverrideCapacity={event.stationCanOverrideCapacity}
-          canManageStation={permissions.canManageCheckInStation}
+          canManage={permissions.canManageCheckInStation}
         />
       ) : null}
       {showDaily ? <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} /> : null}

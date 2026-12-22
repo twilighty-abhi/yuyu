@@ -230,4 +230,13 @@ describe("production migration safety contracts", () => {
       expect(script).toContain(`row.conname === "${fk}" && row.confdeltype === "c") ? [] : ["${fk}:ON DELETE CASCADE"]`);
     }
   });
+
+  it("makes the production schema check require the event-group pass and walk-in objects", () => {
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Pass", "PassBooking", "PassAnswer", "RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor", "RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex", "RSVP_walk_in_needs_pass", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_eventId_passId_key"]) {
+      expect(script).toContain(`"${name}"`);
+    }
+    for (const column of ["entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"]) expect(script).toContain(`"${column}"`);
+    expect(script).toContain(`row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]`);
+  });
 });

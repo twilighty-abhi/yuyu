@@ -10,13 +10,14 @@ const env = vi.hoisted(() => {
   // Store the logo in the database provider: CI sets S3_* for the build, with no bucket behind it.
   delete process.env.S3_BUCKET;
   delete process.env.S3_REGION;
-  return { userId: null as string | null, cookies: new Map<string, string>() };
+  // The step-up proof is bound to the sign-in time of the session (lib/superAdminMfa.ts).
+  return { userId: null as string | null, cookies: new Map<string, string>(), signedInAt: 1_800_000_000_000 };
 });
 
 class NotFoundError extends Error {}
 class RedirectError extends Error {}
 
-vi.mock("@/lib/auth", () => ({ auth: async () => (env.userId ? { user: { id: env.userId } } : null) }));
+vi.mock("@/lib/auth", () => ({ auth: async () => (env.userId ? { user: { id: env.userId }, authenticatedAt: env.signedInAt } : null) }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => (env.cookies.has(name) ? { name, value: env.cookies.get(name)! } : undefined) }),
   headers: async () => new Headers(),
@@ -49,7 +50,7 @@ const originalSuperAdmin = process.env.SUPER_ADMIN_EMAIL;
 function signInAs(userId: string, stepUp: boolean) {
   env.userId = userId;
   env.cookies.clear();
-  if (stepUp) env.cookies.set(SUPER_ADMIN_MFA_COOKIE, createSuperAdminMfaProof(userId, 0));
+  if (stepUp) env.cookies.set(SUPER_ADMIN_MFA_COOKIE, createSuperAdminMfaProof(userId, 0, env.signedInAt));
 }
 
 async function logoForm() {
@@ -97,7 +98,7 @@ describe("instance branding super-admin actions", () => {
     await expect(uploadInstanceLogo(await logoForm())).rejects.toThrow("/super-admin-mfa");
 
     // A step-up proof for another session version (e.g. after sign-out everywhere) is not enough.
-    env.cookies.set(SUPER_ADMIN_MFA_COOKIE, createSuperAdminMfaProof(ids.admin, 1));
+    env.cookies.set(SUPER_ADMIN_MFA_COOKIE, createSuperAdminMfaProof(ids.admin, 1, env.signedInAt));
     await expect(saveInstanceBranding({ name: "Example Events", homePath: "/example-org" })).rejects.toThrow("/super-admin-mfa");
 
     expect(await settingsRow()).toBeNull();

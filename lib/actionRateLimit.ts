@@ -51,6 +51,48 @@ export async function isUserRateLimited(bucket: Bucket, userId: string) {
 }
 
 /**
+ * The client key for one account's password sign-in. IPv6 is grouped by /48
+ * here rather than the usual /64 (lib/rateLimit.ts), so one routed /48 counts
+ * as a single client against one account.
+ */
+function signInClientKey(ip: string) {
+  return ip.endsWith("::/64") ? `${ip.split(":").slice(0, 3).join(":")}::/48` : ip;
+}
+
+/**
+ * Password sign-in limit for one normalised email address, shared by web and
+ * mobile through lib/credentialsAuth.ts. Three keys are checked in order, and
+ * a request refused by one is not counted against the next:
+ *
+ * 1. the client address across all accounts (`auth`);
+ * 2. this client (IPv6 per /48) against this account (`signInAccountClient`);
+ * 3. the account across all client addresses (`signInAccount`).
+ *
+ * The account key is therefore reached only by requests that passed the two
+ * address keys, so one address cannot fill it. A browser that has signed in
+ * to this account before (`knownDevice`, lib/knownDevice.ts) skips the account
+ * key, so many addresses together cannot close the account to its owner
+ * either. `accountLimitTripped` is true for the single request per window
+ * that takes the account key over its limit; the caller audits it.
+ */
+export async function checkSignInRateLimit(
+  email: string,
+  options: { knownDevice?: boolean } = {},
+): Promise<{ limited: boolean; accountLimitTripped: boolean }> {
+  const ip = getClientIpFromHeaders(await headers());
+  const account = fingerprint(email.trim().toLowerCase());
+  const refused = { limited: true, accountLimitTripped: false };
+
+  if (!(await checkRateLimitById("auth", `ip:${ip}`))) return refused;
+  if (!(await checkRateLimitById("signInAccountClient", `subject:${account}:ip:${signInClientKey(ip)}`))) return refused;
+  if (options.knownDevice) return { limited: false, accountLimitTripped: false };
+  // Null when nothing could be counted (production without Redis): fail closed.
+  const accountKey = await recordRateLimitHit("signInAccount", `subject:${account}`);
+  if (!accountKey) return refused;
+  return { limited: accountKey.count > accountKey.max, accountLimitTripped: accountKey.count === accountKey.max + 1 };
+}
+
+/**
  * Charges `weight` more units of a per-user limit (the same key as
  * `isUserRateLimited`) in one atomic step, for requests that carry many items
  * (offline check-in sync). Returns how many of those units still fit in the

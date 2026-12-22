@@ -41,8 +41,9 @@ between application replicas, so run more than one application container only
 when they all share the same `REDIS_URL` (rate limits are shared through it
 too). Mobile Google sign-in also needs outbound HTTPS to `www.googleapis.com`
 to fetch Google's signing keys. The mobile app-link variables
-(`GOOGLE_MOBILE_CLIENT_IDS`, `ANDROID_APP_SHA256_CERT_FINGERPRINTS`,
-`APPLE_APP_IDS`) are optional; see [Configuration](CONFIGURATION.md).
+(`ANDROID_APP_SHA256_CERT_FINGERPRINTS`, `APPLE_APP_IDS`) are optional;
+`GOOGLE_MOBILE_CLIENT_IDS` is required for Google sign-in in the mobile apps,
+which stays off without it. See [Configuration](CONFIGURATION.md).
 
 The application image contains only the application. It does not run
 PostgreSQL, Redis, object storage, TLS termination, or SMTP. Keep the container

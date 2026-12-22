@@ -93,6 +93,7 @@ jobs:
           tags: ${{ env.DOCKERHUB_NAMESPACE }}/yuyu:${{ env.IMAGE_TAG }}
           build-args: |
             NEXT_PUBLIC_BASE_URL=${{ env.NEXT_PUBLIC_BASE_URL }}
+            YUYU_BUILD_SHA=${{ github.event.workflow_run.head_sha }}
           secret-envs: |
             NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
           # Secret changes do not invalidate Docker's build cache.

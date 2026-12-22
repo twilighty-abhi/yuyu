@@ -89,6 +89,8 @@ services:
       target: runner
       args:
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
+        # Shown under Super admin -> Monitoring; export YUYU_BUILD_SHA="$(git rev-parse HEAD)" before building.
+        YUYU_BUILD_SHA: ${YUYU_BUILD_SHA:-}
       secrets:
         - NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
     restart: unless-stopped

@@ -68,6 +68,7 @@ docker build \
 docker build \
   --target runner \
   --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)" \
   --tag registry.example.com/yuyu:${YUYU_VERSION} \
   .
 ```
@@ -180,7 +181,11 @@ curl --fail https://events.example.com/api/health
 
 Also call `GET /api/health/db` from the monitoring system with the
 `Authorization` header set to `Bearer $HEALTHCHECK_SECRET`. Do not place that
-bearer value in a URL.
+bearer value in a URL. When the image was built with
+`--build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)"` (the workflows do this),
+that authenticated response carries an `X-Yuyu-Build` header with the first 12
+characters of the commit, and Super admin → Monitoring shows the same value, so
+you can check which release is deployed. Public routes never show it.
 
 After the first sign-in, enroll authenticator MFA for the super-admin account,
 then configure SMTP (replacing any environment fallback), optional Google SSO,

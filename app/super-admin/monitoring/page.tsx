@@ -7,6 +7,7 @@ import { AdminPanel } from "@/components/super-admin/AdminPanel";
 import { Chip, EmptyState, PageHeader } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { insecureTestModeEnabled, plaintextLocalServicesEnabled } from "@/scripts/transport-relaxations.mjs";
+import { buildCommit } from "@/lib/buildInfo";
 
 function OkChip(props: { ok: boolean; labelOk?: string; labelBad?: string }) {
   return (
@@ -37,6 +38,7 @@ export default async function SuperAdminMonitoringPage() {
   const configuredDbUrl = !!process.env.DATABASE_URL;
   const insecureTestMode = insecureTestModeEnabled();
   const plaintextLocalServices = plaintextLocalServicesEnabled();
+  const build = buildCommit();
 
   return (
     <div className="flex flex-col gap-6">
@@ -52,6 +54,7 @@ export default async function SuperAdminMonitoringPage() {
             <OkChip ok={configuredSuperAdmin} labelOk="SUPER_ADMIN_EMAIL set" labelBad="SUPER_ADMIN_EMAIL missing" />
             <OkChip ok={!insecureTestMode} labelOk="Transport checks enforced" labelBad="Insecure test mode ON" />
             {plaintextLocalServices && !insecureTestMode ? <Chip tone="outline">Plaintext to local services allowed</Chip> : null}
+            <Chip tone="outline">{build ? `Build ${build}` : "Build commit not recorded"}</Chip>
           </div>
           <p className="text-sm text-ink-muted">
             For external uptime monitors: use <code className="font-mono text-[0.9em] text-ink">/api/health</code> and <code className="font-mono text-[0.9em] text-ink">/api/health/db</code>.

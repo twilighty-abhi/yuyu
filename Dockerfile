@@ -94,6 +94,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 # from a developer checkout. Secrets belong only in the runtime environment.
 RUN rm -f .env .env.local .env.production .env.development
 
+# The commit this image was built from, shown to operators on the authenticated
+# readiness probe and under Super admin -> Monitoring (lib/buildInfo.ts). The
+# workflows pass it; for a manual build add --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)".
+ARG YUYU_BUILD_SHA=""
+ENV YUYU_BUILD_SHA=$YUYU_BUILD_SHA
+
 USER nextjs
 
 EXPOSE 3000

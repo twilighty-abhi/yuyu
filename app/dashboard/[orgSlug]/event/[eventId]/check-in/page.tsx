@@ -131,6 +131,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
         walkIns={allowsWalkIns(event) ? { canOverride: true } : null}
+        capacity={event.capacity}
       />
       {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash)} /> : null}
     </div>

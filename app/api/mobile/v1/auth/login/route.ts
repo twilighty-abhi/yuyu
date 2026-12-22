@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
+import { mfaLockedMessage } from "@/lib/mfaLockout";
 import { issueMobileSession } from "@/lib/mobileAuth";
 import { mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
@@ -24,6 +25,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/auth/login", async (request
   if (!result.ok) {
     if (result.reason === "rate_limited") return mobileError("RATE_LIMITED", "Too many sign-in attempts. Try again shortly.");
     if (result.reason === "mfa_required") return mobileError("MFA_REQUIRED");
+    // An existing code, so released apps show the message and honour Retry-After.
+    if (result.reason === "mfa_locked") return mobileError("RATE_LIMITED", mfaLockedMessage(result.retryAfterSeconds), { retryAfter: result.retryAfterSeconds });
     if (result.reason === "email_verification_required") return mobileError("EMAIL_VERIFICATION_REQUIRED");
     return mobileError("INVALID_REQUEST", INVALID);
   }

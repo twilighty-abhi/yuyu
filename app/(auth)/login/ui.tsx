@@ -132,6 +132,10 @@ export function LoginForm({ accountCreationEnabled, googleSsoConfigured }: { acc
         setMfaRequired(true);
         return;
       }
+      if (r.code === "mfa_locked") {
+        setError("Too many incorrect codes. Wait up to 15 minutes, then try again with a new code.");
+        return;
+      }
       if (r.code === "email_verification_required") {
         setNeedsEmailVerification(true);
         setMessage("Verify your email before signing in. You can request a new link below.");

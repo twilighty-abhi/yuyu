@@ -96,7 +96,7 @@ describe("super-admin instance mutations", () => {
     expect(call.create.smtpPasswordEncrypted).toBe("encrypted:smtp-plaintext");
     expect(call.create.googleClientSecretEncrypted).toBe("encrypted:google-plaintext");
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
-      metadata: { smtpConfigured: true, smtpPasswordChanged: true, googleSsoConfigured: true, googleSecretChanged: true, backupConfigured: false, emailSendRatePerMinute: null },
+      metadata: { smtpConfigured: true, smtpPasswordChanged: true, smtpServerChanged: true, googleSsoConfigured: true, googleSecretChanged: true, googleClientIdChanged: true, backupConfigured: false, emailSendRatePerMinute: null },
     }));
     expect(call.update.emailSendRatePerMinute).toBeNull();
   });
@@ -173,17 +173,51 @@ describe("super-admin alert webhook settings", () => {
 const smtpBase = { smtpSecure: false, smtpAllowUnauthenticated: false };
 
 describe("instance service settings edge cases", () => {
-  it("switching from a service to a host clears the service and keeps the saved password", async () => {
-    mocks.findSetting.mockResolvedValue({ smtpPasswordEncrypted: "encrypted:old", googleClientSecretEncrypted: null });
-    await expect(saveInstanceServiceSettings({ ...smtpBase, smtpService: "", smtpHost: "smtp.example.test", smtpPort: "2525", smtpUser: "user" })).resolves.toEqual({ ok: true });
+  const savedHost = { smtpService: null, smtpHost: "smtp.example.test", smtpPort: 2525, smtpSecure: false, smtpUser: "user", smtpPasswordEncrypted: "encrypted:old", googleClientSecretEncrypted: null };
+  const sameHost = { ...smtpBase, smtpService: "", smtpHost: "smtp.example.test", smtpPort: "2525", smtpUser: "user" };
+  const reentry = { ok: false, error: expect.stringContaining("Enter the SMTP password again") };
+
+  it("keeps the saved password when the field is blank and the destination is unchanged", async () => {
+    mocks.findSetting.mockResolvedValue(savedHost);
+    await expect(saveInstanceServiceSettings({ ...sameHost, smtpHost: "SMTP.example.test", emailFrom: "Events <events@example.test>" })).resolves.toEqual({ ok: true });
+    expect(mocks.upsertSetting.mock.calls[0]![0].update).not.toHaveProperty("smtpPasswordEncrypted");
+  });
+
+  it.each([
+    ["host", { smtpHost: "smtp.other.test" }],
+    ["port", { smtpPort: "465" }],
+    ["default port", { smtpPort: "" }],
+    ["username", { smtpUser: "other-user" }],
+    ["service", { smtpService: "gmail", smtpHost: "", smtpPort: "" }],
+  ])("asks for the password again when the %s changes and the field is blank", async (_name, change) => {
+    mocks.findSetting.mockResolvedValue(savedHost);
+    await expect(saveInstanceServiceSettings({ ...sameHost, ...change })).resolves.toEqual(reentry);
+    await expect(saveInstanceServiceSettings({ ...sameHost, ...change, smtpAllowUnauthenticated: true })).resolves.toEqual(reentry);
+    expect(mocks.upsertSetting).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("asks for the password again when a saved service is replaced, and when the default port follows the TLS mode", async () => {
+    mocks.findSetting.mockResolvedValue({ ...savedHost, smtpService: "gmail", smtpHost: null, smtpPort: null });
+    await expect(saveInstanceServiceSettings(sameHost)).resolves.toEqual(reentry);
+    await expect(saveInstanceServiceSettings({ ...sameHost, smtpService: "ses", smtpHost: "", smtpPort: "" })).resolves.toEqual(reentry);
+
+    mocks.findSetting.mockResolvedValue({ ...savedHost, smtpPort: null });
+    await expect(saveInstanceServiceSettings({ ...sameHost, smtpPort: "", smtpSecure: true })).resolves.toEqual(reentry);
+    await expect(saveInstanceServiceSettings({ ...sameHost, smtpPort: "587" })).resolves.toEqual({ ok: true });
+    expect(mocks.upsertSetting).toHaveBeenCalledTimes(1);
+  });
+
+  it("switching from a service to a host clears the service and stores the re-entered password", async () => {
+    mocks.findSetting.mockResolvedValue({ ...savedHost, smtpService: "gmail", smtpHost: null, smtpPort: null });
+    await expect(saveInstanceServiceSettings({ ...sameHost, smtpPassword: "new-password" })).resolves.toEqual({ ok: true });
     const update = mocks.upsertSetting.mock.calls[0]![0].update;
-    expect(update).toMatchObject({ smtpService: null, smtpHost: "smtp.example.test", smtpPort: 2525, smtpUser: "user" });
-    expect(update).not.toHaveProperty("smtpPasswordEncrypted");
+    expect(update).toMatchObject({ smtpService: null, smtpHost: "smtp.example.test", smtpPort: 2525, smtpUser: "user", smtpPasswordEncrypted: "encrypted:new-password" });
   });
 
   it("switching to a service clears the host and port", async () => {
-    mocks.findSetting.mockResolvedValue({ smtpPasswordEncrypted: "encrypted:old", googleClientSecretEncrypted: null });
-    await saveInstanceServiceSettings({ ...smtpBase, smtpService: "gmail", smtpHost: "", smtpPort: "", smtpUser: "user" });
+    mocks.findSetting.mockResolvedValue(savedHost);
+    await saveInstanceServiceSettings({ ...smtpBase, smtpService: "gmail", smtpHost: "", smtpPort: "", smtpUser: "user", smtpPassword: "new-password" });
     expect(mocks.upsertSetting.mock.calls[0]![0].update).toMatchObject({ smtpService: "gmail", smtpHost: null, smtpPort: null });
   });
 

@@ -243,6 +243,11 @@ describe.sequential("mobile API integration", () => {
     const guests = await guestList(get("/x", collaborator.accessToken), params(target));
     expect(guests.status).toBe(200);
     expect(JSON.stringify(await guests.json())).not.toContain(confirmed.checkInToken);
+    // Search text is matched literally: `%` and `_` are not wildcards.
+    const search = async (q: string) => (await (await guestList(get(`/x?q=${encodeURIComponent(q)}`, collaborator.accessToken), params(target))).json()).data.guests as Array<{ rsvpId: string }>;
+    await expect(search("%")).resolves.toEqual([]);
+    await expect(search("Door_guest")).resolves.toEqual([]);
+    expect((await search("Door guest")).map((guest) => guest.rsvpId)).toEqual([confirmed.id]);
 
     const owner = await signIn("owner");
     const approved = await approve(post("/x", {}, owner.accessToken), params({ ...target, rsvpId: pending.id }));

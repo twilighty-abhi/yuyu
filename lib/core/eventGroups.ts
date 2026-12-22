@@ -27,6 +27,7 @@ export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; er
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const NOT_FOUND = "Event group not found.";
+const CROSS_SCOPE_RULE = "A question can only show for answers to a question asked of the same people: each person, or once per booking.";
 const EVENT_NOT_FOUND = "Event not found.";
 
 /** Thrown inside a transaction to abort with a message that is safe to show. */
@@ -494,14 +495,23 @@ export async function upsertGroupField(ctx: OrganiserGroupContext, groupId: stri
       await lockGroup(tx, ctx, groupId);
       const siblings = await tx.eventGroupField.findMany({
         where: { groupId },
-        select: { id: true, key: true, type: true, options: true, sortOrder: true },
+        select: { id: true, key: true, label: true, type: true, options: true, sortOrder: true, askPer: true, settings: true },
       });
-      if (fieldId && !siblings.some((field) => field.id === fieldId)) throw new GroupRefusal("Question not found.");
+      const self = fieldId ? siblings.find((field) => field.id === fieldId) : undefined;
+      if (fieldId && !self) throw new GroupRefusal("Question not found.");
       if (!fieldId && siblings.length >= MAX_GROUP_QUESTIONS) throw new GroupRefusal(`A group can have up to ${MAX_GROUP_QUESTIONS} questions.`);
       if (settings.showIf) {
         const rule = resolveShowIfRule(settings.showIf, siblings, fieldId);
         if (!rule.ok) throw new GroupRefusal(rule.error);
+        // A rule may only depend on a question answered by the same people:
+        // per-person questions on per-person answers, booking ones on booking ones.
+        const trigger = siblings.find((field) => field.key === rule.showIf.fieldKey);
+        if (trigger && trigger.askPer !== askPer) throw new GroupRefusal(CROSS_SCOPE_RULE);
         settings.showIf = rule.showIf;
+      }
+      if (self && self.askPer !== askPer) {
+        const dependent = siblings.find((field) => field.id !== self.id && parseFieldSettings(field.settings).showIf?.fieldKey === self.key && field.askPer !== askPer);
+        if (dependent) throw new GroupRefusal(`Other questions show only for some answers to this one, so it must keep asking the same people. Change “${dependent.label}” first or remove its rule.`);
       }
       const data = {
         label,

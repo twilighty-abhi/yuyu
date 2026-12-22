@@ -248,6 +248,34 @@ describe("pass scanning at the PIN station", () => {
     expect(await (await call({ action: "previewToken", rawInput: foreign.scanCode })).json()).toEqual({ ok: false, error: "RSVP not found." });
     stationCookie.value = "";
   });
+
+  it("never hands out a ticket token for a guest found by search, and masks emails", async () => {
+    const soon = new Date(Date.now() + 60 * 60 * 1000);
+    const stationEvent = await makeEvent("station-ticket", { groupId: null, start: soon, pin: true });
+    const event = await prisma.event.findUniqueOrThrow({ where: { id: stationEvent } });
+    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
+    const email = `nia-${suffix}@example.test`;
+    const ticket = await prisma.rSVP.create({ data: { eventId: stationEvent, attendeeKey: `guest:${email}`, guestEmail: email, guestName: "Nia Ticket", status: RsvpStatus.CONFIRMED } });
+    const call = async (body: Record<string, unknown>) => (await stationPost(new Request("https://events.example.test/api/check-in/station", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ organisationSlug: orgSlug, eventSlug: event.slug, ...body }) }))).json();
+
+    const lookup = await call({ action: "lookup", query: "Nia Ticket" });
+    expect(lookup.data.rows).toEqual([expect.objectContaining({ rsvpId: ticket.id, displayName: "Nia Ticket", email: `n•••@example.test` })]);
+    const byId = await call({ action: "previewRsvp", rsvpId: ticket.id });
+    expect(byId).toMatchObject({ ok: true, data: { rsvpId: ticket.id, checkInQrToken: null, email: "n•••@example.test" } });
+    const checkIn = await call({ action: "checkInRsvp", rsvpId: ticket.id });
+    expect(checkIn).toMatchObject({ ok: true, data: { alreadyCheckedIn: false, checkInQrToken: null } });
+    const recent = await call({ action: "recent" });
+    expect(recent.data.rows).toEqual([expect.objectContaining({ rsvpId: ticket.id, email: "n•••@example.test" })]);
+    for (const body of [lookup, byId, checkIn, recent]) {
+      expect(JSON.stringify(body)).not.toContain(ticket.checkInToken);
+      expect(JSON.stringify(body)).not.toContain(email);
+    }
+
+    // Scanning the ticket itself may print it on a badge.
+    const scanned = await call({ action: "previewToken", rawInput: ticket.checkInToken });
+    expect(scanned).toMatchObject({ ok: true, data: { rsvpId: ticket.id, checkInQrToken: ticket.checkInToken, email } });
+    stationCookie.value = "";
+  });
 });
 
 describe("pass scanning on check-in lists and offline", () => {

@@ -1,10 +1,9 @@
 import "server-only";
 
-import { EventEntryMode, EventPermission, Prisma } from "@prisma/client";
+import { EventEntryMode, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { canAccessEvent } from "@/lib/eventAccess";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { isOrgAdmin } from "@/lib/permissions";
 import { MAX_WALK_IN_PLACES } from "@/lib/walkInRules";
@@ -15,7 +14,6 @@ import type { ActionResult } from "@/app/actions/org";
  * itself lives in lib/core/walkInEntry.ts.
  */
 
-const NO_PERMISSION = "You do not have permission to change check-in settings for this event.";
 const NOT_GROUPED = "Walk-in entry is for events in an event group, because people are added by scanning their pass.";
 const NEEDS_CAPACITY = "Set the event's capacity before holding places for walk-ins.";
 const PLACES_ABOVE_CAPACITY = "Hold back fewer places for walk-ins than the event's capacity.";
@@ -59,21 +57,27 @@ async function resolveEventForSetting(actorUserId: string | null, organisationSl
   return { ok: true as const, organisationId: organisation.id, eventId: event.id, actorUserId };
 }
 
+const NOT_ADMIN_ENTRY = "Only organisation owners and admins can change walk-in entry for this event.";
+
+async function isOrganisationAdmin(userId: string, organisationId: string) {
+  const membership = await prisma.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true } });
+  return Boolean(membership && isOrgAdmin(membership.role));
+}
+
 /**
  * How people get into a grouped event: registration only (default), walk-in
- * only, or both, plus the places held back for the door in BOTH. Needs the
- * event's EDIT_DETAILS grant (owners and admins have it), like the other
- * check-in settings. Runs under the Event row lock so it serialises with
- * registrations and walk-ins.
+ * only, or both, plus the places held back for the door in BOTH. This changes
+ * who can register and how many places online registration gets, so like the
+ * event group itself and the door-station switches it needs an organisation
+ * owner or admin; a co-organiser's EDIT_DETAILS grant is not enough. Runs
+ * under the Event row lock so it serialises with registrations and walk-ins.
  */
 export async function setEntryModeForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<EntryModeSetting>> {
   const parsed = entryModeSettingSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid entry setting." };
   const ctx = await resolveEventForSetting(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!ctx.ok) return ctx;
-  if (!(await canAccessEvent({ userId: ctx.actorUserId, organisationId: ctx.organisationId, eventId: ctx.eventId, permission: EventPermission.EDIT_DETAILS }))) {
-    return { ok: false, error: NO_PERMISSION };
-  }
+  if (!(await isOrganisationAdmin(ctx.actorUserId, ctx.organisationId))) return { ok: false, error: NOT_ADMIN_ENTRY };
   const { entryMode } = parsed.data;
   const walkInPlaces = entryMode === EventEntryMode.BOTH ? (parsed.data.walkInPlaces ?? null) : null;
 
@@ -114,8 +118,7 @@ export async function setStationWalkInsForUser(actorUserId: string | null, input
   if (!parsed.success) return { ok: false, error: "Invalid station setting." };
   const ctx = await resolveEventForSetting(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!ctx.ok) return ctx;
-  const membership = await prisma.membership.findUnique({ where: { userId_organisationId: { userId: ctx.actorUserId, organisationId: ctx.organisationId } }, select: { role: true } });
-  if (!membership || !isOrgAdmin(membership.role)) return { ok: false, error: "Only organisation owners and admins can change what the door station may do." };
+  if (!(await isOrganisationAdmin(ctx.actorUserId, ctx.organisationId))) return { ok: false, error: "Only organisation owners and admins can change what the door station may do." };
   const admit = parsed.data.stationCanAdmitWalkIns;
   const override = admit && parsed.data.stationCanOverrideCapacity;
 

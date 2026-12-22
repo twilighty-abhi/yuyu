@@ -29,6 +29,7 @@ export type Bucket =
   | "actionVerified"
   | "verifiedIp"
   | "checkinStationPin"
+  | "checkinStationPinFailures"
   | "search"
   | "apiRead"
   | "apiWrite"
@@ -92,6 +93,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   actionVerified: { max: 360, windowMs: 60_000 },
   verifiedIp: { max: 3000, windowMs: 60_000 },
   checkinStationPin: { max: 5, windowMs: 60_000 },
+  // Wrong station PINs per event from every address together (docs/SECURITY.md):
+  // a PIN guess spread over many addresses still runs out. Only failures count,
+  // and already-unlocked devices are not affected.
+  checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
   search: { max: 60, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
@@ -189,12 +194,53 @@ function isTrustedProxyHeader(value: string | undefined): value is "cf-connectin
 function readConfiguredIp(headers: Headers, header: "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip") {
   const value = headers.get(header)?.trim();
   if (!value) return "unknown";
-  return header === "x-forwarded-for" ? value.split(",")[0]?.trim() || "unknown" : value;
+  return rateLimitAddress(header === "x-forwarded-for" ? value.split(",")[0]?.trim() || "unknown" : value);
 }
 
-function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
+/**
+ * The rate-limit subject for a client address. IPv4 is used as is. An IPv6
+ * client usually controls a whole /64 (one home or phone network), so it is
+ * grouped by that prefix; otherwise one client could rotate through millions
+ * of addresses to dodge every per-IP limit. IPv4-mapped IPv6 counts as IPv4.
+ * Anything unparseable is returned unchanged.
+ */
+export function rateLimitAddress(value: string): string {
+  const groups = expandIpv6(value);
+  if (!groups) return value;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff].join(".");
+  }
+  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
+}
+
+/** Parse an IPv6 address (optionally with a zone or embedded IPv4) into eight 16-bit groups. */
+function expandIpv6(raw: string): number[] | null {
+  let value = raw.trim();
+  if (value.startsWith("[") && value.includes("]")) value = value.slice(1, value.indexOf("]"));
+  value = value.split("%")[0] ?? "";
+  if (!value.includes(":") || !/^[0-9a-fA-F:.]+$/.test(value)) return null;
+  let tail: number[] = [];
+  const ipv4 = value.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (ipv4) {
+    const octets = ipv4[2]!.split(".").map(Number);
+    if (octets.some((o) => o > 255)) return null;
+    tail = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
+    value = ipv4[1]!.endsWith("::") ? ipv4[1]! : ipv4[1]!.slice(0, -1);
+  }
+  const halves = value.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part: string) => (part ? part.split(":") : []).map((g) => (/^[0-9a-fA-F]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  const head = parse(halves[0]!);
+  const rest = halves.length === 2 ? parse(halves[1]!) : [];
+  if ([...head, ...rest].some(Number.isNaN)) return null;
+  const known = head.length + rest.length + tail.length;
+  if (halves.length === 1 ? known !== 8 : known > 7) return null;
+  return [...head, ...Array<number>(8 - known).fill(0), ...rest, ...tail];
+}
+
+function incrementMemory(bucket: Bucket, id: string): number {
   const k = keyFor(bucket, id);
-  const { max, windowMs } = limits[bucket];
+  const { windowMs } = limits[bucket];
   const now = Date.now();
   let entry = memoryStore.get(k);
   if (!entry || now >= entry.resetAt) {
@@ -202,7 +248,16 @@ function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
     memoryStore.set(k, entry);
   }
   entry.count += 1;
-  return entry.count <= max;
+  return entry.count;
+}
+
+function peekMemory(bucket: Bucket, id: string): number {
+  const entry = memoryStore.get(keyFor(bucket, id));
+  return entry && Date.now() < entry.resetAt ? entry.count : 0;
+}
+
+function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
+  return incrementMemory(bucket, id) <= limits[bucket].max;
 }
 
 /** Returns true if the request is allowed; false if rate limited. */
@@ -246,6 +301,48 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
     console.warn("[rateLimit] Redis check failed");
     if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
     return checkRateLimitMemory(bucket, id);
+  }
+}
+
+/**
+ * Count-only-failures limits (the station PIN cap per event): check whether a
+ * bucket still has room without using any of it. Fails closed in production
+ * when Redis is unavailable, like `checkRateLimitById`.
+ */
+export async function hasRateLimitRoom(bucket: Bucket, id: string): Promise<boolean> {
+  const redis = getRedisClient();
+  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? false : peekMemory(bucket, id) < limits[bucket].max);
+  if (!redis || UNAVAILABLE_STATES.has(redis.status)) return fallback();
+  try {
+    const count = await redis.get(keyFor(bucket, id));
+    return Number(count ?? 0) < limits[bucket].max;
+  } catch {
+    console.warn("[rateLimit] Redis check failed");
+    return fallback();
+  }
+}
+
+/**
+ * Record one hit (a failure) against a bucket checked with `hasRateLimitRoom`.
+ * Returns the new count and the bucket's limit, or null when nothing could be
+ * recorded (production without Redis, which `hasRateLimitRoom` already refuses).
+ */
+export async function recordRateLimitHit(bucket: Bucket, id: string): Promise<{ count: number; max: number } | null> {
+  const { max, windowMs } = limits[bucket];
+  const redis = getRedisClient();
+  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? null : { count: incrementMemory(bucket, id), max });
+  if (!redis || UNAVAILABLE_STATES.has(redis.status)) return fallback();
+  try {
+    const count = await redis.eval(
+      "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
+      1,
+      keyFor(bucket, id),
+      String(windowMs),
+    );
+    return { count: Number(count), max };
+  } catch {
+    console.warn("[rateLimit] Redis check failed");
+    return fallback();
   }
 }
 

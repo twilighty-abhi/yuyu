@@ -5,7 +5,10 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanceCheck";
-import { getClientIpFromHeaders, checkRateLimitById } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, checkRateLimitById, hasRateLimitRoom, recordRateLimitHit } from "@/lib/rateLimit";
+import { recordAuditEvent } from "@/lib/audit";
+import { reportOpsAlert } from "@/lib/opsAlerts";
+import { maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
 import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
@@ -37,8 +40,17 @@ const bodySchema = z.object({
 });
 
 function failure(error = "Station access is unavailable.", status = 400) { return NextResponse.json({ ok: false, error }, { status }); }
-function attendeeLabel(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }) {
-  return r.user?.name?.trim() || r.guestName?.trim() || r.user?.email || r.guestEmail || "Guest";
+/**
+ * Station privacy (lib/stationPrivacy.ts): full email only for a guest whose
+ * ticket or pass this request scanned; everyone found by search or listed in
+ * Recent check-ins shows a masked email.
+ */
+function attendeeLabel(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }, scanned = false) {
+  return stationDisplayName(r.user?.name?.trim() || r.guestName, r.user?.email ?? r.guestEmail, scanned);
+}
+function attendeeEmail(r: { user: { email: string | null } | null; guestEmail: string | null }, scanned = false) {
+  const email = r.user?.email ?? r.guestEmail;
+  return scanned ? email : maskOptionalEmail(email);
 }
 const rsvpInclude = { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } }, answers: { include: { field: { select: { key: true, label: true } } } }, pass: { select: { scanCode: true } } } as const;
 /** The attendance confirmation badge, only for guests who were asked (never the note). */
@@ -47,11 +59,43 @@ function stationAttendance(check: { response: AttendanceResponseValue | null } |
 }
 type StationRsvp = Prisma.RSVPGetPayload<{ include: typeof rsvpInclude }>;
 /**
+ * Whether this request itself carried the guest's ticket token or pass scan
+ * code (a scan or typed code), as opposed to an id from search or Recent.
+ */
+function wasScanned(rsvp: StationRsvp, supplied: string | null) {
+  return Boolean(supplied) && (supplied === rsvp.checkInToken || supplied === rsvp.pass?.scanCode);
+}
+/**
+ * The badge QR the station may print. A pass's scan code only checks its
+ * holder in (it opens and changes nothing), so pass holders always get it.
+ * An ordinary ticket token is the guest's bearer link to their ticket page
+ * (cancel, team and submission links), so the station returns it only when
+ * this request supplied that same token; never for a guest found by search.
+ */
+function stationBadgeQrValue(rsvp: StationRsvp, supplied: string | null): string | null {
+  if (rsvp.pass) return badgeQrValue(rsvp);
+  return supplied && supplied === rsvp.checkInToken ? rsvp.checkInToken : null;
+}
+/**
  * `shown` is the check-in the station reports: for events with per-day
  * check-in (docs/DAILY_CHECK_IN.md) today's, otherwise `RSVP.checkedInAt`.
+ * `supplied` is the ticket code this request carried, if any.
  */
-function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, force = false) {
-  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp), email: rsvp.user?.email ?? rsvp.guestEmail, status: rsvp.status, alreadyCheckedIn: Boolean(shown), checkedInAt: shown?.toISOString() ?? null, checkInQrToken: badgeQrValue(rsvp), checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: getRegistrationDetails(rsvp.answers), teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), ...(day ? { checkInDay: day, firstCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null } : {}), gate: gateCheckInForStatus(rsvp.status, force) };
+function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, supplied: string | null, force = false) {
+  const scanned = wasScanned(rsvp, supplied);
+  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp, scanned), email: attendeeEmail(rsvp, scanned), status: rsvp.status, alreadyCheckedIn: Boolean(shown), checkedInAt: shown?.toISOString() ?? null, checkInQrToken: stationBadgeQrValue(rsvp, supplied), checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: getRegistrationDetails(rsvp.answers), teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), ...(day ? { checkInDay: day, firstCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null } : {}), gate: gateCheckInForStatus(rsvp.status, force) };
+}
+
+const STATION_LOCKED_MESSAGE = "This check-in station is locked for up to an hour after too many wrong PINs. Devices that are already open keep working.";
+
+/** The moment an event's station locks: an audit record for the organisation and a warning for the operator. */
+async function reportStationLocked(event: { id: string; organisationId: string }) {
+  try {
+    await recordAuditEvent({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: event.organisationId, targetType: "Event", targetId: event.id });
+  } catch {
+    console.warn("[check-in station] could not record the PIN lock");
+  }
+  reportOpsAlert({ level: "warning", source: "check-in", title: "A venue check-in station was locked after too many wrong PINs.", context: { eventId: event.id } });
 }
 
 export async function POST(request: Request) {
@@ -62,7 +106,15 @@ export async function POST(request: Request) {
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
     if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);
-    if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) return failure("Unable to open this check-in station.", 401);
+    // Wrong PINs per event from all addresses together: checked before the PIN
+    // and counted only when it is wrong. Devices already unlocked keep working.
+    const failureKey = `event:${event.id}`;
+    if (!(await hasRateLimitRoom("checkinStationPinFailures", failureKey))) return failure(STATION_LOCKED_MESSAGE, 429);
+    if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) {
+      const hit = await recordRateLimitHit("checkinStationPinFailures", failureKey);
+      if (hit && hit.count === hit.max) await reportStationLocked(event);
+      return failure("Unable to open this check-in station.", 401);
+    }
     // No opening hours: the PIN works whenever the station is on.
     const now = Date.now();
     const proof = createCheckInStationProof(event.id, event.checkInStationSecretVersion, now);
@@ -90,7 +142,7 @@ export async function POST(request: Request) {
       listRecentCheckIns(event.id, null, day?.date ?? null),
       prisma.eventRegistrationForm.findUnique({ where: { eventId: event.id }, select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } } }),
     ]);
-    return NextResponse.json({ ok: true, data: { organisationName: event.organisation.name, organisationLogoUrl: event.organisation.logoUrl, eventId: event.id, eventTitle: event.title, registrationFields: form?.fields ?? [], stats, ...(day ? { checkInDay: day } : {}), recent: recent.rows, recentNextCursor: recent.nextCursor } });
+    return NextResponse.json({ ok: true, data: { organisationName: event.organisation.name, organisationLogoUrl: event.organisation.logoUrl, eventId: event.id, eventTitle: event.title, registrationFields: form?.fields ?? [], stats, ...(day ? { checkInDay: day } : {}), recent: maskRecentRowsForStation(recent.rows), recentNextCursor: recent.nextCursor } });
   }
   // Fast scan mode (no confirm tap): a pass at an event this station may add
   // walk-ins to goes through admitWalkIn, never overriding capacity; anything
@@ -123,7 +175,7 @@ export async function POST(request: Request) {
     const admitted = await prisma.rSVP.findFirst({ where: { id: outcome.rsvpId, eventId: event.id }, include: rsvpInclude });
     if (!admitted) return failure("RSVP not found.", 404);
     const walkIn = outcome.state === "added" ? "added" : outcome.state === "promoted" ? "promoted" : null;
-    const data = toData(admitted, outcome.checkedInAt, day);
+    const data = toData(admitted, outcome.checkedInAt, day, token);
     data.alreadyCheckedIn = outcome.state === "already-checked-in";
     revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
     return NextResponse.json({ ok: true, data: { ...data, ...(await mainEntryNoteFields(event, admitted.passId)), gate: undefined, walkIn, placesTaken: outcome.state === "added" || outcome.state === "promoted" ? outcome.placesTaken : null, capacity: event.capacity } });
@@ -131,12 +183,15 @@ export async function POST(request: Request) {
   if (input.action === "recent") {
     // The next page of Recent check-ins for this station's event (and day) only.
     const page = await listRecentCheckIns(event.id, input.cursor ?? null, day?.date ?? null);
-    return NextResponse.json({ ok: true, data: page });
+    return NextResponse.json({ ok: true, data: { ...page, rows: maskRecentRowsForStation(page.rows) } });
   }
   let rsvp: StationRsvp | null = null;
+  /** The ticket code this request carried (scan or typed), never one looked up. */
+  let supplied: string | null = null;
   if (input.action === "previewToken" || input.action === "fastScan") {
     const token = input.rawInput ? parseCheckInPayload(input.rawInput) : null;
     if (!token) return failure("Could not read a ticket code from that input.");
+    supplied = token;
     rsvp = await prisma.rSVP.findFirst({ where: { eventId: event.id, checkInToken: token }, include: rsvpInclude });
     if (!rsvp) {
       // An event-group pass QR (lib/core/passScan.ts): this event's registration for that pass.
@@ -150,7 +205,7 @@ export async function POST(request: Request) {
   if (input.action === "lookup") {
     const rows = await prisma.rSVP.findMany({ where: { eventId: event.id, OR: [{ guestName: { contains: input.query!, mode: "insensitive" } }, { guestEmail: { contains: input.query!, mode: "insensitive" } }, { user: { name: { contains: input.query!, mode: "insensitive" } } }, { user: { email: { contains: input.query!, mode: "insensitive" } } }] }, take: 12, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } } } });
     const dayTimes = day ? await dayCheckInTimes(event.id, rows.map((r) => r.id), day.date) : null;
-    return NextResponse.json({ ok: true, data: { rows: rows.map((r) => ({ rsvpId: r.id, displayName: attendeeLabel({ ...r, guestName: r.guestName }), email: r.user?.email ?? r.guestEmail, status: r.status, checkedInAt: (dayTimes ? dayTimes.get(r.id) ?? null : r.checkedInAt)?.toISOString() ?? null, teamName: r.team?.name ?? null, attendance: stationAttendance(r.attendanceCheck) })) } });
+    return NextResponse.json({ ok: true, data: { rows: rows.map((r) => ({ rsvpId: r.id, displayName: attendeeLabel(r), email: attendeeEmail(r), status: r.status, checkedInAt: (dayTimes ? dayTimes.get(r.id) ?? null : r.checkedInAt)?.toISOString() ?? null, teamName: r.team?.name ?? null, attendance: stationAttendance(r.attendanceCheck) })) } });
   }
   if (!rsvp) return failure("RSVP not found.");
   if (input.action === "undo") {
@@ -168,7 +223,7 @@ export async function POST(request: Request) {
   }
   const shown = await dayCheckInTime(event.id, rsvp, day);
   // Event-group activities: one boolean about today's main entry, nothing else about other events.
-  const data = { ...toData(rsvp, shown, day, Boolean(input.force)), ...(await mainEntryNoteFields(event, rsvp.passId)) };
+  const data = { ...toData(rsvp, shown, day, supplied, Boolean(input.force)), ...(await mainEntryNoteFields(event, rsvp.passId)) };
   if (input.action.startsWith("preview")) {
     // A waitlisted pass at an event that takes walk-ins: the station can confirm them at the door.
     const walkInPromotion = input.action === "previewToken" && rsvp.status === "WAITLISTED" && rsvp.pass && event.stationCanAdmitWalkIns ? await previewWalkIn(event, rsvp.pass.scanCode, { kind: "station" }) : null;

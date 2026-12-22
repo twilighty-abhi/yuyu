@@ -3,9 +3,9 @@ import { Download, IdCard, ListChecks, ScanLine } from "lucide-react";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { loadCheckInDesk } from "@/lib/eventDashboard/checkIn";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/display";
+import { Callout, Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
-import { doorsStatus, seatDots, type DoorsTone } from "@/components/event-dashboard/check-in/doors";
+import { doorsStatus, seatDots, stationLeftOn, type DoorsTone } from "@/components/event-dashboard/check-in/doors";
 import { DoorStationControls } from "@/components/event-dashboard/check-in/DoorStationControls";
 import { DailyCheckInSettings } from "@/components/event-dashboard/check-in/DailyCheckInSettings";
 import { WalkInSettings } from "@/components/event-dashboard/check-in/WalkInSettings";
@@ -104,6 +104,9 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
           <p className="text-sm text-ink-secondary">
             Volunteers without an account open the station link on a phone or tablet and enter the PIN. It permits online check-in only; roster and CSV exports stay in this dashboard.
           </p>
+          {stationLeftOn({ enabled: desk.stationEnabled, end: event.endDateTime, now }) ? (
+            <Callout tone="warning">The door station is still on. Turn it off if the event is over.</Callout>
+          ) : null}
           {desk.canManageStation ? (
             <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} />
           ) : (
@@ -184,7 +187,7 @@ function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
           capacity={event.capacity}
           stationCanAdmitWalkIns={event.stationCanAdmitWalkIns}
           stationCanOverrideCapacity={event.stationCanOverrideCapacity}
-          canManageStation={permissions.canManageCheckInStation}
+          canManage={permissions.canManageCheckInStation}
         />
       ) : null}
       {showDaily ? <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} /> : null}

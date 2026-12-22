@@ -387,7 +387,7 @@ describe("offline roster and settings", () => {
     expect(plainRoster.ok && plainRoster.data).toMatchObject({ walkIns: false });
   });
 
-  it("saves the entry mode with the edit grant, and station switches for admins only", async () => {
+  it("saves the entry mode and station switches for organisation owners and admins only", async () => {
     const event = await makeEvent("settings", { entryMode: EventEntryMode.REGISTRATION_ONLY, capacity: 10 });
     const input = { organisationSlug: orgSlug, eventId: event.id };
     expect(await setEntryModeForUser(ownerId, { ...input, entryMode: "BOTH", walkInPlaces: 10 })).toMatchObject({ ok: false });
@@ -395,9 +395,14 @@ describe("offline roster and settings", () => {
     expect(await setEntryModeForUser(ownerId, { ...input, entryMode: "WALK_IN", walkInPlaces: 3 })).toMatchObject({ ok: true, data: { entryMode: "WALK_IN", walkInPlaces: null } });
     expect(await prisma.auditEvent.count({ where: { organisationId, action: "EVENT_ENTRY_MODE_UPDATED", targetId: event.id } })).toBe(2);
 
-    // A member with only CHECK_IN can't change either.
+    // A co-organiser, even with the edit grant, can change neither: the entry
+    // mode and held places decide who can register and how many.
     await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN", "EDIT_DETAILS"] } });
-    expect(await setEntryModeForUser(staffId, { ...input, entryMode: "BOTH" })).toMatchObject({ ok: true });
+    expect(await setEntryModeForUser(staffId, { ...input, entryMode: "BOTH", walkInPlaces: 2 })).toMatchObject({ ok: false, error: "Only organisation owners and admins can change walk-in entry for this event." });
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id }, select: { entryMode: true, walkInPlaces: true } })).toEqual({ entryMode: "WALK_IN", walkInPlaces: null });
+    await prisma.membership.update({ where: { userId_organisationId: { userId: staffId, organisationId } }, data: { role: MembershipRole.ADMIN } });
+    expect(await setEntryModeForUser(staffId, { ...input, entryMode: "WALK_IN" })).toMatchObject({ ok: true });
+    await prisma.membership.update({ where: { userId_organisationId: { userId: staffId, organisationId } }, data: { role: MembershipRole.MEMBER } });
     expect(await setStationWalkInsForUser(staffId, { ...input, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true })).toMatchObject({ ok: false });
     expect(await setStationWalkInsForUser(ownerId, { ...input, stationCanAdmitWalkIns: false, stationCanOverrideCapacity: true })).toMatchObject({ ok: true, data: { stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false } });
 

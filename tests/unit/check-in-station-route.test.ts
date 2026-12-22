@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   rateLimit: vi.fn(),
   createProof: vi.fn(),
+  verifyPin: vi.fn(),
+  hasRoom: vi.fn(),
+  recordHit: vi.fn(),
+  audit: vi.fn(),
+  opsAlert: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: {
@@ -21,14 +26,18 @@ vi.mock("@/lib/db", () => ({ prisma: {
 vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.9",
   checkRateLimitById: mocks.rateLimit,
+  hasRateLimitRoom: mocks.hasRoom,
+  recordRateLimitHit: mocks.recordHit,
 }));
+vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
+vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.opsAlert }));
 vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: (value: string | undefined) => (value ? { payload: "p", proof: { eventId: "event_1", version: 1, expiresAt: 1, device: "device_1" } } : null), stationRateLimitKey: () => "station:event_1:device_1" }));
 vi.mock("@/lib/checkInStation", () => ({
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: mocks.createProof,
   hasValidCheckInStationProof: () => true,
   stationProofExpiresAt: (now: number) => new Date(now + 24 * 60 * 60 * 1000),
-  verifyStationPin: vi.fn().mockResolvedValue(true),
+  verifyStationPin: mocks.verifyPin,
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -73,6 +82,10 @@ beforeEach(() => {
   mocks.rsvpFindFirst.mockResolvedValue(rsvp);
   mocks.rateLimit.mockResolvedValue(true);
   mocks.createProof.mockReturnValue("proof");
+  mocks.verifyPin.mockResolvedValue(true);
+  mocks.hasRoom.mockResolvedValue(true);
+  mocks.recordHit.mockResolvedValue({ count: 1, max: 50 });
+  mocks.audit.mockResolvedValue({});
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
     // The commit re-reads the event's check-in mode under FOR SHARE: a whole-event event here.
     $queryRaw: async () => [{ dailyCheckIn: false, startDateTime: new Date(0), endDateTime: new Date(1), timezone: "UTC", checkInDayStartMinute: 240 }],
@@ -147,7 +160,8 @@ describe("venue check-in station route", () => {
     mocks.rsvpFindMany.mockResolvedValue([{ id: "rsvp_2", checkedInAt: at, guestName: "Grace", guestEmail: "grace@example.test", user: null }]);
     const response = await POST(request("recent", { cursor: `${at.getTime() + 1000}.rsvp_9` }));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true, data: { rows: [{ rsvpId: "rsvp_2", displayName: "Grace", email: "grace@example.test", checkedInAt: at.toISOString() }], nextCursor: null } });
+    // Emails are masked at the station (lib/stationPrivacy.ts).
+    expect(await response.json()).toEqual({ ok: true, data: { rows: [{ rsvpId: "rsvp_2", displayName: "Grace", email: "g•••@example.test", checkedInAt: at.toISOString() }], nextCursor: null } });
     expect(mocks.rsvpFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ eventId: "event_1", checkedInAt: { not: null } }),
       orderBy: [{ checkedInAt: "desc" }, { id: "desc" }],
@@ -161,5 +175,74 @@ describe("venue check-in station route", () => {
     const response = await POST(request("recent", { cursor: "not-a-cursor" }));
     expect(await response.json()).toEqual({ ok: true, data: { rows: [], nextCursor: null } });
     expect(mocks.rsvpFindMany).not.toHaveBeenCalled();
+  });
+
+  it("never returns a ticket token for a guest it did not scan, and masks their email", async () => {
+    const preview = await POST(request("previewRsvp", { rsvpId: rsvp.id }));
+    const body = await preview.json();
+    expect(body).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: null, email: "g•••@example.test" } });
+    expect(JSON.stringify(body)).not.toContain(rsvp.checkInToken);
+
+    mocks.updateMany.mockResolvedValue({ count: 1 });
+    mocks.checkInEventCreate.mockResolvedValue({ id: "history_1" });
+    const checkIn = await POST(request("checkInRsvp", { rsvpId: rsvp.id }));
+    const checkInBody = await checkIn.json();
+    expect(checkInBody).toMatchObject({ ok: true, data: { checkInQrToken: null, email: "g•••@example.test" } });
+    expect(JSON.stringify(checkInBody)).not.toContain(rsvp.checkInToken);
+  });
+
+  it("returns the ticket token and full email only when the request scanned that same ticket", async () => {
+    const preview = await POST(request("previewToken", { rawInput: rsvp.checkInToken }));
+    expect(await preview.json()).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: rsvp.checkInToken, email: "guest@example.test" } });
+  });
+
+  it("gives a pass holder's pass scan code, never their ticket token, even when found by search", async () => {
+    mocks.rsvpFindFirst.mockResolvedValue({ ...rsvp, passId: "pass_1", pass: { scanCode: "yyp_scan_code_only_checks_in_0001" } });
+    const preview = await POST(request("previewRsvp", { rsvpId: rsvp.id }));
+    const body = await preview.json();
+    expect(body).toMatchObject({ ok: true, data: { checkInQrToken: "yyp_scan_code_only_checks_in_0001", email: "g•••@example.test" } });
+    expect(JSON.stringify(body)).not.toContain(rsvp.checkInToken);
+  });
+
+  it("masks emails in search results, including a name that is only an email", async () => {
+    mocks.rsvpFindMany.mockResolvedValue([
+      { ...rsvp, team: null, attendanceCheck: null },
+      { ...rsvp, id: "rsvp_2", guestName: null, guestEmail: null, user: { name: null, email: "ada@example.test" }, team: null, attendanceCheck: null },
+    ]);
+    const lookup = await POST(request("lookup", { query: "example" }));
+    const body = await lookup.json();
+    expect(body.data.rows.map((row: { displayName: string; email: string | null }) => [row.displayName, row.email])).toEqual([
+      ["Guest", "g•••@example.test"],
+      ["a•••@example.test", "a•••@example.test"],
+    ]);
+    expect(JSON.stringify(body)).not.toContain("guest@example.test");
+    expect(JSON.stringify(body)).not.toContain(rsvp.checkInToken);
+  });
+
+  it("refuses to unlock once the event's failed-PIN cap is reached, before checking the PIN", async () => {
+    mocks.hasRoom.mockResolvedValue(false);
+    const response = await POST(request("unlock", { pin: "12345678" }));
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toMatch(/locked/i);
+    expect(mocks.verifyPin).not.toHaveBeenCalled();
+    expect(mocks.hasRoom).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1");
+  });
+
+  it("counts only wrong PINs against the event, and reports the lock once when the cap is reached", async () => {
+    const ok = await POST(request("unlock", { pin: "12345678" }));
+    expect(ok.status).toBe(200);
+    expect(mocks.recordHit).not.toHaveBeenCalled();
+
+    mocks.verifyPin.mockResolvedValue(false);
+    const wrong = await POST(request("unlock", { pin: "00000000" }));
+    expect(wrong.status).toBe(401);
+    expect(mocks.recordHit).toHaveBeenCalledWith("checkinStationPinFailures", "event:event_1");
+    expect(mocks.audit).not.toHaveBeenCalled();
+
+    mocks.recordHit.mockResolvedValue({ count: 50, max: 50 });
+    await POST(request("unlock", { pin: "00000000" }));
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: "org_1", targetId: "event_1" }));
+    expect(mocks.opsAlert).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.opsAlert.mock.calls[0])).not.toContain("00000000");
   });
 });

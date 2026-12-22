@@ -8,6 +8,7 @@ import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { Metadata } from "next";
 import { allowsWalkIns } from "@/lib/walkInRules";
+import { maskRecentRowsForStation } from "@/lib/stationPrivacy";
 
 export const metadata: Metadata = { title: "Venue check-in", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
@@ -27,7 +28,7 @@ export default async function VenueCheckInStationPage({ params }: Props) {
     listRecentCheckIns(event.id, null, day?.date ?? null),
     prisma.eventRegistrationForm.findUnique({ where: { eventId: event.id }, select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } } }),
   ]);
-  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={recent.rows} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} /></StationFrame>;
+  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={maskRecentRowsForStation(recent.rows)} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} /></StationFrame>;
 }
 
 /** The kiosk has no site chrome (components/chrome/OrganiserChrome.tsx), so the page brings its own gutter. */

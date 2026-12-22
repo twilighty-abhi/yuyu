@@ -4,6 +4,30 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-23: Only pre-message SMTP failures skip the retry count; account email first
+
+**Decision.** This narrows the "no attempt used" rule of the 2026-12-22 entry
+below. A failure that certainly happened before the message was handed over
+(login `EAUTH`, a connection never opened, a refused greeting or hello, a
+connect/greeting/TLS timeout, or the transport being unavailable;
+`isSmtpErrorBeforeMessage` in `lib/email/sendRate.ts`) still returns the
+message without using an attempt and pauses the pass. A reset, timeout or 421
+while the message was being sent still pauses the pass but uses one attempt
+with the normal backoff. Separately, the outbox claims account access kinds
+(`ACCOUNT_OUTBOX_KINDS`: password reset, email verification, collaborator
+invitations) before other transactional kinds, which stay before bulk.
+
+**Why.** Nodemailer reports socket errors against the connection, not the
+SMTP phase, so "reset during DATA" and "reset before MAIL FROM" look alike. Free
+requeues let a message that itself breaks the connection stay first in line
+every pass and stall the queue, and a message the server accepted before its
+reply was lost was resent every pass without limit. Account email expires
+within the hour and a full venue registering at once (100 sign-ups a minute
+per address, a limit the owner needs) queues many confirmations.
+
+**Revisit when** the mail library reports the SMTP phase of socket errors, or
+a provider's per-message 421 needs gentler handling than the normal backoff.
+
 ## 2026-12-22: Outbox send rate is a setting; one pooled SMTP login per pass
 
 **Decision.** The outbox sends at most a configured number of emails per clock

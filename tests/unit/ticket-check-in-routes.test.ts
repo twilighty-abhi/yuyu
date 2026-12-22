@@ -101,7 +101,8 @@ describe("GET /api/ticket/:token/status", () => {
     // Check-in state only: the RSVP's own check-in fields and its event's per-day settings, nothing else.
     const query = mocks.findUnique.mock.calls[0]![0] as { where: unknown; select: Record<string, unknown> };
     expect(query.where).toEqual({ checkInToken: TOKEN });
-    expect(Object.keys(query.select).sort()).toEqual(["checkedInAt", "dayCheckIns", "event", "id"]);
+    // Day check-ins are read separately, and only for per-day events.
+    expect(Object.keys(query.select).sort()).toEqual(["checkedInAt", "event", "id"]);
   });
 
   it("reports not-yet-checked-in tickets", async () => {

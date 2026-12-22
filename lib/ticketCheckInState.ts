@@ -41,18 +41,21 @@ const ticketSelect = {
   id: true,
   checkedInAt: true,
   event: { select: { dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true } },
-  dayCheckIns: { select: { day: true, checkedInAt: true }, take: MAX_CHECK_IN_DAYS },
 } as const;
 
-function toTicketCheckIn(rsvp: { id: string; checkedInAt: Date | null; event: { dailyCheckIn: boolean; startDateTime: Date; endDateTime: Date; timezone: string; checkInDayStartMinute: number } | null; dayCheckIns: Array<{ day: Date; checkedInAt: Date }> }, now: Date): TicketCheckIn {
+type TicketRow = { id: string; checkedInAt: Date | null; event: { dailyCheckIn: boolean; startDateTime: Date; endDateTime: Date; timezone: string; checkInDayStartMinute: number } | null };
+
+/** Day check-ins are read only for per-day events, so other tickets keep their single query. */
+async function toTicketCheckIn(rsvp: TicketRow, now: Date): Promise<TicketCheckIn> {
   if (!rsvp.event?.dailyCheckIn) return { rsvpId: rsvp.id, checkedInAt: rsvp.checkedInAt, daily: null };
+  const dayCheckIns = await prisma.rsvpDayCheckIn.findMany({ where: { rsvpId: rsvp.id }, select: { day: true, checkedInAt: true }, take: MAX_CHECK_IN_DAYS });
   return {
     rsvpId: rsvp.id,
     checkedInAt: rsvp.checkedInAt,
     daily: {
       days: eventCheckInDays(rsvp.event),
       today: currentCheckInDay(rsvp.event, now),
-      dayCheckIns: new Map(rsvp.dayCheckIns.map((row) => [checkInDayFromDbDate(row.day), row.checkedInAt])),
+      dayCheckIns: new Map(dayCheckIns.map((row) => [checkInDayFromDbDate(row.day), row.checkedInAt])),
     },
   };
 }

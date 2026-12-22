@@ -32,18 +32,22 @@ import type { EventDashboardContext } from "@/lib/eventDashboard/context";
  * scope's organisation is re-checked inside each query.
  */
 
-const attendeeInclude = {
+const attendeeIncludeBase = {
   user: { select: { id: true, name: true, email: true } },
   answers: { include: { field: true } },
   team: { select: { id: true, name: true, leaderRsvpId: true } },
   checkInListRecords: { select: { checkedInAt: true, list: { select: { name: true, archived: true } } }, orderBy: { list: { sortOrder: "asc" } } },
   // Attendance confirmation reply only; the check's token hash is never read.
   attendanceCheck: { select: { response: true, respondedAt: true, note: true } },
-  // Per-day entry check-ins (docs/DAILY_CHECK_IN.md); empty for other events.
+} satisfies Prisma.RSVPInclude;
+
+/** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
+const attendeeIncludeWithDays = {
+  ...attendeeIncludeBase,
   dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" } },
 } satisfies Prisma.RSVPInclude;
 
-type AttendeeRecord = Prisma.RSVPGetPayload<{ include: typeof attendeeInclude }>;
+type AttendeeRecord = Prisma.RSVPGetPayload<{ include: typeof attendeeIncludeBase }> & { dayCheckIns?: Array<{ day: Date; checkedInAt: Date }> };
 
 /** One registration as GuestRow and EditRsvpDialog receive it. */
 export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null } = {}) {
@@ -194,7 +198,7 @@ export async function listAttendeesPage(scope: AttendeeScope, input: unknown, op
   const [records, counts, matching, attendanceCounts] = await Promise.all([
     prisma.rSVP.findMany({
       where: { AND: [viewWhere, after] },
-      include: attendeeInclude,
+      include: checkInDays ? attendeeIncludeWithDays : attendeeIncludeBase,
       orderBy: ATTENDEE_ORDER,
       take: ATTENDEES_PAGE_SIZE + 1,
     }),

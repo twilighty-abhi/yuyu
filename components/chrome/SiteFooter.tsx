@@ -8,6 +8,8 @@ import { DotMark } from "@/components/brand/DotMark";
 import { GITHUB_URL } from "@/lib/openSource";
 import type { HostingCredit } from "@/lib/hostingCredit";
 import { HostingCreditName, useHostingCredit } from "./HostingCredit";
+import { useInstanceBranding } from "./InstanceBranding";
+import { InstanceMark } from "./SiteHeader";
 
 
 const publicLinks = [
@@ -25,9 +27,16 @@ const linkClasses = "text-body-ui text-ink-secondary underline-offset-4 transiti
 const creditLinkClasses = "underline-offset-4 hover:text-ink hover:underline";
 
 /** "Built by … · Hosted on …": the hosting credit is an instance setting and can be hidden. */
-export function SiteFooterCredit({ credit }: { credit: HostingCredit }) {
+export function SiteFooterCredit({ credit, poweredBy = false }: { credit: HostingCredit; poweredBy?: boolean }) {
   return (
     <p className="border-t border-line pt-5 text-caption text-ink-muted">
+      {poweredBy ? (
+        <>
+          {"Powered by "}
+          <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className={creditLinkClasses}>Yuyu</a>
+          {" · "}
+        </>
+      ) : null}
       Built by{" "}
       <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer" className={creditLinkClasses}>Abhiram</a>
       {credit.enabled ? (
@@ -45,6 +54,7 @@ export function SiteFooter() {
   const pathname = usePathname();
   const { status } = useAuthSession();
   const credit = useHostingCredit();
+  const branding = useInstanceBranding();
   const links = status === "authenticated" ? [{ label: "Dashboard", href: "/dashboard" }, { label: "Account", href: "/account" }, ...publicLinks] : publicLinks;
 
   return (
@@ -52,8 +62,8 @@ export function SiteFooter() {
       <div className="mx-auto flex max-w-[1160px] flex-col gap-5 px-4 py-10 sm:px-6 xl:px-0">
         <div className="flex flex-col gap-6 md:flex-row md:items-start md:justify-between">
           <div className="flex flex-col gap-2.5">
-            <Link href="/" className="inline-flex items-center self-start" aria-label="Yuyu home">
-              <DotLockup size="md" label={null} />
+            <Link href="/" className="inline-flex items-center self-start" aria-label={`${branding.name} home`}>
+              {branding.custom ? <InstanceMark branding={branding} size="md" /> : <DotLockup size="md" label={null} />}
             </Link>
             <p className="text-body-ui text-ink-secondary">Free events, run by communities.</p>
           </div>
@@ -72,7 +82,8 @@ export function SiteFooter() {
             </ul>
           </nav>
         </div>
-        <SiteFooterCredit credit={credit} />
+        {/* With custom branding, the small "Powered by Yuyu" credit stays. */}
+        <SiteFooterCredit credit={credit} poweredBy={branding.custom} />
       </div>
     </footer>
   );

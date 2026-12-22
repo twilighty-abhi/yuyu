@@ -8,7 +8,7 @@ Dynamic segments are shown as `:name` for readability.
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Landing page |
+| `/` | Landing page, or a 307 redirect to the super-admin's same-site home page path when one is set (Super admin → Settings → Branding and home page) |
 | `/about`, `/features` | Product story and feature overview |
 | `/privacy`, `/terms` | Privacy policy and terms of use |
 | `/help`, `/help/:section/:article` | In-app help centre built from `content/help` (see `content/help/README.md`); it replaces the PDF user manual. Public sections for everyone; "Connecting other tools" only for owners and admins of any organisation, "Instance administration" only for the super-admin, otherwise a real 404 (as is any unknown path). Shared-cacheable for signed-out visitors, `private, no-store` with a session cookie |
@@ -98,7 +98,8 @@ Every super-admin page additionally requires a current TOTP verification, and ea
 | `GET /api/reports/event/:eventId` | Authenticated organisation owner or admin, after the event ends | Audited (`EVENT_REPORT_DOWNLOADED`) post-event PDF report; `private, no-store`, empty 404 otherwise |
 | `GET /api/reports/instance/:instanceId` | Authenticated organisation owner or admin, after the occurrence ends | Audited (`EVENT_OCCURRENCE_REPORT_DOWNLOADED`) PDF report for one recurring occurrence |
 | `GET /api/exports/account` | Authenticated user (own data only), rate limited per user (`dataExport`, 5/hour) | Audited (`ACCOUNT_DATA_EXPORTED`) personal JSON export; excludes secrets, hashes, and all bearer tokens |
-| `GET /api/uploads/:key` | Public application route | Stream an allowlisted organisation WebP derivative with immutable/nosniff response controls |
+| `GET /api/uploads/:key` | Public application route | Stream an allowlisted organisation, user or instance-logo WebP derivative with immutable/nosniff response controls |
+| `GET /api/instance-logo/:uuid.png` | Public application route | The super-admin's instance logo converted to PNG for email clients, with immutable/nosniff response controls; 404 for an unknown or malformed id |
 | `/api/auth/*` | Auth.js | Session, provider, callback, and credential endpoints |
 | `GET /api/v1/events` | Machine bearer credential + `events:read` | Paginated tenant event metadata |
 | `GET /api/v1/events/:eventId` | Machine bearer credential + `events:read` | Tenant-scoped event metadata |

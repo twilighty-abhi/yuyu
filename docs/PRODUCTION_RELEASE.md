@@ -397,6 +397,24 @@ and its rollback note.
   The columns and table can stay; rolling forward picks the day rows up
   again.
 
+### `20261228000000_instance_branding`
+
+- **What it adds.** [Instance branding and home page](CONFIGURATION.md):
+  nullable `InstanceSetting.instanceName`, `InstanceSetting.instanceLogoKey`
+  and `InstanceSetting.instanceHomePath`. No enum changes, no new tables, and
+  no existing row changes: every instance keeps Yuyu's own name, logo and
+  marketing home page until a super-admin saves something.
+- **Locks.** `ALTER TABLE "InstanceSetting"` takes a brief ACCESS EXCLUSIVE
+  lock on the one-row settings table; the columns have no default, so
+  nothing is rewritten.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working: it shows Yuyu's own
+  branding and marketing page again and ignores the saved values. An
+  uploaded logo stays in storage (key `instance/instance-logos/…`); the old
+  release's upload route doesn't serve that key, which only matters if an
+  email sent by the new release is opened during the rollback. Rolling
+  forward picks the saved values up again.
+
 ### `20261229000000_privacy_settings`
 
 - **What it adds.** [Privacy page settings](CONFIGURATION.md#privacy-page)

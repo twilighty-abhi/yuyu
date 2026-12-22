@@ -111,7 +111,9 @@ paths:
       description: |
         Returns new access and refresh tokens. Replaying the previous refresh
         token within 30 seconds of a rotation (a lost response) is a plain 401;
-        later replays revoke the session.
+        later replays, and replays of any older token, revoke the session.
+        A session ends 180 days after sign-in; the returned expiry times never
+        pass that point.
       security: []
       requestBody:
         required: true

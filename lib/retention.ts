@@ -13,7 +13,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   );
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileSessions, webhookDeliveries] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -24,6 +24,12 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     }),
     prisma.outboxMessage.deleteMany({
       where: { status: OutboxStatus.FAILED, createdAt: { lt: sentBefore } },
+    }),
+    // Rotated refresh-token digests matter only while their session can still
+    // be refreshed. Drop them as soon as it is revoked or expired; whatever
+    // is left goes with the session row below (cascade).
+    prisma.mobileRefreshTokenHistory.deleteMany({
+      where: { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
     }),
     // Mobile sessions hold only token digests; drop them once they can never
     // be refreshed again, keeping revoked rows briefly for support.
@@ -44,6 +50,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     undoSnapshots: undoSnapshots.count,
     sentOutboxMessages: sentMessages.count,
     failedOutboxMessages: failedMessages.count,
+    mobileRefreshTokens: mobileRefreshTokens.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
   };

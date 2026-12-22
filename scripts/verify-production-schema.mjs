@@ -43,7 +43,8 @@ try {
         'JudgeScore', 'JudgeReview', 'EventAward', 'EventAwardWinner',
         'CheckInList', 'CheckInListRecord', 'CheckInListEvent', 'SavedView',
         'AttendanceCheck', 'EventCrewMember', 'EventCrewJoinLink',
-        'EventGroup', 'EventGroupField', 'RsvpDayCheckIn'
+        'EventGroup', 'EventGroupField', 'RsvpDayCheckIn',
+        'MobileRefreshTokenHistory'
       )
     `,
     prisma.$queryRaw`
@@ -151,7 +152,7 @@ try {
     ...["fieldKey", "fieldLabel", "fieldType"].filter((column) => !feedbackAnswerColumnNames.has(column)),
     ...["fieldId"].filter((column) => !nullableFeedbackAnswerColumns.has(column)),
     ...["secretHash", "revokedAt", "expiresAt", "lastUsedAt"].filter((column) => !apiCredentialColumnNames.has(column)),
-    ...["EventCollaborator", "EventCollaboratorInvite", "EventScheduleItem", "EventPage", "EventPageSection", "EventHighlight", "EventVenue", "EventVenueRoom", "EventSession", "EventSpeaker", "EventSessionSpeaker", "EventSponsor", "EventFaq", "EventResource", "Team", "TeamSeekerProfile", "TeamJoinRequest", "Submission", "SubmissionLink", "JudgingCriterion", "JudgeAssignment", "JudgeScore", "JudgeReview", "EventAward", "EventAwardWinner", "CheckInList", "CheckInListRecord", "CheckInListEvent", "SavedView", "AttendanceCheck", "EventCrewMember", "EventCrewJoinLink", "EventGroup", "EventGroupField", "RsvpDayCheckIn"].filter((table) => !featureTableNames.has(table)),
+    ...["EventCollaborator", "EventCollaboratorInvite", "EventScheduleItem", "EventPage", "EventPageSection", "EventHighlight", "EventVenue", "EventVenueRoom", "EventSession", "EventSpeaker", "EventSessionSpeaker", "EventSponsor", "EventFaq", "EventResource", "Team", "TeamSeekerProfile", "TeamJoinRequest", "Submission", "SubmissionLink", "JudgingCriterion", "JudgeAssignment", "JudgeScore", "JudgeReview", "EventAward", "EventAwardWinner", "CheckInList", "CheckInListRecord", "CheckInListEvent", "SavedView", "AttendanceCheck", "EventCrewMember", "EventCrewJoinLink", "EventGroup", "EventGroupField", "RsvpDayCheckIn", "MobileRefreshTokenHistory"].filter((table) => !featureTableNames.has(table)),
     ...["registrationClosesAt", "registrationLeadMinutes", "checkInStationPinHash", "checkInStationPinEncrypted", "checkInStationSecretVersion", "registrationMode", "teamMinSize", "teamMaxSize", "soloPolicy", "submissionsEnabled", "submissionsOpenAt", "submissionsCloseAt", "judgingStatus", "judgesSeeAll", "projectGalleryPublic", "resultsPublishedAt", "resultsAnnouncedAt", "reviewsPerProject", "scoreNormalization", "emailEntrantsOnResults", "emailSubmissionReceipts", "attendanceCheckReleaseOnDecline", "eventGroupId", "groupRole", "dailyCheckIn", "checkInDayStartMinute", "entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"].filter((column) => !eventColumnNames.has(column)),
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
     ...["delayMinutes"].filter((column) => !eventSessionColumnNames.has(column)),

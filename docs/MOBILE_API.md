@@ -80,8 +80,12 @@ days and rotate on every refresh. If a refresh succeeded but its response was
 lost, retrying with the previous refresh token within 30 seconds of the
 rotation gets a plain `UNAUTHENTICATED` without revoking anything (the app
 should then use the newest tokens it holds, or sign in again). Presenting a
-rotated-away refresh token after that window revokes the whole session (it was
-copied). Each session is
+rotated-away refresh token after that window, or any older rotated-away token
+at any time, revokes the whole session (it was copied); the server keeps the
+digest of every replaced token for the life of the session to recognise it.
+A session ends 180 days after sign-in however often it is refreshed:
+`refreshTokenExpiresAt` and `accessTokenExpiresAt` never pass that point, and
+the app must then sign in again. Each session is
 bound to the user's `sessionVersion`: a password change, password reset, MFA
 enable/disable or "sign out everywhere" bumps it and invalidates every mobile
 session together with web sessions (the rows are also marked revoked).

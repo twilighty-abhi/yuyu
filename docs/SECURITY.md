@@ -24,7 +24,7 @@ This page documents implemented controls and security boundaries. It is not a su
 
 - The Yuyu mobile apps (Android and iOS) authenticate as ordinary users under `/api/mobile/v1`; they are never machine clients and never receive organisation-wide credentials.
 - Password sign-in uses the web verifier (`lib/credentialsAuth.ts`): the same per-account and per-IP limits, equal-work bcrypt, inbox-verification gate, and MFA/recovery-code consumption. Google sign-in verifies the ID token's signature against Google's JWKS, issuer, expiry, audience (web client id or `GOOGLE_MOBILE_CLIENT_IDS`; a web-audience token must carry a configured mobile `azp` when that list is set) and `email_verified`, then applies the web linking and account-creation policy (`lib/googleSignIn.ts`).
-- Access tokens (15 minutes) and refresh tokens (60 days) are 32 random bytes; only SHA-256 digests are stored in `MobileSession`. Refresh tokens rotate on every use. Replaying the previous refresh token within 30 seconds of a rotation (a lost response) is refused without revoking; replaying a rotated token after that revokes the session. All authentication failures return one generic 401.
+- Access tokens (15 minutes) and refresh tokens (60 days) are 32 random bytes; only SHA-256 digests are stored in `MobileSession`. Refresh tokens rotate on every use, and the digest of every replaced token is kept in `MobileRefreshTokenHistory` for the life of the session. Replaying the previous refresh token within 30 seconds of a rotation (a lost response) is refused without revoking; replaying a rotated token after that, or any older rotated token at any time, revokes the session. A session ends 180 days after sign-in however often it is refreshed (`MOBILE_SESSION_MAX_LIFETIME_MS`). All authentication failures return one generic 401.
 - Every session records the user's `sessionVersion` and is rejected once it changes, so password change/reset, MFA enable/disable and "sign out everywhere" revoke mobile sessions together with web sessions; those transactions also mark the rows revoked.
 - Mobile routes resolve the organisation and event server-side, return `NOT_FOUND` for events outside the caller's dashboard access (including other organisations'), and call the same `lib/core/*` functions as the Server Actions for every mutation, so role checks, capacity transactions, rate limits and audit are shared. Responses are strict DTOs: no credential hashes, MFA material, or other people's ticket tokens; ticket tokens go only to their owner and, in the offline roster, to `CHECK_IN` holders.
 - Sign-in, sign-out and refresh-token reuse are audited without token values. Mobile API traffic has a per-user limit in addition to the proxy IP ceiling.
@@ -119,7 +119,8 @@ This page documents implemented controls and security boundaries. It is not a su
   and retries use a stable non-sensitive Message-ID under lease-owned state
   transitions. Protected scheduler/readiness routes require one exact bearer.
 - Retention cleanup covers expired sessions, expired or long-revoked mobile
-  sessions, unused expired organisation and collaborator invitations,
+  sessions (with the rotated refresh-token digests of revoked or expired ones),
+  unused expired organisation and collaborator invitations,
   verification tokens, undo snapshots, old sent/failed non-capability
   outbox records, and webhook delivery history older than 30 days. Deployment
   operators must define broader legal retention and deletion procedures.

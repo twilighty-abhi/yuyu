@@ -9,6 +9,7 @@ import {
   isAccessUsable,
   isRefreshTokenShape,
   isRefreshUsable,
+  mobileSessionEndsAt,
   parseMobileBearer,
 } from "@/lib/mobile/tokens";
 
@@ -36,10 +37,24 @@ export type MobileAuthContext = {
 const LAST_USED_THROTTLE_MS = 5 * 60_000;
 /**
  * A refresh whose response was lost (common on venue Wi-Fi) is retried with
- * the previous token. Inside this window that retry is refused without
- * revoking; afterwards a replay is treated as theft.
+ * the token that rotation replaced. Inside this window that one retry is
+ * refused without revoking; afterwards, and for every older token at any
+ * time, a replay is treated as theft.
  */
 export const REFRESH_REUSE_GRACE_MS = 30_000;
+
+const rotatedSessionSelect = { id: true, userId: true, revokedAt: true, rotatedAt: true, previousRefreshTokenHash: true } as const;
+
+/** The session that once issued a refresh token it has since rotated away, if any. */
+async function findSessionByRotatedToken(tokenHash: string) {
+  const known = await prisma.mobileRefreshTokenHistory.findUnique({
+    where: { tokenHash },
+    select: { session: { select: rotatedSessionSelect } },
+  });
+  if (known) return known.session;
+  // A session last rotated by a release that did not keep the history yet.
+  return prisma.mobileSession.findUnique({ where: { previousRefreshTokenHash: tokenHash }, select: rotatedSessionSelect });
+}
 
 /**
  * Create a session bound to the `sessionVersion` that was current when the
@@ -96,10 +111,12 @@ export type RefreshOutcome =
   | { ok: false; reason: "invalid" | "reused" };
 
 /**
- * Rotate a refresh token. Presenting the refresh token that was rotated away
- * revokes the whole session (the token was copied), except within
- * REFRESH_REUSE_GRACE_MS of the rotation, when it is a likely retry after a
- * lost response and is refused without revoking. Every failure is reported to
+ * Rotate a refresh token. Presenting any refresh token the session has
+ * rotated away revokes the whole session (the token was copied). The one
+ * exception is the token replaced by the latest rotation, within
+ * REFRESH_REUSE_GRACE_MS of it: that is a likely retry after a lost response
+ * and is refused without revoking. A session also ends
+ * MOBILE_SESSION_MAX_LIFETIME_MS after sign-in. Every failure is reported to
  * the client the same way.
  */
 export async function refreshMobileSession(refreshToken: string): Promise<RefreshOutcome> {
@@ -110,58 +127,61 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
   const session = await prisma.mobileSession.findUnique({
     where: { refreshTokenHash: presentedHash },
     select: {
-      id: true, userId: true, revokedAt: true, accessExpiresAt: true, refreshExpiresAt: true,
+      id: true, userId: true, revokedAt: true, createdAt: true, accessExpiresAt: true, refreshExpiresAt: true,
       sessionVersion: true, user: { select: { sessionVersion: true } },
     },
   });
 
   if (!session) {
-    const replayed = await prisma.mobileSession.findUnique({
-      where: { previousRefreshTokenHash: presentedHash },
-      select: { id: true, userId: true, revokedAt: true, rotatedAt: true },
-    });
-    if (replayed && !replayed.revokedAt && replayed.rotatedAt && now.getTime() - replayed.rotatedAt.getTime() <= REFRESH_REUSE_GRACE_MS) {
-      return { ok: false, reason: "invalid" };
-    }
-    if (replayed && !replayed.revokedAt) {
-      await prisma.$transaction(async (tx) => {
-        const revoked = await tx.mobileSession.updateMany({
-          where: { id: replayed.id, revokedAt: null },
-          data: { revokedAt: now },
-        });
-        if (revoked.count === 1) {
-          await recordAuditEvent({
-            action: "MOBILE_REFRESH_TOKEN_REUSED",
-            actorUserId: replayed.userId,
-            targetType: "MobileSession",
-            targetId: replayed.id,
-            client: tx,
-          });
-        }
+    const replayed = await findSessionByRotatedToken(presentedHash);
+    if (!replayed || replayed.revokedAt) return { ok: false, reason: "invalid" };
+    const lostResponseRetry = replayed.previousRefreshTokenHash === presentedHash
+      && replayed.rotatedAt !== null
+      && now.getTime() - replayed.rotatedAt.getTime() <= REFRESH_REUSE_GRACE_MS;
+    if (lostResponseRetry) return { ok: false, reason: "invalid" };
+    await prisma.$transaction(async (tx) => {
+      const revoked = await tx.mobileSession.updateMany({
+        where: { id: replayed.id, revokedAt: null },
+        data: { revokedAt: now },
       });
-      return { ok: false, reason: "reused" };
-    }
-    return { ok: false, reason: "invalid" };
+      if (revoked.count === 1) {
+        await recordAuditEvent({
+          action: "MOBILE_REFRESH_TOKEN_REUSED",
+          actorUserId: replayed.userId,
+          targetType: "MobileSession",
+          targetId: replayed.id,
+          client: tx,
+        });
+      }
+    });
+    return { ok: false, reason: "reused" };
   }
 
   if (!isRefreshUsable(session, session.user.sessionVersion, now)) return { ok: false, reason: "invalid" };
 
-  const tokens = generateMobileTokenPair(now);
-  // The refresh-token hash in the predicate makes rotation single-winner when
-  // two requests race with the same token.
-  const rotated = await prisma.mobileSession.updateMany({
-    where: { id: session.id, refreshTokenHash: presentedHash, revokedAt: null, sessionVersion: session.user.sessionVersion },
-    data: {
-      accessTokenHash: tokens.accessTokenHash,
-      refreshTokenHash: tokens.refreshTokenHash,
-      previousRefreshTokenHash: presentedHash,
-      rotatedAt: now,
-      accessExpiresAt: tokens.accessExpiresAt,
-      refreshExpiresAt: tokens.refreshExpiresAt,
-      lastUsedAt: now,
-    },
+  const tokens = generateMobileTokenPair(now, mobileSessionEndsAt(session.createdAt));
+  const rotated = await prisma.$transaction(async (tx) => {
+    // The refresh-token hash in the predicate makes rotation single-winner when
+    // two requests race with the same token.
+    const updated = await tx.mobileSession.updateMany({
+      where: { id: session.id, refreshTokenHash: presentedHash, revokedAt: null, sessionVersion: session.user.sessionVersion },
+      data: {
+        accessTokenHash: tokens.accessTokenHash,
+        refreshTokenHash: tokens.refreshTokenHash,
+        previousRefreshTokenHash: presentedHash,
+        rotatedAt: now,
+        accessExpiresAt: tokens.accessExpiresAt,
+        refreshExpiresAt: tokens.refreshExpiresAt,
+        lastUsedAt: now,
+      },
+    });
+    if (updated.count !== 1) return false;
+    // Remember the replaced digest for the life of the session, in the same
+    // transaction, so a later replay of any stale token is recognised.
+    await tx.mobileRefreshTokenHistory.create({ data: { tokenHash: presentedHash, sessionId: session.id, rotatedAt: now } });
+    return true;
   });
-  if (rotated.count !== 1) return { ok: false, reason: "invalid" };
+  if (!rotated) return { ok: false, reason: "invalid" };
 
   return {
     ok: true,
@@ -187,7 +207,7 @@ export async function requireMobileUser(request: Request): Promise<MobileAuthCon
   const session = await prisma.mobileSession.findUnique({
     where: { accessTokenHash: hashMobileToken(token) },
     select: {
-      id: true, userId: true, revokedAt: true, accessExpiresAt: true, refreshExpiresAt: true,
+      id: true, userId: true, revokedAt: true, createdAt: true, accessExpiresAt: true, refreshExpiresAt: true,
       sessionVersion: true, lastUsedAt: true, user: { select: { sessionVersion: true } },
     },
   });

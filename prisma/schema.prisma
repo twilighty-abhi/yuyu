@@ -287,7 +287,8 @@ model MobileSession {
   /// Hex SHA-256 of the current refresh token.
   refreshTokenHash         String    @unique
   /// Hex SHA-256 of the refresh token this one replaced. Presenting it again
-  /// is treated as token theft and revokes the session.
+  /// is treated as token theft and revokes the session. Older replaced tokens
+  /// are in `MobileRefreshTokenHistory`.
   previousRefreshTokenHash String?   @unique
   /// When the refresh token was last rotated. A retry with the previous token
   /// inside a short grace window (a lost response) is refused without revoking.
@@ -302,10 +303,24 @@ model MobileSession {
   refreshExpiresAt         DateTime
   revokedAt                DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHistory MobileRefreshTokenHistory[]
 
   @@index([userId, revokedAt])
   @@index([refreshExpiresAt])
+}
+
+/// Every refresh token a mobile session has rotated away, as a hex SHA-256
+/// digest. A stale token presented again is found here and revokes the
+/// session (`lib/mobileAuth.ts`). Rows go with their session.
+model MobileRefreshTokenHistory {
+  tokenHash String   @id
+  sessionId String
+  rotatedAt DateTime @default(now())
+
+  session MobileSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 model VerificationToken {

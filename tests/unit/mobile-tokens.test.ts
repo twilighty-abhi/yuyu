@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_TOKEN_TTL_MS,
+  MOBILE_SESSION_MAX_LIFETIME_MS,
   REFRESH_TOKEN_TTL_MS,
   generateMobileTokenPair,
   hashMobileToken,
@@ -43,6 +44,7 @@ describe("mobile session tokens", () => {
     const now = new Date("2030-01-01T00:00:00Z");
     const live = {
       revokedAt: null,
+      createdAt: new Date(now.getTime() - 3_600_000),
       accessExpiresAt: new Date(now.getTime() + 60_000),
       refreshExpiresAt: new Date(now.getTime() + 3_600_000),
       sessionVersion: 3,
@@ -54,5 +56,26 @@ describe("mobile session tokens", () => {
     expect(isRefreshUsable({ ...live, accessExpiresAt: new Date(0) }, 3, now)).toBe(true);
     expect(isRefreshUsable(live, 4, now)).toBe(false);
     expect(isRefreshUsable({ ...live, refreshExpiresAt: now }, 3, now)).toBe(false);
+  });
+
+  it("ends a session at its absolute lifetime whatever expiry is stored", () => {
+    const now = new Date("2030-01-01T00:00:00Z");
+    const far = new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
+    const session = (ageMs: number) => ({ revokedAt: null, createdAt: new Date(now.getTime() - ageMs), accessExpiresAt: far, refreshExpiresAt: far, sessionVersion: 1 });
+    expect(isRefreshUsable(session(MOBILE_SESSION_MAX_LIFETIME_MS - 1), 1, now)).toBe(true);
+    expect(isAccessUsable(session(MOBILE_SESSION_MAX_LIFETIME_MS - 1), 1, now)).toBe(true);
+    expect(isRefreshUsable(session(MOBILE_SESSION_MAX_LIFETIME_MS), 1, now)).toBe(false);
+    expect(isAccessUsable(session(MOBILE_SESSION_MAX_LIFETIME_MS), 1, now)).toBe(false);
+  });
+
+  it("caps both expiries of a rotated pair at the end of the session", () => {
+    const now = new Date("2030-01-01T00:00:00Z");
+    const soon = new Date(now.getTime() + 5 * 60_000);
+    const last = generateMobileTokenPair(now, soon);
+    expect(last.accessExpiresAt).toEqual(soon);
+    expect(last.refreshExpiresAt).toEqual(soon);
+    const early = generateMobileTokenPair(now, new Date(now.getTime() + MOBILE_SESSION_MAX_LIFETIME_MS));
+    expect(early.accessExpiresAt.getTime() - now.getTime()).toBe(ACCESS_TOKEN_TTL_MS);
+    expect(early.refreshExpiresAt.getTime() - now.getTime()).toBe(REFRESH_TOKEN_TTL_MS);
   });
 });

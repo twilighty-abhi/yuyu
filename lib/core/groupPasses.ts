@@ -436,6 +436,9 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
 
 class ExistingBooking extends Error {}
 
+/** A booking's manage link is reissued at most this often (its updatedAt moves on each reissue). */
+export const MANAGE_LINK_RESEND_MS = 5 * 60_000;
+
 /**
  * Replaces the booking's manage token and emails the new link. Used for
  * lost passes and for a second registration with the same email. Silently
@@ -444,8 +447,12 @@ class ExistingBooking extends Error {}
 async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<void> {
   const manage = generatePassManageToken();
   await prisma.$transaction(async (tx) => {
-    const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true } });
+    const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true, updatedAt: true } });
     if (!booking) return;
+    // At most one manage-link email per booking every few minutes, so repeated
+    // requests with someone else's address can't flood their inbox. The reply
+    // to the requester is the same either way.
+    if (Date.now() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return;
     await tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: manage.hash } });
     await enqueueGroupBooking(tx, { to: contactEmail, bookingId: booking.id, manageToken: manage.raw, reason });
   });

@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { headers } from "next/headers";
 import {
   checkRateLimitById,
+  checkRegistrationRateLimit,
   getClientIpFromHeaders,
   type Bucket,
 } from "@/lib/rateLimit";
@@ -24,4 +25,19 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
 
   const checks = await Promise.all(keys.map((key) => checkRateLimitById(bucket, key)));
   return checks.some((allowed) => !allowed);
+}
+
+/** Public sign-up limits for a Server Action: `rsvpIp` per client address and `rsvpEmail` per email. */
+export async function isRegistrationRateLimited(email?: string | null) {
+  const ip = getClientIpFromHeaders(await headers());
+  return !(await checkRegistrationRateLimit(ip, email));
+}
+
+/**
+ * A per-user limit with no IP key, for signed-in work that many people do
+ * from one venue network at once (check-in desks). Only for authenticated
+ * callers: anonymous requests keep their per-IP limits.
+ */
+export async function isUserRateLimited(bucket: Bucket, userId: string) {
+  return !(await checkRateLimitById(bucket, `user:${fingerprint(userId)}`));
 }

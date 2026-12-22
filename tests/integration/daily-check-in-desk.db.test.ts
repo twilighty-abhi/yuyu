@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 const stationCookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: () => {} }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (stationCookie.value ? { value: stationCookie.value } : undefined) }) }));

@@ -13,7 +13,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 // The per-action buckets (rsvp: 10/min) are covered elsewhere; this suite makes many calls as one organiser.
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 
 import { prisma } from "@/lib/db";
 import { POST as login } from "@/app/api/mobile/v1/auth/login/route";

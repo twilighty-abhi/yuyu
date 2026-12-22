@@ -13,7 +13,7 @@ const env = vi.hoisted(() => {
   return { superAdmin: { id: "", email: "" } };
 });
 vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: async () => ({ user: env.superAdmin }) }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
@@ -255,11 +255,14 @@ describe("outbox failures, alerts and requeue", () => {
     const message = await prisma.outboxMessage.create({ data: { kind: "collaborator-invite", payload: { to: recipient, eventTitle: "Ops test", inviteUrl: "https://example.test/i/x" } } });
     outboxIds.push(message.id);
     await deliverOutboxBatch(100);
-    expect(await waitFor(() => posts.some((p) => /Email delivery failed/.test(p)))).toBe(true);
-    const alert = posts.find((p) => /Email delivery failed/.test(p))!;
+    // A wrong password is a login failure: the pass pauses (docs/DECISIONS.md, 2026-12-22).
+    expect(await waitFor(() => posts.some((p) => /Email delivery paused/.test(p)))).toBe(true);
+    const alert = posts.find((p) => /Email delivery paused/.test(p))!;
     expect(alert).toContain("collaborator-invite");
     expect(alert).not.toContain(recipient);
 
+    // The paused message kept its place without using an attempt.
+    expect(await prisma.outboxMessage.findUniqueOrThrow({ where: { id: message.id } })).toMatchObject({ status: OutboxStatus.PENDING, attempts: 0 });
     await prisma.outboxMessage.update({ where: { id: message.id }, data: { status: OutboxStatus.FAILED, attempts: 8, lockedAt: null, availableAt: new Date(Date.now() + 3_600_000) } });
     const retried = await retryFailedOutboxMessages();
     expect(retried.ok && retried.data!.retried).toBeGreaterThanOrEqual(1);

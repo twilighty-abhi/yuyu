@@ -471,6 +471,17 @@ day after today's operating day) and "Check-in settings changed. Try again."
 request was in flight; retry after refreshing the event). In a sync response
 they appear as `failed` items; the item stays queued until it succeeds.
 
+#### Main-entry note (contract 1.2.0)
+
+At an activity of an event group (docs/EVENT_GROUPS.md, "Main-entry note"),
+`CheckInResult` and `CheckInPreview` from `POST …/check-in/preview` and
+`POST …/check-in` add `notAtMainEntryToday: true` when the group has a main
+entry running today and the scanned pass has no check-in there today. Show it
+as a small note; it never blocks the check-in. It is absent in every other
+case (ordinary events, main-entry events, tickets without a pass, groups with
+no main entry today), so earlier apps keep working. Offline rosters don't
+carry it.
+
 All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web
 check-ins. History sources: `mobile-scan` (by `rawInput`), `mobile-manual` (by

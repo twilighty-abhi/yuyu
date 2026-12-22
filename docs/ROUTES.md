@@ -14,7 +14,7 @@ Dynamic segments are shown as `:name` for readability.
 | `/help`, `/help/:section/:article` | In-app help centre built from `content/help` (see `content/help/README.md`); it replaces the PDF user manual. Public sections for everyone; "Connecting other tools" only for owners and admins of any organisation, "Instance administration" only for the super-admin, otherwise a real 404 (as is any unknown path). Shared-cacheable for signed-out visitors, `private, no-store` with a session cookie |
 | `/discover` | Paginated public event discovery |
 | `/search` | Public event search UI |
-| `/:orgSlug` | Public organisation page |
+| `/:orgSlug` | Public organisation page. A slug equal to a first-level route or public folder, a few other reserved words, or starting with `api` or `favicon` cannot be registered (`lib/reservedSlugs.ts`, checked in `createOrganisation` and the form's availability check; `tests/unit/reserved-slugs.test.ts` fails when a new top-level route is not reserved). Organisations created before a word was reserved keep their slug |
 | `/:orgSlug/:eventSlug` | Public event details and RSVP |
 | `/embed/:orgSlug/:eventSlug` | Framable public event details and RSVP for a host website |
 | `/:orgSlug/:eventSlug/schedule` | Event programme and live running order (published sessions only) |
@@ -124,7 +124,7 @@ Opaque ticket, certificate, team join, team management, submission, and crew sig
 
 | Method and route | Protection | Purpose |
 | --- | --- | --- |
-| `GET /api/health` | Public | Process liveness without database or Redis dependency |
+| `GET /api/health` | Public | Process liveness without database or Redis dependency; returns only `ok` and the time |
 | `GET /api/health/db` | `Authorization: Bearer $HEALTHCHECK_SECRET` | Database readiness check |
 | `POST /api/internal/outbox` | `Authorization: Bearer $CRON_SECRET` | Deliver queued email and purge expired operational data |
 

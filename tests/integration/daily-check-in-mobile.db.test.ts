@@ -157,7 +157,10 @@ describe("mobile API per-day fields", () => {
     const response = await roster(get(`${base(ids.daily)}/check-in/roster`), at(ids.daily));
     const body = await response.json();
     expect(body.data).toMatchObject({ dailyCheckIn: true, rosterDay: currentCheckInDay(dailyEvent).date });
-    expect(body.data.rows.find((row: { rsvpId: string }) => row.rsvpId === ids.ada).dayCheckIns).toHaveProperty(days[0]!.date);
+    const adaRow = body.data.rows.find((row: { rsvpId: string }) => row.rsvpId === ids.ada);
+    expect(adaRow.dayCheckIns).toHaveProperty(days[0]!.date);
+    // The first entry on any day, while `checkedInAt` is the check-in on rosterDay.
+    expect(adaRow.firstCheckedInAt).toBe(Object.values(adaRow.dayCheckIns as Record<string, string>).sort()[0]);
     const synced = await sync(post(`${base(ids.daily)}/check-in/sync`, { checkIns: [{ rsvpId: ids.cy, checkedInAt: new Date(now.getTime() - 60_000).toISOString(), day: days[0]!.date, clientMutationId: "m-cy-day-1" }] }), at(ids.daily));
     expect((await synced.json()).data).toEqual({ syncedIds: [ids.cy], alreadyCheckedInIds: [], failed: [], completedMutationIds: ["m-cy-day-1"] });
   });

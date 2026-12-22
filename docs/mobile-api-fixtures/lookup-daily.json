@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "data": {
+    "rows": [
+      {
+        "rsvpId": "clrsvp000000000000000021",
+        "displayName": "Day Two",
+        "email": "day.two@example.test",
+        "status": "CONFIRMED",
+        "checkedInAt": null,
+        "registeredAt": "2031-02-20T10:00:00.000Z",
+        "isGuest": true,
+        "firstCheckedInAt": "2031-03-06T04:05:00.000Z"
+      }
+    ]
+  }
+}

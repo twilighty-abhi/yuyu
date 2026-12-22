@@ -301,8 +301,15 @@ export const guestSchema = z.object({
   isGuest: z.boolean(),
   /** TEAM events: the guest's team; absent for solo registrants and individual events. */
   teamName: z.string().optional(),
-  /** Per-day check-in: check-in time for each event day checked in so far. `checkedInAt` stays the first entry. */
+  /**
+   * Per-day check-in: check-in time for each event day checked in so far.
+   * What `checkedInAt` means then depends on the endpoint: the guest list and
+   * guest detail give the first entry on any day; check-in lookup gives the
+   * chosen day's; offline roster rows give `rosterDay`'s.
+   */
   dayCheckIns: dayCheckInsSchema.optional(),
+  /** Per-day check-in, lookup and roster rows only: the first entry on any day, or null. */
+  firstCheckedInAt: iso.nullable().optional(),
 }).strict();
 
 const detailSchema = z.object({ label: z.string(), value: z.string() }).strict();

@@ -1551,7 +1551,8 @@ components:
         registeredAt: { $ref: "#/components/schemas/DateTime" }
         isGuest: { type: boolean, description: True when the registration has no Yuyu account. }
         teamName: { type: string, description: TEAM events only; absent for solo registrants. }
-        dayCheckIns: { $ref: "#/components/schemas/DayCheckIns", description: "Per-day check-in only. `checkedInAt` stays the first entry on any day." }
+        dayCheckIns: { $ref: "#/components/schemas/DayCheckIns", description: "Per-day check-in only. `checkedInAt` then depends on the endpoint: the guest list and guest detail give the first entry on any day, check-in lookup gives the chosen day's, and offline roster rows give `rosterDay`'s." }
+        firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in, check-in lookup and offline roster rows only: the first entry on any day." }
 
     Detail:
       type: object

@@ -37,5 +37,7 @@ export function lookupRowToGuest(row: LookupRow) {
     registeredAt: row.registeredAt,
     isGuest: row.isGuest ?? false,
     ...(row.teamName ? { teamName: row.teamName } : {}),
+    // Per-day events: `checkedInAt` is the chosen day's; this is the first entry on any day.
+    ...(row.firstCheckedInAt !== undefined ? { firstCheckedInAt: row.firstCheckedInAt } : {}),
   });
 }

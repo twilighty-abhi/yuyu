@@ -3,6 +3,12 @@ import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk } from "@/lib/mobile/http";
 import { rosterDtoSchema } from "@/lib/mobile/schemas";
 
+/** The earliest per-day check-in (ISO strings sort chronologically), or null. */
+function firstEntry(dayCheckIns: Record<string, string>): string | null {
+  const times = Object.values(dayCheckIns).sort();
+  return times[0] ?? null;
+}
+
 /** The offline roster includes ticket tokens; it requires the exact CHECK_IN permission (checked in the core). */
 export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/check-in/roster", null, async (_request, _params, { auth, event }) => {
   const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id });
@@ -23,7 +29,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       registeredAt: row.registeredAt,
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
-      ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns } : {}),
+      ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns, firstCheckedInAt: firstEntry(row.dayCheckIns) } : {}),
       ticketToken: row.ticketToken,
       ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
       checkInDetails: row.checkInDetails,

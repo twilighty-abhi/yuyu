@@ -434,10 +434,16 @@ working: they check people in for today and see `checkedIn` as today's count.
   event's days; omitted means today). A day the event doesn't have is refused.
   `CheckInResult` adds `checkInDay` (the day it describes; `alreadyCheckedIn`
   and `checkedInAt` are for that day) and `firstCheckedInAt` (first entry on any day).
-- `Guest` (guest list, guest detail, lookup and roster rows) adds `dayCheckIns`:
-  `{ "YYYY-MM-DD": "<time>" }` for each day checked in. `checkedInAt` stays the
-  first entry on any day. The guest list takes an optional `day` query, which
-  makes `checkedIn=yes|no` refer to that day.
+- `Guest` adds `dayCheckIns` (`{ "YYYY-MM-DD": "<time>" }` for each day
+  checked in) on the guest list, guest detail and roster rows. What
+  `checkedInAt` means differs by endpoint:
+  - guest list and guest detail: the first entry on any day;
+  - `GET …/check-in/lookup`: the check-in on the chosen day (`day`, or today);
+  - roster rows: the check-in on `rosterDay`.
+
+  Lookup and roster rows also add `firstCheckedInAt`, the first entry on any
+  day. The guest list takes an optional `day` query, which makes
+  `checkedIn=yes|no` refer to that day.
 - `GET …/check-in/stats` keeps `checkedIn` and `recent` for today and adds
   `checkInDay`, `checkedInAnyDay` and `days: [CheckInDay & { "checkedIn" }]`.
 - `GET …/check-in/roster` adds `dailyCheckIn`, `checkInDays`, `rosterDay`,
@@ -449,6 +455,13 @@ working: they check people in for today and see `checkedIn` as today's count.
   scanning; omitted means the day `checkedInAt` falls on). One person may be
   queued once per day. The response adds `completedMutationIds`, and `failed`
   items carry `clientMutationId` and `day`, so the app clears its queue per item.
+
+Per-day refusals are `CONFLICT` (409) with a message the app can show:
+"You can't check in for a future day." (a check-in, or a synced item, for a
+day after today's operating day) and "Check-in settings changed. Try again."
+(the organiser changed the per-day setting or the event's dates while the
+request was in flight; retry after refreshing the event). In a sync response
+they appear as `failed` items; the item stays queued until it succeeds.
 
 All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web

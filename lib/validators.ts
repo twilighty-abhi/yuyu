@@ -748,6 +748,12 @@ export const syncOfflineCheckInsSchema = offlineCheckInRosterSchema.extend({
           clientMutationId: z.string().trim().min(8).max(128),
           checkedInAt: z.string().datetime(),
           force: z.boolean().optional().default(false),
+          /**
+           * Per-day check-in (docs/DAILY_CHECK_IN.md): the event day the scan
+           * counts for. Optional: older clients send none, and the day the
+           * scan time falls on is used.
+           */
+          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         })
         .strict(),
     )

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { EventPermission, Prisma, type RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { canAccessEvent, canViewEventDashboard } from "@/lib/eventAccess";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import type { Bucket } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { parseCheckInPayload } from "@/lib/checkIn";
@@ -91,7 +91,9 @@ function attendeeLabel(r: { user: { name: string | null; email: string | null } 
 
 async function resolveEvent(actorUserId: string | null, organisationSlug: string, eventId: string, need: Need, bucket: Bucket) {
   if (!actorUserId) return fail("You must be signed in.");
-  if (await isActionRateLimited(bucket, actorUserId)) {
+  // Checking people in is per operator (gate devices share the venue IP);
+  // managing lists keeps the per-user and per-IP dashboard budget.
+  if (bucket === "checkin" ? await isUserRateLimited("checkinUser", actorUserId) : await isActionRateLimited(bucket, actorUserId)) {
     return fail(need === "checkIn" ? "Too many check-in requests. Please try again shortly." : "Too many changes. Please try again shortly.");
   }
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });

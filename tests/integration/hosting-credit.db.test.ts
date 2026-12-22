@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // the per-admin action limiter are mocked.
 const env = vi.hoisted(() => ({ superAdmin: { id: "", email: "" } }));
 vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: async () => ({ user: env.superAdmin }) }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";

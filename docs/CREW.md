@@ -88,7 +88,8 @@ Organisers can share a sign-up link (`/crew/:token`) so crew add themselves.
   from Guests → Crew. The confirmation is the same for everyone and says
   so: new crew get their ticket by email, and anyone already registered is
   asked to contact the organisers.
-- Sign-ups use the `rsvp` rate-limit bucket per IP and per email; photo
+- Sign-ups use the public sign-up limits (`rsvpIp` per IP, `rsvpEmail` per
+  email; [Security](SECURITY.md)); photo
   uploads through the link use the `upload` bucket per IP and per token, and
   go through the same validation and WebP re-encoding as every other upload.
   Link sign-ups are audited as `EVENT_CREW_JOINED_WITH_LINK` (event id only).

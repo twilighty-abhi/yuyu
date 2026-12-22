@@ -24,8 +24,8 @@ export const judgingStatusSchema = z.enum(["NOT_STARTED", "OPEN", "CLOSED"]);
 /** Every error code a mobile response can carry (lib/mobile/http.ts). */
 export const mobileErrorCodeSchema = z.enum([
   "INVALID_REQUEST", "UNAUTHENTICATED", "MFA_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "FORBIDDEN", "NOT_FOUND", "CONFLICT",
-  "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
-  "INCOMPLETE_SCORES", "NOT_VISIBLE", "INTERNAL_ERROR",
+  "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
+  "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "INTERNAL_ERROR",
 ]);
 
 export const errorEnvelopeSchema = z.object({
@@ -265,6 +265,15 @@ export const orgEventsDtoSchema = z.object({
   }).strict()),
 }).strict();
 
+/*
+ * Per-day check-in (docs/DAILY_CHECK_IN.md), contract 1.1.0. Every field below
+ * is optional and present only for events with per-day check-in, so responses
+ * for other events are unchanged.
+ */
+const checkInDayDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const checkInDaySchema = z.object({ date: checkInDayDate, number: z.number().int().min(1), label: z.string() }).strict();
+const dayCheckInsSchema = z.record(checkInDayDate, iso);
+
 export const orgEventDetailDtoSchema = z.object({
   event: eventSummarySchema.extend({
     privacyType: privacyTypeSchema,
@@ -275,6 +284,8 @@ export const orgEventDetailDtoSchema = z.object({
     feedbackOpen: z.boolean(),
     eventUrl: url,
     shortUrl: url.nullable(),
+    dailyCheckIn: z.literal(true).optional(),
+    checkInDays: z.array(checkInDaySchema).optional(),
   }).strict(),
   counts: eventCountsSchema.nullable(),
   myPermissions: eventPermissionsSchema,
@@ -290,6 +301,15 @@ export const guestSchema = z.object({
   isGuest: z.boolean(),
   /** TEAM events: the guest's team; absent for solo registrants and individual events. */
   teamName: z.string().optional(),
+  /**
+   * Per-day check-in: check-in time for each event day checked in so far.
+   * What `checkedInAt` means then depends on the endpoint: the guest list and
+   * guest detail give the first entry on any day; check-in lookup gives the
+   * chosen day's; offline roster rows give `rosterDay`'s.
+   */
+  dayCheckIns: dayCheckInsSchema.optional(),
+  /** Per-day check-in, lookup and roster rows only: the first entry on any day, or null. */
+  firstCheckedInAt: iso.nullable().optional(),
 }).strict();
 
 const detailSchema = z.object({ label: z.string(), value: z.string() }).strict();
@@ -309,6 +329,10 @@ export const checkInResultSchema = z.object({
   registrationDetails: z.array(detailSchema),
   /** TEAM events: the attendee's team; absent for solo registrants. */
   teamName: z.string().optional(),
+  /** Per-day check-in: the day this result is about; `alreadyCheckedIn` and `checkedInAt` then describe that day. */
+  checkInDay: checkInDaySchema.optional(),
+  /** Per-day check-in: the first entry on any day, or null. */
+  firstCheckedInAt: iso.nullable().optional(),
 }).strict();
 
 export const checkInPreviewSchema = checkInResultSchema.extend({
@@ -322,14 +346,29 @@ export const lookupDtoSchema = z.object({ rows: z.array(guestSchema) }).strict()
 
 export const checkInStatsDtoSchema = z.object({
   confirmed: z.number().int(),
+  /** With per-day check-in: checked in on `checkInDay` (today). */
   checkedIn: z.number().int(),
   recent: z.array(z.object({ rsvpId: z.string(), displayName: z.string(), checkedInAt: iso }).strict()),
+  checkInDay: checkInDaySchema.optional(),
+  /** Per-day check-in: people checked in on at least one day. */
+  checkedInAnyDay: z.number().int().optional(),
+  days: z.array(checkInDaySchema.extend({ checkedIn: z.number().int() }).strict()).optional(),
 }).strict();
 
 export const rosterDtoSchema = z.object({
   generatedAt: iso,
+  /** Per-day check-in: rows' `checkedInAt` is the check-in on `rosterDay`; `dayCheckIns` has every day. */
+  dailyCheckIn: z.literal(true).optional(),
+  checkInDays: z.array(checkInDaySchema).optional(),
+  rosterDay: checkInDayDate.optional(),
+  timezone: z.string().optional(),
+  checkInDayStartMinute: z.number().int().min(0).max(720).optional(),
+  /** True when the event is in an event group (pass QR codes can match); omitted otherwise. */
+  isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
     ticketToken: z.string(),
+    /** Event-group pass QR for a pass registration; omitted otherwise. */
+    passScanCode: z.string().optional(),
     checkInDetails: z.array(detailSchema),
     registrationDetails: z.array(detailSchema),
   }).strict()),
@@ -338,7 +377,9 @@ export const rosterDtoSchema = z.object({
 export const syncDtoSchema = z.object({
   syncedIds: z.array(z.string()),
   alreadyCheckedInIds: z.array(z.string()),
-  failed: z.array(z.object({ rsvpId: z.string(), error: z.string() }).strict()),
+  failed: z.array(z.object({ rsvpId: z.string(), error: z.string(), clientMutationId: z.string().optional(), day: checkInDayDate.optional() }).strict()),
+  /** Per-day check-in: queued entries that are done (synced or already checked in), by clientMutationId. */
+  completedMutationIds: z.array(z.string()).optional(),
 }).strict();
 
 export const broadcastsMetaDtoSchema = z.object({

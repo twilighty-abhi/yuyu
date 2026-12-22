@@ -60,6 +60,8 @@ const SEND_PERMISSION_ERROR = "You do not have permission to email attendees.";
 const CANCELLED_ERROR = "This event is cancelled, so guests cannot be asked.";
 
 /** The broadcast composer's access rule, exactly: organisation owners and admins of the event's organisation. */
+export const GROUPED_EVENT_ATTENDANCE_ERROR = "Attendance confirmation isn't available for events in an event group yet.";
+
 async function requireAttendanceContext(userId: string, organisationSlug: string, eventId: string): Promise<Context> {
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return { ok: false, error: "Organisation not found." };
@@ -67,9 +69,12 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
   if (!canManageEvents(membership)) return { ok: false, error: SEND_PERMISSION_ERROR };
   const event = await prisma.event.findFirst({
     where: { id: eventId, organisationId: org.id },
-    select: { id: true, title: true, status: true, startDateTime: true, attendanceCheckReleaseOnDecline: true },
+    select: { id: true, title: true, status: true, startDateTime: true, attendanceCheckReleaseOnDecline: true, eventGroupId: true },
   });
   if (!event) return { ok: false, error: "Event not found." };
+  // Attendance confirmation is per registration and per email; in an event
+  // group several people share the contact's email (docs/EVENT_GROUPS.md).
+  if (event.eventGroupId) return { ok: false, error: GROUPED_EVENT_ATTENDANCE_ERROR };
   return { ok: true, org, event };
 }
 

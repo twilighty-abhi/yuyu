@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import type { CheckInGate } from "@/lib/checkIn";
 import { gateListCheckIn, type CheckInListSource } from "@/lib/checkInLists";
+import { checkInDayToDbDate } from "@/lib/checkInDays";
+import { listEntryDay } from "@/lib/checkInDayState";
 
 export type ListCheckInCommitResult =
   | { state: "checked-in"; checkedInAt: Date }
@@ -39,7 +41,17 @@ export async function commitListCheckIn(params: {
       await tx.$queryRaw`SELECT "id" FROM "CheckInList" WHERE "id" = ${params.listId} FOR SHARE`;
       const [rsvp, list, existing] = await Promise.all([
         tx.rSVP.findUnique({ where: { id: params.rsvpId }, select: { status: true, checkedInAt: true, eventId: true } }),
-        tx.checkInList.findUnique({ where: { id: params.listId }, select: { eventId: true, name: true, archived: true, requiresEntryCheckIn: true } }),
+        tx.checkInList.findUnique({
+          where: { id: params.listId },
+          select: {
+            eventId: true,
+            name: true,
+            archived: true,
+            requiresEntryCheckIn: true,
+            eventDay: true,
+            event: { select: { id: true, dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true } },
+          },
+        }),
         tx.checkInListRecord.findUnique({ where: { listId_rsvpId: { listId: params.listId, rsvpId: params.rsvpId } }, select: { checkedInAt: true } }),
       ]);
       if (!rsvp || !list || rsvp.eventId !== list.eventId) return { state: "missing" };
@@ -47,7 +59,14 @@ export async function commitListCheckIn(params: {
         return { state: "ineligible", gate: { ok: false, reason: "This list is archived and read-only.", needsForce: false, blocked: true } };
       }
       if (existing) return { state: "already-checked-in", checkedInAt: existing.checkedInAt };
-      const gate = gateListCheckIn({ status: rsvp.status, entryCheckedInAt: rsvp.checkedInAt, force: params.force, list });
+      // Per-day events (docs/DAILY_CHECK_IN.md): "after entry" means entry on the
+      // list's day, or today for a list not tied to a day. The RSVP row lock
+      // above also serialises with day check-ins, which lock the same row.
+      const entryDay = listEntryDay(list.event, list);
+      const entryCheckedInAt = entryDay
+        ? (await tx.rsvpDayCheckIn.findUnique({ where: { rsvpId_day: { rsvpId: params.rsvpId, day: checkInDayToDbDate(entryDay) } }, select: { checkedInAt: true } }))?.checkedInAt ?? null
+        : rsvp.checkedInAt;
+      const gate = gateListCheckIn({ status: rsvp.status, entryCheckedInAt, force: params.force, list });
       if (!gate.ok) return { state: "ineligible", gate };
       await tx.checkInListRecord.create({
         data: { listId: params.listId, rsvpId: params.rsvpId, actorUserId: params.actorUserId, source: params.source, checkedInAt: params.checkedInAt },

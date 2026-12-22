@@ -5,12 +5,14 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   groupBy: vi.fn(),
   checkFindFirst: vi.fn(),
+  eventFindFirst: vi.fn(async () => null),
 }));
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     rSVP: { findMany: mocks.findMany, count: mocks.count, groupBy: mocks.groupBy },
     attendanceCheck: { findFirst: mocks.checkFindFirst },
+    event: { findFirst: mocks.eventFindFirst },
   },
 }));
 
@@ -167,7 +169,7 @@ describe("Guests · People loader with attendance", () => {
 
   it("rejects an unknown attendance filter with an empty page", async () => {
     const page = await listAttendeesPage(eventScope, { attendance: "maybe" }, { origin: "https://events.example.test", teamMode: false });
-    expect(page).toEqual({ rows: [], nextCursor: null, counts: null, total: null, matching: null, attendanceCounts: null });
+    expect(page).toEqual({ rows: [], nextCursor: null, counts: null, total: null, matching: null, attendanceCounts: null, checkInDays: null, day: null });
     expect(mocks.findMany).not.toHaveBeenCalled();
   });
 });

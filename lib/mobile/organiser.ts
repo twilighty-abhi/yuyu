@@ -13,6 +13,7 @@ import { absoluteUrl, attendeeDisplayName, eventSummarySelect, guestRsvpSelect, 
 import type { EventCountsDto, EventPermissionsDto } from "@/lib/mobile/schemas";
 import { canSeeGuests, eventPermissionsFor } from "@/lib/mobile/permissions";
 import { hasNonJudgePermission } from "@/lib/judgingPermissions";
+import { checkInDayToDbDate, eventDay, loadDailyEvent, withDayCheckIns } from "@/lib/mobile/dailyCheckIn";
 
 export { canSeeGuests, eventPermissionsFor };
 import {
@@ -155,11 +156,13 @@ export async function loadOrgEventDetail(ctx: MobileEventContext, baseUrl: strin
       registrationClosesAt: true,
       registrationLeadMinutes: true,
       registrationManuallyClosedAt: true,
+      eventGroupId: true,
       feedbackForm: { select: { isOpen: true } },
     },
   });
   const counts = canSeeGuests(ctx.permissions) ? (await loadCounts([event.id])).get(event.id) : undefined;
   const window = registrationWindowState(event);
+  const daily = await loadDailyEvent(event.id);
   return orgEventDetailDtoSchema.parse({
     event: {
       ...toEventSummary(event, baseUrl),
@@ -171,6 +174,7 @@ export async function loadOrgEventDetail(ctx: MobileEventContext, baseUrl: strin
       feedbackOpen: Boolean(event.feedbackForm?.isOpen),
       eventUrl: `${baseUrl}/${event.organisation.slug}/${event.slug}`,
       shortUrl: event.shortCode ? `${baseUrl}/${event.shortCode}` : null,
+      ...(daily ? { dailyCheckIn: true as const, checkInDays: daily.days } : {}),
     },
     counts: counts ? { ...counts, capacity: event.capacity } : null,
     myPermissions: ctx.permissions,
@@ -183,11 +187,17 @@ export type GuestQuery = {
   q?: string;
   cursor?: string;
   limit: number;
+  /** Per-day check-in: `checkedIn` yes/no refers to this event day. Ignored for other events. */
+  day?: string;
 };
 
+/** Null with a reason when the query can't run (bad cursor, or a day the event doesn't have). */
 export async function listGuests(ctx: MobileEventContext, query: GuestQuery) {
   const cursor = decodeCursor(query.cursor);
   if (query.cursor && !cursor) return null;
+  const daily = await loadDailyEvent(ctx.event.id);
+  const day = daily && query.day !== undefined ? eventDay(daily, query.day) : undefined;
+  if (daily && query.day !== undefined && !day) return null;
   const q = query.q?.trim();
   const and: Prisma.RSVPWhereInput[] = [];
   if (q) {
@@ -208,7 +218,13 @@ export async function listGuests(ctx: MobileEventContext, query: GuestQuery) {
     where: {
       eventId: ctx.event.id,
       ...(query.status === "ALL" ? {} : { status: query.status }),
-      ...(query.checkedIn === "yes" ? { checkedInAt: { not: null } } : query.checkedIn === "no" ? { checkedInAt: null } : {}),
+      ...(day
+        ? query.checkedIn === "yes"
+          ? { dayCheckIns: { some: { day: checkInDayToDbDate(day.date) } } }
+          : query.checkedIn === "no"
+            ? { dayCheckIns: { none: { day: checkInDayToDbDate(day.date) } } }
+            : {}
+        : query.checkedIn === "yes" ? { checkedInAt: { not: null } } : query.checkedIn === "no" ? { checkedInAt: null } : {}),
       ...(and.length ? { AND: and } : {}),
     },
     select: guestRsvpSelect,
@@ -218,7 +234,7 @@ export async function listGuests(ctx: MobileEventContext, query: GuestQuery) {
   const page = rows.slice(0, query.limit);
   const last = page.at(-1);
   return guestListDtoSchema.parse({
-    guests: page.map(toGuest),
+    guests: await withDayCheckIns(ctx.event.id, daily, page.map(toGuest)),
     nextCursor: rows.length > query.limit && last ? encodeCursor(last.createdAt, last.id) : null,
   });
 }
@@ -229,18 +245,23 @@ export async function loadGuestDetail(ctx: MobileEventContext, rsvpId: string) {
     select: { ...guestRsvpSelect, answers: { select: { valueText: true, valueBool: true, valueNumber: true, valueDate: true, field: { select: { key: true, label: true } } } } },
   });
   if (!rsvp) return null;
+  const [guest] = await withDayCheckIns(ctx.event.id, await loadDailyEvent(ctx.event.id), [toGuest(rsvp)]);
   return guestDetailDtoSchema.parse({
-    ...toGuest(rsvp),
+    ...guest,
     answers: getRegistrationDetails(rsvp.answers).map(({ label, value }) => ({ label, value })),
   });
 }
 
 export async function loadGuest(ctx: MobileEventContext, rsvpId: string) {
   const rsvp = await prisma.rSVP.findFirst({ where: { id: rsvpId, eventId: ctx.event.id }, select: guestRsvpSelect });
-  return rsvp ? toGuest(rsvp) : null;
+  if (!rsvp) return null;
+  const [guest] = await withDayCheckIns(ctx.event.id, await loadDailyEvent(ctx.event.id), [toGuest(rsvp)]);
+  return guest!;
 }
 
 export async function loadCheckInStats(ctx: MobileEventContext) {
+  const daily = await loadDailyEvent(ctx.event.id);
+  if (daily) return loadDailyCheckInStats(ctx, daily);
   const [confirmed, checkedIn, recent] = await Promise.all([
     prisma.rSVP.count({ where: { eventId: ctx.event.id, status: RsvpStatus.CONFIRMED } }),
     prisma.rSVP.count({ where: { eventId: ctx.event.id, checkedInAt: { not: null } } }),
@@ -255,6 +276,34 @@ export async function loadCheckInStats(ctx: MobileEventContext) {
     confirmed,
     checkedIn,
     recent: recent.map((row) => ({ rsvpId: row.id, displayName: attendeeDisplayName(row), checkedInAt: row.checkedInAt!.toISOString() })),
+  });
+}
+
+/**
+ * Per-day check-in stats: `checkedIn` and `recent` are today's (the event
+ * day the desk would use now), plus any-day and per-day totals.
+ */
+async function loadDailyCheckInStats(ctx: MobileEventContext, daily: NonNullable<Awaited<ReturnType<typeof loadDailyEvent>>>) {
+  const today = checkInDayToDbDate(daily.today.date);
+  const [confirmed, checkedInAnyDay, perDay, recent] = await Promise.all([
+    prisma.rSVP.count({ where: { eventId: ctx.event.id, status: RsvpStatus.CONFIRMED } }),
+    prisma.rSVP.count({ where: { eventId: ctx.event.id, checkedInAt: { not: null } } }),
+    prisma.rsvpDayCheckIn.groupBy({ by: ["day"], where: { eventId: ctx.event.id }, _count: { _all: true } }),
+    prisma.rsvpDayCheckIn.findMany({
+      where: { eventId: ctx.event.id, day: today },
+      orderBy: [{ checkedInAt: "desc" }, { id: "desc" }],
+      take: 10,
+      select: { checkedInAt: true, rsvp: { select: { id: true, guestName: true, guestEmail: true, user: { select: { name: true, email: true } } } } },
+    }),
+  ]);
+  const counts = new Map(perDay.map((row) => [row.day.toISOString().slice(0, 10), row._count._all]));
+  return checkInStatsDtoSchema.parse({
+    confirmed,
+    checkedIn: counts.get(daily.today.date) ?? 0,
+    recent: recent.map((row) => ({ rsvpId: row.rsvp.id, displayName: attendeeDisplayName(row.rsvp), checkedInAt: row.checkedInAt.toISOString() })),
+    checkInDay: daily.today,
+    checkedInAnyDay,
+    days: daily.days.map((day) => ({ ...day, checkedIn: counts.get(day.date) ?? 0 })),
   });
 }
 

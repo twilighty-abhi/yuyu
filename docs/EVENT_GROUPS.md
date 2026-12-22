@@ -1,0 +1,503 @@
+# Event groups
+
+[Documentation index](README.md)
+
+An event group is a set of one-off events that share one registration. A
+two-day tech conference can group its two conference days with each workshop,
+a college fest its many small competitions and talks, and a family science
+day its gate entry with each hands-on session. Each event in a group is still
+a normal Yuyu event with its **own places, waitlist, guest list and
+check-in**. The group adds a shared front door: one registration with one
+set of questions, and one **pass** per person whose QR code is meant to work
+at every event in the group.
+
+This page is the design contract. Groups are opt-in: an organisation that
+never creates one sees no change, and an event outside a group behaves
+exactly as before.
+
+## Status
+
+What ships now:
+
+- Creating, editing and deleting groups, with their settings, accent colour
+  and questions; adding one-off events as **main entry** or **activity**.
+- The public group page at `/{orgSlug}/g/{groupSlug}`, registering through
+  it, one pass per person with its own QR code, the pass page, the booking's
+  manage page, one confirmation email per booking, and lost-pass recovery.
+- Rules that keep a grouped event compatible with the group, and the
+  `PASS_REQUIRED` refusal for registrations that bypass the group.
+
+Pass scanning and publishing are built (see [Scanning](#scanning) and
+[Publishing](#publishing)). Until a group is published, the public group page
+and lost-pass form answer "not found" to everyone except the organisation's
+owners and admins, who see an unpublished group as a preview and can register
+on it to try the flow, and an event in a group **accepts no registrations
+outside the group**. Registering several people in one booking comes later: a
+booking holds exactly one person for now.
+
+## Main entry and activities
+
+Every event in a group has a role (`Event.groupRole`):
+
+| Role | Use it for |
+| --- | --- |
+| **Main entry** (`MAIN_ENTRY`) | A day or gate that everyone enters through: *Day 1*, *Day 2*, *Main hall*. |
+| **Activity** (`ACTIVITY`) | Something inside the group: a workshop, talk, session or contest. |
+
+A group may have any mix, including no main entry at all (a college fest of
+independent competitions). The organiser screen lists main entry first, then
+activities, each by start time (`compareGroupEvents` in
+`lib/core/eventGroups.ts`); the public page will use the same order.
+
+## Settings
+
+All settings default to off, so a new group behaves like a simple shared
+sign-up for one person at a time.
+
+| Setting | Default | Limits | Meaning |
+| --- | --- | --- | --- |
+| `maxPeoplePerBooking` | 1 | 1–20 | How many people one contact may register in one booking. 1 turns off registering others. |
+| `collectMinorDetails` | off | | Ask whether each person is a minor, and then require guardian details and consent. |
+| `minorAgeLimit` | 18 | 1–25 | People under this age count as minors (age of majority differs by country). |
+| `activitiesNeedMainEntry` | off | | Registering for an activity also needs a main-entry event on the same date. |
+
+The limits are enforced by the input schema (`eventGroupInputSchema` in
+`lib/validators.ts`) and by CHECK constraints in the database. The settings
+apply when people register through the group: minor details, the age limit
+and the main-entry rule now; **People per booking** is stored, but a booking
+holds one person until registering others ships.
+
+Group details mirror an event's: title, description, cover image (an upload
+in the organisation's `event-covers` category), start and end (wall-clock
+times read in the group's time zone; end after start), time zone, location
+and map link. The address slug is generated from the title, unique within
+the organisation, and fixed after creation.
+
+## Group questions
+
+Group questions are asked when people register through the group, in place
+of each event's own form. They reuse the question types, limits, ready-made
+templates and "show only if" rules of event registration forms
+(`lib/registrationFields.ts`; the trigger check is the shared
+`resolveShowIfRule`). Each question also says who answers it
+(`EventGroupField.askPer`):
+
+- **Each person** (`PERSON`, the default): asked once for every person in a
+  booking, such as a T-shirt size or dietary needs.
+- **Once per booking** (`BOOKING`): asked once, of the contact, such as a
+  phone number to reach the family or the group.
+
+A question's internal key is generated from its text and stays fixed, so
+answers keep pointing at the same question. Up to 100 questions per group.
+Questions such as school, class, company or age group are ordinary questions
+an organiser adds; nothing is built in.
+
+## Bookings and passes
+
+When someone registers through a group they create a **booking**
+(`PassBooking`): the contact's name and email (normalised to lower case) and
+the answers to "once per booking" questions. Each person in the booking gets
+a **pass** (`Pass`): their name, their answers to "each person" questions,
+guardian details when the group asks for them, and a QR code. A contact
+email has at most one booking per group (unique on
+`(eventGroupId, contactEmail)`).
+
+Every event a pass is registered for is an ordinary `RSVP` on that event
+with `passId` set, so the event's places, waitlist, guest list, check-in,
+broadcasts and reports all see it. A pass registration's `attendeeKey` is
+`pass:<passId>` (a CHECK constraint enforces it), not `guest:<email>`, so
+the people in one booking can share the contact's email without weakening
+the one-registration-per-person rule of ordinary sign-ups. A pass has at
+most one registration per event (unique on `(eventId, passId)`). Crew
+tickets never belong to a pass.
+
+### Three separate secrets
+
+A QR code gets photographed and shown to strangers, so it must not open or
+change anything. Each pass therefore has three independent random secrets
+(`lib/passTokens.ts`):
+
+| Secret | Where it lives | What it allows |
+| --- | --- | --- |
+| Scan code (`Pass.scanCode`, `yyp_` plus 160 random bits) | The QR code | Check-in by the event's authorised staff only (scanning arrives with [Planned](#planned) work) |
+| View token (`Pass.viewToken`, 256 bits) | The link to one pass, `/pass/{viewToken}` | Seeing that one pass, its QR code and its events, read-only |
+| Manage token (256 bits, stored only as `PassBooking.manageTokenHash`, a SHA-256 digest) | The contact's emails, `/pass/manage/{token}` | Adding and cancelling events for everyone in the booking |
+
+None of them is ever logged, written to audit metadata, sent to webhooks or
+analytics, or shown in an error. Every value is shape-checked before any
+database lookup. A lost manage link is replaced, never recovered: asking for
+a new one stores a new digest, so the old link stops working.
+
+## Registering through a group
+
+The public group page (`/{orgSlug}/g/{groupSlug}`, `loadPublicGroup` in
+`lib/core/groupPasses.ts`) shows the group's details in its accent colour,
+then its open events: main entry first, then activities, each by start
+time. An event is listed while it is published with a released event page,
+has not ended and its registration cutoff has not passed. Each shows its
+places left, or **Full**.
+
+Registering (`bookGroupPasses`) takes the contact's name and email, the
+group's questions, and the events the person picks:
+
+1. The answers are checked with the same rules as event forms
+   (`validateAndNormalizeAnswers`): "once per booking" questions against the
+   booking, "each person" questions against the person.
+2. With **Collect details for minors** on, the form asks whether the person
+   is under the group's age limit. For a minor it requires a parent or
+   guardian's name and phone number (with country code), and the contact's
+   consent. The consent time and wording version (`GUARDIAN_CONSENT_VERSION`)
+   are kept on the booking.
+3. With **Activities need main entry** on, every chosen activity needs a
+   chosen main-entry event on the same date, counted in the group's time
+   zone.
+4. Everything is then saved in **one transaction**: the booking, the pass,
+   the answers and one registration per chosen event. The chosen `Event`
+   rows are locked in id order first (the same lock `reserveRsvp` takes), and
+   each event is re-checked as still open and still in this group. If one
+   has closed or left the group in the meantime, nothing is saved and the
+   person is told which event.
+5. Places are counted per event exactly as for ordinary sign-ups. An event
+   that has just filled puts this person on **its** waitlist only; the other
+   events are unaffected. The reply names any waitlisted events. Events in a
+   group are never approval-required, so a pass registration is confirmed or
+   waitlisted.
+6. One email goes to the contact for the whole booking (below), and a
+   `registration.created` webhook fires per registration after the
+   transaction commits.
+
+If the email already has a booking in this group, nothing is created and
+nothing about the booking is shown. The person sees that the email is
+already registered, and the booking's manage link is emailed to it (with a
+fresh manage token). A second request racing the first is caught by the
+unique constraint and handled the same way.
+
+## The pass page
+
+`/pass/{viewToken}` (`getPassView`) shows one person's pass: their name, a
+large QR code, and every event they are registered for with its status
+(confirmed or waitlisted) and whether they have checked in. The QR stays
+visible after check-in. It never shows the manage link, the contact's email
+or the other people in the booking. A ticket link (`/ticket/{token}`) for a
+pass registration leads to its pass instead of an ordinary ticket.
+
+## The manage page
+
+`/pass/manage/{token}` (`getManageView`) lets the contact add events to a
+pass or cancel them later, without typing anything again. It works whether
+or not the group is published, because the token itself is the permission.
+
+- **Adding events** (`addEventsWithManageToken`) uses the same locking,
+  checks and waitlist rule as registering. With **Activities need main
+  entry**, main-entry events the pass already holds count, confirmed or
+  waitlisted. Adding events the pass already holds says so instead of
+  succeeding silently.
+- **Cancelling a main entry** is refused, with **Activities need main
+  entry**, while the pass still holds an activity on that day and no other
+  main entry for it; cancel the activity first.
+- **Cancelling** (`cancelEventWithManageToken`) goes through the ordinary
+  cancel path (`cancelRsvpForUser` in `lib/core/rsvpCancel.ts`), so the
+  oldest waitlisted person moves up exactly as for any other cancellation.
+  A registration that has checked in can't be cancelled.
+
+## Lost passes
+
+The group page has a "lost your pass?" form (`requestLostPass`). It takes an
+email and always gives the same reply ("If that email has registered for
+this group, we've sent it a new link to its passes."), whether or not a
+booking exists. When one does, a new manage token replaces the old one and
+the new link is emailed. It answers only for published groups, and it is
+rate limited per IP address and per email. A booking's manage link is
+reissued at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for
+here or by registering again, and both draw on the same strict per-email
+budget (5 an hour, `pass-manage:` key in the `passwordReset` limit). Someone
+who knows an address can therefore send it only a few emails a day and
+rotate its manage link rarely; the reply here is the same either way. A
+new link replaces only the manage link: pass links and QR codes keep
+working. Registering again with an email that already has a booking says so
+on the form (see [Security](SECURITY.md)); the lost-pass form never does.
+
+## Emails
+
+One outbox message of kind `group-booking` per booking event
+(`enqueueGroupBooking` in `lib/outbox.ts`), sent to the contact. Its payload
+holds only the recipient, the booking id, the raw manage token and why it
+was sent: `booked` (the confirmation), `existing` (someone registered again
+with this email) or `lost` (a lost-pass request). The email links every
+pass in the booking and the manage page. At send time the worker re-reads
+the booking and drops the message if its manage token has been replaced
+since, so it never sends a dead link. The kind is a capability (deleted
+after delivery) and is listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`. It is
+transactional, not bulk: it is sent ahead of broadcasts.
+
+## Other features with pass registrations
+
+Pass registrations are ordinary registrations, with these differences where
+one email can belong to several people:
+
+- **Editing a guest** keeps the attendee key `pass:<passId>`; it is never
+  rebuilt from the email (`updateRsvpRegistrationForUser`).
+- **Undo after deleting a guest** keeps the pass in the snapshot. The
+  registration comes back only onto the same pass, while the event is still
+  in that pass's group and the pass has no other registration there.
+- **Custom emails** go one per address, so for a pass registration
+  `{{name}}` is the booking's contact and `{{ticketLink}}` is the pass page,
+  not one person's ticket.
+- **Feedback certificates** look the registration up by email. An
+  ordinary registration with that email wins; a single pass registration is
+  used; with several pass registrations under one email the form asks the
+  person to contact the organiser instead of guessing whose certificate it
+  is.
+- **Ticket links** (`/ticket/{token}`) for a pass registration redirect to
+  the pass page.
+- **Attendance confirmation** ("Are you still coming?") isn't available for
+  events in a group yet: it asks one question per registration and email,
+  which doesn't fit people who share a contact's email.
+- **Event slugs** `g` and `i` are never generated for events, because
+  `/{orgSlug}/g/…` and `/{orgSlug}/i/…` are fixed routes; `pass` is a
+  reserved organisation slug.
+
+## Registration on grouped events
+
+A grouped event takes registrations **only** through its group. Its own
+public page and embed hide the sign-up form, and the mobile API reports
+`registrationOpen: false` with the reason "Registration for this event is
+through its event group." (`registrationClosedReason` in
+`lib/core/registrationWindow.ts`). Anything that still reaches the server,
+`POST /api/rsvp`, the mobile RSVP route, the embed or an organiser's manual
+add, is refused under the `Event` row lock with code `PASS_REQUIRED`
+(HTTP 409 from `POST /api/rsvp` and the mobile API). The message is "This
+event is part of an event group. Register through the group instead.", and
+once the group is published it names the group page's path instead, so the
+person knows where to go; an unpublished group's address is never revealed. The organiser's **Add events** picker warns before adding a
+published event, because its sign-ups close at once.
+
+## Who can manage groups
+
+Organisation **owners and admins** only, like creating events
+(`canManageEvents`). Members and event co-organisers, whatever their grants,
+cannot open or change groups. On a grouped event's dashboard they see only
+that registration runs through an event group, without its name or the
+event's role; owners and admins see both and a link to the group. Creating a group also needs a verified email
+address. The Server Actions in `app/actions/event-groups.ts` authenticate,
+check the role, rate limit (`create` for new groups, `action` for the rest),
+and call the cores in `lib/core/eventGroups.ts`.
+
+Every core is scoped by the caller's organisation: a group, event or
+question id from another organisation behaves exactly like an unknown one
+("Event group not found.", "Event not found.").
+
+## Which events can join
+
+`groupIneligibility` in `lib/eventGroupRules.ts` decides, and the dashboard
+shows the same reason next to each event it offers. An event can join when it:
+
+| Rule | Why |
+| --- | --- |
+| is not already in a group | An event belongs to at most one group. |
+| is not cancelled and has not ended | There is nothing left to register for. |
+| uses individual registration | Team registration has its own units and join links; it stays as it is for hackathons. |
+| is **Public** or **Hidden link** | Invite-only and approval-required events decide sign-ups per person, which a shared registration can't do yet. |
+| has no registrations (crew tickets don't count) | Those people registered without the group; their answers and tickets don't fit it. Crew never use places, so they can stay. |
+| has no registration questions of its own | Questions belong to the group, so answers live in one place. |
+
+Recurring series need no rule: their dates are `EventInstance` rows, not
+events, so they can never be added. At most 200 events per group.
+
+## What is locked once an event is grouped
+
+While an event is in a group, the server refuses:
+
+- **New registrations through the event itself** (`reserveRsvp` in
+  `lib/rsvpCore.ts`): the public form, `POST /api/rsvp`, the embed, the
+  mobile API and an organiser's manual add all answer "This event is part of
+  an event group. Register through the group instead." with code
+  `PASS_REQUIRED`. People register through the group page instead.
+- **Restoring a deleted registration** from Undo
+  (`restoreRsvpForUser` in `lib/core/rsvpAdmin.ts`).
+- **Adding its own registration questions**
+  (`upsertEventRegistrationField` in `app/actions/registration-form.ts`).
+- **Switching to team registration, invite-only or approval required**
+  (`updateEvent` in `app/actions/event.ts`). The event form greys these
+  options out with a note.
+
+Everything else is unchanged: details, capacity, publishing, the event page,
+crew, check-in, emails and reports. The event dashboard shows which group the
+event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
+
+## Removing events and deleting a group
+
+- **Remove an event** from its group: allowed while it has no registrations
+  other than crew. It becomes an ordinary event again, keeping everything
+  else. Once people have registered through the group, it can't leave.
+- **Change an event's role** between main entry and activity: always
+  allowed.
+- **Delete a group**: allowed while none of its events has registrations
+  other than crew. Its events are detached (they stay, as ordinary events)
+  and its questions are deleted with it.
+
+## Data model
+
+| Model / field | Meaning |
+| --- | --- |
+| `EventGroup` | One group: organisation, title, `slug` (unique per organisation), description, cover, start/end, time zone, location, map link, `isPublished` (set by publishing), and the four settings above. Cascades from `Organisation`. |
+| `EventGroupField` | A group question: the `EventRegistrationField` columns (key unique per group, label, type, required, sort order, options, help text, placeholder, settings) plus `askPer`. Cascades from the group. |
+| `Event.eventGroupId` | The group, or null for every other event. `ON DELETE NO ACTION`: deleting a group detaches its events first. |
+| `Event.groupRole` | `MAIN_ENTRY` or `ACTIVITY`; set exactly when `eventGroupId` is. |
+| `EventGroup.accentColor` | Optional `#rrggbb` accent for the public group page and pass pages; null uses Yuyu's default. |
+| `PassBooking` | One contact in one group: name, normalised email (unique per group), optional signed-in `userId`, `manageTokenHash` (unique), guardian consent time and wording version. Cascades from the group. |
+| `Pass` | One person: booking, group, name, `isMinor`, guardian name and phone (only when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
+| `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
+| `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
+
+Migration `20261222000000_event_groups` is additive. CHECK constraints:
+`EventGroup_max_people_range` (1–20), `EventGroup_minor_age_range` (1–25),
+`EventGroup_valid_time_range` (end after start) and `Event_group_role_pair`
+(role set exactly when the group is). `npm run db:verify` checks the new
+tables, columns and constraints.
+
+Migration `20261223000000_group_passes` is additive too: the `PassBooking`,
+`Pass` and `PassAnswer` tables, `RSVP.passId` and `EventGroup.accentColor`,
+with CHECK constraints `RSVP_pass_attendee_key` (a pass registration's key is
+`pass:<passId>`), `RSVP_crew_without_pass` and `EventGroup_accent_color_hex`.
+
+## Locking
+
+Joining must not race with a registration, a new question or a settings
+change on the same event. All of them lock the same `Event` row:
+
+- Adding or removing an event locks the `EventGroup` row, then the `Event`
+  row, and re-checks eligibility under both locks.
+- Deleting a group locks the group, then every member `Event` row in id
+  order.
+- `reserveRsvp`, `updateEvent`, the event question builder and Undo restore
+  take `SELECT … FOR UPDATE` on the `Event` row before reading
+  `eventGroupId`.
+- Group question changes and reordering lock the `EventGroup` row.
+- Registering through a group, and adding events from the manage page, lock
+  every chosen `Event` row in one statement ordered by id, then count places
+  and create the registrations in the same transaction.
+
+Locks are always taken group first, then events in id order, so these paths
+never deadlock with each other.
+
+## Publishing
+
+Owners and admins publish or unpublish a group from its page
+(`setEventGroupPublished` in `lib/core/eventGroups.ts`). Publishing needs at
+least one **open** event in the group (published, website released, not
+ended, sign-ups not closed: the same rule as the public page), so the page
+never opens with nothing to register for. When **Activities need a main-entry
+event** is on, at least one open main-entry event is needed too.
+Unpublishing closes the group page, new bookings and lost-pass requests
+(which only work on published groups): existing passes keep scanning at
+every event they are registered for, and their manage links keep working.
+
+Offline check-in: a cancelled registration is not in the offline roster, so
+a pass whose registration for this event was cancelled shows "This pass isn't
+in the offline roster" offline, where the online desk shows the cancellation.
+A roster records whether the event is in a group (`isGrouped`), so offline
+pass codes at events outside any group are answered like unknown tickets.
+
+## Scanning
+
+Every place that reads a ticket code uses one resolver,
+`lib/core/passScan.ts`:
+
+1. The scanned value is first tried as an ordinary RSVP ticket token, so
+   existing tickets behave exactly as before.
+2. Otherwise, if it has the pass scan-code shape (`yyp_` plus 160 random
+   bits), it is looked up as a `Pass.scanCode` whose group is this event's
+   group (and so the same organisation).
+3. The pass resolves to this event's own registration for that pass, which
+   then goes through the normal status gate and `commitCheckInProjection`.
+   The check-in is recorded for this event only; the person's registrations
+   at other events of the group are untouched, and a second scan answers
+   "Already checked in".
+4. A valid pass of this group with no registration for this event answers
+   **Not registered for this event** (`NOT_REGISTERED`; 409 on the mobile
+   API and the PIN station).
+5. An unknown code, and a pass from another group or organisation, get the
+   same answer as an unknown ticket, so a scan never reveals whether a pass
+   exists elsewhere. Events outside any group never resolve passes.
+
+Where it applies:
+
+| Surface | Where |
+| --- | --- |
+| Check-in desk and mobile API scan/preview | `resolveRsvpForToken` in `lib/core/checkin.ts` |
+| PIN venue station | `previewToken` in `app/api/check-in/station/route.ts` |
+| Food, swag and other check-in lists | `checkInToListForUser` in `lib/core/checkinLists.ts` |
+| Offline roster | `downloadOfflineCheckInRosterForUser` adds `passScanCode` to pass registrations; `matchOfflineAttendee` in `lib/offline-checkin.client.ts` matches it |
+| Printed badges | the desk result's `checkInQrToken` is the pass scan code for a pass registration (`badgeQrValue`) |
+
+Offline rosters saved before this change carry no pass codes (and no
+`version`); scanning a pass against one asks the operator to refresh the
+roster instead of saying the ticket is unknown. The mobile roster DTO gains
+an optional `passScanCode`, handled like `ticketToken`.
+
+The scan code is a bearer value for staff check-in only: it never opens a
+page, and it is never logged, audited, or sent to analytics or webhooks.
+
+## Audit
+
+Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
+`EVENT_GROUP_UPDATED` (with the four settings), `EVENT_GROUP_DELETED` (with
+the number of detached events), `EVENT_GROUP_EVENT_ADDED` and
+`EVENT_GROUP_ROLE_CHANGED` (event id and role), `EVENT_GROUP_EVENT_REMOVED`,
+`EVENT_GROUP_FIELD_CREATED`, `EVENT_GROUP_FIELD_UPDATED`,
+`EVENT_GROUP_FIELD_DELETED`, `EVENT_GROUP_FIELDS_REORDERED`,
+`EVENT_GROUP_PUBLISHED` and `EVENT_GROUP_UNPUBLISHED`.
+
+## Planned
+
+These parts are designed but not built. Until they ship, this page is the
+only promise.
+
+- **Registering others.** With **People per booking** above 1, one contact
+  will register several people (such as their children), each with their own
+  pass, QR code, events and check-in history.
+- **Walk-ins and fast scanning**, using the settings above.
+
+## Testing
+
+- Unit: `tests/unit/event-group-rules.test.ts` (eligibility rules, settings
+  limits and defaults, event ordering), `tests/unit/pass-tokens.test.ts`
+  (secret formats and shape checks), `tests/unit/group-pass-guards.test.ts`
+  (409 `PASS_REQUIRED`, reserved slugs, private `/pass/` pages) and
+  `tests/unit/group-pass-pages.test.ts` (ticket redirect, no attendance
+  confirmation on grouped events).
+- PostgreSQL: `tests/integration/event-groups.db.test.ts` (tenant
+  isolation, eligibility under the lock, the grouped-event guards, delete
+  and remove rules, questions), `tests/integration/group-passes.db.test.ts`
+  (booking, places and waitlist under concurrent registrations, repeat
+  emails, lost passes, the pass and manage pages) and
+  `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
+  slugs, guest edits, Undo, feedback, attendance confirmation).
+- PostgreSQL: `tests/integration/pass-scan.db.test.ts` (one pass at three
+  events, already checked in, `NOT_REGISTERED`, other groups and
+  organisations, old tickets, PIN station, lists, offline roster, badges,
+  publishing).
+- Unit: `tests/unit/offline-pass-match.test.ts` (offline roster matching,
+  including rosters saved before pass codes).
+- End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
+  `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
+  a waitlist for one full activity, cancelling from the manage link).
+
+## Known limits
+
+- **Crew and pass registrations.** Adding a crew member checks for an
+  existing registration by `guest:<email>` and by account, not by pass. If
+  a booking's contact email is added to a grouped event's crew, that person
+  gets a crew ticket as well as their pass registration. Organisers can
+  remove one of them.
+- **Lock order.** Every path that writes pass registrations takes a share
+  lock on the `EventGroup` row before locking events (`lockGroupShared` in
+  `lib/core/groupPasses.ts`), the same group-then-events order as the
+  organiser's group actions, so they never deadlock.
+- **Question rules.** A "show only if" rule may only depend on a question
+  asked of the same people (each person, or once per booking); a question
+  others depend on can't change who answers it. Registration judges
+  visibility over all group questions together, so older questions with a
+  cross-scope rule still work.
+

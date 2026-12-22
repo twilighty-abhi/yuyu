@@ -21,7 +21,7 @@ Creating, editing, rotating, enabling, disabling, deleting and automatic disabli
 
 | Type | Sent when |
 | --- | --- |
-| `registration.created` | Someone registers (any status: confirmed, waitlisted, or pending approval), or an organiser adds a guest |
+| `registration.created` | Someone registers (any status: confirmed, waitlisted, or pending approval), or an organiser adds a guest. A booking through an [event group](EVENT_GROUPS.md) sends one per event it registers a pass for, as does adding events from the booking's manage page; the payload never identifies the pass, the booking or its contact |
 | `registration.status_changed` | A registration is approved, declined (`REJECTED`), re-accepted, promoted from the waitlist (by an organiser or automatically after a cancellation), cancelled by the attendee (`CANCELLED`), removed by an organiser (`REMOVED`), or restored with **Undo**. On team events, whole-team changes send one event per member (`docs/TEAMS.md`) |
 | `checkin.created` | An attendee is checked in at the entrance (desk, scan, door station, offline sync, or the mobile app) |
 | `checkin.undone` | An entrance check-in is undone |
@@ -100,11 +100,13 @@ The `registration` object (`displayName` falls back to `Participant`):
 | --- | --- |
 | `registration.created` | `{ event, registration }` |
 | `registration.status_changed` | `{ event, registration, previousStatus }` (`registration.status` is the new status; `previousStatus` may be `null` when unknown) |
-| `checkin.created` | `{ event, registration, checkedInAt }` |
-| `checkin.undone` | `{ event, registration, undoneAt }` |
+| `checkin.created` | `{ event, registration, checkedInAt, day? }` |
+| `checkin.undone` | `{ event, registration, undoneAt, day? }` |
 | `event.published`, `event.cancelled` | `{ event: { …event, status }, previousStatus }` (`status` and `previousStatus` are `DRAFT`, `PUBLISHED`, `HIDDEN` or `CANCELLED`; `previousStatus` is `null` for an event created in that state) |
 | `feedback.submitted` | `{ event, feedback: { id, submittedAt } }`; no answers and no link to a registration, even for certificate-enabled feedback |
 | `ping` | `{ endpointId, message }` |
+
+For events with **Separate check-in for each day** ([Daily check-in](DAILY_CHECK_IN.md)), `checkin.created` and `checkin.undone` also carry `day: { date, number }`: the event day the check-in counts for (`date` is `YYYY-MM-DD` in the event's operating day, `number` is 1 for the first day). Other events' payloads have no `day` key at all, exactly as before. For a per-day event, `registration.checkedInAt` is the person's earliest check-in on any day.
 
 Example `registration.status_changed`:
 

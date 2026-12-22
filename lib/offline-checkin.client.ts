@@ -1,4 +1,6 @@
 import type { AttendanceState } from "@/lib/attendanceCheck";
+import { isScanCodeShape } from "@/lib/passPaths";
+import { operatingDayOf, type CheckInDay } from "@/lib/checkInDays";
 
 export type OfflineAttendee = {
   rsvpId: string;
@@ -14,14 +16,72 @@ export type OfflineAttendee = {
   teamName?: string | null;
   /** Attendance confirmation reply badge; null when never asked. */
   attendance?: AttendanceState | null;
+  /** Event-group pass QR (docs/EVENT_GROUPS.md). Bearer value: keep only in this offline store. */
+  passScanCode?: string | null;
+  /**
+   * Per-day check-in (docs/DAILY_CHECK_IN.md): check-in time per event day
+   * (`YYYY-MM-DD`). On those rosters `checkedInAt` is the roster day's only.
+   */
+  dayCheckIns?: Record<string, string>;
 };
+
+/**
+ * 2: rows carry `passScanCode` for pass registrations.
+ * 3: rosters of events with per-day check-in carry their days and per-day check-ins.
+ */
+export const OFFLINE_ROSTER_VERSION = 3;
+/** The first roster version whose rows carry pass scan codes. */
+const PASS_CODE_ROSTER_VERSION = 2;
 
 export type OfflineRoster = {
   eventId: string;
   generatedAt: string;
   expiresAt: string;
   rows: OfflineAttendee[];
+  /** Missing on rosters saved before pass scanning: those can't match pass QR codes. */
+  version?: number;
+  /** Per-day check-in only (docs/DAILY_CHECK_IN.md); absent for other events and older rosters. */
+  dailyCheckIn?: true;
+  checkInDays?: CheckInDay[];
+  /** The day `rows[].checkedInAt` describes ("today" when the roster was downloaded). */
+  rosterDay?: string;
+  timezone?: string;
+  checkInDayStartMinute?: number;
+  /**
+   * Whether the event is in an event group. Missing on rosters saved before
+   * this field existed; those ask for a refresh when a pass QR isn't found.
+   */
+  isGrouped?: boolean;
 };
+
+export type OfflineMatch =
+  | { kind: "found"; attendee: OfflineAttendee }
+  /** A pass QR scanned against a roster saved before pass codes were included: refresh it. */
+  | { kind: "stale-roster" }
+  /**
+   * A pass QR of a grouped event that this roster doesn't hold. The roster
+   * can't tell this group's passes from others', so the operator checks
+   * online, which answers exactly (lib/core/passScan.ts).
+   */
+  | { kind: "pass-not-in-roster" }
+  | { kind: "not-found" };
+
+/**
+ * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
+ * token first, then an event-group pass scan code. Pure, so it is unit tested.
+ */
+export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version" | "isGrouped">, token: string): OfflineMatch {
+  const byTicket = roster.rows.find((row) => row.ticketToken === token);
+  if (byTicket) return { kind: "found", attendee: byTicket };
+  if (!isScanCodeShape(token)) return { kind: "not-found" };
+  const byPass = roster.rows.find((row) => row.passScanCode != null && row.passScanCode === token);
+  if (byPass) return { kind: "found", attendee: byPass };
+  // Events outside any group never accept pass codes: the same answer as an unknown ticket.
+  if (roster.isGrouped === false) return { kind: "not-found" };
+  // Saved before pass codes or before `isGrouped`: only a refresh can tell.
+  if (roster.isGrouped === undefined || (roster.version ?? 1) < PASS_CODE_ROSTER_VERSION) return { kind: "stale-roster" };
+  return { kind: "pass-not-in-roster" };
+}
 
 export type PendingOfflineCheckIn = {
   id: string;
@@ -29,7 +89,88 @@ export type PendingOfflineCheckIn = {
   rsvpId: string;
   checkedInAt: string;
   force: boolean;
+  /**
+   * Per-day check-in: the day chosen when scanning. Items queued before the
+   * event used per-day check-in have none; the server then uses the day the
+   * scan time falls on.
+   */
+  day?: string;
 };
+
+/* ---------- Per-day check-in (docs/DAILY_CHECK_IN.md) ---------- */
+
+/**
+ * Whether a saved roster can't be trusted for this event's check-in mode and
+ * must be downloaded again: the event now checks in per day but the roster
+ * predates that (so its `checkedInAt` may be another day's), or the other way
+ * round. The desk shows "Download the roster again" when this is true.
+ */
+export function offlineRosterNeedsRefresh(roster: Pick<OfflineRoster, "dailyCheckIn" | "checkInDays"> | undefined, event: { dailyCheckIn: boolean }): boolean {
+  if (!roster) return false;
+  const rosterIsDaily = roster.dailyCheckIn === true && Array.isArray(roster.checkInDays) && roster.checkInDays.length > 0;
+  return event.dailyCheckIn !== rosterIsDaily;
+}
+
+/**
+ * The event day an offline scan counts for: today in the event's time zone
+ * (from the roster), clamped to the event's days like the server does.
+ * Null for rosters without per-day check-in.
+ */
+export function offlineRosterDay(roster: Pick<OfflineRoster, "dailyCheckIn" | "checkInDays" | "timezone" | "checkInDayStartMinute">, now: Date = new Date()): CheckInDay | null {
+  const days = roster.dailyCheckIn ? roster.checkInDays : undefined;
+  if (!days || days.length === 0 || !roster.timezone) return null;
+  const today = operatingDayOf(now, roster.timezone, roster.checkInDayStartMinute);
+  if (today <= days[0]!.date) return days[0]!;
+  return days.find((day) => day.date === today) ?? days[days.length - 1]!;
+}
+
+/** When the attendee checked in for `day` (or at all, without per-day check-in), as far as this device knows. */
+export function offlineCheckedInAt(attendee: Pick<OfflineAttendee, "checkedInAt" | "dayCheckIns">, day: CheckInDay | string | null): string | null {
+  if (!day) return attendee.checkedInAt;
+  const date = typeof day === "string" ? day : day.date;
+  return attendee.dayCheckIns?.[date] ?? null;
+}
+
+/** The roster after a local check-in, for `day` on per-day rosters. Pure. */
+export function markOfflineCheckIn(roster: OfflineRoster, rsvpId: string, checkedInAt: string, day: CheckInDay | string | null): OfflineRoster {
+  const date = day ? (typeof day === "string" ? day : day.date) : null;
+  return {
+    ...roster,
+    rows: roster.rows.map((row) => {
+      if (row.rsvpId !== rsvpId) return row;
+      if (!date) return { ...row, checkedInAt };
+      return { ...row, dayCheckIns: { ...(row.dayCheckIns ?? {}), [date]: checkedInAt }, ...(date === roster.rosterDay ? { checkedInAt } : {}) };
+    }),
+  };
+}
+
+/** Whether this person is already queued for this day (or at all, without per-day check-in). */
+export function isQueuedOffline(queue: readonly Pick<PendingOfflineCheckIn, "rsvpId" | "day">[], rsvpId: string, day: CheckInDay | string | null): boolean {
+  const date = day ? (typeof day === "string" ? day : day.date) : undefined;
+  return queue.some((item) => item.rsvpId === rsvpId && (date === undefined || item.day === undefined || item.day === date));
+}
+
+/** The sync request entries for queued items; `day` only when one was recorded. */
+export function offlineSyncEntries(items: readonly PendingOfflineCheckIn[]) {
+  return items.map(({ id, rsvpId, checkedInAt, force, day }) => ({ rsvpId, clientMutationId: id, checkedInAt, force, ...(day ? { day } : {}) }));
+}
+
+/**
+ * The queued items a sync finished (synced or already checked in). Servers
+ * that report `completedMutationIds` are matched per item, so a person queued
+ * for two days is cleared day by day; otherwise by person, as before.
+ */
+export function completedOfflineQueueIds(
+  items: readonly Pick<PendingOfflineCheckIn, "id" | "rsvpId">[],
+  result: { syncedIds: string[]; alreadyCheckedInIds: string[]; completedMutationIds?: string[] },
+): string[] {
+  if (result.completedMutationIds) {
+    const done = new Set(result.completedMutationIds);
+    return items.filter((item) => done.has(item.id)).map((item) => item.id);
+  }
+  const done = new Set([...result.syncedIds, ...result.alreadyCheckedInIds]);
+  return items.filter((item) => done.has(item.rsvpId)).map((item) => item.id);
+}
 
 const DB_NAME = "yuyu-offline-checkin";
 const DB_VERSION = 1;

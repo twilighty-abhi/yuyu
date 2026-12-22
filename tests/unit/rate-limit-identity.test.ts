@@ -10,8 +10,6 @@ const originalSecret = process.env.AUTH_SECRET;
 beforeEach(() => { process.env.AUTH_SECRET = SECRET; });
 afterEach(() => { process.env.AUTH_SECRET = originalSecret; });
 
-const start = new Date(Date.now() + 60 * 60_000);
-const end = new Date(Date.now() + 3 * 60 * 60_000);
 
 function request(cookies: Record<string, string>) {
   return new NextRequest("https://events.example.test/api/check-in/station", {
@@ -30,8 +28,8 @@ describe("verified rate-limit identity (proxy.ts)", () => {
   });
 
   it("gives each unlocked station device its own key", async () => {
-    const first = createCheckInStationProof("event_1", 1, start, end)!;
-    const second = createCheckInStationProof("event_1", 1, start, end)!;
+    const first = createCheckInStationProof("event_1", 1);
+    const second = createCheckInStationProof("event_1", 1);
     const a = await verifiedRateLimitIdentity(request({ [CHECK_IN_STATION_COOKIE]: first }));
     const b = await verifiedRateLimitIdentity(request({ [CHECK_IN_STATION_COOKIE]: second }));
     expect(a).toMatch(/^station:event_1:[A-Za-z0-9_-]+$/);
@@ -42,7 +40,7 @@ describe("verified rate-limit identity (proxy.ts)", () => {
   });
 
   it("never gives a forged, tampered or expired station proof its own bucket", async () => {
-    const proof = createCheckInStationProof("event_1", 1, start, end)!;
+    const proof = createCheckInStationProof("event_1", 1);
     const [payload] = proof.split(".");
     expect(await verifiedRateLimitIdentity(request({ [CHECK_IN_STATION_COOKIE]: `${payload}.forged` }))).toBeNull();
     expect(await verifiedRateLimitIdentity(request({ [CHECK_IN_STATION_COOKIE]: `${payload}x.${proof.split(".")[1]}` }))).toBeNull();
@@ -59,7 +57,7 @@ describe("verified rate-limit identity (proxy.ts)", () => {
   });
 
   it("treats a missing or short AUTH_SECRET as anonymous instead of throwing", async () => {
-    const proof = createCheckInStationProof("event_1", 1, start, end)!;
+    const proof = createCheckInStationProof("event_1", 1);
     process.env.AUTH_SECRET = "short";
     expect(await verifiedRateLimitIdentity(request({ [CHECK_IN_STATION_COOKIE]: proof }))).toBeNull();
     delete process.env.AUTH_SECRET;

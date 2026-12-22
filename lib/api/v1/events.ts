@@ -1,4 +1,5 @@
 import "server-only";
+import { checkInDayFromDbDate } from "@/lib/checkInDays";
 
 import { RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -90,9 +91,10 @@ export async function listApiParticipants(
 ) {
   const event = await prisma.event.findFirst({
     where: { id: eventId, organisationId },
-    select: { id: true },
+    select: { id: true, dailyCheckIn: true },
   });
   if (!event) return null;
+  const withDays = includeAttendance && event.dailyCheckIn;
 
   const rows = await prisma.rSVP.findMany({
     where: {
@@ -113,6 +115,7 @@ export async function listApiParticipants(
       createdAt: true,
       checkedInAt: true,
       user: { select: { name: true } },
+      dayCheckIns: withDays ? { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" } } : false,
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: limit + 1,
@@ -126,6 +129,7 @@ export async function listApiParticipants(
       displayName: row.user?.name?.trim() || row.guestName?.trim() || "Participant",
       registeredAt: row.createdAt.toISOString(),
       ...(includeAttendance ? { checkedInAt: row.checkedInAt?.toISOString() ?? null } : {}),
+      ...(withDays ? { dayCheckIns: (row.dayCheckIns ?? []).map((entry) => ({ date: checkInDayFromDbDate(entry.day), checkedInAt: entry.checkedInAt.toISOString() })) } : {}),
     })),
     pagination: { nextCursor: hasMore && last ? encodeCursor(last.createdAt, last.id) : null },
   });

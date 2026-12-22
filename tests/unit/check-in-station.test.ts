@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CHECK_IN_STATION_EARLY_ACCESS_MS, CHECK_IN_STATION_GRACE_MS, createCheckInStationProof, decryptStationPin, encryptStationPin, hasValidCheckInStationProof, stationExpiresAt, stationOpensAt } from "@/lib/checkInStation";
+import crypto from "crypto";
+import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, decryptStationPin, encryptStationPin, hasValidCheckInStationProof, stationProofExpiresAt } from "@/lib/checkInStation";
 
 const originalSecret = process.env.AUTH_SECRET;
 const originalEncryptionKey = process.env.MFA_ENCRYPTION_KEY;
@@ -14,32 +15,38 @@ afterEach(() => {
 });
 
 describe("check-in station proof", () => {
-  const end = new Date("2026-08-30T10:00:00.000Z");
-  const start = new Date("2026-08-30T08:00:00.000Z");
   const now = new Date("2026-08-30T09:00:00.000Z").getTime();
 
   it("is valid only for its event and current PIN version", () => {
-    const proof = createCheckInStationProof("event_1", 4, start, end, now);
-    expect(proof).toBeTruthy();
-    expect(hasValidCheckInStationProof(proof!, "event_1", 4, start, end, now + 1)).toBe(true);
-    expect(hasValidCheckInStationProof(proof!, "event_2", 4, start, end, now + 1)).toBe(false);
-    expect(hasValidCheckInStationProof(proof!, "event_1", 5, start, end, now + 1)).toBe(false);
+    const proof = createCheckInStationProof("event_1", 4, now);
+    expect(hasValidCheckInStationProof(proof, "event_1", 4, now + 1)).toBe(true);
+    expect(hasValidCheckInStationProof(proof, "event_2", 4, now + 1)).toBe(false);
+    expect(hasValidCheckInStationProof(proof, "event_1", 5, now + 1)).toBe(false);
+    expect(hasValidCheckInStationProof(undefined, "event_1", 4, now + 1)).toBe(false);
   });
 
-  it("expires one hour after the event and cannot be created after that", () => {
-    const proof = createCheckInStationProof("event_1", 1, start, end, now)!;
-    const expiry = stationExpiresAt(end).getTime();
-    expect(expiry - end.getTime()).toBe(CHECK_IN_STATION_GRACE_MS);
-    expect(hasValidCheckInStationProof(proof, "event_1", 1, start, end, expiry - 1)).toBe(true);
-    expect(hasValidCheckInStationProof(proof, "event_1", 1, start, end, expiry)).toBe(false);
-    expect(createCheckInStationProof("event_1", 1, start, end, expiry)).toBeNull();
+  it("has no opening hours: it can be created years from any event date", () => {
+    const later = new Date("2040-01-01T00:00:00.000Z").getTime();
+    expect(hasValidCheckInStationProof(createCheckInStationProof("event_1", 1, later), "event_1", 1, later + 1)).toBe(true);
   });
 
-  it("does not expose the roster before the event-day operating window", () => {
-    const opens = stationOpensAt(start).getTime();
-    expect(start.getTime() - opens).toBe(CHECK_IN_STATION_EARLY_ACCESS_MS);
-    expect(createCheckInStationProof("event_1", 1, start, end, opens - 1)).toBeNull();
-    expect(createCheckInStationProof("event_1", 1, start, end, opens)).toBeTruthy();
+  it("keeps a device unlocked for one session, then asks for the PIN again", () => {
+    const proof = createCheckInStationProof("event_1", 1, now);
+    const expiry = stationProofExpiresAt(now).getTime();
+    expect(expiry - now).toBe(CHECK_IN_STATION_SESSION_MS);
+    expect(hasValidCheckInStationProof(proof, "event_1", 1, expiry - 1)).toBe(true);
+    expect(hasValidCheckInStationProof(proof, "event_1", 1, expiry)).toBe(false);
+  });
+
+  it("refuses tampered proofs and proofs that claim a longer session", () => {
+    const proof = createCheckInStationProof("event_1", 1, now);
+    const [payload] = proof.split(".");
+    const forged = Buffer.from(JSON.stringify({ eventId: "event_1", version: 1, expiresAt: now + 10 * CHECK_IN_STATION_SESSION_MS })).toString("base64url");
+    expect(hasValidCheckInStationProof(`${forged}.${proof.split(".")[1]}`, "event_1", 1, now + 1)).toBe(false);
+    expect(hasValidCheckInStationProof(`${payload}.${proof.split(".")[1]}.extra`, "event_1", 1, now + 1)).toBe(false);
+    // Even correctly signed, a proof longer than one session is refused.
+    const signed = crypto.createHmac("sha256", process.env.AUTH_SECRET!).update(`check-in-station:${forged}`).digest("base64url");
+    expect(hasValidCheckInStationProof(`${forged}.${signed}`, "event_1", 1, now + 1)).toBe(false);
   });
 
   it("uses a domain-separated authenticated-encryption format for recoverable PINs", () => {

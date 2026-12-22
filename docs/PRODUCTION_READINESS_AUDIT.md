@@ -575,6 +575,9 @@ findings.
   included in downloadable rosters; and there was no explicit device purge.
 - Remediation: station proofs can be created/used only from 24 hours before
   start through one hour after end, while remaining event/version bound.
+  (Later changed by the owner: the station has no opening hours, so organisers
+  can test it at any time. A proof lasts 24 hours and stays event/version
+  bound; turning the station off or rotating the PIN still revokes it.)
   Payloads are strict, bounded, and action-refined. Offline timestamps must be
   within the event operating interval and no more than five minutes in the
   future, duplicate rows are rejected, rejected attendees are excluded, and

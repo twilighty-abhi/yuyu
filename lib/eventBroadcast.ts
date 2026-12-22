@@ -77,6 +77,11 @@ export function broadcastTicketUrl(checkInToken: string): string {
   return `${getBroadcastBaseUrl()}/ticket/${encodeURIComponent(checkInToken)}`;
 }
 
+/** An event-group pass page (docs/EVENT_GROUPS.md): a pass registration's `{{ticketLink}}`. */
+export function broadcastPassUrl(viewToken: string): string {
+  return `${getBroadcastBaseUrl()}/pass/${encodeURIComponent(viewToken)}`;
+}
+
 export function broadcastFeedbackUrl(orgSlug: string, eventSlug: string): string {
   return `${broadcastEventUrl(orgSlug, eventSlug)}/feedback`;
 }

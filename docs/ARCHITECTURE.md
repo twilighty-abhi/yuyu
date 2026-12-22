@@ -22,7 +22,7 @@
 | `app/` | Pages, layouts, Server Actions, and route handlers |
 | `components/` | Client and server UI components grouped by product area |
 | `lib/` | Authentication, authorization, validation, RSVP logic, storage, email, rate limiting, and shared services |
-| `lib/core/` | Mutation cores (check-in, RSVP lifecycle/admin/cancel, team registration, event crew, hackathon judging, broadcasts, attendance confirmation, programme delays, feedback settings, registration window, account profile and security) shared by Server Actions and `/api/mobile/v1` |
+| `lib/core/` | Mutation cores (check-in, RSVP lifecycle/admin/cancel, team registration, event crew, event groups, hackathon judging, broadcasts, attendance confirmation, programme delays, feedback settings, registration window, account profile and security) shared by Server Actions and `/api/mobile/v1` |
 | `lib/mobile/` | Mobile API tokens, sessions, permissions, Zod schemas, and DTOs |
 | `prisma/` | Data model and ordered production migrations |
 | `scripts/` | Environment, schema, asset migration, and standalone-build helpers |
@@ -92,6 +92,10 @@ On a `TEAM` event `Event.capacity` counts units: each team and each solo RSVP is
 ### Event crew
 
 `lib/core/crew.ts` owns the crew ([Event crew](CREW.md)); `app/actions/crew.ts` authenticates, rate limits, audits, and revalidates around it. Each crew member owns one `CONFIRMED` RSVP with `isCrew` (database CHECK `RSVP_crew_shape`: event-bound, no team, confirmed). Adding a member takes the same `Event` row lock as capacity changes, so converting a solo registration cannot interleave with a registration. Every capacity count spreads `takesCapacity` (`lib/teamUnits.ts`) into its query, so crew are confirmed but never use a place.
+
+### Event groups
+
+`lib/core/eventGroups.ts` owns event groups ([Event groups](EVENT_GROUPS.md)); `app/actions/event-groups.ts` authenticates, checks owner/admin, rate limits and revalidates around it, and the pure eligibility rules live in `lib/eventGroupRules.ts` for the server and the dashboard alike. A grouped event (`Event.eventGroupId`, with `groupRole` set exactly when it is, CHECK `Event_group_role_pair`) stays individual and public or link-only, with no questions of its own. Adding or removing an event locks the `EventGroup` row and then the `Event` row; `reserveRsvp`, `updateEvent`, the event question builder and Undo restore lock the same `Event` row before reading `eventGroupId`, so an event cannot gain registrations, questions or an incompatible setting while it joins. Until passes ship, `reserveRsvp` refuses every registration on a grouped event.
 
 ### Hackathon judging
 

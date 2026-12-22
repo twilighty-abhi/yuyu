@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "data": {
+    "rsvpId": "clrsvp000000000000000021",
+    "displayName": "Day Two",
+    "email": "day.two@example.test",
+    "status": "CONFIRMED",
+    "alreadyCheckedIn": false,
+    "checkedInAt": "2031-03-07T04:12:00.000Z",
+    "checkInDetails": [],
+    "registrationDetails": [],
+    "checkInDay": { "date": "2031-03-07", "number": 2, "label": "Day 2 · Fri 7 Mar" },
+    "firstCheckedInAt": "2031-03-06T04:05:00.000Z"
+  }
+}

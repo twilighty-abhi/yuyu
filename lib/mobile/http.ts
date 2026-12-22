@@ -18,12 +18,14 @@ export type MobileErrorCode =
   | "NEEDS_FORCE"
   | "RATE_LIMITED"
   | "TEAM_REQUIRED"
+  | "PASS_REQUIRED"
   | "TEAM_MEMBER"
   | "TEAM_INCOMPLETE"
   | "CAPACITY_FULL"
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"
+  | "NOT_REGISTERED"
   | "INTERNAL_ERROR";
 
 export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
@@ -37,12 +39,14 @@ export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
   NEEDS_FORCE: 409,
   RATE_LIMITED: 429,
   TEAM_REQUIRED: 409,
+  PASS_REQUIRED: 409,
   TEAM_MEMBER: 409,
   TEAM_INCOMPLETE: 409,
   CAPACITY_FULL: 409,
   JUDGING_CLOSED: 409,
   INCOMPLETE_SCORES: 409,
   NOT_VISIBLE: 404,
+  NOT_REGISTERED: 409,
   INTERNAL_ERROR: 500,
 };
 
@@ -57,12 +61,14 @@ const DEFAULT_MESSAGES: Record<MobileErrorCode, string> = {
   NEEDS_FORCE: "This guest needs a staff override to check in.",
   RATE_LIMITED: "Too many requests. Try again shortly.",
   TEAM_REQUIRED: "This event registers teams only. Register on the event website to create or join a team.",
+  PASS_REQUIRED: "This event is part of an event group. Register on the group's page on the event website.",
   TEAM_MEMBER: "This registration belongs to a team. Approve, reject or promote the whole team.",
   TEAM_INCOMPLETE: "This team is below the minimum team size, so it can't be approved yet.",
   CAPACITY_FULL: "The event is at capacity.",
   JUDGING_CLOSED: "Judging is not open.",
   INCOMPLETE_SCORES: "Score every criterion before submitting your review.",
   NOT_VISIBLE: "This submission is not available to you.",
+  NOT_REGISTERED: "Not registered for this event.",
   INTERNAL_ERROR: "Something went wrong. Please try again.",
 };
 
@@ -97,7 +103,7 @@ export const unauthenticated = () => mobileError("UNAUTHENTICATED");
 export const notFound = () => mobileError("NOT_FOUND");
 
 /** Core refusal codes passed through unchanged (ActionErrorCode, JudgingRefusalCode). */
-const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE"] as const;
+const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED"] as const;
 type PassThroughCode = (typeof PASS_THROUGH_CODES)[number];
 
 type FailedActionResult = { ok: false; error: string; fieldErrors?: Record<string, string[]>; needsForce?: boolean; code?: PassThroughCode };

@@ -10,6 +10,7 @@ import { GlanceCard, ReadinessCard, ShareCard, SignupsCard, TeamCard } from "../
 import { WaitingForYou } from "../overview/WaitingForYou";
 import { ShortLinkControl } from "../overview/ShortLinkControl";
 import { eventPhase, readinessHeading, readinessItems, signupTrend } from "../overview/readiness";
+import { isDailyCheckInEligible } from "@/lib/checkInDays";
 
 /**
  * Overview tab. Guest data (sign-ups, approvals, counts) needs
@@ -46,6 +47,7 @@ export async function OverviewPanel({ ctx }: { ctx: EventDashboardContext }) {
     registrationFieldCount: fields?.length ?? 0,
     // Only whether a PIN exists; the hash itself never leaves the server.
     stationPinSet: Boolean(event.checkInStationPinHash),
+    dailyCheckIn: { eligible: isDailyCheckInEligible(event), enabled: event.dailyCheckIn },
     approvalRequired,
     pendingApprovals: pendingTotal,
     teamMode,

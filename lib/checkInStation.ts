@@ -8,8 +8,13 @@ import { readSignedStationProof, signStationProofPayload, type StationProofPaylo
 // v2 intentionally avoids browsers retaining the old page-scoped v1 cookie,
 // which could not be sent to the station API endpoint.
 export { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
-export const CHECK_IN_STATION_GRACE_MS = 60 * 60 * 1000;
-export const CHECK_IN_STATION_EARLY_ACCESS_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long one PIN entry keeps a device unlocked. The station has no opening
+ * hours: it works whenever the organiser has a PIN set, and a new PIN or
+ * turning the station off locks every device at once (the proof is bound to
+ * the PIN version). The limit only means a forgotten device asks again.
+ */
+export const CHECK_IN_STATION_SESSION_MS = 24 * 60 * 60 * 1000;
 
 
 function rootEncryptionKey() {
@@ -32,21 +37,13 @@ function encryptionKey() {
 }
 
 
-export function stationExpiresAt(eventEnd: Date) {
-  return new Date(eventEnd.getTime() + CHECK_IN_STATION_GRACE_MS);
+/** When a proof created at `now` stops working; also the cookie's expiry. */
+export function stationProofExpiresAt(now = Date.now()) {
+  return new Date(now + CHECK_IN_STATION_SESSION_MS);
 }
 
-export function stationOpensAt(eventStart: Date) {
-  return new Date(eventStart.getTime() - CHECK_IN_STATION_EARLY_ACCESS_MS);
-}
-
-export function isCheckInStationOpen(eventStart: Date, eventEnd: Date, now = Date.now()) {
-  return now >= stationOpensAt(eventStart).getTime() && now < stationExpiresAt(eventEnd).getTime();
-}
-
-export function createCheckInStationProof(eventId: string, version: number, eventStart: Date, eventEnd: Date, now = Date.now()) {
-  const expiresAt = stationExpiresAt(eventEnd).getTime();
-  if (!isCheckInStationOpen(eventStart, eventEnd, now)) return null;
+export function createCheckInStationProof(eventId: string, version: number, now = Date.now()) {
+  const expiresAt = stationProofExpiresAt(now).getTime();
   // `device` is random per unlock: each unlocked device gets its own check-in
   // rate-limit bucket instead of sharing the venue's IP (docs/SECURITY.md).
   const device = crypto.randomBytes(12).toString("base64url");
@@ -54,16 +51,16 @@ export function createCheckInStationProof(eventId: string, version: number, even
   return `${payload}.${signStationProofPayload(payload)}`;
 }
 
-export function hasValidCheckInStationProof(value: string | undefined, eventId: string, version: number, eventStart: Date, eventEnd: Date, now = Date.now()) {
+export function hasValidCheckInStationProof(value: string | undefined, eventId: string, version: number, now = Date.now()) {
   if (!value) return false;
-  if (!isCheckInStationOpen(eventStart, eventEnd, now)) return false;
   // A short AUTH_SECRET is a configuration error, not an invalid proof.
   signStationProofPayload("");
   const signed = readSignedStationProof(value, now);
   if (!signed) return false;
   return signed.proof.eventId === eventId
     && signed.proof.version === version
-    && signed.proof.expiresAt === stationExpiresAt(eventEnd).getTime();
+    // A proof never outlives one session, even if the signing rules change.
+    && signed.proof.expiresAt <= now + CHECK_IN_STATION_SESSION_MS;
 }
 
 export function createStationPin() {

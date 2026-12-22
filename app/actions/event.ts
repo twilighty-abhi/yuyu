@@ -1,6 +1,8 @@
 "use server";
 
 import { EventPrivacyType, EventStatus, RegistrationMode } from "@prisma/client";
+import { isGroupCompatible } from "@/lib/eventGroupRules";
+import { eventDayCheckInGuard } from "@/lib/core/checkInDays";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -10,7 +12,7 @@ import {
   getMembership,
   isUserEmailVerified,
 } from "@/lib/permissions";
-import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
+import { isReservedEventSlug, slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import {
   createEventSchema,
   cloneEventSchema,
@@ -175,6 +177,7 @@ export async function createEvent(
   let slug = baseSlug;
   let attempt = 0;
   while (
+    isReservedEventSlug(slug) ||
     await prisma.event.findUnique({
       where: {
         organisationId_slug: { organisationId: org.id, slug },
@@ -315,8 +318,16 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
   try {
     const saved = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true } });
       if (!locked) return "missing" as const;
+      // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
+      if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
+        return "grouped" as const;
+      }
+      // Per-day check-in (docs/DAILY_CHECK_IN.md): new dates must keep every
+      // existing day check-in inside the event's days.
+      const dayCheckIns = await eventDayCheckInGuard(tx, event.id, { startDateTime, endDateTime, timezone: data.timezone });
+      if (!dayCheckIns.ok) return "checkInDays" as const;
       if (data.capacity != null) {
         // TEAM events count units (docs/TEAMS.md); INDIVIDUAL events keep the
         // confirmed-RSVP count.
@@ -360,6 +371,8 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
           registrationLeadMinutes: data.registrationLeadMinutes ?? null,
           // Omitted team settings (older forms) leave the stored ones untouched.
           ...(teamSettings ?? {}),
+          // An event that no longer spans several days, with nobody checked in by day, stops per-day check-in.
+          ...(dayCheckIns.turnOff ? { dailyCheckIn: false } : {}),
           // The form's explicit cutoff wins over a mobile "close sign-ups".
           registrationManuallyClosedAt: null,
           registrationCutoffBeforeManualClose: null,
@@ -406,6 +419,16 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       return {
         ok: false,
         error: "Team registration can't be turned on or off once people have registered.",
+      };
+    if (saved === "checkInDays")
+      return {
+        ok: false,
+        error: "People have already checked in on days this change would remove. Undo those check-ins or keep the event's days.",
+      };
+    if (saved === "grouped")
+      return {
+        ok: false,
+        error: "This event is part of an event group, so it must stay an individual, public or link-only event. Remove it from the group first.",
       };
     if (saved === "teamSize")
       return {
@@ -605,6 +628,7 @@ export async function cloneEvent(
   let slug = baseSlug;
   let attempt = 0;
   while (
+    isReservedEventSlug(slug) ||
     await prisma.event.findUnique({
       where: { organisationId_slug: { organisationId: org.id, slug } },
       select: { id: true },

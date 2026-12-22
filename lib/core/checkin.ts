@@ -17,9 +17,13 @@ import {
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { isUserRateLimited } from "@/lib/actionRateLimit";
-import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
+import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
+import { dayCheckInTime, dayCheckInTimes, deskCheckInDay } from "@/lib/checkInDayState";
+import { checkInDayInputSchema } from "@/lib/validators";
 import {
   getCheckInDetails,
   getRegistrationDetails,
@@ -44,7 +48,20 @@ export type CheckInResultData = {
   isCrew?: boolean;
   /** Attendance confirmation reply, shown as a badge at the desk; null when the guest was never asked. Web desk only. */
   attendance?: AttendanceState | null;
+  /**
+   * Events with per-day check-in (docs/DAILY_CHECK_IN.md) only: the day this
+   * result is about. `alreadyCheckedIn` and `checkedInAt` then describe that
+   * day. Absent for other events, whose payloads are unchanged.
+   */
+  checkInDay?: CheckInDay | null;
+  /** Per-day events only: the first entry on any day (`RSVP.checkedInAt`), or null. */
+  firstCheckedInAt?: string | null;
 };
+
+/** Day fields for a per-day event's desk result; nothing for other events. */
+function dayFields(day: CheckInDay | null, firstCheckedInAt: Date | null): Pick<CheckInResultData, "checkInDay" | "firstCheckedInAt"> {
+  return day ? { checkInDay: day, firstCheckedInAt: firstCheckedInAt?.toISOString() ?? null } : {};
+}
 
 /** The desk's attendance badge: only for guests who were asked (the note stays in Guests · People). */
 function deskAttendanceState(check: { response: AttendanceResponse | null } | null | undefined): AttendanceState | null {
@@ -125,6 +142,19 @@ function attendeeLabel(r: {
   return email ?? "Guest";
 }
 
+const deskRsvpInclude = {
+  user: { select: { name: true, email: true } },
+  team: { select: { name: true } },
+  crewMember: { select: { foodPreference: true } },
+  attendanceCheck: { select: { response: true } },
+  answers: { include: { field: { select: { key: true, label: true } } } },
+  event: { select: { id: true, organisationId: true, slug: true } },
+  eventInstance: {
+    include: { series: { select: { organisationId: true } } },
+  },
+  pass: { select: { scanCode: true } },
+} satisfies Prisma.RSVPInclude;
+
 async function resolveRsvpForToken(
   actorUserId: string | null,
   organisationSlug: string,
@@ -139,20 +169,18 @@ async function resolveRsvpForToken(
     return { ok: false as const, error: "Could not read a ticket code from that input." };
   }
 
-  const rsvp = await prisma.rSVP.findFirst({
+  let rsvp = await prisma.rSVP.findFirst({
     where: { checkInToken: token },
-    include: {
-      user: { select: { name: true, email: true } },
-      team: { select: { name: true } },
-      crewMember: { select: { foodPreference: true } },
-      attendanceCheck: { select: { response: true } },
-      answers: { include: { field: { select: { key: true, label: true } } } },
-      event: { select: { id: true, organisationId: true, slug: true } },
-      eventInstance: {
-        include: { series: { select: { organisationId: true } } },
-      },
-    },
+    include: deskRsvpInclude,
   });
+
+  if (!rsvp) {
+    // Not a ticket: an event-group pass QR (lib/core/passScan.ts) resolves to
+    // this event's own registration for that pass, or to nothing.
+    const scanned = await resolvePassScanCode(ctx.event, token);
+    if (scanned.kind === "not-registered") return { ok: false as const, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" as const };
+    if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: deskRsvpInclude });
+  }
 
   if (!rsvp) {
     return { ok: false as const, error: "No matching ticket found." };
@@ -189,9 +217,13 @@ export async function previewCheckInByTokenForUser(
 
   const { organisationSlug, eventId, rawInput, force } = parsed.data;
   const resolved = await resolveRsvpForToken(actorUserId, organisationSlug, eventId, rawInput);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
+  if (!resolved.ok) return resolved.code ? { ok: false, error: resolved.error, code: resolved.code } : { ok: false, error: resolved.error };
 
-  const { rsvp } = resolved;
+  const { ctx, rsvp } = resolved;
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  const day = resolvedDay.day;
+  const shown = await dayCheckInTime(ctx.event.id, rsvp, day);
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
 
   return {
@@ -201,17 +233,88 @@ export async function previewCheckInByTokenForUser(
       displayName: attendeeLabel(rsvp),
       email: rsvp.user?.email ?? rsvp.guestEmail,
       status: rsvp.status,
-      alreadyCheckedIn: Boolean(rsvp.checkedInAt),
-      checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
-      checkInQrToken: rsvp.checkInToken,
+      alreadyCheckedIn: Boolean(shown),
+      checkedInAt: shown?.toISOString() ?? null,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
+      ...dayFields(day, rsvp.checkedInAt),
       gate,
     },
   };
+}
+
+type DeskRsvp = {
+  id: string;
+  status: RsvpStatus;
+  checkedInAt: Date | null;
+  isCrew: boolean;
+  guestName: string | null;
+  guestEmail: string | null;
+  eventId: string | null;
+  eventInstanceId: string | null;
+  checkInToken: string;
+  user: { name: string | null; email: string | null } | null;
+  team: { name: string } | null;
+  crewMember: { foodPreference: string } | null;
+  attendanceCheck: { response: AttendanceResponse | null } | null;
+  answers: Parameters<typeof getCheckInDetails>[0];
+  event: { slug: string } | null;
+  pass: { scanCode: string } | null;
+};
+
+/**
+ * The commit half of a desk check-in, after the gate passed. For events with
+ * per-day check-in it checks in on `day` (docs/DAILY_CHECK_IN.md), so a guest
+ * who came yesterday is checked in again today; otherwise it is the
+ * whole-event check-in exactly as before.
+ */
+async function commitDeskCheckIn(
+  ctx: { event: { id: string }; orgSlug: string; actorUserId: string },
+  rsvp: DeskRsvp,
+  day: CheckInDay | null,
+  force: boolean,
+  source: NonNullable<CheckInCoreOptions["source"]>,
+): Promise<ActionResult<CheckInResultData>> {
+  const result = (alreadyCheckedIn: boolean, checkedInAt: Date, firstCheckedInAt: Date | null): ActionResult<CheckInResultData> => ({
+    ok: true,
+    data: {
+      rsvpId: rsvp.id,
+      displayName: attendeeLabel(rsvp),
+      email: rsvp.user?.email ?? rsvp.guestEmail,
+      status: rsvp.status,
+      alreadyCheckedIn,
+      checkedInAt: checkedInAt.toISOString(),
+      checkInQrToken: badgeQrValue(rsvp),
+      checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
+      registrationDetails: getRegistrationDetails(rsvp.answers),
+      teamName: rsvp.team?.name ?? null,
+      isCrew: rsvp.isCrew,
+      attendance: deskAttendanceState(rsvp.attendanceCheck),
+      ...dayFields(day, firstCheckedInAt),
+    },
+  });
+
+  const existing = await dayCheckInTime(ctx.event.id, rsvp, day);
+  if (existing) return result(true, existing, rsvp.checkedInAt);
+
+  const now = new Date();
+  const committed = await commitCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source, checkedInAt: now, force, day: day?.date ?? null });
+  if (committed.state === "missing") return { ok: false, error: "RSVP not found." };
+  if (committed.state === "ineligible") {
+    const currentGate = gateCheckInForStatus(committed.status, force);
+    return { ok: false, error: currentGate.ok ? "Check-in could not be completed." : currentGate.reason };
+  }
+  if (committed.state === "settings-changed") return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
+  // The earliest entry on any day: a new day row moves RSVP.checkedInAt only earlier.
+  const firstCheckedInAt = rsvp.checkedInAt && rsvp.checkedInAt < committed.checkedInAt ? rsvp.checkedInAt : committed.checkedInAt;
+  if (committed.state === "already-checked-in") return result(true, committed.checkedInAt, rsvp.checkedInAt ?? committed.checkedInAt);
+
+  revalidateAfterCheckIn(ctx.orgSlug, { eventId: rsvp.eventId, event: rsvp.event, eventInstanceId: rsvp.eventInstanceId });
+  return result(false, committed.checkedInAt, firstCheckedInAt);
 }
 
 export async function checkInByTokenForUser(
@@ -230,7 +333,7 @@ export async function checkInByTokenForUser(
 
   const { organisationSlug, eventId, rawInput, force } = parsed.data;
   const resolved = await resolveRsvpForToken(actorUserId, organisationSlug, eventId, rawInput);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
+  if (!resolved.ok) return resolved.code ? { ok: false, error: resolved.error, code: resolved.code } : { ok: false, error: resolved.error };
   const { ctx, rsvp } = resolved;
 
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
@@ -248,82 +351,10 @@ export async function checkInByTokenForUser(
     };
   }
 
-  if (rsvp.checkedInAt) {
-    return {
-      ok: true,
-      data: {
-        rsvpId: rsvp.id,
-        displayName: attendeeLabel(rsvp),
-        email: rsvp.user?.email ?? rsvp.guestEmail,
-        status: rsvp.status,
-        alreadyCheckedIn: true,
-        checkedInAt: rsvp.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
-        checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-        registrationDetails: getRegistrationDetails(rsvp.answers),
-        teamName: rsvp.team?.name ?? null,
-        isCrew: rsvp.isCrew,
-        attendance: deskAttendanceState(rsvp.attendanceCheck),
-      },
-    };
-  }
-
-  const now = new Date();
-  const committed = await commitCheckInProjection({
-    rsvpId: rsvp.id,
-    actorUserId: ctx.actorUserId,
-    source: options.source ?? "online",
-    checkedInAt: now,
-    force: Boolean(force),
-  });
-  if (committed.state !== "checked-in") {
-    if (committed.state === "missing") return { ok: false, error: "RSVP not found." };
-    if (committed.state === "ineligible") {
-      const currentGate = gateCheckInForStatus(committed.status, Boolean(force));
-      return { ok: false, error: currentGate.ok ? "Check-in could not be completed." : currentGate.reason };
-    }
-    return {
-      ok: true,
-      data: {
-        rsvpId: rsvp.id,
-        displayName: attendeeLabel(rsvp),
-        email: rsvp.user?.email ?? rsvp.guestEmail,
-        status: rsvp.status,
-        alreadyCheckedIn: true,
-        checkedInAt: committed.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
-        checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-        registrationDetails: getRegistrationDetails(rsvp.answers),
-        teamName: rsvp.team?.name ?? null,
-        isCrew: rsvp.isCrew,
-        attendance: deskAttendanceState(rsvp.attendanceCheck),
-      },
-    };
-  }
-
-  revalidateAfterCheckIn(ctx.orgSlug, {
-    eventId: rsvp.eventId,
-    event: rsvp.event,
-    eventInstanceId: rsvp.eventInstanceId,
-  });
-
-  return {
-    ok: true,
-    data: {
-      rsvpId: rsvp.id,
-      displayName: attendeeLabel(rsvp),
-      email: rsvp.user?.email ?? rsvp.guestEmail,
-      status: rsvp.status,
-      alreadyCheckedIn: false,
-      checkedInAt: now.toISOString(),
-      checkInQrToken: rsvp.checkInToken,
-      checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-      registrationDetails: getRegistrationDetails(rsvp.answers),
-      teamName: rsvp.team?.name ?? null,
-      isCrew: rsvp.isCrew,
-      attendance: deskAttendanceState(rsvp.attendanceCheck),
-    },
-  };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
+  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
 }
 
 export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult> {
@@ -362,8 +393,17 @@ export async function undoCheckInForUser(actorUserId: string | null, input: unkn
     return { ok: false, error: "RSVP not found." };
   }
 
-  const undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online" });
-  if (!undone) return { ok: false, error: "This attendee is not currently checked in." };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  const day = resolvedDay.day;
+  let undone: boolean;
+  try {
+    undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
+  } catch (error) {
+    if (error instanceof CheckInSettingsChangedError) return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
+    throw error;
+  }
+  if (!undone) return { ok: false, error: day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in." };
 
   revalidateAfterCheckIn(ctx.orgSlug, {
     eventId: rsvp.eventId,
@@ -386,18 +426,47 @@ export type LookupRow = {
   teamName?: string | null;
   /** Attendance confirmation reply badge (web desk only); null when never asked. */
   attendance?: AttendanceState | null;
+  /** Per-day events only: the first entry on any day. `checkedInAt` is then the chosen day's. */
+  firstCheckedInAt?: string | null;
 };
 
 export type OfflineCheckInRosterRow = LookupRow & {
+  /**
+   * Events with per-day check-in (docs/DAILY_CHECK_IN.md): the check-in time
+   * for each event day (`YYYY-MM-DD`). `checkedInAt` is then the check-in for
+   * the roster's day ("today" when it was generated), so an older client that
+   * only reads `checkedInAt` blocks only same-day repeats. Absent otherwise.
+   */
+  dayCheckIns?: Record<string, string>;
   ticketToken: string;
+  /** Event-group pass QR for a pass registration (lib/core/passScan.ts); null otherwise. Bearer value. */
+  passScanCode: string | null;
   checkInDetails: CheckInDetail[];
   registrationDetails: RegistrationDetail[];
+};
+
+/**
+ * The offline roster. For events with per-day check-in it also carries the
+ * event's days and the operating-day settings, so the device can work out
+ * "today" while offline (lib/offline-checkin.client.ts).
+ */
+export type OfflineCheckInRoster = {
+  generatedAt: string;
+  /** Whether the event is in an event group, so pass QR codes can match. */
+  isGrouped: boolean;
+  rows: OfflineCheckInRosterRow[];
+  dailyCheckIn?: true;
+  checkInDays?: CheckInDay[];
+  /** The day `rows[].checkedInAt` describes. */
+  rosterDay?: string;
+  timezone?: string;
+  checkInDayStartMinute?: number;
 };
 
 export async function downloadOfflineCheckInRosterForUser(
   actorUserId: string | null,
   input: unknown,
-): Promise<ActionResult<{ generatedAt: string; rows: OfflineCheckInRosterRow[] }>> {
+): Promise<ActionResult<OfflineCheckInRoster>> {
   const parsed = offlineCheckInRosterSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: "Invalid offline roster request." };
@@ -413,15 +482,16 @@ export async function downloadOfflineCheckInRosterForUser(
   const rosterStatuses: RsvpStatus[] = ["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"];
   const [rsvps, answers] = await Promise.all([
     prisma.$queryRaw<
-      Array<{ id: string; checkInToken: string; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
+      Array<{ id: string; checkInToken: string; passScanCode: string | null; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
     >`
-      SELECT r."id", r."checkInToken", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
+      SELECT r."id", r."checkInToken", p."scanCode" AS "passScanCode", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
         u."name" AS "userName", u."email" AS "userEmail", t."name" AS "teamName",
         ac."response" AS "attendanceResponse", (ac."id" IS NOT NULL) AS "attendanceAsked"
       FROM "RSVP" r
       LEFT JOIN "User" u ON u."id" = r."userId"
       LEFT JOIN "Team" t ON t."id" = r."teamId"
       LEFT JOIN "AttendanceCheck" ac ON ac."rsvpId" = r."id"
+      LEFT JOIN "Pass" p ON p."id" = r."passId"
       WHERE r."eventId" = ${ctx.event.id} AND r."status"::text IN (${Prisma.join(rosterStatuses)})
       ORDER BY r."createdAt" DESC`,
     prisma.rsvpAnswer.findMany({
@@ -437,20 +507,40 @@ export async function downloadOfflineCheckInRosterForUser(
     else answersByRsvp.set(answer.rsvpId, [answer]);
   }
 
+  const generatedAt = new Date();
+  const daily = ctx.event.dailyCheckIn ? { days: eventCheckInDays(ctx.event), today: currentCheckInDay(ctx.event, generatedAt) } : null;
+  const dayRows = daily
+    ? await prisma.rsvpDayCheckIn.findMany({ where: { eventId: ctx.event.id }, select: { rsvpId: true, day: true, checkedInAt: true } })
+    : [];
+  const daysByRsvp = new Map<string, Record<string, string>>();
+  for (const row of dayRows) {
+    const entry = daysByRsvp.get(row.rsvpId) ?? {};
+    entry[checkInDayFromDbDate(row.day)] = row.checkedInAt.toISOString();
+    daysByRsvp.set(row.rsvpId, entry);
+  }
+
   return {
     ok: true,
     data: {
-      generatedAt: new Date().toISOString(),
+      generatedAt: generatedAt.toISOString(),
+      ...(daily
+        ? { dailyCheckIn: true as const, checkInDays: daily.days, rosterDay: daily.today.date, timezone: ctx.event.timezone, checkInDayStartMinute: ctx.event.checkInDayStartMinute }
+        : {}),
+      // Lets the offline matcher answer "not found" for pass codes at events
+      // outside any group, as the online desk does (lib/core/passScan.ts).
+      isGrouped: ctx.event.eventGroupId != null,
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];
         return {
           rsvpId: r.id,
           ticketToken: r.checkInToken,
+          passScanCode: r.passScanCode,
           displayName: attendeeLabel({ user, guestName: r.guestName, guestEmail: r.guestEmail }),
           email: user?.email ?? r.guestEmail,
           status: r.status,
-          checkedInAt: r.checkedInAt?.toISOString() ?? null,
+          checkedInAt: daily ? (daysByRsvp.get(r.id)?.[daily.today.date] ?? null) : (r.checkedInAt?.toISOString() ?? null),
+          ...(daily ? { dayCheckIns: daysByRsvp.get(r.id) ?? {} } : {}),
           registeredAt: r.createdAt.toISOString(),
           isGuest: r.userId == null,
           checkInDetails: getCheckInDetails(rsvpAnswers),
@@ -463,10 +553,22 @@ export async function downloadOfflineCheckInRosterForUser(
   };
 }
 
+export type OfflineSyncResult = {
+  syncedIds: string[];
+  alreadyCheckedInIds: string[];
+  failed: { rsvpId: string; error: string; clientMutationId?: string; day?: string }[];
+  /**
+   * The queued entries (by `clientMutationId`) that are done: synced or
+   * already checked in. With per-day check-in one person can be queued for
+   * two days in one batch, so clients clear their queue by this list.
+   */
+  completedMutationIds: string[];
+};
+
 export async function syncOfflineCheckInsForUser(
   actorUserId: string | null,
   input: unknown,
-): Promise<ActionResult<{ syncedIds: string[]; alreadyCheckedInIds: string[]; failed: { rsvpId: string; error: string }[] }>> {
+): Promise<ActionResult<OfflineSyncResult>> {
   const parsed = syncOfflineCheckInsSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: "Invalid offline check-in queue." };
@@ -483,34 +585,62 @@ export async function syncOfflineCheckInsForUser(
   const rsvpById = new Map(rsvps.map((rsvp) => [rsvp.id, rsvp]));
   const syncedIds: string[] = [];
   const alreadyCheckedInIds: string[] = [];
-  const failed: { rsvpId: string; error: string }[] = [];
-  const seenRsvpIds = new Set<string>();
+  const failed: OfflineSyncResult["failed"] = [];
+  const completedMutationIds: string[] = [];
+  // One entry per person, or per person and day on events with per-day check-in.
+  const seenKeys = new Set<string>();
+  const daily = ctx.event.dailyCheckIn;
+  const eventDays = daily ? new Set(eventCheckInDays(ctx.event).map((day) => day.date)) : null;
 
   for (const checkIn of checkIns) {
-    if (seenRsvpIds.has(checkIn.rsvpId)) {
-      failed.push({ rsvpId: checkIn.rsvpId, error: "Duplicate offline check-in entry." });
+    // A queued item without a day (an older client, or an item queued before
+    // the setting was on) counts for the day its scan time falls on.
+    let day: string | null = null;
+    if (daily) {
+      if (checkIn.day != null) {
+        if (!isCheckInDayDate(checkIn.day) || !eventDays!.has(checkIn.day)) {
+          failed.push({ rsvpId: checkIn.rsvpId, clientMutationId: checkIn.clientMutationId, day: checkIn.day, error: "Pick a day of this event." });
+          continue;
+        }
+        day = checkIn.day;
+        // Judged against the scan time, so a queue synced days later still counts.
+        if (isFutureCheckInDay(ctx.event, day, new Date(checkIn.checkedInAt))) {
+          failed.push({ rsvpId: checkIn.rsvpId, clientMutationId: checkIn.clientMutationId, day, error: FUTURE_CHECK_IN_DAY });
+          continue;
+        }
+      } else {
+        day = checkInDayForInstant(ctx.event, checkIn.checkedInAt).date;
+      }
+    }
+    const key = day ? `${checkIn.rsvpId}:${day}` : checkIn.rsvpId;
+    const fail = (error: string) => failed.push({ rsvpId: checkIn.rsvpId, error, ...(day ? { clientMutationId: checkIn.clientMutationId, day } : {}) });
+    if (seenKeys.has(key)) {
+      fail("Duplicate offline check-in entry.");
       continue;
     }
-    seenRsvpIds.add(checkIn.rsvpId);
+    seenKeys.add(key);
     const rsvp = rsvpById.get(checkIn.rsvpId);
     if (!rsvp) {
-      failed.push({ rsvpId: checkIn.rsvpId, error: "RSVP not found for this event." });
+      fail("RSVP not found for this event.");
       continue;
     }
     const gate = gateCheckInForStatus(rsvp.status, checkIn.force);
     if (!gate.ok) {
-      failed.push({ rsvpId: checkIn.rsvpId, error: gate.reason });
+      fail(gate.reason);
       continue;
     }
     const checkedInAt = new Date(checkIn.checkedInAt);
     const earliest = ctx.event.startDateTime.getTime() - 24 * 60 * 60_000;
     const latest = Math.min(Date.now() + 5 * 60_000, ctx.event.endDateTime.getTime() + 60 * 60_000);
     if (checkedInAt.getTime() < earliest || checkedInAt.getTime() > latest) {
-      failed.push({ rsvpId: checkIn.rsvpId, error: "Offline check-in time is outside the event operating window." });
+      fail("Offline check-in time is outside the event operating window.");
       continue;
     }
-    if (rsvp.checkedInAt) {
+    // Whole-event check-in: an existing check-in settles it. A day check-in
+    // is settled by the (rsvpId, day) row inside the commit instead.
+    if (!day && rsvp.checkedInAt) {
       alreadyCheckedInIds.push(rsvp.id);
+      completedMutationIds.push(checkIn.clientMutationId);
       continue;
     }
     const committed = await commitCheckInProjection({
@@ -519,17 +649,19 @@ export async function syncOfflineCheckInsForUser(
       source: "offline-sync",
       checkedInAt,
       force: checkIn.force,
+      day,
     });
     if (committed.state === "checked-in") {
       syncedIds.push(rsvp.id);
+      completedMutationIds.push(checkIn.clientMutationId);
     } else if (committed.state === "already-checked-in") {
       alreadyCheckedInIds.push(rsvp.id);
+      completedMutationIds.push(checkIn.clientMutationId);
+    } else if (committed.state === "settings-changed") {
+      fail(CHECK_IN_SETTINGS_CHANGED);
     } else {
-        const currentGate = committed.state === "ineligible" ? gateCheckInForStatus(committed.status, checkIn.force) : null;
-        failed.push({
-          rsvpId: rsvp.id,
-          error: committed.state === "missing" ? "RSVP not found for this event." : currentGate?.ok ? "Check-in could not be completed." : currentGate!.reason,
-        });
+      const currentGate = committed.state === "ineligible" ? gateCheckInForStatus(committed.status, checkIn.force) : null;
+      fail(committed.state === "missing" ? "RSVP not found for this event." : currentGate?.ok ? "Check-in could not be completed." : currentGate!.reason);
     }
   }
 
@@ -538,7 +670,7 @@ export async function syncOfflineCheckInsForUser(
     revalidatePath(`/dashboard/${ctx.orgSlug}/event/${ctx.event.id}/check-in`);
   }
 
-  return { ok: true, data: { syncedIds, alreadyCheckedInIds, failed } };
+  return { ok: true, data: { syncedIds, alreadyCheckedInIds, failed, completedMutationIds } };
 }
 
 export async function lookupAttendeesForCheckInForUser(
@@ -581,12 +713,18 @@ export async function lookupAttendeesForCheckInForUser(
     orderBy: { createdAt: "desc" },
   });
 
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  const day = resolvedDay.day;
+  // Per-day events: each row shows the chosen day's check-in (docs/DAILY_CHECK_IN.md).
+  const dayTimes = day ? await dayCheckInTimes(ctx.event.id, rsvps.map((r) => r.id), day.date) : null;
   const rows: LookupRow[] = rsvps.map((r) => ({
     rsvpId: r.id,
     displayName: attendeeLabel(r),
     email: r.user?.email ?? r.guestEmail,
     status: r.status,
-    checkedInAt: r.checkedInAt?.toISOString() ?? null,
+    checkedInAt: (dayTimes ? dayTimes.get(r.id) ?? null : r.checkedInAt)?.toISOString() ?? null,
+    ...(day ? { firstCheckedInAt: r.checkedInAt?.toISOString() ?? null } : {}),
     registeredAt: r.createdAt.toISOString(),
     isGuest: r.userId == null,
     teamName: r.team?.name ?? null,
@@ -625,9 +763,14 @@ export async function previewCheckInByRsvpIdForUser(
       crewMember: { select: { foodPreference: true } },
       attendanceCheck: { select: { response: true } },
       answers: { include: { field: { select: { key: true, label: true } } } },
+      pass: { select: { scanCode: true } },
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  const day = resolvedDay.day;
+  const shown = await dayCheckInTime(ctx.event.id, rsvp, day);
 
   return {
     ok: true,
@@ -636,14 +779,15 @@ export async function previewCheckInByRsvpIdForUser(
       displayName: attendeeLabel(rsvp),
       email: rsvp.user?.email ?? rsvp.guestEmail,
       status: rsvp.status,
-      alreadyCheckedIn: Boolean(rsvp.checkedInAt),
-      checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
-      checkInQrToken: rsvp.checkInToken,
+      alreadyCheckedIn: Boolean(shown),
+      checkedInAt: shown?.toISOString() ?? null,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
+      ...dayFields(day, rsvp.checkedInAt),
       gate: gateCheckInForStatus(rsvp.status, Boolean(force)),
     },
   };
@@ -678,6 +822,7 @@ export async function checkInByRsvpIdForUser(
       answers: { include: { field: { select: { key: true, label: true } } } },
       event: { select: { slug: true } },
       eventInstance: { select: { id: true } },
+      pass: { select: { scanCode: true } },
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -694,82 +839,10 @@ export async function checkInByRsvpIdForUser(
     };
   }
 
-  if (rsvp.checkedInAt) {
-    return {
-      ok: true,
-      data: {
-        rsvpId: rsvp.id,
-        displayName: attendeeLabel(rsvp),
-        email: rsvp.user?.email ?? rsvp.guestEmail,
-        status: rsvp.status,
-        alreadyCheckedIn: true,
-        checkedInAt: rsvp.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
-        checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-        registrationDetails: getRegistrationDetails(rsvp.answers),
-        teamName: rsvp.team?.name ?? null,
-        isCrew: rsvp.isCrew,
-        attendance: deskAttendanceState(rsvp.attendanceCheck),
-      },
-    };
-  }
-
-  const now = new Date();
-  const committed = await commitCheckInProjection({
-    rsvpId: rsvp.id,
-    actorUserId: ctx.actorUserId,
-    source: options.source ?? "online",
-    checkedInAt: now,
-    force: Boolean(force),
-  });
-  if (committed.state !== "checked-in") {
-    if (committed.state === "missing") return { ok: false, error: "RSVP not found." };
-    if (committed.state === "ineligible") {
-      const currentGate = gateCheckInForStatus(committed.status, Boolean(force));
-      return { ok: false, error: currentGate.ok ? "Check-in could not be completed." : currentGate.reason };
-    }
-    return {
-      ok: true,
-      data: {
-        rsvpId: rsvp.id,
-        displayName: attendeeLabel(rsvp),
-        email: rsvp.user?.email ?? rsvp.guestEmail,
-        status: rsvp.status,
-        alreadyCheckedIn: true,
-        checkedInAt: committed.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
-        checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-        registrationDetails: getRegistrationDetails(rsvp.answers),
-        teamName: rsvp.team?.name ?? null,
-        isCrew: rsvp.isCrew,
-        attendance: deskAttendanceState(rsvp.attendanceCheck),
-      },
-    };
-  }
-
-  revalidateAfterCheckIn(ctx.orgSlug, {
-    eventId: rsvp.eventId,
-    event: rsvp.event,
-    eventInstanceId: rsvp.eventInstanceId,
-  });
-
-  return {
-    ok: true,
-    data: {
-      rsvpId: rsvp.id,
-      displayName: attendeeLabel(rsvp),
-      email: rsvp.user?.email ?? rsvp.guestEmail,
-      status: rsvp.status,
-      alreadyCheckedIn: false,
-      checkedInAt: now.toISOString(),
-      checkInQrToken: rsvp.checkInToken,
-      checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
-      registrationDetails: getRegistrationDetails(rsvp.answers),
-      teamName: rsvp.team?.name ?? null,
-      isCrew: rsvp.isCrew,
-      attendance: deskAttendanceState(rsvp.attendanceCheck),
-    },
-  };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
+  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
 }
 
 const recentCheckInsSchema = z
@@ -777,6 +850,7 @@ const recentCheckInsSchema = z
     organisationSlug: z.string().trim().min(1).max(200),
     eventId: z.string().trim().min(1).max(128),
     cursor: recentCheckInsCursorSchema,
+    day: checkInDayInputSchema,
   })
   .strict();
 
@@ -786,5 +860,7 @@ export async function loadRecentCheckInsForUser(actorUserId: string | null, inpu
   if (!parsed.success) return { ok: false, error: "Invalid input." };
   const ctx = await requireOrgMemberForEvent(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!ctx.ok) return { ok: false, error: ctx.error };
-  return { ok: true, data: await listRecentCheckIns(ctx.event.id, parsed.data.cursor ?? null) };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  return { ok: true, data: await listRecentCheckIns(ctx.event.id, parsed.data.cursor ?? null, resolvedDay.day?.date ?? null) };
 }

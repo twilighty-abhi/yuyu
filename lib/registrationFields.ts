@@ -173,6 +173,31 @@ export function visibleFieldKeys(fields: readonly LogicField[], answers: Record<
   return visible;
 }
 
+type RuleSibling = { id: string; key: string; type: RegistrationFieldType; options: unknown; sortOrder: number };
+
+/**
+ * Server check for a question's "show only if" rule before it is saved: the
+ * trigger must be an earlier choice or yes/no question on the same form, and
+ * only answers that trigger offers are kept. Shared by every question builder
+ * (event forms and event-group forms) so both enforce the same rule.
+ */
+export function resolveShowIfRule(
+  rule: NonNullable<FieldSettings["showIf"]>,
+  siblings: readonly RuleSibling[],
+  selfId: string | undefined,
+): { ok: true; showIf: NonNullable<FieldSettings["showIf"]> } | { ok: false; error: string } {
+  const self = selfId ? siblings.find((field) => field.id === selfId) : undefined;
+  const trigger = siblings.find((field) => field.key === rule.fieldKey);
+  const ownOrder = self?.sortOrder ?? Number.POSITIVE_INFINITY;
+  if (!trigger || trigger.id === selfId || trigger.sortOrder >= ownOrder || !fieldTypeMeta(trigger.type).canTrigger) {
+    return { ok: false, error: "Choose an earlier multiple-choice, dropdown, checkbox or yes/no question." };
+  }
+  const allowed = trigger.type === "CHECKBOX" ? ["Yes", "No"] : Array.isArray(trigger.options) ? trigger.options.filter((value): value is string => typeof value === "string") : [];
+  const values = rule.values.filter((value) => allowed.includes(value));
+  if (values.length === 0) return { ok: false, error: "Pick at least one answer that shows this question." };
+  return { ok: true, showIf: { fieldKey: trigger.key, values } };
+}
+
 /** The choices a trigger question offers, for the builder's "show only if" picker. */
 export function triggerChoices(field: { type: RegistrationFieldType; options: readonly string[] }): string[] {
   if (field.type === "CHECKBOX") return ["Yes", "No"];

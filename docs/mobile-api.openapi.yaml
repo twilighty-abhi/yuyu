@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.0.0"
+  version: "1.1.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -9,6 +9,11 @@ info:
     strict Zod schemas in `lib/mobile/schemas.ts`; `tests/unit/mobile-api-contract.test.ts`
     checks the fixtures in `docs/mobile-api-fixtures/` against both this file
     and those schemas, and checks that every path here has a route handler.
+
+    1.1.0 adds per-day check-in for multi-day events (docs/DAILY_CHECK_IN.md):
+    an optional `day` on check-in requests and optional per-day fields on
+    responses. Every addition is optional and present only for events with
+    per-day check-in, so 1.0.0 clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -268,7 +273,7 @@ paths:
     post:
       tags: [Public]
       summary: Register for an event (same body and rules as POST /api/rsvp)
-      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`.
+      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`.
       security: [{}, { bearerAuth: [] }]
       requestBody:
         required: true
@@ -288,7 +293,7 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RsvpResultResponse" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "409": { description: "`TEAM_REQUIRED` (a team event that registers teams only; register on the website) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`TEAM_REQUIRED` (a team event that registers teams only; register on the website), `PASS_REQUIRED` (an event in an event group; register on the group's page on the website) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -326,6 +331,7 @@ paths:
         - { name: q, in: query, schema: { type: string, maxLength: 200 } }
         - { name: cursor, in: query, schema: { type: string } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: day, in: query, description: "Per-day check-in only: `checkedIn` yes/no refers to this event day. A day the event doesn't have is INVALID_REQUEST.", schema: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/GuestListResponse" } } } }
         "403": { $ref: "#/components/responses/Error" }
@@ -654,13 +660,15 @@ paths:
               additionalProperties: false
               description: Exactly one of `rawInput` or `rsvpId`.
               properties:
-                rawInput: { type: string, maxLength: 2048, description: QR payload, ticket URL or typed code. }
+                rawInput: { type: string, maxLength: 2048, description: "QR payload, ticket URL or typed code. An event-group pass QR resolves to this event's registration for that pass." }
                 rsvpId: { type: string }
+                day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the event day (YYYY-MM-DD). Omitted means today. Ignored for events without per-day check-in." }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CheckInPreviewResponse" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NOT_REGISTERED`: a valid event-group pass that isn't registered for this event.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in:
@@ -680,12 +688,13 @@ paths:
                 rawInput: { type: string, maxLength: 2048 }
                 rsvpId: { type: string }
                 force: { type: boolean, default: false }
+                day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the event day (YYYY-MM-DD). Omitted means today. Ignored for events without per-day check-in." }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CheckInResultResponse" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "409": { description: "`NEEDS_FORCE` (retry with `force: true`) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`NEEDS_FORCE` (retry with `force: true`), `NOT_REGISTERED` (an event-group pass that isn't registered for this event) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/undo:
@@ -697,7 +706,13 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, additionalProperties: false, required: [rsvpId], properties: { rsvpId: { type: string } } }
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rsvpId]
+              properties:
+                rsvpId: { type: string }
+                day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the event day (YYYY-MM-DD). Omitted means today. Ignored for events without per-day check-in." }
       responses:
         "200": { $ref: "#/components/responses/NullData" }
         "403": { $ref: "#/components/responses/Error" }
@@ -713,6 +728,7 @@ paths:
         - { $ref: "#/components/parameters/orgSlug" }
         - { $ref: "#/components/parameters/eventId" }
         - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 200 } }
+        - { name: day, in: query, description: "Per-day check-in only: the event day results describe; omitted means today.", schema: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/LookupResponse" } } } }
         "403": { $ref: "#/components/responses/Error" }
@@ -767,6 +783,7 @@ paths:
                       rsvpId: { type: string }
                       checkedInAt: { type: string, format: date-time }
                       force: { type: boolean, default: false }
+                      day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the day chosen when scanning. Omitted means the day `checkedInAt` falls on." }
                       clientMutationId: { type: string, minLength: 8, maxLength: 128 }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SyncResponse" } } } }
@@ -1098,7 +1115,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, INTERNAL_ERROR] }
+            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
             message: { type: string, description: UI-safe text. }
             fieldErrors: { type: object, additionalProperties: { type: array, items: { type: string } } }
 
@@ -1475,6 +1492,19 @@ components:
                       - { type: "null" }
                   myPermissions: { $ref: "#/components/schemas/EventPermissions" }
 
+    CheckInDay:
+      description: "Per-day check-in (1.1.0): one day of a multi-day event."
+      type: object
+      additionalProperties: false
+      required: [date, number, label]
+      properties:
+        date: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        number: { type: integer, minimum: 1 }
+        label: { type: string, description: "For example \"Day 1 · Sat 6 Mar\"." }
+    DayCheckIns:
+      description: "Per-day check-in (1.1.0): check-in time per event day (keys are YYYY-MM-DD)."
+      type: object
+      additionalProperties: { $ref: "#/components/schemas/DateTime" }
     OrgEventDetail:
       type: object
       additionalProperties: false
@@ -1495,6 +1525,8 @@ components:
                 feedbackOpen: { type: boolean }
                 eventUrl: { type: string, format: uri }
                 shortUrl: { $ref: "#/components/schemas/NullableUrl" }
+                dailyCheckIn: { const: true, description: "Present (true) only when the event checks in separately each day." }
+                checkInDays: { type: array, items: { $ref: "#/components/schemas/CheckInDay" }, description: Per-day check-in only. }
         counts:
           oneOf:
             - { $ref: "#/components/schemas/EventCounts" }
@@ -1519,6 +1551,8 @@ components:
         registeredAt: { $ref: "#/components/schemas/DateTime" }
         isGuest: { type: boolean, description: True when the registration has no Yuyu account. }
         teamName: { type: string, description: TEAM events only; absent for solo registrants. }
+        dayCheckIns: { $ref: "#/components/schemas/DayCheckIns", description: "Per-day check-in only. `checkedInAt` then depends on the endpoint: the guest list and guest detail give the first entry on any day, check-in lookup gives the chosen day's, and offline roster rows give `rosterDay`'s." }
+        firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in, check-in lookup and offline roster rows only: the first entry on any day." }
 
     Detail:
       type: object
@@ -1571,6 +1605,8 @@ components:
         checkInDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
         registrationDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
         teamName: { type: string, description: TEAM events only; absent for solo registrants. }
+        checkInDay: { $ref: "#/components/schemas/CheckInDay", description: "Per-day check-in only: the day this result is about; `alreadyCheckedIn` and `checkedInAt` describe that day." }
+        firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in only: the first entry on any day." }
 
     CheckInPreview:
       unevaluatedProperties: false
@@ -1604,7 +1640,21 @@ components:
       required: [confirmed, checkedIn, recent]
       properties:
         confirmed: { type: integer }
-        checkedIn: { type: integer }
+        checkedIn: { type: integer, description: With per-day check-in, checked in on `checkInDay` (today). }
+        checkInDay: { $ref: "#/components/schemas/CheckInDay" }
+        checkedInAnyDay: { type: integer, description: Per-day check-in only. }
+        days:
+          type: array
+          description: Per-day check-in only.
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, number, label, checkedIn]
+            properties:
+              date: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+              number: { type: integer, minimum: 1 }
+              label: { type: string }
+              checkedIn: { type: integer }
         recent:
           type: array
           items:
@@ -1624,6 +1674,7 @@ components:
           required: [ticketToken, checkInDetails, registrationDetails]
           properties:
             ticketToken: { type: string, description: Bearer capability; never log or persist outside the encrypted offline store. }
+            passScanCode: { type: string, description: "Event-group pass QR for a pass registration (match scans against it as well as ticketToken); omitted otherwise. Bearer value: same handling as ticketToken." }
             checkInDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
             registrationDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
 
@@ -1633,6 +1684,12 @@ components:
       required: [generatedAt, rows]
       properties:
         generatedAt: { $ref: "#/components/schemas/DateTime" }
+        dailyCheckIn: { const: true, description: "Per-day check-in only. Rows' `checkedInAt` is then the check-in on `rosterDay`; `dayCheckIns` has every day." }
+        checkInDays: { type: array, items: { $ref: "#/components/schemas/CheckInDay" } }
+        rosterDay: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        timezone: { type: string, description: "IANA time zone used to work out the day offline." }
+        checkInDayStartMinute: { type: integer, minimum: 0, maximum: 720, description: "Local minute when a new check-in day starts (240 = 04:00)." }
+        isGrouped: { type: boolean, enum: [true], description: "Present (true) only when the event is in an event group, so pass QR codes can match rows; omitted otherwise. A pass-shaped code that matches no row at a grouped event should be checked online." }
         rows: { type: array, items: { $ref: "#/components/schemas/RosterRow" } }
 
     SyncResult:
@@ -1644,7 +1701,16 @@ components:
         alreadyCheckedInIds: { type: array, items: { type: string } }
         failed:
           type: array
-          items: { type: object, additionalProperties: false, required: [rsvpId, error], properties: { rsvpId: { type: string }, error: { type: string } } }
+          items:
+            type: object
+            additionalProperties: false
+            required: [rsvpId, error]
+            properties:
+              rsvpId: { type: string }
+              error: { type: string }
+              clientMutationId: { type: string, description: Per-day check-in only. }
+              day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: Per-day check-in only. }
+        completedMutationIds: { type: array, items: { type: string }, description: "Per-day check-in only: queued entries that are done (synced or already checked in). Clear the offline queue by these." }
 
     BroadcastAudience:
       type: object

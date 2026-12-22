@@ -40,11 +40,13 @@ type Props = {
   dirty: boolean;
   onSave: () => void;
   onCancel: () => void;
+  /** Extra settings shown under "Required" (event-group questions add "Who answers"). */
+  extra?: ReactNode;
 };
 
 /** Inline editor for one question. The label input is forwarded so the builder can focus it after "add". */
 export const QuestionEditor = forwardRef<HTMLInputElement, Props>(function QuestionEditor(props, labelRef) {
-  const { id, draft, originalType, onChange, errors, fields, field, isNew, pending, dirty, onSave, onCancel } = props;
+  const { id, draft, originalType, onChange, errors, fields, field, isNew, pending, dirty, onSave, onCancel, extra } = props;
   const caps = fieldTypeMeta(draft.type);
   const set = (patch: Partial<QuestionDraft>) => onChange({ ...draft, ...patch });
   const setLimit = (key: LimitKey, value: string) => onChange({ ...draft, limits: { ...draft.limits, [key]: value } });
@@ -114,6 +116,7 @@ export const QuestionEditor = forwardRef<HTMLInputElement, Props>(function Quest
         {caps.supportsOther ? (
           <SwitchRow label="Allow an “Other” answer" description="Adds an “Other” choice with a short text box." checked={draft.allowOther} onCheckedChange={(allowOther) => set({ allowOther })} />
         ) : null}
+        {extra}
       </div>
 
       {charLimits || caps.supportsRange || caps.supportsDateRange || caps.supportsMaxSelections ? (

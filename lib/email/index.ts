@@ -678,3 +678,80 @@ export async function sendEventBroadcast(params: {
 
   await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
 }
+
+export type GroupBookingEmailPass = {
+  name: string;
+  /** Site-relative /pass/{viewToken}; made absolute here. */
+  passPath: string;
+  events: Array<{ title: string; when: string; status: RsvpStatus }>;
+};
+
+function groupBookingStatusLabel(status: RsvpStatus): string {
+  if (status === "CONFIRMED") return "Confirmed";
+  if (status === "WAITLISTED") return "Waitlisted";
+  if (status === "PENDING_APPROVAL") return "Waiting for approval";
+  return "Not confirmed";
+}
+
+/**
+ * Event-group booking email (docs/EVENT_GROUPS.md): every pass with its own
+ * link and events, and the booking's manage link. The manage link is a bearer
+ * capability shown only in this email; never log it. Each pass link opens one
+ * pass read-only.
+ */
+export async function sendGroupBookingEmail(params: {
+  to: string;
+  groupTitle: string;
+  contactName?: string;
+  reason: "booked" | "existing" | "lost";
+  managePath: string;
+  passes: GroupBookingEmailPass[];
+  messageId?: string;
+}): Promise<void> {
+  const { transporter, from } = await getEmailTransport();
+  const baseUrl = getBaseUrl();
+  const manageUrl = `${baseUrl}${params.managePath}`;
+  const salutation = greeting(params.contactName);
+  const safeGroup = escapeHtml(params.groupTitle);
+  const subject = params.reason === "booked"
+    ? `You're registered: ${headerText(params.groupTitle)}`
+    : params.reason === "existing"
+      ? `Your registration for ${headerText(params.groupTitle)}`
+      : `Your passes for ${headerText(params.groupTitle)}`;
+  const intro = params.reason === "booked"
+    ? { html: `You're registered for <strong>${safeGroup}</strong>. Each person has their own pass with one QR code that works at every event below.`, text: `You're registered for "${params.groupTitle}". Each person has their own pass with one QR code that works at every event below.` }
+    : params.reason === "existing"
+      ? { html: `Someone tried to register this email for <strong>${safeGroup}</strong> again. It's already registered, so here are your passes and a new link to manage the booking.`, text: `Someone tried to register this email for "${params.groupTitle}" again. It's already registered, so here are your passes and a new link to manage the booking.` }
+      : { html: `Here are your passes for <strong>${safeGroup}</strong> and a new link to manage the booking.`, text: `Here are your passes for "${params.groupTitle}" and a new link to manage the booking.` };
+  const passHtml = params.passes
+    .map((pass) => {
+      const url = `${baseUrl}${pass.passPath}`;
+      const events = pass.events.length
+        ? `<ul style="margin:8px 0 0; padding-left:20px;">${pass.events.map((event) => `<li>${escapeHtml(event.title)} · ${escapeHtml(event.when)} · <strong>${groupBookingStatusLabel(event.status)}</strong></li>`).join("")}</ul>`
+        : `<p style="margin:8px 0 0;">No events yet.</p>`;
+      return `<div style="margin:16px 0; padding:16px; border:1px solid #e0e0e0; border-radius:12px;">
+            <p style="margin:0; font-weight:600; color:#18181B;">${escapeHtml(pass.name)}</p>
+            ${events}
+            <p style="margin:12px 0 0;"><a href="${escapeHtml(url)}" style="color:#18181B; font-weight:600;">Open ${escapeHtml(pass.name)}'s pass and QR code</a></p>
+          </div>`;
+    })
+    .join("");
+  const passText = params.passes
+    .map((pass) => `${pass.name}\n${pass.events.map((event) => `- ${event.title} · ${event.when} · ${groupBookingStatusLabel(event.status)}`).join("\n") || "- No events yet"}\nPass and QR code: ${baseUrl}${pass.passPath}`)
+    .join("\n\n");
+  const html = teamEmailShell(subject, `
+          <h2 style="margin-top:0; color:#18181B; font-size:20px;">${safeGroup}</h2>
+          <p>${salutation.html}<br><br>${intro.html}</p>
+          ${passHtml}
+          <h3 style="margin:24px 0 8px; color:#18181B; font-size:16px;">Change your booking</h3>
+          <p>Use this private link to add or cancel events for anyone in your booking. Keep it to yourself: anyone with it can change the booking.${params.reason === "booked" ? "" : " Earlier manage links no longer work."}</p>
+          ${teamButton(manageUrl, "Manage your booking")}`);
+  const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}\n\nManage your booking (keep this link private${params.reason === "booked" ? "" : "; earlier links no longer work"}):\n${manageUrl}\n\nBest regards,\nYuyu Events`;
+
+  if (!transporter) {
+    // Pass and manage links are bearer capabilities; never log them.
+    console.log("[EMAIL MOCK] group booking email queued");
+    return;
+  }
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+}

@@ -8,6 +8,7 @@ import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import type { Bucket } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { parseCheckInPayload } from "@/lib/checkIn";
+import { NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import {
   MAX_CHECK_IN_LISTS,
   alreadyInListMessage,
@@ -17,8 +18,11 @@ import {
   reorderCheckInListsSchema,
   undoListCheckInSchema,
   updateCheckInListSchema,
+  perDayListName,
   type CheckInListSource,
 } from "@/lib/checkInLists";
+import { checkInDayFromDbDate, checkInDayToDbDate, eventCheckInDays } from "@/lib/checkInDays";
+import { listEntryTimes } from "@/lib/checkInDayState";
 import { commitListCheckIn, commitUndoListCheckIn } from "@/lib/checkInListMutations";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
@@ -48,6 +52,8 @@ export type CheckInListSummary = {
   sortOrder: number;
   archived: boolean;
   requiresEntryCheckIn: boolean;
+  /** Per-day events: the day this list belongs to (`YYYY-MM-DD`), or null for any day. */
+  eventDay: string | null;
 };
 
 export type ListCheckInResultData = {
@@ -60,7 +66,7 @@ export type ListCheckInResultData = {
   alreadyCheckedIn: boolean;
   /** When this guest was checked into the list. */
   checkedInAt: string;
-  /** Entry check-in time, unchanged by list check-ins. */
+  /** Entry check-in time, unchanged by list check-ins; for per-day events, entry on the list's day (or today). */
   entryCheckedInAt: string | null;
   /** "Checked in to Swag" or "Already checked in to Swag at 10:42". */
   message: string;
@@ -77,7 +83,7 @@ export type ListLookupRow = {
 
 type Need = "manage" | "checkIn";
 
-const fail = (error: string, extra: { needsForce?: boolean; fieldErrors?: Record<string, string[]> } = {}) => ({ ok: false as const, error, ...extra });
+const fail = (error: string, extra: { needsForce?: boolean; fieldErrors?: Record<string, string[]>; code?: "NOT_REGISTERED" } = {}) => ({ ok: false as const, error, ...extra });
 
 function attendeeLabel(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }) {
   return r.user?.name?.trim() || r.guestName?.trim() || r.user?.email || r.guestEmail || "Guest";
@@ -92,7 +98,7 @@ async function resolveEvent(actorUserId: string | null, organisationSlug: string
   }
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return fail("Event not found.");
-  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, organisationId: true, timezone: true } });
+  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, organisationId: true, timezone: true, eventGroupId: true, dailyCheckIn: true, startDateTime: true, endDateTime: true, checkInDayStartMinute: true } });
   if (!event) return fail("Event not found.");
   const permission = need === "manage" ? EventPermission.EDIT_DETAILS : EventPermission.CHECK_IN;
   if (!(await canAccessEvent({ userId: actorUserId, organisationId: org.id, eventId: event.id, permission }))) {
@@ -111,45 +117,55 @@ function isUniqueViolation(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
-const toSummary = (list: CheckInListSummary): CheckInListSummary => ({
+const toSummary = (list: Omit<CheckInListSummary, "eventDay"> & { eventDay: Date | null }): CheckInListSummary => ({
   id: list.id,
   name: list.name,
   sortOrder: list.sortOrder,
   archived: list.archived,
   requiresEntryCheckIn: list.requiresEntryCheckIn,
+  eventDay: list.eventDay ? checkInDayFromDbDate(list.eventDay) : null,
 });
 
-const summarySelect = { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true } as const;
+const summarySelect = { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true } as const;
 
 export async function createCheckInListForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<CheckInListSummary>> {
   const parsed = createCheckInListSchema.safeParse(input);
   if (!parsed.success) return fail("Check the list name.", { fieldErrors: flattenZodErrors(parsed.error) });
-  const { organisationSlug, eventId, name, requiresEntryCheckIn } = parsed.data;
+  const { organisationSlug, eventId, name, requiresEntryCheckIn, eachDay } = parsed.data;
   const ctx = await resolveEvent(actorUserId, organisationSlug, eventId, "manage", "create");
   if (!ctx.ok) return ctx;
+  // "Create one for each day" (docs/DAILY_CHECK_IN.md): one list per event day.
+  if (eachDay && !ctx.event.dailyCheckIn) return fail("Turn on separate check-in for each day first.");
+  const plan = eachDay
+    ? eventCheckInDays(ctx.event).map((day) => ({ name: perDayListName(name, day.number), eventDay: checkInDayToDbDate(day.date) }))
+    : [{ name, eventDay: null as Date | null }];
 
   try {
     const created = await prisma.$transaction(async (tx) => {
       // Serialise list creation per event so the cap and the next position hold.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${ctx.event.id} FOR UPDATE`;
       const aggregate = await tx.checkInList.aggregate({ where: { eventId: ctx.event.id }, _count: { _all: true }, _max: { sortOrder: true } });
-      if (aggregate._count._all >= MAX_CHECK_IN_LISTS) return null;
-      const list = await tx.checkInList.create({
-        data: { eventId: ctx.event.id, name, requiresEntryCheckIn: Boolean(requiresEntryCheckIn), sortOrder: (aggregate._max.sortOrder ?? -1) + 1 },
-        select: summarySelect,
-      });
-      await recordAuditEvent({
-        action: "CHECK_IN_LIST_CREATED",
-        actorUserId: ctx.actorUserId,
-        organisationId: ctx.org.id,
-        targetType: "CheckInList",
-        targetId: list.id,
-        metadata: { eventId: ctx.event.id, requiresEntryCheckIn: list.requiresEntryCheckIn },
-        client: tx,
-      });
-      return list;
+      if (aggregate._count._all + plan.length > MAX_CHECK_IN_LISTS) return null;
+      const createdLists = [];
+      for (const [index, item] of plan.entries()) {
+        const list = await tx.checkInList.create({
+          data: { eventId: ctx.event.id, name: item.name, eventDay: item.eventDay, requiresEntryCheckIn: Boolean(requiresEntryCheckIn), sortOrder: (aggregate._max.sortOrder ?? -1) + 1 + index },
+          select: summarySelect,
+        });
+        await recordAuditEvent({
+          action: "CHECK_IN_LIST_CREATED",
+          actorUserId: ctx.actorUserId,
+          organisationId: ctx.org.id,
+          targetType: "CheckInList",
+          targetId: list.id,
+          metadata: { eventId: ctx.event.id, requiresEntryCheckIn: list.requiresEntryCheckIn, perDay: Boolean(item.eventDay) },
+          client: tx,
+        });
+        createdLists.push(list);
+      }
+      return createdLists[0] ?? null;
     });
-    if (!created) return fail(`An event can have up to ${MAX_CHECK_IN_LISTS} check-in lists.`);
+    if (!created) return fail(eachDay ? `An event can have up to ${MAX_CHECK_IN_LISTS} check-in lists, and one per day would go over that.` : `An event can have up to ${MAX_CHECK_IN_LISTS} check-in lists.`);
     revalidateLists(ctx.org.slug, ctx.event.id);
     return { ok: true, data: toSummary(created) };
   } catch (error) {
@@ -250,7 +266,7 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
   const ctx = await resolveEvent(actorUserId, organisationSlug, eventId, "checkIn", "checkin");
   if (!ctx.ok) return ctx;
 
-  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, name: true, archived: true } });
+  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, name: true, archived: true, eventDay: true } });
   if (!list) return fail("List not found.");
   if (list.archived) return fail("This list is archived and read-only.");
 
@@ -260,6 +276,12 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
     const token = parseCheckInPayload(rawInput);
     if (!token) return fail("Could not read a ticket code from that input.");
     rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, include: rsvpInclude });
+    if (!rsvp) {
+      // An event-group pass QR resolves to this event's registration for that pass.
+      const scanned = await resolvePassScanCode(ctx.event, token);
+      if (scanned.kind === "not-registered") return fail(NOT_REGISTERED_MESSAGE, { code: "NOT_REGISTERED" });
+      if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: rsvpInclude });
+    }
     if (!rsvp) return fail("No matching ticket found.");
     if (rsvp.eventId !== ctx.event.id) return fail("This ticket is not for this event.");
   } else {
@@ -282,6 +304,7 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
 
   const already = committed.state === "already-checked-in";
   if (!already) revalidateLists(ctx.org.slug, ctx.event.id);
+  const entryAt = (await listEntryTimes(ctx.event, list, [rsvp])).get(rsvp.id) ?? null;
   return {
     ok: true,
     data: {
@@ -293,7 +316,7 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
       status: rsvp.status,
       alreadyCheckedIn: already,
       checkedInAt: committed.checkedInAt.toISOString(),
-      entryCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null,
+      entryCheckedInAt: entryAt?.toISOString() ?? null,
       message: already ? alreadyInListMessage(list.name, committed.checkedInAt, ctx.event.timezone) : `Checked in to ${list.name}`,
     },
   };
@@ -329,7 +352,7 @@ export async function lookupListAttendeesForUser(actorUserId: string | null, inp
   const ctx = await resolveEvent(actorUserId, organisationSlug, eventId, "checkIn", "checkin");
   if (!ctx.ok) return ctx;
 
-  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true } });
+  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, eventDay: true } });
   if (!list) return fail("List not found.");
 
   const q = query.trim();
@@ -347,6 +370,7 @@ export async function lookupListAttendeesForUser(actorUserId: string | null, inp
     orderBy: { createdAt: "desc" },
     include: { ...rsvpInclude, checkInListRecords: { where: { listId: list.id }, select: { checkedInAt: true } } },
   });
+  const entry = await listEntryTimes(ctx.event, list, rsvps);
   return {
     ok: true,
     data: {
@@ -355,7 +379,7 @@ export async function lookupListAttendeesForUser(actorUserId: string | null, inp
         displayName: attendeeLabel(r),
         email: r.user?.email ?? r.guestEmail,
         status: r.status,
-        entryCheckedInAt: r.checkedInAt?.toISOString() ?? null,
+        entryCheckedInAt: entry.get(r.id)?.toISOString() ?? null,
         listCheckedInAt: r.checkInListRecords[0]?.checkedInAt.toISOString() ?? null,
       })),
     },
@@ -385,7 +409,7 @@ export async function listRosterPageForUser(actorUserId: string | null, input: u
   const { organisationSlug, eventId, listId, filter, query, cursor } = parsed.data;
   const ctx = await resolveEvent(actorUserId, organisationSlug, eventId, "checkIn", "search");
   if (!ctx.ok) return ctx;
-  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, requiresEntryCheckIn: true } });
+  const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, requiresEntryCheckIn: true, eventDay: true } });
   if (!list) return fail("List not found.");
   return { ok: true, data: await loadCheckInListRosterPage(ctx.event.id, list, { filter, query: query?.trim() ?? "", cursor: cursor ?? null }) };
 }

@@ -63,6 +63,7 @@ export const helpSections = [
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar, or cancel." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
+      { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },
       { slug: "attending/teams", title: "Registering as a team", summary: "Create or join a team, register solo, find teammates, and manage your team page." },
       { slug: "attending/submitting-a-project", title: "Submitting a hackathon project", summary: "Draft, submit, edit and withdraw your team's or your own project." },
       { slug: "attending/feedback-and-certificates", title: "Feedback and certificates", summary: "Answer an event's feedback form and download your certificate." },
@@ -84,7 +85,7 @@ export const helpSections = [
   {
     id: "events",
     title: "Creating events",
-    description: "Create, set up, publish and share events and recurring series.",
+    description: "Create, set up, publish and share events, recurring series and event groups.",
     access: "public",
     articles: [
       { slug: "events/create", title: "Creating an event", summary: "The three-step Create event dialog and what to do next." },
@@ -95,6 +96,7 @@ export const helpSections = [
       { slug: "events/sharing", title: "Sharing your event", summary: "Event links, short links, social cards and the embeddable event card." },
       { slug: "events/clone-cancel-delete", title: "Cloning, cancelling and deleting", summary: "Reuse an event as a template, call one off, or remove it." },
       { slug: "events/recurring-series", title: "Recurring series", summary: "Weekly meetups and other repeating events, each date with its own guest list." },
+      { slug: "events/event-groups", title: "Event groups", summary: "Bring the days, workshops and talks of a bigger event together under one registration." },
     ],
   },
   {
@@ -146,6 +148,7 @@ export const helpSections = [
       { slug: "check-in/check-in-desk", title: "The check-in desk", summary: "Scan tickets, type codes or search by name, and undo mistakes." },
       { slug: "check-in/offline", title: "Checking in offline", summary: "Keep the door moving when the Wi-Fi drops." },
       { slug: "check-in/door-station", title: "The door station", summary: "A PIN-locked check-in page for volunteers without an account." },
+      { slug: "check-in/daily-check-in", title: "Separate check-in for each day", summary: "Check people in again on every day of a multi-day event." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges and print one after each check-in." },
     ],
@@ -193,7 +196,7 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, email delivery, Google sign-in, alerts and backup posture." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, email delivery, Google sign-in, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
     ],

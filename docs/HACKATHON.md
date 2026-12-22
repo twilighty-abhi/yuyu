@@ -158,6 +158,13 @@ as published. So once judging has started (`judgingStatus` is not
   the organisers (`competitionRecordRemovalRefusalTx` in
   `lib/core/submissionLifecycle.ts`). A member who isn't the last can still
   leave; the team and its project stay.
+- A team whose project is in the competition can't be changed from the
+  entrant side (`teamEntryLockedTx`): the leader can't add members or rename
+  the team, nobody can join by link or with an existing registration, and
+  invitations and requests can't be sent or accepted. A judge's conflict of
+  interest is matched by email, so this also stops a team from voiding a
+  judge's review by adding that judge's address after being scored. The team
+  name is what judges, results and awards show; organisers can still rename.
 
 Organisers keep their own controls: disqualify and reinstate, awards,
 reopening judging while results are unpublished, and deleting a team or
@@ -214,8 +221,12 @@ that lost awards are not given back (reassign them on the Awards tab).
   account email: its attendee key is `guest:<that email>` or its guest email
   is that address (any letter case). This covers teammates added by a
   leader, guest sign-ups and organiser-added guests. A review such a judge
-  already submitted stops counting. A judge registered under a different
-  address can only be spotted by the organisers.
+  already submitted stops counting, except when the conflict comes only from
+  registrations without an account that were all created after the review
+  was submitted (`reviewCountsDespiteConflict`): entrants control those, so
+  the review keeps counting and the Results tab lists how many such reviews
+  there are for the organisers to check. A judge registered under a
+  different address can only be spotted by the organisers.
 - Judges see the submission content (title, summary, links, team name). They
   never see entrant emails, answers, or ticket links.
 - The **Score** list is paged on the server: 25 at a time with **Load more**

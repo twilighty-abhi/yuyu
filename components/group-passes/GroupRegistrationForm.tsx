@@ -16,6 +16,7 @@ import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
 import { passPrintPath, passViewPath } from "@/lib/passPaths";
 import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
+import { existingBookingMessage } from "./existingBookingMessage";
 
 export type GroupFormEvent = {
   id: string;
@@ -203,7 +204,8 @@ export function GroupRegistrationForm(props: {
   const [problems, setProblems] = useState<Problems>({});
   const [otherProblems, setOtherProblems] = useState<Record<number, PersonProblems>>({});
   const [error, setError] = useState<string | null>(null);
-  const [existing, setExisting] = useState(false);
+  /** A repeat registration: whether a manage link was emailed this time (null: not a repeat). */
+  const [existing, setExisting] = useState<{ linkSent: boolean } | null>(null);
   const [booked, setBooked] = useState<Booked | null>(null);
 
   const canAddOthers = maxPeoplePerBooking > 1;
@@ -326,7 +328,7 @@ export function GroupRegistrationForm(props: {
         return;
       }
       if (res.data.kind === "existing") {
-        setExisting(true);
+        setExisting({ linkSent: res.data.linkSent });
         return;
       }
       if (res.data.passes.length > 1) {
@@ -341,7 +343,9 @@ export function GroupRegistrationForm(props: {
     return (
       <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
         <CheckCircle2 aria-hidden className="size-8" />
-        <p className="text-body font-semibold">This email is already registered for this group. We&apos;ve emailed a link to manage the booking.</p>
+        <p className="text-body font-semibold">
+          {existingBookingMessage(existing.linkSent)}
+        </p>
       </div>
     );
   }

@@ -320,19 +320,23 @@ or not the group is published, because the token itself is the permission.
 ## Lost passes
 
 The group page has a "lost your pass?" form (`requestLostPass`). It takes an
-email and always gives the same reply ("If that email has registered for
-this group, we've sent it a new link to its passes."), whether or not a
-booking exists. When one does, a new manage token replaces the old one and
-the new link is emailed. It answers only for published groups, and it is
-rate limited per IP address and per email. A booking's manage link is
-reissued at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for
-here or by registering again, and both draw on the same strict per-email
-budget (5 an hour, `pass-manage:` key in the `passwordReset` limit). Someone
-who knows an address can therefore send it only a few emails a day and
-rotate its manage link rarely; the reply here is the same either way. A
-new link replaces only the manage link: pass links and QR codes keep
-working. Registering again with an email that already has a booking says so
-on the form (see [Security](SECURITY.md)); the lost-pass form never does.
+email and always gives the same reply (`LOST_PASS_REPLY`: "If that email
+has registered for this group, we've sent it a new link to its passes. We
+send at most one an hour, …"), whether or not a booking exists. When one
+does, a new manage token replaces the old one and the new link is emailed.
+It answers only for published groups. A booking's manage link is reissued
+at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for here or by
+registering again, and both draw on their own limits: `passManageLinkEmail`
+(5 an hour per email) and `passManageLinkIp` (100 an hour per address, so a
+venue network full of families is not blocked). Neither is shared with
+account password resets. A request over the limit gets "Too many attempts",
+never the usual reply. Someone who knows an address can therefore send it
+only a few emails a day and rotate its manage link rarely; the reply here is
+the same either way. A new link replaces only the manage link: pass links
+and QR codes keep working. Registering again with an email that already has
+a booking says so on the form (see [Security](SECURITY.md)), and says
+whether a new manage link was emailed this time; the lost-pass form never
+reveals a booking.
 
 ## Emails
 

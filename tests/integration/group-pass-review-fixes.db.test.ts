@@ -188,13 +188,13 @@ describe.sequential("event-group passes: review fixes", () => {
     const age = () => prisma.$executeRaw`UPDATE "PassBooking" SET "updatedAt" = ${sqlUtcTimestamp(new Date(Date.now() - MANAGE_LINK_RESEND_MS - 60_000))} WHERE "id" = ${stored.id}`;
     await age();
     const refused = await bookGroupPasses(bookingInput(group, [event.id], { contactEmail }), { userId: null, allowManageLinkEmail: async () => false });
-    expect(refused).toEqual({ ok: true, data: { kind: "existing" } });
+    expect(refused).toEqual({ ok: true, data: { kind: "existing", linkSent: false } });
     expect((await latestManageToken(stored.id)).filter((payload) => payload.reason === "existing")).toHaveLength(0);
     const allowed = await bookGroupPasses(bookingInput(group, [event.id], { contactEmail }), { userId: null, allowManageLinkEmail: async () => true });
-    expect(allowed).toEqual({ ok: true, data: { kind: "existing" } });
+    expect(allowed).toEqual({ ok: true, data: { kind: "existing", linkSent: true } });
     expect((await latestManageToken(stored.id)).filter((payload) => payload.reason === "existing")).toHaveLength(1);
-    // Within the hour, a further allowed request still sends nothing.
-    await bookGroupPasses(bookingInput(group, [event.id], { contactEmail }), { userId: null, allowManageLinkEmail: async () => true });
+    // Within the hour, a further allowed request still sends nothing, and says so.
+    await expect(bookGroupPasses(bookingInput(group, [event.id], { contactEmail }), { userId: null, allowManageLinkEmail: async () => true })).resolves.toEqual({ ok: true, data: { kind: "existing", linkSent: false } });
     expect((await latestManageToken(stored.id)).filter((payload) => payload.reason === "existing")).toHaveLength(1);
     expect(MANAGE_LINK_RESEND_MS).toBe(60 * 60_000);
   });

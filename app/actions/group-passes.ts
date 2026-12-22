@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { isActionRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { isPassManageLinkRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
@@ -21,10 +21,11 @@ import { groupPagePath } from "@/lib/passTokens";
 /*
  * Public event-group actions (docs/EVENT_GROUPS.md). Booking and lost-pass
  * requests are anonymous and rate limited per client IP and per email (the
- * `rsvp` bucket, as the event sign-up form; lost passes use the stricter
- * `passwordReset` bucket because they email a capability; a repeat
- * registration that re-sends the manage link draws on the same per-email
- * budget, under its own `pass-manage:` key). Manage actions
+ * `rsvpIp`/`rsvpEmail` limits, as the event sign-up form). Lost-pass
+ * requests, and a repeat registration that re-sends the manage link, email a
+ * capability, so they also use the `passManageLinkEmail` limit (strict per
+ * email) and `passManageLinkIp` (generous per venue network), never the
+ * account password-reset budget. Manage actions
  * take the manage token as their capability and are limited per token.
  * Business rules live in lib/core/groupPasses.ts.
  */
@@ -51,9 +52,8 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
     userId,
     preview: await canPreview(userId, target.data.orgSlug),
     // Re-sending the manage link to an email that already has a booking uses
-    // the same strict per-email budget as lost-pass requests (its own key, so
-    // it never spends the person's account password-reset budget).
-    allowManageLinkEmail: async (contactEmail) => !(await isActionRateLimited("passwordReset", `pass-manage:${contactEmail}`)),
+    // the same manage-link limits as lost-pass requests.
+    allowManageLinkEmail: async (contactEmail) => !(await isPassManageLinkRateLimited(contactEmail)),
   });
   if (result.ok) revalidatePath(groupPagePath(target.data.orgSlug, target.data.groupSlug));
   return result;
@@ -61,7 +61,8 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
 
 export async function lostPassAction(input: unknown): Promise<PassResult<{ message: string }>> {
   const email = typeof (input as { email?: unknown })?.email === "string" ? (input as { email: string }).email : undefined;
-  if (await isActionRateLimited("passwordReset", email ? `pass-manage:${email.trim().toLowerCase()}` : undefined)) return { ok: false, error: TOO_MANY };
+  // A limited request gets "try again" (not the usual reply), so the form never claims a link was sent.
+  if (await isPassManageLinkRateLimited(email)) return { ok: false, error: TOO_MANY };
   return requestLostPass(input);
 }
 

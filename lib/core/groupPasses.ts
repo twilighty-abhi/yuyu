@@ -397,8 +397,13 @@ export type BookingOutcome =
    * that put someone on its waitlist, once.
    */
   | { kind: "created"; viewToken: string; passes: BookedPass[]; waitlisted: string[] }
-  /** The email already has a booking in this group: a manage link was emailed; nothing else is revealed. */
-  | { kind: "existing" };
+  /**
+   * The email already has a booking in this group; nothing else is revealed.
+   * `linkSent` says whether a manage link was emailed now (false within an
+   * hour of the last one, or when the manage-link limit is used up), so the
+   * form never claims an email that was not sent.
+   */
+  | { kind: "existing"; linkSent: boolean };
 
 /**
  * Creates a booking from the public group page. `opts.preview` lets an
@@ -533,8 +538,8 @@ export async function bookGroupPasses(
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
     if (error instanceof ExistingBooking || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("contactEmail"))) {
-      if (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) await sendManageLink(group.id, data.contactEmail, "existing");
-      return { ok: true, data: { kind: "existing" } };
+      const linkSent = (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) && (await sendManageLink(group.id, data.contactEmail, "existing"));
+      return { ok: true, data: { kind: "existing", linkSent } };
     }
     throw error;
   }
@@ -559,19 +564,21 @@ export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
  * Replaces the booking's manage token and emails the new link. Used for
  * lost passes and for a second registration with the same email. Silently
  * does nothing when there is no booking, so replies never reveal one.
+ * Returns whether an email was queued; the lost-pass reply ignores it.
  */
-async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<void> {
+async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<boolean> {
   const manage = generatePassManageToken();
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true, updatedAt: true } });
-    if (!booking) return;
+    if (!booking) return false;
     // At most one manage-link email per booking an hour (plus per-email rate
     // limits in the actions), so repeated requests with someone else's
     // address send them few emails and rotate their link rarely. The reply
     // to the requester is the same either way.
-    if (Date.now() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return;
+    if (Date.now() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return false;
     await tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: manage.hash } });
     await enqueueGroupBooking(tx, { to: contactEmail, bookingId: booking.id, manageToken: manage.raw, reason });
+    return true;
   });
 }
 
@@ -584,7 +591,7 @@ export const lostPassSchema = z
   .strict();
 
 /** The same reply whether or not the email has a booking. Callers rate limit per IP and per email. */
-export const LOST_PASS_REPLY = "If that email has registered for this group, we've sent it a new link to its passes.";
+export const LOST_PASS_REPLY = "If that email has registered for this group, we've sent it a new link to its passes. We send at most one an hour, so check that inbox for an earlier one too.";
 
 export async function requestLostPass(input: unknown): Promise<PassResult<{ message: string }>> {
   const parsed = lostPassSchema.safeParse(input);

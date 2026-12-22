@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
-import { checkRegistrationRateLimit, rateLimitSubject } from "@/lib/rateLimit";
+import { REGISTRATION_DAILY_LIMIT_MESSAGE, checkRateLimitById, checkRegistrationRateLimit, rateLimitSubject, registrationRateLimit } from "@/lib/rateLimit";
 
 describe("mailbox key for sign-up rate limits", () => {
   it("treats +tags and Gmail dots as the same mailbox", () => {
@@ -27,5 +27,20 @@ describe("mailbox key for sign-up rate limits", () => {
     for (let i = 0; i < 11; i += 1) results.push(await checkRegistrationRateLimit(ip, `victim-${run}+${i}@example.org`));
     expect(results.slice(0, 10).every(Boolean)).toBe(true);
     expect(results[10]).toBe(false);
+  });
+});
+
+describe("daily guest sign-up cap per address", () => {
+  it("says the limit lasts the day and when to retry", async () => {
+    const ip = `203.0.113.${Math.floor(Math.random() * 200) + 1}-${randomUUID().slice(0, 8)}`;
+    for (let i = 0; i < 1000; i += 1) await checkRateLimitById("rsvpIpDaily", `ip:${ip}`);
+    const limit = await registrationRateLimit(ip, `walk-in-${randomUUID().slice(0, 8)}@example.org`);
+    expect(limit).toMatchObject({ ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE });
+    if (!limit.ok) {
+      expect(limit.retryAfterSeconds).toBeGreaterThan(60);
+      expect(limit.retryAfterSeconds).toBeLessThanOrEqual(24 * 60 * 60);
+    }
+    // A signed-in registration (no email typed) is not a guest sign-up.
+    await expect(registrationRateLimit(ip, null)).resolves.toEqual({ ok: true });
   });
 });

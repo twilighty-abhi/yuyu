@@ -64,6 +64,8 @@ const REAL_NAMES = [
   "محمد علي",
   "Агент 007",
   "Asha <Admin>",
+  "Muthu a/l Rajan",
+  "Siti A/P Ahmad",
   "x".repeat(EMAIL_PERSON_NAME_MAX),
 ];
 

@@ -14,9 +14,8 @@ export async function submitRsvp(
     typeof input === "object" && input !== null && "guestEmail" in input && typeof (input as { guestEmail?: unknown }).guestEmail === "string"
       ? (input as { guestEmail: string }).guestEmail
       : undefined;
-  if (await isRegistrationRateLimited(subject)) {
-    return { ok: false, error: "Too many registration attempts. Please try again shortly." };
-  }
+  const limited = await isRegistrationRateLimited(subject);
+  if (limited) return { ok: false, error: limited };
   const userId = session?.user?.id ?? null;
   const result = await submitRsvpCore(input, { userId });
 

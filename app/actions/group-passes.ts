@@ -5,6 +5,7 @@ import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isPassManageLinkRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
+import { REGISTRATION_DAILY_LIMIT_MESSAGE } from "@/lib/rateLimit";
 import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
@@ -45,7 +46,9 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   const target = slugs.safeParse(input);
   if (!target.success) return { ok: false, error: "Invalid registration." };
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
-  if (await isRegistrationRateLimited(email)) return { ok: false, error: TOO_MANY };
+  // The daily cap per address on guest sign-ups has its own message.
+  const limited = await isRegistrationRateLimited(email);
+  if (limited) return { ok: false, error: limited === REGISTRATION_DAILY_LIMIT_MESSAGE ? limited : TOO_MANY };
   const session = await auth();
   const userId = session?.user?.id ?? null;
   const result = await bookGroupPasses(input, {

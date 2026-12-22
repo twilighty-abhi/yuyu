@@ -374,13 +374,45 @@ export function rateLimitSubject(value: string) {
  * flood an event. Returns true if allowed.
  */
 export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
+  return (await registrationRateLimit(ip, email)).ok;
+}
+
+/** What a refused sign-up tells the person: the per-minute limits pass quickly, the daily cap does not. */
+export const REGISTRATION_MINUTE_LIMIT_MESSAGE = "Too many registration attempts. Please try again shortly.";
+export const REGISTRATION_DAILY_LIMIT_MESSAGE = "Too many registrations from this network today. Please try again later, or ask the organiser to add you.";
+
+export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "day"; message: string; retryAfterSeconds: number };
+
+/**
+ * As checkRegistrationRateLimit, saying which limit refused. Per mailbox, so
+ * `name+1@…`, `name+2@…` (and Gmail dot variants) share one limit; then a
+ * daily cap per address on guest sign-ups, used only when the per-minute
+ * limits allowed the request.
+ */
+export async function registrationRateLimit(ip: string, email: string | null | undefined): Promise<RegistrationLimit> {
   const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
-  // Per mailbox, so `name+1@…`, `name+2@…` (and Gmail dot variants) share one
-  // limit; and a daily cap per address on guest sign-ups.
   if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
-  if (email && looksLikeEmailAddress(email)) checks.push(checkRateLimitById("rsvpIpDaily", `ip:${ip}`));
-  const results = await Promise.all(checks);
-  return results.every(Boolean);
+  if (!(await Promise.all(checks)).every(Boolean)) return { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
+  if (email && looksLikeEmailAddress(email) && !(await checkRateLimitById("rsvpIpDaily", `ip:${ip}`))) {
+    return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", `ip:${ip}`) };
+  }
+  return { ok: true };
+}
+
+/** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
+async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+  const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
+  const redis = getRedisClient();
+  if (redis && !UNAVAILABLE_STATES.has(redis.status)) {
+    try {
+      const ttl = await redis.pttl(keyFor(bucket, id));
+      if (ttl > 0) return Math.min(windowSeconds, Math.ceil(ttl / 1000));
+    } catch {
+      // Fall back to the window below.
+    }
+  }
+  const entry = memoryStore.get(keyFor(bucket, id));
+  return entry && entry.resetAt > Date.now() ? Math.min(windowSeconds, Math.ceil((entry.resetAt - Date.now()) / 1000)) : windowSeconds;
 }
 
 /**

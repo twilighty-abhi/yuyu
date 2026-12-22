@@ -19,6 +19,11 @@ export const EMAIL_PERSON_NAME_MAX = 80;
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]+/g;
 /** Zero-width and direction marks, removed only for the checks below. */
 const INVISIBLE_CHARACTERS = /[\u00AD\u200B-\u200F\u2028-\u202F\u2060-\u2064\uFEFF]/g;
+/**
+ * Patronymic separators written with a slash between spaces ("Muthu a/l
+ * Rajan", "Siti a/p Ahmad", "Ravi s/o Kumar"): part of a name, never a path.
+ */
+const NAME_SEPARATOR = /(?<=\s)[a-z]\/[a-z](?=\s)/gu;
 /** A scheme, a `www.` host, an email address or a path. */
 const ADDRESS_MARKERS = /:\/\/|www\.|[@/\\]/;
 /**
@@ -39,6 +44,6 @@ export function emailSafePersonName(value: string | null | undefined): string | 
   if (!name || name.length > EMAIL_PERSON_NAME_MAX) return null;
   // Compatibility forms fold to ASCII first, so "ｗｗｗ．" and "․" cannot stand in for "www." and ".".
   const probe = name.normalize("NFKC").replace(INVISIBLE_CHARACTERS, "").toLowerCase();
-  if (ADDRESS_MARKERS.test(probe) || DOMAIN_LIKE.test(probe) || PHONE_LIKE.test(probe)) return null;
+  if (ADDRESS_MARKERS.test(probe.replace(NAME_SEPARATOR, " ")) || DOMAIN_LIKE.test(probe) || PHONE_LIKE.test(probe)) return null;
   return name;
 }

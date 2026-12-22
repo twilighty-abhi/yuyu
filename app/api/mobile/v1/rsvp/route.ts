@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { mobileActionError, mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
 import { rsvpResultDtoSchema } from "@/lib/mobile/schemas";
-import { checkRegistrationRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
 
 function stringField(body: unknown, key: string) {
   return typeof body === "object" && body !== null && key in body && typeof (body as Record<string, unknown>)[key] === "string"
@@ -22,7 +22,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
   if ("response" in body) return body.response;
 
   const guestEmail = stringField(body.value, "guestEmail")?.trim().toLowerCase() ?? null;
-  if (!(await checkRegistrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail))) return mobileError("RATE_LIMITED", "Too many registration attempts. Please try again shortly.");
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  if (!limit.ok) return mobileError("RATE_LIMITED", limit.message, { retryAfter: limit.retryAfterSeconds });
 
   // No team intent: the app always registers solo (docs/TEAMS.md). A team
   // event that registers teams only fails with code TEAM_REQUIRED, which

@@ -72,6 +72,15 @@ const eventPageLogoUrlSchema = z
 const NAME_LINK_MARKER = /:\/\/|www\./i;
 
 /**
+ * A name already stored on an account (signed-in registration with no new
+ * name typed): the shape rules only. A stored name with a web address is
+ * still never printed in an email (lib/email/personName.ts).
+ */
+export function isValidStoredAttendeeName(value: string) {
+  return value.length <= 200 && /\p{L}/u.test(value) && !/[<>\u0000-\u001F\u007F]/.test(value);
+}
+
+/**
  * An attendee name as typed on a form (guest and signed-in registration, a
  * teammate, a group booking's people and contact, an organiser's manual add).
  * Names are printed in emails sent to addresses nobody verified, so a web

@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { teamRegistrationIntentSchema, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
-import { checkRegistrationRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
 
 export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request) => {
   let body: unknown;
@@ -19,8 +19,10 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     ? (body as { guestEmail: string }).guestEmail.trim().toLowerCase()
     : null;
   // Sign-up limits: `rsvpIp` per address, `rsvpEmail` per email (docs/SECURITY.md).
-  if (!(await checkRegistrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail))) {
-    return NextResponse.json({ ok: false, error: "Too many registration attempts. Please try again shortly." }, { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } });
+  // The daily cap per address has its own message and a longer Retry-After.
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  if (!limit.ok) {
+    return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }
 
   // Team events (docs/TEAMS.md): `team` says whether to create a team, join

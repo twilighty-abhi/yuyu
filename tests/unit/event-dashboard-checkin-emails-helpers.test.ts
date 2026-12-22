@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doorsStatus, seatDots } from "@/components/event-dashboard/check-in/doors";
+import { doorsStatus, seatDots, stationLeftOn } from "@/components/event-dashboard/check-in/doors";
 import { recipientDots, recipientSummary, sendBarLabel } from "@/components/event-dashboard/emails/recipients";
 
 const start = new Date("2026-10-15T13:00:00.000Z");
@@ -32,6 +32,18 @@ describe("doorsStatus", () => {
 
   it("reports a cancelled event regardless of time", () => {
     expect(doorsStatus({ ...base, now: at(-HOUR), cancelled: true })).toEqual({ label: "Event cancelled", tone: "cancelled" });
+  });
+});
+
+describe("stationLeftOn", () => {
+  const end = new Date("2030-05-01T18:00:00.000Z");
+  it("flags a station still on more than a day after the event ended", () => {
+    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-02T18:00:01.000Z") })).toBe(true);
+  });
+  it("stays quiet during the event, within a day after it, or when the station is off", () => {
+    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-01T12:00:00.000Z") })).toBe(false);
+    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-02T17:59:59.000Z") })).toBe(false);
+    expect(stationLeftOn({ enabled: false, end, now: new Date("2030-06-01T00:00:00.000Z") })).toBe(false);
   });
 });
 

@@ -13,6 +13,14 @@ function plural(value: number, unit: string) {
 }
 
 /**
+ * The door station is still on more than a day after the event ended: the
+ * Check-in tab reminds organisers to turn it off. Nothing changes by itself.
+ */
+export function stationLeftOn(input: { enabled: boolean; end: Date | string; now: Date | string }): boolean {
+  return input.enabled && new Date(input.now).getTime() - new Date(input.end).getTime() > DAY;
+}
+
+/**
  * The chip above the check-in desk: a countdown to the event start, "Happening
  * now" while it runs, "Ended" afterwards. Far-off dates use the event's own
  * timezone so the day matches what attendees see.

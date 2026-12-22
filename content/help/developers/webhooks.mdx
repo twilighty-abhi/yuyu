@@ -24,7 +24,9 @@ An endpoint is one web address that receives events. Each organisation can have 
 
 <Screenshot name="settings-webhooks" alt="The Webhooks settings page listing endpoints with their state and last delivery" />
 
-Yuyu refuses addresses that lead into a private network: `localhost`, internal host names, IP addresses typed into the URL, and names that resolve to private addresses. It checks again before every delivery, and it never follows redirects.
+Yuyu refuses addresses that lead into a private network: `localhost`, internal host names, IP addresses typed into the URL, and names that resolve to private addresses. A name that doesn't resolve gets the same message, "Use a public host name that resolves to a public address.". Yuyu checks again before every delivery, and it never follows redirects.
+
+Adding an endpoint, changing its address or events, rotating its secret and turning it back on need a recent sign-in, because they decide where your attendees' data goes. If you signed in more than 10 minutes ago, Yuyu asks you to **Sign in again** first.
 
 ## Events you can receive
 
@@ -73,10 +75,10 @@ printf '%s.%s' "$T" "$RAW_BODY" | openssl dgst -sha256 -hmac "YOUR_SIGNING_SECRE
 
 ## Delivery, retries and failures
 
-- Reply with any `2xx` status within 10 seconds. Do slow work after replying.
+- Reply with any `2xx` status within 10 seconds. Do slow work after replying: a reply that takes longer than 5 seconds still counts as delivered, but also counts towards turning the endpoint off (below).
 - A failed delivery is tried up to 8 times over about a day: again after 1 minute, 5 minutes, 30 minutes, 1 hour, 3 hours, 6 hours and 12 hours.
 - Retries and **Redeliver** reuse the same event id. Deliveries can arrive out of order or, rarely, twice, so skip ids you have already handled.
-- After **20 failed deliveries in a row**, Yuyu turns the endpoint off and shows **Auto-disabled**. Nobody is emailed; the state shows on the Settings and Webhooks pages. Fix the receiver, choose **Enable**, then **Send test**, and **Redeliver** anything you need.
+- After **20 failed or slow deliveries in a row**, Yuyu turns the endpoint off and shows **Auto-disabled**. Nobody is emailed; the state shows on the Settings and Webhooks pages. Fix the receiver, choose **Enable**, then **Send test**, and **Redeliver** anything you need.
 
 Each endpoint page lists **Recent deliveries**: the last 50, with time, event, result, response code, duration and attempts. History is kept for 30 days.
 

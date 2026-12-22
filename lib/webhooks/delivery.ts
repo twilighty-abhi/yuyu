@@ -21,10 +21,12 @@ import { redactAlertText } from "@/lib/opsAlerts";
 /**
  * Webhook delivery worker (docs/WEBHOOKS.md#delivery-and-retries).
  *
- * Runs inside the existing one-minute outbox scheduler (lib/outboxWorker.ts)
- * and the `POST /api/internal/outbox` recovery route. Rows are claimed with
- * `FOR UPDATE SKIP LOCKED` and finished under a lease (`lockedAt`), so
- * concurrent replicas never deliver the same attempt twice.
+ * Runs on its own one-minute timer beside the outbox email drain
+ * (lib/outboxWorker.ts) and in the `POST /api/internal/outbox` recovery
+ * route. Rows are claimed with `FOR UPDATE SKIP LOCKED` and finished under a
+ * lease (`lockedAt`), so concurrent replicas never deliver the same attempt
+ * twice. Each pass takes turns between organisations, so one organisation's
+ * backlog or slow receiver cannot hold back another's deliveries.
  */
 
 export const WEBHOOK_TIMEOUT_MS = 10_000;
@@ -35,6 +37,12 @@ export const WEBHOOK_AUTO_DISABLED_REASON = "auto_disabled";
 const STALE_LEASE_MS = 5 * 60_000;
 const BATCH_SIZE = 25;
 const CONCURRENCY = 5;
+/**
+ * A 2xx slower than this still counts as delivered but also as a failure of
+ * the endpoint towards automatic disabling: a receiver that always answers
+ * just under the 10 s timeout would otherwise hold delivery slots forever.
+ */
+export const WEBHOOK_SLOW_SUCCESS_MS = 5_000;
 const RESPONSE_EXCERPT_BYTES = 512;
 const USER_AGENT = "Yuyu-Webhooks/1";
 
@@ -180,15 +188,25 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
   // queued in this same millisecond counts as due.
   const dueBy = new Date(now.getTime() + 1);
   const byId = options.deliveryId ? Prisma.sql`AND "id" = ${options.deliveryId}` : Prisma.empty;
+  // Take turns between organisations: every organisation's oldest due row,
+  // then every one's second, and so on, so a pass is shared evenly among the
+  // organisations with due rows. Rows another worker holds are skipped.
   return prisma.$queryRaw<ClaimedRow[]>`
+    WITH "due" AS (
+      SELECT "id", "nextAttemptAt",
+        ROW_NUMBER() OVER (PARTITION BY "organisationId" ORDER BY "nextAttemptAt", "id") AS "turn"
+      FROM "WebhookDelivery"
+      WHERE "status" = 'PENDING' AND "nextAttemptAt" <= ${sqlUtcTimestamp(dueBy)} ${byId}
+    )
     UPDATE "WebhookDelivery" AS d
     SET "status" = 'PROCESSING', "lockedAt" = ${sqlUtcTimestamp(now)}, "attempts" = d."attempts" + 1, "lastAttemptAt" = ${sqlUtcTimestamp(now)}
     WHERE d."id" IN (
-      SELECT "id" FROM "WebhookDelivery"
-      WHERE "status" = 'PENDING' AND "nextAttemptAt" <= ${sqlUtcTimestamp(dueBy)} ${byId}
-      ORDER BY "nextAttemptAt" ASC
+      SELECT w."id" FROM "WebhookDelivery" AS w
+      JOIN "due" ON "due"."id" = w."id"
+      WHERE w."status" = 'PENDING'
+      ORDER BY "due"."turn", "due"."nextAttemptAt", w."id"
       LIMIT ${options.limit}
-      FOR UPDATE SKIP LOCKED
+      FOR UPDATE OF w SKIP LOCKED
     )
     RETURNING d."id", d."endpointId", d."eventId", d."eventType", d."payload", d."attempts", d."lockedAt"
   `;
@@ -279,7 +297,18 @@ async function deliverClaimed(row: ClaimedRow): Promise<DeliveryOutcome> {
       where: leaseWhere(row),
       data: { status: WebhookDeliveryStatus.SUCCEEDED, lockedAt: null, deliveredAt: now, lastStatusCode: statusCode, responseTimeMs, lastError: null },
     });
-    await prisma.webhookEndpoint.update({ where: { id: endpoint.id }, data: { consecutiveFailures: 0, lastSuccessAt: now } });
+    if (responseTimeMs !== null && responseTimeMs > WEBHOOK_SLOW_SUCCESS_MS) {
+      // Delivered, so not retried; but a receiver this slow counts towards
+      // automatic disabling, like a failure.
+      const updated = await prisma.webhookEndpoint.update({
+        where: { id: endpoint.id },
+        data: { consecutiveFailures: { increment: 1 }, lastSuccessAt: now },
+        select: { consecutiveFailures: true },
+      });
+      if (updated.consecutiveFailures >= WEBHOOK_AUTO_DISABLE_AFTER) await autoDisableEndpoint(endpoint);
+    } else {
+      await prisma.webhookEndpoint.update({ where: { id: endpoint.id }, data: { consecutiveFailures: 0, lastSuccessAt: now } });
+    }
     return { id: row.id, ok: true, statusCode, error: null, responseTimeMs };
   }
 

@@ -369,8 +369,8 @@ describe.sequential("event-group passes", () => {
       expect(stored.guardianConsentAt).toBeNull();
     });
 
-    it("registers one person per booking for now", async () => {
-      const group = await makeGroup({ maxPeoplePerBooking: 6 });
+    it("registers one person per booking while the group allows only one", async () => {
+      const group = await makeGroup({ maxPeoplePerBooking: 1 });
       const event = await makeEvent(group);
       const result = await bookGroupPasses(booking(group, [{ eventIds: [event.id] }, { name: "Second Person", eventIds: [event.id] }]), { userId: null });
       expect(result).toMatchObject({ ok: false, error: "Register one person at a time." });

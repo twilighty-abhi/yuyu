@@ -5,7 +5,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 const identity = vi.hoisted(() => ({ id: "" }));
 const stationCookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({
+  isActionRateLimited: async () => false,
+  isUserRateLimited: async () => false,
+  isRegistrationRateLimited: async () => false,
+  checkSignInRateLimit: async () => ({ limited: false, accountLimitTripped: false }),
+}));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: () => {} }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({

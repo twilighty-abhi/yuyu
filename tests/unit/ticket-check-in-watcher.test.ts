@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TICKET_MAX_STREAM_FAILURES,
   TICKET_POLL_INTERVAL_MS,
+  TICKET_POLL_MAX_BACKOFF_MS,
   TICKET_SAFETY_CHECK_MS,
   ticketReconnectDelay,
   watchTicketCheckIn,
@@ -227,6 +228,32 @@ describe("watchTicketCheckIn", () => {
 
     await vi.advanceTimersByTimeAsync(TICKET_POLL_INTERVAL_MS * 5);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off on 429 instead of using up the venue network's shared status budget", async () => {
+    const { env, fetchMock } = makeEnv({ eventSource: false });
+    const limited = () => new Response(null, { status: 429, headers: { "Retry-After": "10" } });
+    fetchMock.mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited());
+    watchTicketCheckIn(TOKEN, vi.fn(), env);
+
+    await vi.advanceTimersByTimeAsync(TICKET_POLL_INTERVAL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Retry-After (10 s) beats doubling the 4 s interval.
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Then the interval doubles: 20 s, 40 s, capped at the maximum.
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    // A normal answer restores the 4 s interval.
+    await vi.advanceTimersByTimeAsync(TICKET_POLL_INTERVAL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(TICKET_POLL_MAX_BACKOFF_MS).toBe(60_000);
   });
 
   it("stops watching when the ticket no longer exists", async () => {

@@ -78,4 +78,20 @@ describe("npm run production:check", () => {
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "" }).status).toBe(0);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" }).status).toBe(0);
   });
+
+  it("refuses a TRUSTED_PROXY_HOPS value that is not a whole number from 1 to 10", () => {
+    for (const hops of ["0", "-1", "11", "1.5", "two", "2 3", "0x2"]) {
+      const result = run({ ...base, TRUSTED_PROXY_HOPS: hops });
+      expect(result.status, hops).toBe(1);
+      expect(result.stderr, hops).toMatch(/TRUSTED_PROXY_HOPS must be a whole number from 1 to 10/);
+    }
+  });
+
+  it("warns when X-Forwarded-For is trusted without a stated number of proxies", () => {
+    expect(run(base).stderr).toMatch(/WARNING: TRUSTED_PROXY_HOPS is not set/);
+    const confirmed = run({ ...base, TRUSTED_PROXY_HOPS: "1" });
+    expect(confirmed.status).toBe(0);
+    expect(confirmed.stderr).not.toMatch(/TRUSTED_PROXY_HOPS/);
+    expect(run({ ...base, TRUSTED_PROXY_IP_HEADER: "cf-connecting-ip" }).stderr).not.toMatch(/TRUSTED_PROXY_HOPS/);
+  });
 });

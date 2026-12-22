@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ findMany: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findMany: mocks.findMany } } }));
 
 import { GET } from "@/app/api/search/route";
+import { GET as healthGet } from "@/app/api/health/route";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -62,5 +63,24 @@ describe("public search API", () => {
         organisation: { select: { slug: true, name: true } },
       }),
     }));
+  });
+
+  it("is never stored, with or without results", async () => {
+    mocks.findMany.mockResolvedValue([]);
+    const empty = await GET(new Request("https://events.example.test/api/search"));
+    expect(empty.headers.get("cache-control")).toBe("no-store");
+    const results = await GET(new Request("https://events.example.test/api/search?q=public"));
+    expect(results.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("public liveness probe", () => {
+  it("reports liveness without process uptime", async () => {
+    const response = await healthGet(new Request("https://events.example.test/api/health"));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(["ok", "time"]);
+    expect(body.ok).toBe(true);
   });
 });

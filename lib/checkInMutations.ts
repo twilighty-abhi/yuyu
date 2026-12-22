@@ -8,6 +8,7 @@ import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit"
 import { recordAuditEvent } from "@/lib/audit";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
+import { promoteOldestWaitlistedTx, undoneWalkInMovesWaitlist } from "@/lib/eventPlaces";
 
 /** Must match the `CheckInEvent_known_source` database constraint. */
 export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual";
@@ -253,17 +254,24 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
 /**
  * A walk-in registration (docs/EVENT_GROUPS.md, "Walk-in entry") exists only
  * because of its check-in: once its last check-in is undone it is deleted,
- * which frees the place. Runs in the undo transaction, which already holds the
- * Event row FOR SHARE, so a walk-in admission (FOR UPDATE) can't count around
- * it. Returns the snapshot for the cancellation webhook, or null.
+ * which frees the place. Runs in the undo transaction, which holds the Event
+ * row FOR UPDATE for a walk-in (`lockWalkInEvent`), so neither a walk-in
+ * admission nor an online booking can count around it. In events that take
+ * online registration the freed place then moves the waitlist, exactly as a
+ * cancellation does; in walk-in only events it is for the next person at the
+ * door. Returns the snapshot for the cancellation webhook, or null.
  */
-async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<RsvpWebhookSnapshot | null> {
+async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedId: string | null } | null> {
   const row = await tx.rSVP.findUnique({
     where: { id: rsvpId },
-    select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true } } },
+    select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
   });
   if (!row?.isWalkIn || row.checkedInAt) return null;
   await tx.rSVP.delete({ where: { id: row.id } });
+  const promotedId =
+    row.eventId && row.event && row.status === "CONFIRMED" && undoneWalkInMovesWaitlist(row.event)
+      ? await promoteOldestWaitlistedTx(tx, { eventId: row.eventId }, row.event.title)
+      : null;
   await recordAuditEvent({
     client: tx,
     action: "EVENT_WALK_IN_REMOVED",
@@ -273,7 +281,19 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
     targetId: row.id,
     metadata: { eventId: row.eventId },
   });
-  return { id: row.id, eventId: row.eventId, eventInstanceId: row.eventInstanceId, userId: row.userId, guestName: row.guestName, createdAt: row.createdAt, checkedInAt: null };
+  return { removed: { id: row.id, eventId: row.eventId, eventInstanceId: row.eventInstanceId, userId: row.userId, guestName: row.guestName, createdAt: row.createdAt, checkedInAt: null }, promotedId };
+}
+
+/**
+ * Undoing a walk-in's check-in may delete the registration and promote from
+ * the waitlist, which counts places: take the Event row FOR UPDATE first (the
+ * lock a walk-in admission and a booking take), before `lockCheckInMode`'s
+ * FOR SHARE, so the lock is never upgraded mid-transaction. `isWalkIn` is set
+ * when the registration is created and never changes.
+ */
+async function lockWalkInEvent(tx: Prisma.TransactionClient, rsvpId: string): Promise<void> {
+  const row = await tx.rSVP.findUnique({ where: { id: rsvpId }, select: { isWalkIn: true, eventId: true } });
+  if (row?.isWalkIn && row.eventId) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${row.eventId} FOR UPDATE`;
 }
 
 export type UndoOutcome = { undone: boolean; walkInRemoved: boolean };
@@ -282,10 +302,13 @@ export type UndoOutcome = { undone: boolean; walkInRemoved: boolean };
 export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient, params: UndoParams): Promise<CommittedInTx<boolean> & { walkInRemoved: boolean }> {
   const day = params.day ?? null;
   if (day !== null && !isCheckInDayDate(day)) throw new Error("Invalid check-in day.");
+  await lockWalkInEvent(tx, params.rsvpId);
   const mode = await lockCheckInMode(tx, params.rsvpId);
   if (!modeMatches(mode, day)) throw new CheckInSettingsChangedError();
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
-  const removed = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId) : null;
+  const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId) : null;
+  const removed = walkIn?.removed ?? null;
+  const promotedId = walkIn?.promotedId ?? null;
   const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;
   return {
     result: undone,
@@ -293,6 +316,7 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
     afterCommit: () => {
       if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(committedDay ? { day: committedDay } : {}) });
       if (removed) emitWebhookEvent({ type: "registration.status_changed", rsvpId: removed.id, status: "CANCELLED", previousStatus: "CONFIRMED", snapshot: removed });
+      if (promotedId) emitWebhookEvent({ type: "registration.status_changed", rsvpId: promotedId, status: "CONFIRMED", previousStatus: "WAITLISTED" });
     },
   };
 }

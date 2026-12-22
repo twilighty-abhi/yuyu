@@ -12,7 +12,8 @@ export const runtime = "nodejs";
 
 /**
  * Public, bearer-token check-in state for one ticket. Deliberately returns
- * only `{ checkedIn, checkedInAt }` so a leaked link reveals nothing else.
+ * only `{ checkedIn, checkedInAt }` so a leaked link reveals nothing else
+ * (plus the event's check-in days for per-day check-in events).
  */
 export async function GET(request: Request, context: { params: Promise<{ token: string }> }) {
   const token = parseTicketToken((await context.params).token);
@@ -24,5 +25,5 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
   const ticket = await findTicketCheckIn(token);
   if (!ticket) return emptyTicketResponse(404);
 
-  return Response.json(toTicketCheckInState(ticket.checkedInAt), { headers: TICKET_STATE_BASE_HEADERS });
+  return Response.json(toTicketCheckInState(ticket), { headers: TICKET_STATE_BASE_HEADERS });
 }

@@ -31,8 +31,23 @@ export const checkInListNameSchema = z
   .refine((value) => !/\p{Cc}/u.test(value), "Use letters, numbers and punctuation only.");
 
 export const createCheckInListSchema = z
-  .object({ ...target, name: checkInListNameSchema, requiresEntryCheckIn: z.boolean().optional() })
+  .object({
+    ...target,
+    name: checkInListNameSchema,
+    requiresEntryCheckIn: z.boolean().optional(),
+    /**
+     * Events with per-day check-in (docs/DAILY_CHECK_IN.md): create one list
+     * per event day ("Lunch · Day 1", "Lunch · Day 2"…), each tied to its day.
+     */
+    eachDay: z.boolean().optional(),
+  })
   .strict();
+
+/** "Lunch · Day 2", cut so it fits the name limit. */
+export function perDayListName(base: string, dayNumber: number): string {
+  const suffix = ` · Day ${dayNumber}`;
+  return `${base.trim().slice(0, CHECK_IN_LIST_NAME_MAX - suffix.length).trimEnd()}${suffix}`;
+}
 
 export const updateCheckInListSchema = z
   .object({

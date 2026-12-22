@@ -219,6 +219,8 @@ export default async function EventPage({ params }: Props) {
       registrationOpen={
         event.status === "PUBLISHED" &&
         event.endDateTime > new Date() &&
+        // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
+        !event.eventGroupId &&
         !isRegistrationClosed(event)
       }
       registrationFull={event.capacity != null && confirmed >= event.capacity}

@@ -25,9 +25,8 @@ vi.mock("@/lib/rateLimit", () => ({
 vi.mock("@/lib/checkInStation", () => ({
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: mocks.createProof,
-  stationOpensAt: (start: Date) => new Date(start.getTime() - 24 * 60 * 60 * 1000),
   hasValidCheckInStationProof: () => true,
-  stationExpiresAt: () => new Date("2035-01-01T13:00:00.000Z"),
+  stationProofExpiresAt: (now: number) => new Date(now + 24 * 60 * 60 * 1000),
   verifyStationPin: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));
@@ -74,21 +73,23 @@ beforeEach(() => {
   mocks.rateLimit.mockResolvedValue(true);
   mocks.createProof.mockReturnValue("proof");
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+    // The commit re-reads the event's check-in mode under FOR SHARE: a whole-event event here.
+    $queryRaw: async () => [{ dailyCheckIn: false, startDateTime: new Date(0), endDateTime: new Date(1), timezone: "UTC", checkInDayStartMinute: 240 }],
     rSVP: { updateMany: mocks.updateMany, findUnique: mocks.rsvpFindUnique },
     checkInEvent: { create: mocks.checkInEventCreate },
   }));
 });
 
 describe("venue check-in station route", () => {
-  it("says a station is not open yet before its window, and closed after it", async () => {
-    mocks.createProof.mockReturnValue(null);
-    // The fixture event starts in 2035: unlocking now is too early.
+  it("opens with the PIN at any time, long before or after the event", async () => {
+    // The fixture event starts in 2035.
     const early = await POST(request("unlock", { pin: "12345678" }));
-    expect(early.status).toBe(401);
-    expect((await early.json()).error).toBe("This check-in station is not open yet. It opens 24 hours before the event starts.");
+    expect(early.status).toBe(200);
+    expect(early.headers.get("set-cookie")).toContain("station-proof=proof");
     mocks.eventFind.mockResolvedValue({ ...event, startDateTime: new Date("2020-01-01T10:00:00.000Z"), endDateTime: new Date("2020-01-01T12:00:00.000Z") });
     const late = await POST(request("unlock", { pin: "12345678" }));
-    expect((await late.json()).error).toBe("This check-in station has closed.");
+    expect(late.status).toBe(200);
+    expect(mocks.createProof).toHaveBeenLastCalledWith("event_1", 2, expect.any(Number));
   });
 
   it("rejects action-specific payloads before querying attendee data", async () => {

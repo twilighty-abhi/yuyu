@@ -37,6 +37,12 @@ export const attendeeListViewSchema = z
     kind: z.enum(ATTENDEE_KIND_FILTERS).optional().default("all"),
     team: z.enum(ATTENDEE_TEAM_FILTERS).optional().default("all"),
     attendance: z.enum(ATTENDEE_ATTENDANCE_FILTERS).optional().default("all"),
+    /**
+     * Events with per-day check-in (docs/DAILY_CHECK_IN.md): the day the
+     * checked-in chips mean. Callers keep it only when it is one of the
+     * event's days (`attendeeCheckInDay`); otherwise it is ignored.
+     */
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     cursor: z.string().trim().max(160).nullable().optional(),
   })
   .strict();
@@ -63,8 +69,25 @@ export function attendeeScopeWhere(scope: AttendeeScope): Prisma.RSVPWhereInput 
     : { eventInstanceId: scope.eventInstanceId, eventInstance: { series: { organisationId: scope.organisationId } } };
 }
 
-/** One status chip as a condition ("all" adds nothing). */
-export function attendeeStatusWhere(status: AttendeeStatusFilter): Prisma.RSVPWhereInput {
+/**
+ * The view's day if the event checks in each day separately and the day is
+ * one of its days; otherwise null (whole-event check-in, as before).
+ */
+export function attendeeCheckInDay(requested: string | null | undefined, eventDays: readonly string[] | null): string | null {
+  if (!requested || !eventDays) return null;
+  return eventDays.includes(requested) ? requested : null;
+}
+
+/**
+ * One status chip as a condition ("all" adds nothing). With `day` (a
+ * per-day check-in event's validated day) the checked-in chips count entry on
+ * that day only.
+ */
+export function attendeeStatusWhere(status: AttendeeStatusFilter, day?: string | null): Prisma.RSVPWhereInput {
+  if (day && (status === "checkedIn" || status === "notCheckedIn")) {
+    const onDay = { day: new Date(`${day}T00:00:00.000Z`) };
+    return status === "checkedIn" ? { dayCheckIns: { some: onDay } } : { status: "CONFIRMED", dayCheckIns: { none: onDay } };
+  }
   switch (status) {
     case "all":
       return {};
@@ -145,12 +168,13 @@ export function attendeeCursorWhere(cursor: string | null | undefined): Prisma.R
 }
 
 /** Query-string form of a view, for the filtered email export link. */
-export function attendeeViewSearchParams(view: Pick<AttendeeListView, "query" | "status" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter }): string {
+export function attendeeViewSearchParams(view: Pick<AttendeeListView, "query" | "status" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter; day?: string | null }): string {
   const params = new URLSearchParams();
   if (view.status !== "all") params.set("status", view.status);
   if (view.kind !== "all") params.set("kind", view.kind);
   if (view.team !== "all") params.set("team", view.team);
   if (view.attendance && view.attendance !== "all") params.set("attendance", view.attendance);
+  if (view.day) params.set("day", view.day);
   if (view.query.trim()) params.set("q", view.query.trim());
   return params.toString();
 }
@@ -163,6 +187,7 @@ export function parseAttendeeViewSearchParams(params: URLSearchParams): Attendee
     kind: params.get("kind") ?? undefined,
     team: params.get("team") ?? undefined,
     attendance: params.get("attendance") ?? undefined,
+    day: params.get("day") ?? undefined,
   });
   return parsed.success ? { ...parsed.data, cursor: null } : null;
 }

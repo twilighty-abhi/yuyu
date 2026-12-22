@@ -30,19 +30,23 @@ export type ActionResult<T = void> =
  * Machine-readable refusal reasons the mobile API passes through as error
  * codes (docs/MOBILE_API.md). The web shows only `error`.
  * - TEAM_REQUIRED: a TEAMS_ONLY event refusing a solo registration.
+ * - PASS_REQUIRED: an event in an event group refusing a registration made outside the group (docs/EVENT_GROUPS.md).
  * - TEAM_MEMBER: an individual approve/reject/promote/re-accept on an RSVP that belongs to a team.
  * - TEAM_INCOMPLETE: approving a team below the event's minimum team size.
  * - CAPACITY_FULL: approving or promoting a team with no free unit.
  * - JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE: judge-side refusals (JudgingRefusalCode in lib/core/judging.ts).
+ * - NOT_REGISTERED: a valid event-group pass scanned at an event of its group it isn't registered for.
  */
 export type ActionErrorCode =
   | "TEAM_REQUIRED"
+  | "PASS_REQUIRED"
   | "TEAM_MEMBER"
   | "TEAM_INCOMPLETE"
   | "CAPACITY_FULL"
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
-  | "NOT_VISIBLE";
+  | "NOT_VISIBLE"
+  | "NOT_REGISTERED";
 
 export async function createOrganisation(
   input: unknown,
@@ -200,6 +204,7 @@ const RESERVED_SLUGS = new Set([
   "super-admin",
   "api",
   "ticket",
+  "pass",
   "submit",
   "attend",
   "team",

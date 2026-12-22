@@ -11,13 +11,15 @@ const querySchema = z.object({
   q: z.string().trim().max(200).optional(),
   cursor: z.string().min(1).max(1024).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  /** Per-day check-in: `checkedIn` refers to this event day (`YYYY-MM-DD`). Ignored for other events. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 }).strict();
 
 export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/guests", canSeeGuests, async (request, _params, { event }) => {
   const query = parseQuery(request, querySchema);
   if ("response" in query) return query.response;
   const result = await listGuests(event, query.data);
-  return result ? mobileOk(result) : mobileError("INVALID_REQUEST", "Invalid cursor.");
+  return result ? mobileOk(result) : mobileError("INVALID_REQUEST", query.data.day ? "Invalid cursor or day." : "Invalid cursor.");
 });
 
 const addSchema = z.object({

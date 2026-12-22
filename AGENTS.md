@@ -20,7 +20,8 @@ Vitest, and Playwright. Deployment supports Docker standalone output and the Hel
 
 The product currently includes organisations and member roles, event
 collaborators with per-event grants, public/private events and RRULE-based
-series, event websites (programme, speakers, sponsors), custom RSVP forms and
+series, event groups (one-off events grouped as main entry or activities
+under shared settings and questions; passes to follow), event websites (programme, speakers, sponsors), custom RSVP forms and
 waitlists, team registration (team units for capacity, whole-team approval),
 hackathon submissions with judges, rubric scoring, awards and published
 results, event crew, organiser-sent attendance confirmation, event short
@@ -44,7 +45,7 @@ Read the relevant page in `docs/` before changing an unfamiliar product area:
   and deployment changes.
 - `docs/TESTING.md` for the appropriate verification level.
 - `docs/TEAMS.md` and `docs/HACKATHON.md` for team registration, judging and
-  results; `docs/PRODUCTION_RELEASE.md` for the release and upgrade runbook.
+  results; `docs/EVENT_GROUPS.md` for event groups; `docs/PRODUCTION_RELEASE.md` for the release and upgrade runbook.
 
 `prisma/schema.prisma` is authoritative for data model details. Do not infer a
 field, constraint, or cascade from a component alone.
@@ -173,6 +174,23 @@ field, constraint, or cascade from a component alone.
   link shared by hand) only by an owner/admin; never add an automatic send
   for either. Crew registrations
   (`RSVP.isCrew`) never count against capacity or receive attendance checks.
+- Per-day check-in (`lib/checkInDays.ts`, `docs/DAILY_CHECK_IN.md`) is opt-in per
+  event: pass a `day` to `commitCheckInProjection`/`commitUndoCheckInProjection`
+  only for `Event.dailyCheckIn` events (resolve it with `resolveCheckInDay`),
+  keep `RSVP.checkedInAt` as the earliest remaining day, and never accept a
+  day from the public venue station.
+- Event groups (`lib/core/eventGroups.ts`, `docs/EVENT_GROUPS.md`) are
+  owner/admin only and organisation-scoped. A grouped event registers only
+  through its group: keep the `eventGroupId` checks in `reserveRsvp`,
+  `updateEvent`, the question builder and Undo restore, each under the
+  `Event` row lock. Lock the `EventGroup` row before member `Event` rows,
+  and those in id order.
+- Event-group passes (`lib/core/groupPasses.ts`): a pass registration is an
+  ordinary `RSVP` with `passId` and `attendeeKey = "pass:<passId>"` (a CHECK
+  enforces it); never rebuild it from the email. The scan code (QR), view
+  token and manage token (stored only as a SHA-256 digest) are secrets: never
+  log, audit, webhook or show them in errors. A booking locks every chosen
+  `Event` row in one id-ordered statement before counting places.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

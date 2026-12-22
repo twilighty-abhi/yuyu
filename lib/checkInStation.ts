@@ -6,8 +6,13 @@ import bcrypt from "bcryptjs";
 // v2 intentionally avoids browsers retaining the old page-scoped v1 cookie,
 // which could not be sent to the station API endpoint.
 export const CHECK_IN_STATION_COOKIE = "yuyu.check-in-station.v2";
-export const CHECK_IN_STATION_GRACE_MS = 60 * 60 * 1000;
-export const CHECK_IN_STATION_EARLY_ACCESS_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long one PIN entry keeps a device unlocked. The station has no opening
+ * hours: it works whenever the organiser has a PIN set, and a new PIN or
+ * turning the station off locks every device at once (the proof is bound to
+ * the PIN version). The limit only means a forgotten device asks again.
+ */
+export const CHECK_IN_STATION_SESSION_MS = 24 * 60 * 60 * 1000;
 
 type StationProof = { eventId: string; version: number; expiresAt: number };
 
@@ -40,28 +45,19 @@ function signature(payload: string) {
   return crypto.createHmac("sha256", signingKey()).update(`check-in-station:${payload}`).digest("base64url");
 }
 
-export function stationExpiresAt(eventEnd: Date) {
-  return new Date(eventEnd.getTime() + CHECK_IN_STATION_GRACE_MS);
+/** When a proof created at `now` stops working; also the cookie's expiry. */
+export function stationProofExpiresAt(now = Date.now()) {
+  return new Date(now + CHECK_IN_STATION_SESSION_MS);
 }
 
-export function stationOpensAt(eventStart: Date) {
-  return new Date(eventStart.getTime() - CHECK_IN_STATION_EARLY_ACCESS_MS);
-}
-
-export function isCheckInStationOpen(eventStart: Date, eventEnd: Date, now = Date.now()) {
-  return now >= stationOpensAt(eventStart).getTime() && now < stationExpiresAt(eventEnd).getTime();
-}
-
-export function createCheckInStationProof(eventId: string, version: number, eventStart: Date, eventEnd: Date, now = Date.now()) {
-  const expiresAt = stationExpiresAt(eventEnd).getTime();
-  if (!isCheckInStationOpen(eventStart, eventEnd, now)) return null;
+export function createCheckInStationProof(eventId: string, version: number, now = Date.now()) {
+  const expiresAt = stationProofExpiresAt(now).getTime();
   const payload = Buffer.from(JSON.stringify({ eventId, version, expiresAt } satisfies StationProof)).toString("base64url");
   return `${payload}.${signature(payload)}`;
 }
 
-export function hasValidCheckInStationProof(value: string | undefined, eventId: string, version: number, eventStart: Date, eventEnd: Date, now = Date.now()) {
+export function hasValidCheckInStationProof(value: string | undefined, eventId: string, version: number, now = Date.now()) {
   if (!value) return false;
-  if (!isCheckInStationOpen(eventStart, eventEnd, now)) return false;
   const [payload, providedSignature, ...extra] = value.split(".");
   if (!payload || !providedSignature || extra.length > 0) return false;
   const expectedSignature = signature(payload);
@@ -73,8 +69,9 @@ export function hasValidCheckInStationProof(value: string | undefined, eventId: 
     return decoded.eventId === eventId
       && decoded.version === version
       && Number.isSafeInteger(decoded.expiresAt)
-      && decoded.expiresAt === stationExpiresAt(eventEnd).getTime()
-      && decoded.expiresAt > now;
+      && decoded.expiresAt > now
+      // A proof never outlives one session, even if the signing rules change.
+      && decoded.expiresAt <= now + CHECK_IN_STATION_SESSION_MS;
   } catch {
     return false;
   }

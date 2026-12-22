@@ -22,6 +22,11 @@ export type ReadinessInput = {
   sessionCount: number;
   registrationFieldCount: number;
   stationPinSet: boolean;
+  /**
+   * Per-day check-in (docs/DAILY_CHECK_IN.md): whether the event runs on
+   * several days (so it can use it) and whether it is on. Omitted: not shown.
+   */
+  dailyCheckIn?: { eligible: boolean; enabled: boolean };
   approvalRequired: boolean;
   pendingApprovals: number;
   /** TEAM events: pending requests are counted as units (each team once, each solo registrant once). */
@@ -40,7 +45,8 @@ export type ReadinessInput = {
   permissions: Pick<
     EventCapabilities,
     "canPublish" | "canEditEventDetails" | "canManageSchedule" | "canEditRegistrationForm" | "canManageCheckInStation" | "canManageRegistrations" | "canSendEmails"
-  >;
+  > &
+    Partial<Pick<EventCapabilities, "canManageCheckInLists">>;
 };
 
 function plural(count: number, one: string, many = `${one}s`) {
@@ -101,6 +107,15 @@ export function readinessItems(input: ReadinessInput): ReadinessItem[] {
       input.stationPinSet
         ? { key: "pin", label: "Check-in station PIN", done: true }
         : { key: "pin", label: "No check-in station PIN", done: false, action: { kind: "tab", label: "Set up", tab: "check-in" } },
+    );
+  }
+
+  // A multi-day event: say how check-in counts, with a way to change it. Not a to-do either way.
+  if (can.canManageCheckInLists && input.dailyCheckIn && (input.dailyCheckIn.eligible || input.dailyCheckIn.enabled)) {
+    items.push(
+      input.dailyCheckIn.enabled
+        ? { key: "daily-check-in", label: "Check-in · separate for each day", done: true, action: { kind: "tab", label: "Change", tab: "check-in" } }
+        : { key: "daily-check-in", label: "Check-in · once for the whole event", done: true, action: { kind: "tab", label: "Change", tab: "check-in" } },
     );
   }
 

@@ -89,6 +89,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
       registrationClosesAt: true,
       registrationLeadMinutes: true,
       registrationMode: true,
+      eventGroupId: true,
       page: { select: { accentColor: true, isPublished: true } },
       feedbackForm: { select: { isOpen: true } },
     },

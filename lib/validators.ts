@@ -2,6 +2,7 @@ import { BroadcastAttendanceFilter, EventPrivacyType, EventStatus, RegistrationM
 import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
 import { z } from "zod";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
+import { isReservedEventSlug } from "@/lib/slug";
 import { isUploadedImageUrl } from "@/lib/uploadUrl";
 import { BROADCAST_DESIGN_IDS, DEFAULT_BROADCAST_DESIGN } from "@/lib/email/broadcastDesigns";
 import { BROADCAST_BODY_MAX, BROADCAST_STARTER_TEMPLATES, BROADCAST_SUBJECT_MAX } from "@/lib/broadcastTemplate";
@@ -552,7 +553,8 @@ export const updateEventSlugSchema = z.object({
     .trim()
     .min(2, "Slug must be at least 2 characters")
     .max(64)
-    .regex(slugRegex, "Use lowercase letters, numbers, and single hyphens"),
+    .regex(slugRegex, "Use lowercase letters, numbers, and single hyphens")
+    .refine((value) => !isReservedEventSlug(value), "That address is reserved. Choose another."),
 });
 
 export const cloneEventSchema = z.object({
@@ -698,12 +700,21 @@ export const deleteSeriesSchema = orgScoped.extend({
   eventSeriesId: z.string().trim().min(1),
 });
 
+/**
+ * The event day a desk check-in, undo or lookup applies to, for events with
+ * per-day check-in (docs/DAILY_CHECK_IN.md): `YYYY-MM-DD`, one of the event's
+ * days (checked by resolveCheckInDay). Omitted means today; ignored by
+ * events without per-day check-in.
+ */
+export const checkInDayInputSchema = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a day of this event.").nullable().optional();
+
 export const checkInByTokenSchema = z
   .object({
     organisationSlug: z.string().trim().min(1).max(120),
     eventId: z.string().trim().min(1).max(128),
     rawInput: z.string().trim().min(1).max(2048),
     force: z.boolean().optional(),
+    day: checkInDayInputSchema,
   })
   .strict();
 
@@ -712,6 +723,7 @@ export const undoCheckInSchema = z
     organisationSlug: z.string().trim().min(1).max(120),
     eventId: z.string().trim().min(1).max(128),
     rsvpId: z.string().trim().min(1).max(128),
+    day: checkInDayInputSchema,
   })
   .strict();
 
@@ -720,6 +732,7 @@ export const attendeeLookupSchema = z
     organisationSlug: z.string().trim().min(1).max(120),
     eventId: z.string().trim().min(1).max(128),
     query: z.string().trim().min(2).max(200),
+    day: checkInDayInputSchema,
   })
   .strict();
 
@@ -729,6 +742,7 @@ export const checkInByRsvpIdSchema = z
     eventId: z.string().trim().min(1).max(128),
     rsvpId: z.string().trim().min(1).max(128),
     force: z.boolean().optional(),
+    day: checkInDayInputSchema,
   })
   .strict();
 
@@ -748,6 +762,12 @@ export const syncOfflineCheckInsSchema = offlineCheckInRosterSchema.extend({
           clientMutationId: z.string().trim().min(8).max(128),
           checkedInAt: z.string().datetime(),
           force: z.boolean().optional().default(false),
+          /**
+           * Per-day check-in (docs/DAILY_CHECK_IN.md): the event day the scan
+           * counts for. Optional: older clients send none, and the day the
+           * scan time falls on is used.
+           */
+          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         })
         .strict(),
     )
@@ -1082,3 +1102,36 @@ export const attendanceReplySchema = z.object({
     // Control characters never reach a stored note or the CSV.
     .transform((note) => note.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, " ").trim()),
 }).strict();
+
+/* ---------- Event groups (docs/EVENT_GROUPS.md) ---------- */
+
+const boolInput = z.preprocess((v) => v === true || v === "true" || v === "on", z.boolean());
+const intInput = (min: number, max: number) =>
+  z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : Number(v)), z.number().int().min(min).max(max));
+
+/** Details and settings an organiser sets on an event group. Wall-clock times are read in `timezone`. */
+export const eventGroupInputSchema = withZonedDateTimes(
+  ["startDateTime", "endDateTime"],
+  z
+    .object({
+      title: z.string().trim().min(1, "Title is required").max(200),
+      description: z.string().trim().max(10_000).optional().default(""),
+      coverImageUrl: coverImageUrlSchema,
+      startDateTime: z.coerce.date(),
+      endDateTime: z.coerce.date(),
+      timezone: timeZoneSchema,
+      location: z.string().trim().max(500).optional().default(""),
+      mapLinkUrl: optionalHttpUrlSchema,
+      maxPeoplePerBooking: intInput(1, 20).optional().default(1),
+      collectMinorDetails: boolInput.optional().default(false),
+      minorAgeLimit: intInput(1, 25).optional().default(18),
+      activitiesNeedMainEntry: boolInput.optional().default(false),
+      /** Public group page accent, "#rrggbb"; "" clears it. Omitted keeps the stored value. */
+      accentColor: z
+        .union([z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Choose a valid colour.").transform((value) => value.toLowerCase()), z.literal("")])
+        .optional(),
+    })
+    .strict()
+    .refine((data) => data.endDateTime > data.startDateTime, { message: "End must be after start.", path: ["endDateTime"] }),
+);
+export type EventGroupInput = z.infer<typeof eventGroupInputSchema>;

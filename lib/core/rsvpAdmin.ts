@@ -3,6 +3,7 @@ import "server-only";
 import { Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { deleteRsvpSchema, manualRsvpSchema, restoreRsvpSchema, updateRsvpRegistrationSchema } from "@/lib/validators";
@@ -107,7 +108,9 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
         where: { id: rsvp.id },
         data: {
           ...guestUpdate,
-          ...(rsvp.userId ? {} : { attendeeKey: `guest:${guestEmail}` }),
+          // A pass registration's key is its pass (docs/EVENT_GROUPS.md): people in
+          // one booking share the contact's email, so never rebuild it from email.
+          ...(rsvp.userId || rsvp.passId ? {} : { attendeeKey: `guest:${guestEmail}` }),
         },
       });
       await tx.rsvpAnswer.deleteMany({ where: { rsvpId: rsvp.id } });
@@ -150,6 +153,8 @@ const snapshotSchema = z.object({
   createdAt: z.string().datetime(),
   /** Team the RSVP belonged to (TEAM events); restored into it only if it still exists with room. */
   teamId: z.string().min(1).max(128).nullable().optional(),
+  /** Event-group pass the RSVP belonged to; restored only onto that same pass (docs/EVENT_GROUPS.md). */
+  passId: z.string().min(1).max(128).nullable().optional(),
   answers: z.array(z.object({
     fieldId: z.string().min(1),
     valueText: z.string().nullable(),
@@ -159,6 +164,8 @@ const snapshotSchema = z.object({
   })).max(200),
   /** A solo registrant's project and its judging record (docs/HACKATHON.md), recreated on undo. */
   submission: submissionSnapshotSchema.nullable().optional(),
+  /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md); optional for older snapshots. */
+  dayCheckIns: dayCheckInSnapshotSchema,
   /** Custom check-in list records, restored for lists that still belong to the event. */
   listCheckIns: z.array(z.object({
     listId: z.string().min(1).max(128),
@@ -206,6 +213,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       answers: true,
       event: { select: { slug: true, registrationMode: true } },
       checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } },
+      dayCheckIns: dayCheckInSnapshotSelect,
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -224,6 +232,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
     createdAt: rsvp.createdAt.toISOString(),
     ...(teamEvent ? { teamId: rsvp.teamId } : {}),
+    ...(rsvp.passId ? { passId: rsvp.passId } : {}),
     answers: rsvp.answers.map((answer) => ({
       fieldId: answer.fieldId,
       valueText: answer.valueText,
@@ -236,6 +245,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       checkedInAt: record.checkedInAt.toISOString(),
       source: record.source,
     })),
+    ...(rsvp.dayCheckIns.length ? { dayCheckIns: toDayCheckInSnapshot(rsvp.dayCheckIns) } : {}),
   };
 
   const promotedWebhooks: RegistrationStatusWebhook[] = [];
@@ -352,6 +362,29 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
     const restored = await prisma.$transaction(async (tx) => {
       let status = snapshot.data.status;
       let teamId: string | null = null;
+      if (snapshot.data.eventId) {
+        // An event that joined an event group since the delete registers only
+        // through the group (docs/EVENT_GROUPS.md); same lock as joining.
+        await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${snapshot.data.eventId} FOR UPDATE`;
+        const grouped = await tx.event.findUnique({ where: { id: snapshot.data.eventId }, select: { eventGroupId: true } });
+        const passId = snapshot.data.passId ?? null;
+        if (grouped?.eventGroupId) {
+          // Only a registration made with a pass of this same group comes back,
+          // onto that pass, and only if the pass has no registration here now.
+          const pass = passId ? await tx.pass.findUnique({ where: { id: passId }, select: { eventGroupId: true } }) : null;
+          if (!passId || !pass || pass.eventGroupId !== grouped.eventGroupId) {
+            refusal = "This RSVP cannot be restored because the event is now part of an event group.";
+            return null;
+          }
+          if (await tx.rSVP.findUnique({ where: { eventId_passId: { eventId: snapshot.data.eventId, passId } }, select: { id: true } })) {
+            refusal = "This RSVP cannot be restored because the pass is already registered for this event.";
+            return null;
+          }
+        } else if (passId) {
+          refusal = "This RSVP cannot be restored because the event is no longer part of its event group.";
+          return null;
+        }
+      }
       if (snapshot.data.teamId && snapshot.data.eventId) {
         // A team member goes back into their team (taking its current status)
         // only if it still exists with room; joining never uses a unit.
@@ -379,6 +412,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           guestName: snapshot.data.guestName,
           status,
           ...(teamId ? { teamId } : {}),
+          ...(snapshot.data.passId ? { passId: snapshot.data.passId } : {}),
           attendeeKey: snapshot.data.attendeeKey,
           checkInToken: snapshot.data.checkInToken,
           checkedInAt: snapshot.data.checkedInAt ? new Date(snapshot.data.checkedInAt) : null,
@@ -394,6 +428,9 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
       });
       if (snapshot.data.submission && snapshot.data.eventId && !teamId) {
         await restoreSubmissionSnapshotTx(tx, snapshot.data.submission, { eventId: snapshot.data.eventId, rsvpId: created.id });
+      }
+      if (snapshot.data.eventId) {
+        await restoreDayCheckInsTx(tx, [{ rsvpId: created.id, eventId: snapshot.data.eventId, snapshot: snapshot.data.dayCheckIns }]);
       }
       const listCheckIns = snapshot.data.listCheckIns ?? [];
       if (snapshot.data.eventId && listCheckIns.length > 0) {

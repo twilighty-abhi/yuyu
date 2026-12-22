@@ -53,12 +53,35 @@ export type AccountExportSource = {
     submission?: ExportSubmission | null;
     /** The user's own attendance confirmation reply; its token hash is never read. */
     attendanceCheck?: { sentAt: Date; response: AttendanceResponse | null; respondedAt: Date | null; note: string | null } | null;
+    /** Per-day check-in events (docs/DAILY_CHECK_IN.md): each day the user was checked in. */
+    dayCheckIns?: Array<{ day: Date; checkedInAt: Date }>;
   }>;
   feedback: Array<{
     submittedAt: Date;
     certificateToken: string | null;
     form: { event: { title: string; organisation: { name: string } } };
     answers: Array<AnswerValue & { fieldLabel: string }>;
+  }>;
+  /**
+   * Event-group bookings the user made while signed in (docs/EVENT_GROUPS.md).
+   * Optional so older callers keep working. Scan codes, view tokens and the
+   * manage token hash are never read.
+   */
+  passBookings?: Array<{
+    contactName: string;
+    contactEmail: string;
+    createdAt: Date;
+    guardianConsentAt: Date | null;
+    eventGroup: { title: string; organisation: { name: string } };
+    answers: Array<AnswerValue & { passId: string | null; field: { label: string } }>;
+    passes: Array<{
+      id: string;
+      name: string;
+      isMinor: boolean;
+      guardianName: string | null;
+      guardianPhone: string | null;
+      rsvps: Array<{ status: RsvpStatus; checkedInAt: Date | null; event: { title: string; startDateTime: Date } | null }>;
+    }>;
   }>;
   collaborations: Array<{
     permissions: EventPermission[];
@@ -122,6 +145,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         status: rsvp.status,
         registeredAt: rsvp.createdAt.toISOString(),
         checkedInAt: iso(rsvp.checkedInAt),
+        ...(rsvp.dayCheckIns?.length ? { dayCheckIns: rsvp.dayCheckIns.map((row) => ({ day: row.day.toISOString().slice(0, 10), checkedInAt: row.checkedInAt.toISOString() })) } : {}),
         team: rsvp.team?.name ?? null,
         teamRole: rsvp.team ? (rsvp.id != null && rsvp.team.leaderRsvpId === rsvp.id ? "leader" : "member") : null,
         answers: rsvp.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
@@ -161,6 +185,23 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       certificateIssued: Boolean(response.certificateToken),
       answers: response.answers.map((answer) => ({ question: answer.fieldLabel, answer: answerValue(answer) })),
     })),
+    eventGroupBookings: cap(source.passBookings ?? []).map((booking) => ({
+      group: booking.eventGroup.title,
+      organisation: booking.eventGroup.organisation.name,
+      contactName: booking.contactName,
+      contactEmail: booking.contactEmail,
+      bookedAt: booking.createdAt.toISOString(),
+      guardianConsentAt: iso(booking.guardianConsentAt),
+      answers: booking.answers.filter((answer) => answer.passId === null).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
+      people: booking.passes.map((pass) => ({
+        name: pass.name,
+        isMinor: pass.isMinor,
+        guardianName: pass.guardianName,
+        guardianPhone: pass.guardianPhone,
+        answers: booking.answers.filter((answer) => answer.passId === pass.id).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
+        events: pass.rsvps.flatMap((rsvp) => (rsvp.event ? [{ event: rsvp.event.title, startsAt: rsvp.event.startDateTime.toISOString(), status: rsvp.status, checkedInAt: iso(rsvp.checkedInAt) }] : [])),
+      })),
+    })),
     eventCollaborations: cap(source.collaborations).flatMap((collaboration) => {
       const target = collaboration.event ?? collaboration.series;
       if (!target) return [];
@@ -177,6 +218,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       registrations: source.registrations.length > ACCOUNT_EXPORT_LIMIT,
       feedback: source.feedback.length > ACCOUNT_EXPORT_LIMIT,
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
+      eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }
@@ -205,7 +247,7 @@ const submissionSelect = {
  */
 export async function loadAccountExportSource(userId: string): Promise<AccountExportSource | null> {
   const take = ACCOUNT_EXPORT_LIMIT + 1;
-  const [user, signInProviders, memberships, registrations, feedback, collaborations] = await Promise.all([
+  const [user, signInProviders, memberships, registrations, feedback, collaborations, passBookings] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { name: true, email: true, emailVerified: true, createdAt: true, mfaEnabledAt: true },
@@ -231,6 +273,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
         submission: { select: submissionSelect },
         // The reply, its time and note; the check's token hash is never read.
         attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
+        dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
         event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
         eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
         answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
@@ -259,7 +302,32 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
         series: { select: { title: true, organisation: { select: { name: true } } } },
       },
     }),
+    prisma.passBooking.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take,
+      select: {
+        contactName: true,
+        contactEmail: true,
+        createdAt: true,
+        guardianConsentAt: true,
+        eventGroup: { select: { title: true, organisation: { select: { name: true } } } },
+        answers: { select: { ...answerSelect, passId: true, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 2000 },
+        passes: {
+          orderBy: { sortOrder: "asc" },
+          take: 50,
+          select: {
+            id: true,
+            name: true,
+            isMinor: true,
+            guardianName: true,
+            guardianPhone: true,
+            rsvps: { select: { status: true, checkedInAt: true, event: { select: { title: true, startDateTime: true } } }, take: 500 },
+          },
+        },
+      },
+    }),
   ]);
   if (!user) return null;
-  return { user, signInProviders, memberships, registrations, feedback, collaborations };
+  return { user, signInProviders, memberships, registrations, feedback, collaborations, passBookings };
 }

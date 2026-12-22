@@ -1,4 +1,4 @@
-Instance settings control the services every organisation on this server depends on: who may create an account, how email is sent, whether Google sign-in is offered, where operational alerts go, and what the **Operations** page reports about backups. Changes apply on every server straight away, without a restart.
+Instance settings control the services every organisation on this server depends on: who may create an account, how email is sent, whether Google sign-in is offered, where operational alerts go, what the **Operations** page reports about backups, and the hosting credit on the public pages. Changes apply on every server straight away, without a restart.
 
 <Callout kind="permission">
 
@@ -69,6 +69,21 @@ Yuyu can post problems to a Mattermost or Slack-compatible incoming webhook: ser
 </Steps>
 
 Once saved, only the host name is shown (**Currently sending to**), because the address itself works like a password. Choose **Remove webhook** to delete it. Alert text has email addresses, links and tokens removed before it is sent, repeats are grouped, and each server sends at most 30 alerts a minute. Other servers pick up a change within a minute.
+
+## Hosting credit
+
+The **About** page has a "Hosted on" card, and the site and event footers end with a short "Hosted on" credit. By default they credit IdliStack, with its logo and a link to its website. Under **Hosting credit** you can change or hide them.
+
+<Steps>
+
+1. Turn off **Show the hosting credit** to hide the About page card and the footer credit everywhere.
+2. To credit another provider, enter its **Provider name** (plain text, up to 60 characters) and, if you like, a **Link** starting with `https://`. Without a link the name is shown as plain text.
+3. Optionally enter a one-line **Description** for the About page card (up to 300 characters). Left blank, the card says "This copy of Yuyu runs on" followed by the provider's name.
+4. Choose **Save hosting credit**.
+
+</Steps>
+
+Only the default provider has a logo, and you can switch it off with **Show the built-in IdliStack logo**. Another provider is shown by its name, because the credit never loads images from other websites. Choose **Reset to default** to go back to the built-in credit. The server you saved on shows the change straight away; other servers pick it up within a minute.
 
 ## Good to know
 

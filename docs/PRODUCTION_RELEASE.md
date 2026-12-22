@@ -284,3 +284,115 @@ COMMIT;
 Mark it with `npx prisma migrate resolve --rolled-back <migration_name>`, fix
 the cause (usually a lock held by another session), and run
 `npm run db:deploy` again.
+
+## Migrations after the 2026-10-27 release
+
+These apply on top of the release above, in order, with `npm run db:deploy`.
+Each entry gives its lock profile (details in
+[Recent schema migrations](production-operations.md#recent-schema-migrations))
+and its rollback note.
+
+### `20261222000000_event_groups`
+
+- **What it adds.** [Event groups](EVENT_GROUPS.md): two new enum types,
+  `EventGroupRole` (`MAIN_ENTRY`, `ACTIVITY`) and `GroupQuestionScope`
+  (`BOOKING`, `PERSON`); the `EventGroup` and `EventGroupField` tables; and
+  nullable `Event.eventGroupId` and `Event.groupRole`. No existing enum gains
+  a value, and no existing row changes.
+- **Locks.** `ALTER TABLE "Event"` takes a brief ACCESS EXCLUSIVE lock (no
+  rewrite). The foreign key and the `Event_group_role_pair` CHECK are
+  validated in the same transaction, a scan of `Event` under that lock, and
+  `Event_eventGroupId_idx` builds on an all-NULL column; on any realistic
+  event table this is well under a second. Follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or tables, so an image-only rollback keeps working. It does not
+  know about groups, though: grouped events would accept ordinary
+  registrations again and could be switched to team, invite-only or approval
+  registration. Before rolling back, detach the events if any group exists:
+
+  ```sql
+  SELECT count(*) FROM "EventGroup";
+  UPDATE "Event" SET "eventGroupId" = NULL, "groupRole" = NULL WHERE "eventGroupId" IS NOT NULL;
+  ```
+
+  Re-adding them after rolling forward is done from the dashboard. The
+  tables and types can stay; a later migration of the same feature will
+  build on them.
+
+### `20261223000000_group_passes`
+
+- **What it adds.** [Event-group passes](EVENT_GROUPS.md#bookings-and-passes):
+  the `PassBooking`, `Pass` and `PassAnswer` tables (cascading from
+  `EventGroup` and `PassBooking`); nullable `RSVP.passId` (foreign key
+  `ON DELETE NO ACTION`, unique with `eventId`, indexed); nullable
+  `EventGroup.accentColor`; and the CHECKs `RSVP_pass_attendee_key`,
+  `RSVP_crew_without_pass` and `EventGroup_accent_color_hex`. No enum
+  changes, and no existing row changes. It also adds the outbox kind
+  `group-booking`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`, so messages the
+  previous release's worker failed while both releases ran are requeued once.
+- **Locks.** `ALTER TABLE "RSVP" ADD COLUMN` (nullable, no default, no
+  rewrite) takes ACCESS EXCLUSIVE on `RSVP`, held for the whole migration
+  transaction: the two new `RSVP` indexes build on an all-NULL column, and
+  the two `RSVP` CHECKs each scan the table. Reads and writes on `RSVP`
+  (registrations, check-ins, guest lists) wait until it commits, typically a
+  few seconds on a large instance. Run it outside a live event's check-in.
+  Follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or tables, so an image-only rollback keeps working, with these
+  effects: pass registrations show in guest lists as ordinary guests under
+  the contact's email; their attendee keys (`pass:<id>`) don't collide with
+  anything the old release writes; the `/pass/` pages and the group page
+  404; and `group-booking` emails still queued fail permanently on the old
+  worker (they are requeued once by the next release). Groups can't be
+  published yet, so on a real instance only organiser previews have created
+  bookings. Detach grouped events first, as for `20261222000000_event_groups`
+  above, so they stop refusing ordinary registrations under the old code.
+  On the old release, editing a pass registration in Guests rebuilds its
+  attendee key as `guest:<email>`, which the `RSVP_pass_attendee_key` CHECK
+  refuses (an error, nothing saved); delete pass registrations instead of
+  editing them while rolled back.
+- **Before deploying.** The new routes take over two paths: an event whose
+  slug is exactly `g` loses its sub-pages under `/{org}/g/…` to the group
+  page, and an organisation whose slug is `pass` loses its pages to
+  `/pass/…`. New slugs can't be either any more, but check existing data and
+  rename any match first:
+
+  ```sql
+  SELECT "id", "organisationId", "slug" FROM "Event" WHERE "slug" IN ('g', 'i');
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'pass';
+  ```
+
+### `20261225000000_daily_check_in`
+
+- **What it adds.** [Separate check-in for each day](DAILY_CHECK_IN.md):
+  `Event.dailyCheckIn` (default `false`) and `Event.checkInDayStartMinute`
+  (default 240) with the `Event_check_in_day_start_range` CHECK; nullable
+  `CheckInEvent.day` and `CheckInList.eventDay`; and the `RsvpDayCheckIn`
+  table with the `RsvpDayCheckIn_known_source` CHECK, which adds the new
+  source `enable-backfill`. No enum changes, and no existing row changes:
+  every event keeps the setting off and every existing check-in history row
+  keeps `day` `NULL`.
+- **Locks.** `ALTER TABLE` on `Event`, `CheckInEvent` and `CheckInList`
+  takes ACCESS EXCLUSIVE on each, held until commit through the CHECK
+  validation (a scan of `Event`). The new columns have constant defaults or
+  none, so nothing is rewritten and the migration is quick, but reads and
+  writes of those tables, including check-in, wait for it. Run it outside
+  doors-open hours and follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or table, so an image-only rollback keeps working, but it checks
+  in once per event: per-day events behave as whole-event check-in again, and
+  their day rows are ignored. `RSVP.checkedInAt` already holds each person's
+  first entry, so nobody looks un-checked-in. If you roll back during a
+  multi-day event, tell the door teams that a person checked in on an earlier
+  day will show as "Already checked in". To see which events use the
+  setting first:
+
+  ```sql
+  SELECT count(*) FROM "Event" WHERE "dailyCheckIn";
+  ```
+
+  The columns and table can stay; rolling forward picks the day rows up
+  again.

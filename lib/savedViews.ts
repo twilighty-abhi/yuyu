@@ -31,14 +31,16 @@ export const SAVED_VIEWS_PER_USER_LIMIT = 50;
 /** Most views (own and shared) a Views menu lists. */
 export const SAVED_VIEWS_LIST_LIMIT = 100;
 
-type ParamSpec = { kind: "enum"; values: readonly string[]; fallback: string } | { kind: "text" };
+type ParamSpec = { kind: "enum"; values: readonly string[]; fallback: string } | { kind: "text" } | { kind: "pattern"; pattern: RegExp };
 
 const text: ParamSpec = { kind: "text" };
+/** A `YYYY-MM-DD` check-in day (per-day check-in events). The list ignores a day the event doesn't have. */
+const checkInDay: ParamSpec = { kind: "pattern", pattern: /^\d{4}-\d{2}-\d{2}$/ };
 const choice = (values: readonly string[]): ParamSpec => ({ kind: "enum", values, fallback: "all" });
 
 /** Every surface's URL params and what each may hold ("all" is the default and is never written). */
 export const SURFACE_PARAMS: Record<SavedViewSurfaceKey, Record<string, ParamSpec>> = {
-  GUESTS_PEOPLE: { status: choice(ATTENDEE_STATUS_FILTERS), kind: choice(ATTENDEE_KIND_FILTERS), team: choice(ATTENDEE_TEAM_FILTERS), attendance: choice(ATTENDEE_ATTENDANCE_FILTERS), q: text },
+  GUESTS_PEOPLE: { status: choice(ATTENDEE_STATUS_FILTERS), kind: choice(ATTENDEE_KIND_FILTERS), team: choice(ATTENDEE_TEAM_FILTERS), attendance: choice(ATTENDEE_ATTENDANCE_FILTERS), day: checkInDay, q: text },
   GUESTS_TEAMS: { status: choice(ORGANISER_TEAM_FILTERS), q: text },
   JUDGING_SUBMISSIONS: { status: choice(SUBMISSION_VIEW_FILTERS), q: text },
   JUDGING_RESULTS: { scored: choice(RESULTS_SCORE_FILTERS), q: text },
@@ -86,6 +88,8 @@ export function sanitizeViewParams(surface: SavedViewSurfaceKey, raw: unknown): 
     const rule = spec[key]!;
     if (rule.kind === "enum") {
       if (rule.values.includes(value) && value !== rule.fallback) out[key] = value;
+    } else if (rule.kind === "pattern") {
+      if (rule.pattern.test(value)) out[key] = value;
     } else {
       const cleaned = cleanText(value);
       if (cleaned && cleaned.length <= VIEW_QUERY_MAX_LENGTH) out[key] = cleaned;
@@ -137,7 +141,7 @@ export function sameViewParams(surface: SavedViewSurfaceKey, a: ViewParams, b: V
 
 /** The value of one param, or the surface default ("all", or "" for text). */
 export function viewParam(params: ViewParams, key: string): string {
-  return params[key] ?? (key === "q" ? "" : "all");
+  return params[key] ?? (key === "q" || key === "day" ? "" : "all");
 }
 
 export type ViewPreset = { id: string; label: string; params: ViewParams; teamModeOnly?: boolean };

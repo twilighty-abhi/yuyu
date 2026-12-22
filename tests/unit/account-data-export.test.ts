@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   rsvps: vi.fn(),
   responses: vi.fn(),
   collaborators: vi.fn(),
+  passBookings: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -22,6 +23,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   rSVP: { findMany: mocks.rsvps },
   eventFeedbackResponse: { findMany: mocks.responses },
   eventCollaborator: { findMany: mocks.collaborators },
+  passBooking: { findMany: mocks.passBookings },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";
@@ -132,6 +134,60 @@ describe("account data export shaping", () => {
   });
 });
 
+describe("account data export: event-group bookings", () => {
+  it("lists the user's bookings, people, answers and events, never pass secrets", () => {
+    const source = pollutedSource();
+    const passSecrets = { scanCode: "yyp_" + "s".repeat(27), viewToken: "v".repeat(43), manageTokenHash: "h".repeat(64) };
+    (source as unknown as { passBookings: unknown }).passBookings = [{
+      contactName: "Ada Lovelace",
+      contactEmail: "ada@example.test",
+      createdAt: new Date("2030-02-10T00:00:00Z"),
+      guardianConsentAt: new Date("2030-02-10T00:00:00Z"),
+      manageTokenHash: passSecrets.manageTokenHash,
+      eventGroup: { title: "Science Weekend", organisation: { name: "Analytical Society" } },
+      answers: [
+        { passId: null, valueText: "+14155550123", valueBool: null, valueNumber: null, valueDate: null, field: { label: "Phone" } },
+        { passId: "pass_1", valueText: "M", valueBool: null, valueNumber: null, valueDate: null, field: { label: "T-shirt size" } },
+      ],
+      passes: [{
+        id: "pass_1",
+        name: "Young Ada",
+        isMinor: true,
+        guardianName: "Ada Lovelace",
+        guardianPhone: "+14155550123",
+        scanCode: passSecrets.scanCode,
+        viewToken: passSecrets.viewToken,
+        rsvps: [{ status: "CONFIRMED", checkedInAt: null, checkInToken: SECRETS.checkInToken, event: { title: "Day one", startDateTime: new Date("2030-03-01T09:00:00Z") } }],
+      }],
+    }];
+    const data = buildAccountDataExport(source, new Date("2030-04-01T00:00:00Z"));
+    expect(data.eventGroupBookings).toEqual([{
+      group: "Science Weekend",
+      organisation: "Analytical Society",
+      contactName: "Ada Lovelace",
+      contactEmail: "ada@example.test",
+      bookedAt: "2030-02-10T00:00:00.000Z",
+      guardianConsentAt: "2030-02-10T00:00:00.000Z",
+      answers: [{ question: "Phone", answer: "+14155550123" }],
+      people: [{
+        name: "Young Ada",
+        isMinor: true,
+        guardianName: "Ada Lovelace",
+        guardianPhone: "+14155550123",
+        answers: [{ question: "T-shirt size", answer: "M" }],
+        events: [{ event: "Day one", startsAt: "2030-03-01T09:00:00.000Z", status: "CONFIRMED", checkedInAt: null }],
+      }],
+    }]);
+    const json = JSON.stringify(data);
+    for (const value of Object.values(passSecrets)) expect(json).not.toContain(value);
+    for (const key of ["scanCode", "viewToken", "manageTokenHash"]) expect(json).not.toContain(`"${key}`);
+  });
+
+  it("is an empty list for older sources without bookings", () => {
+    expect(buildAccountDataExport(pollutedSource()).eventGroupBookings).toEqual([]);
+  });
+});
+
 describe("account data export route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -143,6 +199,7 @@ describe("account data export route", () => {
     mocks.rsvps.mockResolvedValue([]);
     mocks.responses.mockResolvedValue([]);
     mocks.collaborators.mockResolvedValue([]);
+    mocks.passBookings.mockResolvedValue([]);
   });
 
   it("requires a signed-in user and reads nothing otherwise", async () => {
@@ -150,7 +207,7 @@ describe("account data export route", () => {
     const response = await GET();
     expect(response.status).toBe(401);
     expect(response.headers.get("cache-control")).toContain("no-store");
-    for (const query of [mocks.user, mocks.memberships, mocks.rsvps, mocks.responses, mocks.collaborators]) expect(query).not.toHaveBeenCalled();
+    for (const query of [mocks.user, mocks.memberships, mocks.rsvps, mocks.responses, mocks.collaborators, mocks.passBookings]) expect(query).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
@@ -177,6 +234,10 @@ describe("account data export route", () => {
     expect(mocks.rsvps.mock.calls[0][0].where).toEqual({ userId: "user_1" });
     expect(mocks.responses.mock.calls[0][0].where).toEqual({ rsvp: { is: { userId: "user_1" } } });
     expect(mocks.collaborators.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    // Pass secrets are never selected.
+    const bookingSelect = JSON.stringify(mocks.passBookings.mock.calls[0][0].select);
+    for (const key of ["manageTokenHash", "scanCode", "viewToken"]) expect(bookingSelect).not.toContain(key);
 
     // Explicit selects never request secret columns.
     expect(mocks.user.mock.calls[0][0].select).not.toHaveProperty("passwordHash");

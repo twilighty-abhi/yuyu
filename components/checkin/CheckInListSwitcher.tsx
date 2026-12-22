@@ -9,7 +9,7 @@ export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
   deskPath: string;
   lists: Array<{ id: string; name: string; collected: number; eligible: number }>;
   selectedId: string | null;
-  manage: { organisationSlug: string; eventId: string; lists: ManagedCheckInList[] } | null;
+  manage: { organisationSlug: string; eventId: string; lists: ManagedCheckInList[]; perDayAvailable?: boolean } | null;
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -35,7 +35,7 @@ export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
       </div>
       {manage ? (
         <div className="shrink-0">
-          <ManageCheckInListsDialog organisationSlug={manage.organisationSlug} eventId={manage.eventId} lists={manage.lists} />
+          <ManageCheckInListsDialog organisationSlug={manage.organisationSlug} eventId={manage.eventId} lists={manage.lists} perDayAvailable={manage.perDayAvailable} />
         </div>
       ) : null}
     </div>

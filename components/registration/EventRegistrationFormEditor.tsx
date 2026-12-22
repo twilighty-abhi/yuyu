@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
-import type { RegistrationFieldType } from "@prisma/client";
+import type { GroupQuestionScope, RegistrationFieldType } from "@prisma/client";
 import { useRouter } from "next/navigation";
 import { Eye, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,9 @@ import { useToast } from "@/components/feedback/ToastProvider";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuard";
 import { deleteEventRegistrationField, reorderEventRegistrationFields, upsertEventRegistrationField } from "@/app/actions/registration-form";
+import { deleteGroupFieldAction, reorderGroupFieldsAction, upsertGroupFieldAction } from "@/app/actions/event-groups";
+import { QUESTION_SCOPE_LABELS } from "@/lib/eventGroupRules";
+import { SegmentedControl } from "@/components/ui/choice";
 import { fieldTypeMeta, type FieldSettings, type QuestionTemplate } from "@/lib/registrationFields";
 import { AddQuestionPanel } from "./AddQuestionPanel";
 import { FieldTypeIcon } from "./FieldTypeIcon";
@@ -47,16 +50,55 @@ export type RegistrationFieldRow = {
   helpText: string;
   placeholder: string;
   settings: FieldSettings;
+  /** Event-group questions only: who answers it (defaults to each person). */
+  askPer?: GroupQuestionScope;
 };
 
 const NEW_ID = "__new__";
+const DEFAULT_ASK_PER: GroupQuestionScope = "PERSON";
 
 type Editing = {
   id: string;
   draft: QuestionDraft;
   original: QuestionDraft;
   errors: DraftErrors;
+  /** Event-group questions only; kept beside the draft so the shared builder model is unchanged. */
+  askPer: GroupQuestionScope;
+  originalAskPer: GroupQuestionScope;
 };
+
+type SaveExtra = { fieldId?: string; key?: string; askPer?: GroupQuestionScope };
+type SaveResult = { ok: true; data?: { fieldId: string } } | { ok: false; error: string; fieldErrors?: Record<string, string[]> };
+type OkResult = { ok: true } | { ok: false; error: string };
+
+/** The server calls behind the builder: an event's own form, or an event group's questions. */
+type FormTarget = {
+  upsert: (question: SaveableQuestion, extra: SaveExtra) => Promise<SaveResult>;
+  reorder: (fieldIds: string[]) => Promise<OkResult>;
+  remove: (fieldId: string) => Promise<OkResult>;
+};
+
+function eventTarget(organisationSlug: string, eventId: string): FormTarget {
+  return {
+    upsert: (question, extra) => upsertEventRegistrationField({ organisationSlug, eventId, fieldId: extra.fieldId, key: extra.key, ...question }),
+    reorder: (fieldIds) => reorderEventRegistrationFields({ organisationSlug, eventId, fieldIds }),
+    remove: (fieldId) => deleteEventRegistrationField({ organisationSlug, eventId, fieldId }),
+  };
+}
+
+function groupTarget(organisationSlug: string, groupId: string): FormTarget {
+  return {
+    upsert: async (question, extra) => {
+      const res = await upsertGroupFieldAction({ organisationSlug, groupId, fieldId: extra.fieldId, key: extra.key, askPer: extra.askPer ?? DEFAULT_ASK_PER, ...question });
+      if (res.ok) return res;
+      // Group actions report one message per field; the builder reads the first of a list.
+      const fieldErrors = res.fieldErrors ? Object.fromEntries(Object.entries(res.fieldErrors).map(([key, message]) => [key, [message]])) : undefined;
+      return { ok: false, error: res.error, fieldErrors };
+    },
+    reorder: (fieldIds) => reorderGroupFieldsAction({ organisationSlug, groupId, fieldIds }),
+    remove: (fieldId) => deleteGroupFieldAction({ organisationSlug, groupId, fieldId }),
+  };
+}
 
 type FocusRequest = { target: "label" } | { target: "edit"; id: string } | { target: "add" };
 
@@ -72,8 +114,17 @@ const toSaveable = (field: RegistrationFieldRow): SaveableQuestion => ({
   settings: field.settings,
 });
 
-export function EventRegistrationFormEditor(props: { organisationSlug: string; eventId: string; fields: RegistrationFieldRow[] }) {
-  const { organisationSlug, eventId } = props;
+type EditorProps = { organisationSlug: string; fields: RegistrationFieldRow[] } & ({ eventId: string; groupId?: never } | { groupId: string; eventId?: never });
+
+/**
+ * The question builder for an event's registration form or, with `groupId`,
+ * an event group's questions (docs/EVENT_GROUPS.md), which also ask who
+ * answers each question.
+ */
+export function EventRegistrationFormEditor(props: EditorProps) {
+  const { organisationSlug, eventId, groupId } = props;
+  const isGroup = groupId != null;
+  const server = useMemo(() => (groupId != null ? groupTarget(organisationSlug, groupId) : eventTarget(organisationSlug, eventId!)), [organisationSlug, eventId, groupId]);
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -115,7 +166,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
   const addButton = useRef<HTMLButtonElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
 
-  const dirty = editing ? !draftsEqual(editing.draft, editing.original) : false;
+  const dirty = editing ? !draftsEqual(editing.draft, editing.original) || editing.askPer !== editing.originalAskPer : false;
   useUnsavedChangesGuard(dirty);
 
   useEffect(() => {
@@ -149,12 +200,12 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
 
   /* ---------- Server helpers ---------- */
 
-  function upsert(question: SaveableQuestion, extra: { fieldId?: string; key?: string } = {}) {
-    return upsertEventRegistrationField({ organisationSlug, eventId, ...extra, ...question });
+  function upsert(question: SaveableQuestion, extra: SaveExtra = {}) {
+    return server.upsert(question, extra);
   }
 
   function reorder(ids: string[], previous: RegistrationFieldRow[]) {
-    return reorderEventRegistrationFields({ organisationSlug, eventId, fieldIds: ids }).then((res) => {
+    return server.reorder(ids).then((res) => {
       if (!res.ok) {
         setLocalFields(previous);
         showToast(res.error, "error");
@@ -186,14 +237,15 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
     }
     if (!confirmDiscard()) return;
     const draft = draftFromField(field);
-    setEditing({ id: field.id, draft, original: draft, errors: {} });
+    const askPer = field.askPer ?? DEFAULT_ASK_PER;
+    setEditing({ id: field.id, draft, original: draft, errors: {}, askPer, originalAskPer: askPer });
     setFocusRequest({ target: "label" });
   }
 
   function pickType(type: RegistrationFieldType) {
     if (!confirmDiscard()) return;
     const draft = newDraft(type);
-    setEditing({ id: NEW_ID, draft, original: draft, errors: {} });
+    setEditing({ id: NEW_ID, draft, original: draft, errors: {}, askPer: DEFAULT_ASK_PER, originalAskPer: DEFAULT_ASK_PER });
     setAddOpen(false);
     setFocusRequest({ target: "label" });
   }
@@ -216,8 +268,9 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
     const current = editing;
     const isNew = current.id === NEW_ID;
     const question = result.value;
+    const askPer = isGroup ? { askPer: current.askPer } : {};
     startTransition(async () => {
-      const res = await upsert(question, isNew ? {} : { fieldId: current.id });
+      const res = await upsert(question, isNew ? { ...askPer } : { fieldId: current.id, ...askPer });
       if (!res.ok) {
         const fieldError = (name: string) => res.fieldErrors?.[name]?.[0];
         setEditing({
@@ -228,8 +281,8 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
       }
       const id = res.data!.fieldId;
       setLocalFields((rows) => {
-        if (!isNew) return rows.map((row) => (row.id === id ? { ...row, ...question } : row));
-        return [...rows, { id, key: predictKey(question.label, rows), sortOrder: rows.length + 1, ...question }];
+        if (!isNew) return rows.map((row) => (row.id === id ? { ...row, ...question, ...askPer } : row));
+        return [...rows, { id, key: predictKey(question.label, rows), sortOrder: rows.length + 1, ...question, ...askPer }];
       });
       setEditing(null);
       setFocusRequest({ target: "edit", id });
@@ -245,7 +298,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
     setLocalFields((rows) => rows.map((row) => (row.id === field.id ? { ...row, required } : row)));
     if (editing?.id === field.id) setEditing({ ...editing, draft: { ...editing.draft, required }, original: { ...editing.original, required } });
     startTransition(async () => {
-      const res = await upsert({ ...toSaveable(field), required }, { fieldId: field.id });
+      const res = await upsert({ ...toSaveable(field), required }, { fieldId: field.id, askPer: field.askPer });
       if (!res.ok) {
         setLocalFields(previous);
         showToast(res.error, "error");
@@ -258,9 +311,10 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
 
   function duplicate(field: RegistrationFieldRow) {
     const copy = { ...toSaveable(field), label: duplicateLabel(field.label, fields.map((row) => row.label)) };
+    const copyAskPer = isGroup ? { askPer: field.askPer ?? DEFAULT_ASK_PER } : {};
     const previous = localFields;
     startTransition(async () => {
-      const res = await upsert(copy);
+      const res = await upsert(copy, copyAskPer);
       if (!res.ok) {
         showToast(res.error, "error");
         return;
@@ -269,7 +323,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
       const ids = previous.map((row) => row.id);
       const at = ids.indexOf(field.id) + 1;
       const order = [...ids.slice(0, at), id, ...ids.slice(at)];
-      const row: RegistrationFieldRow = { id, key: predictKey(copy.label, previous), sortOrder: 0, ...copy };
+      const row: RegistrationFieldRow = { id, key: predictKey(copy.label, previous), sortOrder: 0, ...copy, ...copyAskPer };
       setLocalFields(renumber(order.map((rowId) => (rowId === id ? row : previous.find((item) => item.id === rowId)!))));
       setFocusRequest({ target: "edit", id });
       showToast(`Added “${copy.label}”`, "success");
@@ -292,7 +346,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
     const previous = localFields;
     setLocalFields((rows) => rows.map((row) => (row.id === field.id ? { ...row, settings } : row)));
     startTransition(async () => {
-      const res = await upsert({ ...toSaveable(field), settings }, { fieldId: field.id });
+      const res = await upsert({ ...toSaveable(field), settings }, { fieldId: field.id, askPer: field.askPer });
       if (!res.ok) {
         setLocalFields(previous);
         showToast(res.error, "error");
@@ -321,7 +375,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
         return;
       }
       const id = res.data!.fieldId;
-      setLocalFields((rows) => [...rows, { id, key: predictKey(question.label, rows), sortOrder: rows.length + 1, ...question }]);
+      setLocalFields((rows) => [...rows, { id, key: predictKey(question.label, rows), sortOrder: rows.length + 1, ...question, ...(isGroup ? { askPer: DEFAULT_ASK_PER } : {}) }]);
       setFocusRequest({ target: "edit", id });
       showToast(`Added “${question.label}”`, "success");
       router.refresh();
@@ -337,7 +391,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
     if (editing?.id === target.id) setEditing(null);
     setLocalFields((rows) => renumber(rows.filter((row) => row.id !== target.id)));
     startTransition(async () => {
-      const res = await deleteEventRegistrationField({ organisationSlug, eventId, fieldId: target.id });
+      const res = await server.remove(target.id);
       if (!res.ok) {
         setLocalFields(previous);
         showToast(res.error, "error");
@@ -352,7 +406,7 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
           onClick: () =>
             startTransition(async () => {
               // Restoring with the same internal key keeps later "show only if" rules working.
-              const restore = await upsert(toSaveable(target), { key: target.key });
+              const restore = await upsert(toSaveable(target), { key: target.key, askPer: target.askPer });
               if (!restore.ok) {
                 showToast(restore.error, "error");
                 return;
@@ -396,6 +450,26 @@ export function EventRegistrationFormEditor(props: { organisationSlug: string; e
         dirty={dirty}
         onSave={saveEdit}
         onCancel={cancelEdit}
+        extra={
+          isGroup ? (
+            <div className="flex flex-col gap-2 border-t border-line pt-3">
+              <div>
+                <span id={`${baseId}-askper-${editing.id}`} className="block text-label text-ink">
+                  Who answers
+                </span>
+                <span className="block text-caption text-ink-muted">Ask every person in a booking, or ask the person booking once.</span>
+              </div>
+              <SegmentedControl<GroupQuestionScope>
+                size="sm"
+                ariaLabel="Who answers"
+                value={editing.askPer}
+                onValueChange={(askPer) => setEditing((current) => (current ? { ...current, askPer } : current))}
+                options={(["PERSON", "BOOKING"] as const).map((value) => ({ value, label: QUESTION_SCOPE_LABELS[value] }))}
+                className="self-start"
+              />
+            </div>
+          ) : undefined
+        }
       />
     ) : null;
 

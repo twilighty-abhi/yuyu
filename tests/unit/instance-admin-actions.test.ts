@@ -41,7 +41,7 @@ vi.mock("@/lib/opsAlerts", async (importOriginal) => ({
   reportOpsAlert: mocks.reportOpsAlert,
 }));
 
-import { saveInstanceServiceSettings, saveOpsWebhookSettings, sendInstanceTestEmail, sendOpsWebhookTest } from "@/app/actions/instance-settings";
+import { resetHostingCreditSettings, saveHostingCreditSettings, saveInstanceServiceSettings, saveOpsWebhookSettings, sendInstanceTestEmail, sendOpsWebhookTest } from "@/app/actions/instance-settings";
 import { EmailTransportUnavailableError } from "@/lib/email/transporter";
 import { InstanceSecretUnreadableError } from "@/lib/instanceConfigSecrets";
 import {
@@ -277,5 +277,65 @@ describe("super-admin test email", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("super-admin hosting credit settings", () => {
+  const base = { enabled: true, name: "Example Cloud", url: "https://cloud.example.test/yuyu", description: "Hosted by our volunteers.", showLogo: false };
+
+  it("saves plain text and a normalised https link, with boolean-only audit metadata", async () => {
+    await expect(saveHostingCreditSettings({ ...base, url: "HTTPS://Cloud.example.test/yuyu" })).resolves.toEqual({ ok: true });
+    expect(mocks.requireSuperAdminMfa).toHaveBeenCalled();
+    const upsert = mocks.upsertSetting.mock.calls[0]![0];
+    expect(upsert.update).toEqual({
+      hostingCreditEnabled: true,
+      hostingCreditName: "Example Cloud",
+      hostingCreditUrl: "https://cloud.example.test/yuyu",
+      hostingCreditDescription: "Hosted by our volunteers.",
+      hostingCreditShowLogo: false,
+    });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      action: "HOSTING_CREDIT_UPDATED",
+      metadata: { enabled: true, customName: true, customUrl: true, customDescription: true, showLogo: false },
+    }));
+    expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("cloud.example.test");
+    expect(mocks.revalidate).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it("stores blank fields and the default provider name as not set", async () => {
+    await saveHostingCreditSettings({ enabled: false, name: "IdliStack", url: "", description: "  ", showLogo: true });
+    expect(mocks.upsertSetting.mock.calls[0]![0].update).toEqual({
+      hostingCreditEnabled: false, hostingCreditName: null, hostingCreditUrl: null, hostingCreditDescription: null, hostingCreditShowLogo: true,
+    });
+  });
+
+  it("rejects non-https links, multi-line text and over-long names before saving", async () => {
+    for (const input of [
+      { ...base, url: "http://cloud.example.test" },
+      { ...base, url: "javascript:alert(1)" },
+      { ...base, url: "/about" },
+      { ...base, url: "https://user:pass@cloud.example.test/" },
+      { ...base, name: "Line one\nLine two" },
+      { ...base, description: "Line one\nLine two" },
+      { ...base, name: "x".repeat(61) },
+      { ...base, logoUrl: "https://images.example.test/logo.png", showLogo: "yes" },
+    ]) {
+      await expect(saveHostingCreditSettings(input)).resolves.toMatchObject({ ok: false });
+    }
+    expect(mocks.upsertSetting).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("resets to the built-in credit, gated and rate limited like other settings", async () => {
+    await expect(resetHostingCreditSettings()).resolves.toEqual({ ok: true });
+    expect(mocks.upsertSetting.mock.calls[0]![0].update).toEqual({
+      hostingCreditEnabled: true, hostingCreditName: null, hostingCreditUrl: null, hostingCreditDescription: null, hostingCreditShowLogo: true,
+    });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "HOSTING_CREDIT_RESET" }));
+
+    mocks.rateLimit.mockResolvedValue(true);
+    await expect(saveHostingCreditSettings(base)).resolves.toEqual({ ok: false, error: "Too many requests. Try again shortly." });
+    await expect(resetHostingCreditSettings()).resolves.toEqual({ ok: false, error: "Too many requests. Try again shortly." });
+    expect(mocks.upsertSetting).toHaveBeenCalledTimes(1);
   });
 });

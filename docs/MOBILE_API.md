@@ -34,7 +34,11 @@ limits, emails and audit behaviour are identical.
   what the caller can see, including other organisations'), `CONFLICT` (409),
   `NEEDS_FORCE` (409, check-in status override available), `RATE_LIMITED`
   (429, with `Retry-After`), `TEAM_REQUIRED` (409, `POST /rsvp` on an event
-  that registers teams only), `INTERNAL_ERROR` (500).
+  that registers teams only), `PASS_REQUIRED` (409, `POST /rsvp` on an event
+  in an event group, which registers only through the group's web page),
+  `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
+  that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
+  `INTERNAL_ERROR` (500).
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
   - `TEAM_MEMBER` (409): an individual approve, reject, promote or re-accept
@@ -282,6 +286,12 @@ capacity); an event that registers teams only answers `TEAM_REQUIRED` (409).
 Send people to the event website to create a team or open a team join link.
 Any `team` field in the body is ignored.
 
+Events in an event group ([Event groups](EVENT_GROUPS.md)) take
+registrations only through the group, so this endpoint answers
+`PASS_REQUIRED` (409) for them, and the event's public DTO already reports
+`registrationOpen: false` with the reason "Registration for this event is
+through its event group." Send people to the group page on the web.
+
 ### `GET /public/events/:orgSlug/:eventSlug/feedback`
 
 `{ "title", "intro": null, "thankYouMessage", "open": true, "certificatesEnabled", "fields": [RegistrationField] }`
@@ -411,12 +421,55 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "rows": [Guest & { "ticketToken", "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`)
+- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "passScanCode"?, "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)
   → `{ "syncedIds", "alreadyCheckedInIds", "failed": [{ "rsvpId", "error" }] }`
   (as `syncOfflineCheckIns`, same operating-window rule).
+
+#### Per-day check-in (contract 1.1.0)
+
+An event can turn on "Separate check-in for each day" (docs/DAILY_CHECK_IN.md):
+each day of a multi-day event then has its own entry check-in. Everything
+below is optional and appears only for those events, so 1.0.0 apps keep
+working: they check people in for today and see `checkedIn` as today's count.
+
+- `GET /orgs/:orgSlug/events/:eventId` adds `event.dailyCheckIn: true` and
+  `event.checkInDays: [CheckInDay]`, where `CheckInDay = { "date": "YYYY-MM-DD", "number", "label" }`.
+- `POST …/check-in/preview`, `POST …/check-in`, `POST …/check-in/undo` and
+  `GET …/check-in/lookup` take an optional `day` (`YYYY-MM-DD`, one of the
+  event's days; omitted means today). A day the event doesn't have is refused.
+  `CheckInResult` adds `checkInDay` (the day it describes; `alreadyCheckedIn`
+  and `checkedInAt` are for that day) and `firstCheckedInAt` (first entry on any day).
+- `Guest` adds `dayCheckIns` (`{ "YYYY-MM-DD": "<time>" }` for each day
+  checked in) on the guest list, guest detail and roster rows. What
+  `checkedInAt` means differs by endpoint:
+  - guest list and guest detail: the first entry on any day;
+  - `GET …/check-in/lookup`: the check-in on the chosen day (`day`, or today);
+  - roster rows: the check-in on `rosterDay`.
+
+  Lookup and roster rows also add `firstCheckedInAt`, the first entry on any
+  day. The guest list takes an optional `day` query, which makes
+  `checkedIn=yes|no` refer to that day.
+- `GET …/check-in/stats` keeps `checkedIn` and `recent` for today and adds
+  `checkInDay`, `checkedInAnyDay` and `days: [CheckInDay & { "checkedIn" }]`.
+- `GET …/check-in/roster` adds `dailyCheckIn`, `checkInDays`, `rosterDay`,
+  `timezone` and `checkInDayStartMinute`, so the app can work out the day
+  offline (local date in `timezone`, where a new day starts at
+  `checkInDayStartMinute`, clamped to `checkInDays`). Row `checkedInAt` is the
+  check-in on `rosterDay`; use `dayCheckIns` for other days.
+- `POST …/check-in/sync` items take an optional `day` (the day chosen when
+  scanning; omitted means the day `checkedInAt` falls on). One person may be
+  queued once per day. The response adds `completedMutationIds`, and `failed`
+  items carry `clientMutationId` and `day`, so the app clears its queue per item.
+
+Per-day refusals are `CONFLICT` (409) with a message the app can show:
+"You can't check in for a future day." (a check-in, or a synced item, for a
+day after today's operating day) and "Check-in settings changed. Try again."
+(the organiser changed the per-day setting or the event's dates while the
+request was in flight; retry after refreshing the event). In a sync response
+they appear as `failed` items; the item stays queued until it succeeds.
 
 All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web

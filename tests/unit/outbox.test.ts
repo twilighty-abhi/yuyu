@@ -236,6 +236,27 @@ describe("event broadcast delivery", () => {
     expect(mocks.deleteMany).not.toHaveBeenCalled();
   });
 
+  it("greets the booking contact and links the pass page for a pass registration", async () => {
+    mocks.rsvpFind.mockResolvedValue({
+      eventId: "event_1",
+      status: RsvpStatus.CONFIRMED,
+      checkedInAt: null,
+      checkInToken: "ticket-secret",
+      guestName: "Young Person",
+      user: null,
+      pass: { viewToken: "pass-view-token", booking: { contactName: "Priya" } },
+    });
+    mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: "priya@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
+
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 1, failed: 0 });
+    const sent = mocks.broadcast.mock.calls[0]?.[0];
+    expect(sent.subject).toBe("Update for Priya");
+    expect(sent.bodyText).toContain("Hi Priya, Mixer starts");
+    expect(sent.bodyText).toContain("/pass/pass-view-token");
+    expect(sent.bodyText).not.toContain("ticket-secret");
+    expect(sent.bodyText).not.toContain("Young Person");
+  });
+
   it("does not expose a ticket link to registrations that are not confirmed", async () => {
     mocks.broadcastFind.mockResolvedValue({
       subject: "Waitlist update",

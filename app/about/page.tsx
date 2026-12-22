@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
 import { AboutPage } from "@/components/landing/about/AboutPage";
+import { getHostingCredit } from "@/lib/hostingCreditSettings";
 
 export const metadata: Metadata = {
   title: "About",
@@ -8,6 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
+  // auth() reads the request first, so the build never queries the database
+  // for this dynamic page; the credit is cached per process anyway.
   const session = await auth();
-  return <AboutPage getStartedHref={session?.user ? "/dashboard" : "/login"} />;
+  const hostingCredit = await getHostingCredit();
+  return <AboutPage getStartedHref={session?.user ? "/dashboard" : "/login"} hostingCredit={hostingCredit} />;
 }

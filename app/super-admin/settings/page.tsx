@@ -4,6 +4,7 @@ import { getEmailSettingsStatus, getGoogleSsoStatus, INSTANCE_SETTINGS_ID, resol
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
+import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, MAX_EMAIL_SEND_RATE_PER_MINUTE, resolveEmailSendRate } from "@/lib/email/sendRate";
@@ -74,7 +75,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure email delivery, Google sign-in, backup status, and operational alerts for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure email delivery, Google sign-in, backup status, operational alerts, and the public hosting credit for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       <InstanceServiceSettingsForm
         fallback={fallback}
         initial={{
@@ -95,6 +96,16 @@ export default async function SuperAdminSettingsPage() {
         }}
       />
       <OpsWebhookSettingsForm initial={{ enabled: settings?.opsWebhookEnabled ?? false, includeWarnings: settings?.opsWebhookIncludeWarnings ?? true, configuredHost: webhookHost(settings?.opsWebhookUrlEncrypted) }} />
+      {/* Saved values only; blank fields mean the built-in default (lib/hostingCredit.ts). */}
+      <HostingCreditSettingsForm
+        initial={{
+          enabled: settings?.hostingCreditEnabled ?? true,
+          name: settings?.hostingCreditName ?? "",
+          url: settings?.hostingCreditUrl ?? "",
+          description: settings?.hostingCreditDescription ?? "",
+          showLogo: settings?.hostingCreditShowLogo ?? true,
+        }}
+      />
     </div>
   );
 }

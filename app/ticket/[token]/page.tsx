@@ -1,4 +1,6 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { passViewTokenForTicket } from "@/lib/core/groupPasses";
+import { passViewPath } from "@/lib/passTokens";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -10,6 +12,7 @@ import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
 import { TicketDownloadButton } from "@/components/ticket/TicketDownloadButton";
 import { TicketStatusStorageSync } from "@/components/ticket/TicketStatusStorageSync";
 import { HideAfterLiveCheckIn, LiveCheckedInChip, LiveTicketCard, LiveTicketProvider } from "@/components/ticket/LiveTicket";
+import { findTicketCheckIn, ticketCheckedInAt } from "@/lib/ticketCheckInState";
 import { safeTimeZone } from "@/lib/timeZone";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { googleCalendarEventUrl, type CalendarEvent } from "@/lib/calendarInvite";
@@ -92,6 +95,12 @@ export default async function TicketPage({ params }: Props) {
   const { token } = await params;
   const safeToken = validToken(token);
   if (!safeToken) notFound();
+
+  // A registration made with an event-group pass lives on its pass page,
+  // whose QR works at every event in the group (docs/EVENT_GROUPS.md). The
+  // pass page never shows the booking's manage link.
+  const passViewToken = await passViewTokenForTicket(safeToken);
+  if (passViewToken) redirect(passViewPath(passViewToken));
 
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: safeToken },
@@ -182,7 +191,10 @@ export default async function TicketPage({ params }: Props) {
   }
 
   const status = statusLabel(rsvp.status);
-  const isCheckedIn = Boolean(rsvp.checkedInAt);
+  // Per-day check-in events (docs/DAILY_CHECK_IN.md) show today's entry; others the single check-in.
+  const live = await findTicketCheckIn(rsvp.checkInToken);
+  const liveCheckedInAt = live ? ticketCheckedInAt(live) : rsvp.checkedInAt;
+  const isCheckedIn = Boolean(liveCheckedInAt);
 
   const confirmed = rsvp.status === "CONFIRMED";
   // Crew tickets (docs/CREW.md) are issued and removed by the organisers: no
@@ -336,7 +348,7 @@ export default async function TicketPage({ params }: Props) {
     <LiveTicketProvider
       token={rsvp.checkInToken}
       initialCheckedIn={isCheckedIn}
-      initialCheckedInAt={rsvp.checkedInAt?.toISOString() ?? null}
+      initialCheckedInAt={liveCheckedInAt?.toISOString() ?? null}
       enabled={confirmed && !isCheckedIn}
     >
       <TicketStatusStorageSync checkInToken={rsvp.checkInToken} status={rsvp.status} />

@@ -42,7 +42,8 @@ const SEARCH_DELAY_MS = 300;
 
 const NO_COUNTS: AttendeeFilterCounts = { all: 0, going: 0, waitlist: 0, approve: 0, declined: 0, checkedIn: 0, notCheckedIn: 0 };
 
-type View = { status: GuestStatusFilter; kind: GuestKindFilter; team: GuestTeamFilter; attendance: AttendeeAttendanceFilter; query: string };
+/** `day`: per-day check-in events only (docs/DAILY_CHECK_IN.md); the day the checked-in chips count. */
+type View = { status: GuestStatusFilter; kind: GuestKindFilter; team: GuestTeamFilter; attendance: AttendeeAttendanceFilter; query: string; day?: string };
 type Meta = { counts: AttendeeFilterCounts; total: number; matching: number; attendanceCounts: AttendeeAttendanceCounts | null };
 
 const FILTER_DOTS: Record<GuestStatusFilter, string> = {
@@ -112,6 +113,9 @@ export function GuestsPeople({
   const [kind, setKind] = useState<GuestKindFilter>(viewParam(fromUrl, "kind") as GuestKindFilter);
   const [team, setTeam] = useState<GuestTeamFilter>(viewParam(fromUrl, "team") as GuestTeamFilter);
   const [attendance, setAttendance] = useState<AttendeeAttendanceFilter>(viewParam(fromUrl, "attendance") as AttendeeAttendanceFilter);
+  // Per-day check-in events: "" means any day (the whole-event "checked in").
+  const checkInDays = initialPage.checkInDays ?? null;
+  const [day, setDay] = useState(viewParam(fromUrl, "day"));
   const { openTab } = useEventTabs();
   const [query, setQuery] = useState(viewParam(fromUrl, "q"));
   const [pending, startTransition] = useTransition();
@@ -132,25 +136,27 @@ export function GuestsPeople({
     if (kind !== "all") params.kind = kind;
     if (teamMode && team !== "all") params.team = team;
     if (target.kind === "event" && attendance !== "all") params.attendance = attendance;
+    if (checkInDays && day) params.day = day;
     if (searchedQuery) params.q = searchedQuery;
     return params;
-  }, [status, kind, team, teamMode, attendance, target.kind, searchedQuery]);
+  }, [status, kind, team, teamMode, attendance, target.kind, checkInDays, day, searchedQuery]);
   useSyncViewToUrl("GUESTS_PEOPLE", viewParams);
   const applyView = useCallback((params: ViewParams) => {
     setStatus(viewParam(params, "status") as GuestStatusFilter);
     setKind(viewParam(params, "kind") as GuestKindFilter);
     setTeam(viewParam(params, "team") as GuestTeamFilter);
     setAttendance(viewParam(params, "attendance") as AttendeeAttendanceFilter);
+    setDay(viewParam(params, "day"));
     setQuery(viewParam(params, "q"));
   }, []);
   // Series dates are never asked to confirm attendance, so the filter applies to one-off events only.
   const attendanceFilter: AttendeeAttendanceFilter = target.kind === "event" ? attendance : "all";
   const view: View = useMemo(
-    () => ({ status, kind, team: teamMode ? team : "all", attendance: attendanceFilter, query: searchedQuery }),
-    [status, kind, team, teamMode, attendanceFilter, searchedQuery],
+    () => ({ status, kind, team: teamMode ? team : "all", attendance: attendanceFilter, query: searchedQuery, ...(checkInDays && day ? { day } : {}) }),
+    [status, kind, team, teamMode, attendanceFilter, searchedQuery, checkInDays, day],
   );
   const viewKey = JSON.stringify(view);
-  const isDefaultView = view.status === "all" && view.kind === "all" && view.team === "all" && view.attendance === "all" && !view.query;
+  const isDefaultView = view.status === "all" && view.kind === "all" && view.team === "all" && view.attendance === "all" && !view.query && !view.day;
   const initial = useMemo(
     () => ({
       rows: initialPage.rows as AttendeeRow[],
@@ -304,6 +310,19 @@ export function GuestsPeople({
                   <option value="users">Signed-in users</option>
                 </Dropdown>
               </div>
+              {checkInDays ? (
+                <div className="min-w-0 flex-1 sm:w-[170px] sm:flex-none">
+                  <label htmlFor="guest-day" className="sr-only">Check-in day</label>
+                  <Dropdown id="guest-day" value={day} onChange={(event) => setDay(event.target.value)} className="py-2 sm:text-sm">
+                    <option value="">Checked in: any day</option>
+                    {checkInDays.map((option) => (
+                      <option key={option.date} value={option.date}>
+                        {`Checked in: ${option.label}`}
+                      </option>
+                    ))}
+                  </Dropdown>
+                </div>
+              ) : null}
               {showAttendanceFilter ? (
                 <div className="min-w-0 flex-1 sm:w-[180px] sm:flex-none">
                   <label htmlFor="guest-attendance" className="sr-only">Attendance confirmation</label>

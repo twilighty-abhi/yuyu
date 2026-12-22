@@ -11,6 +11,8 @@ This directory is the source of truth for the current product, its operation, an
 | [Features](FEATURES.md) | Current user-facing and administrative capabilities |
 | [Team registration](TEAMS.md) | Design contract for team events: settings, capacity units, team status, join links, the team page, looking for a team, and organiser team actions |
 | [Event crew](CREW.md) ([test conditions](CREW_TEST_CONDITIONS.md)) | Design contract for an event's organising team: crew tickets outside capacity, the crew join link, the public Crew section, and what the guest flows refuse |
+| [Event groups](EVENT_GROUPS.md) | Design contract for event groups: main entry and activities, group settings and questions, which events can join, what is locked once grouped, and the planned passes |
+| [Separate check-in for each day](DAILY_CHECK_IN.md) | Design contract for per-day entry check-in on multi-day events: operating days and the day start, the day check-in rows, undo per day, the setting and its rules |
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |

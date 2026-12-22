@@ -45,13 +45,29 @@ describe("password account creation", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
-  it("does not mislabel a retried account creation as rate-limited", async () => {
-    mocks.userFind.mockResolvedValue({ id: "new_user", passwordHash: "hash" });
+  it("answers a rate-limited caller the same for registered and unregistered addresses", async () => {
     mocks.rateLimit.mockResolvedValue(true);
+    const limited = { ok: false, error: "Too many attempts. Please try again later." };
 
+    mocks.userFind.mockResolvedValue({ id: "existing_user", passwordHash: "hash" });
+    await expect(signUpWithPassword({ name: "Person", email: "person@example.test", password: "new-password" }))
+      .resolves.toEqual(limited);
+    mocks.userFind.mockResolvedValue(null);
+    await expect(signUpWithPassword({ name: "Person", email: "other@example.test", password: "new-password" }))
+      .resolves.toEqual(limited);
+
+    // The limiter runs before the lookup and before any password hashing.
+    expect(mocks.rateLimit).toHaveBeenCalledWith("signup", "person@example.test");
+    expect(mocks.userFind).not.toHaveBeenCalled();
+    expect(mocks.hash).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("counts a sign-up for an existing address against the quota", async () => {
+    mocks.userFind.mockResolvedValue({ id: "existing_user", passwordHash: "hash" });
     await expect(signUpWithPassword({ name: "Person", email: "person@example.test", password: "new-password" }))
       .resolves.toEqual({ ok: true, data: { email: "person@example.test" } });
-    expect(mocks.rateLimit).not.toHaveBeenCalled();
+    expect(mocks.rateLimit).toHaveBeenCalledWith("signup", "person@example.test");
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 

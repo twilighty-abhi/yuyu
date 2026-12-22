@@ -8,6 +8,8 @@ export type Bucket =
   | "action"
   | "create"
   | "auth"
+  | "signInAccountClient"
+  | "signInAccount"
   | "signup"
   | "emailVerification"
   | "passwordReset"
@@ -53,6 +55,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   action: { max: 180, windowMs: 60_000 },
   create: { max: 20, windowMs: 60 * 60_000 },
   auth: { max: 10, windowMs: 60_000 },
+  // Password sign-in, web and mobile (checkSignInRateLimit in
+  // lib/actionRateLimit.ts), on top of `auth` per client address. First: one
+  // client address against one account.
+  signInAccountClient: { max: 10, windowMs: 10 * 60_000 },
+  // Then: one account across all client addresses. A single address adds at
+  // most 10 per 10 minutes (60 an hour), so it takes at least ten addresses to
+  // reach this within the hour and many more to hold an account closed.
+  signInAccount: { max: 600, windowMs: 60 * 60_000 },
   signup: { max: 5, windowMs: 60 * 60_000 },
   emailVerification: { max: 5, windowMs: 60 * 60_000 },
   passwordReset: { max: 5, windowMs: 60 * 60_000 },

@@ -20,6 +20,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
       ticketToken: row.ticketToken,
+      ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
       checkInDetails: row.checkInDetails,
       registrationDetails: row.registrationDetails.map(({ label, value }) => ({ label, value })),
     })),

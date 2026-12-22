@@ -24,6 +24,7 @@ export type MobileErrorCode =
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"
+  | "NOT_REGISTERED"
   | "INTERNAL_ERROR";
 
 export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
@@ -43,6 +44,7 @@ export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
   JUDGING_CLOSED: 409,
   INCOMPLETE_SCORES: 409,
   NOT_VISIBLE: 404,
+  NOT_REGISTERED: 409,
   INTERNAL_ERROR: 500,
 };
 
@@ -63,6 +65,7 @@ const DEFAULT_MESSAGES: Record<MobileErrorCode, string> = {
   JUDGING_CLOSED: "Judging is not open.",
   INCOMPLETE_SCORES: "Score every criterion before submitting your review.",
   NOT_VISIBLE: "This submission is not available to you.",
+  NOT_REGISTERED: "Not registered for this event.",
   INTERNAL_ERROR: "Something went wrong. Please try again.",
 };
 
@@ -97,7 +100,7 @@ export const unauthenticated = () => mobileError("UNAUTHENTICATED");
 export const notFound = () => mobileError("NOT_FOUND");
 
 /** Core refusal codes passed through unchanged (ActionErrorCode, JudgingRefusalCode). */
-const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE"] as const;
+const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED"] as const;
 type PassThroughCode = (typeof PASS_THROUGH_CODES)[number];
 
 type FailedActionResult = { ok: false; error: string; fieldErrors?: Record<string, string[]>; needsForce?: boolean; code?: PassThroughCode };

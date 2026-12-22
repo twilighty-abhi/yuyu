@@ -78,6 +78,9 @@ jobs:
           target: migrator
           platforms: linux/amd64,linux/arm64
           push: true
+          # Build provenance and an SBOM are attached to the pushed image.
+          provenance: mode=max
+          sbom: true
           tags: ${{ env.DOCKERHUB_NAMESPACE }}/yuyu-migrator:${{ env.IMAGE_TAG }}
 
       - name: Build and push application image
@@ -90,6 +93,8 @@ jobs:
           target: runner
           platforms: linux/amd64,linux/arm64
           push: true
+          provenance: mode=max
+          sbom: true
           tags: ${{ env.DOCKERHUB_NAMESPACE }}/yuyu:${{ env.IMAGE_TAG }}
           build-args: |
             NEXT_PUBLIC_BASE_URL=${{ env.NEXT_PUBLIC_BASE_URL }}

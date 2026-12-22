@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   rateLimit: vi.fn(),
+  clientIp: "203.0.113.7",
   unsubscribes: [] as Array<ReturnType<typeof vi.fn>>,
 }));
 
@@ -21,13 +22,14 @@ vi.mock("@/lib/ticketCheckInEvents", async (importOriginal) => {
 
 vi.mock("@/lib/db", () => ({ prisma: { rSVP: { findUnique: mocks.findUnique } } }));
 vi.mock("@/lib/rateLimit", () => ({
-  getClientIpFromHeaders: () => "203.0.113.7",
+  getClientIpFromHeaders: () => mocks.clientIp,
   checkRateLimitById: mocks.rateLimit,
 }));
 
 import { GET as getStatus } from "@/app/api/ticket/[token]/status/route";
 import { GET as getEvents } from "@/app/api/ticket/[token]/events/route";
 import { publishTicketCheckedIn } from "@/lib/ticketCheckInEvents";
+import { MAX_OPEN_TICKET_STREAMS, MAX_STREAMS_PER_ADDRESS, MAX_STREAMS_PER_TICKET, openTicketStream, ticketStreamCounts } from "@/lib/ticketStreamRegistry";
 
 const TOKEN = "opaque-ticket-token-123";
 const CHECKED_AT = new Date("2035-01-01T10:15:00.000Z");
@@ -64,6 +66,8 @@ async function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.unsubscribes.length = 0;
+  mocks.clientIp = "203.0.113.7";
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("yuyu.ticketStreams.registry")];
   vi.stubEnv("REDIS_URL", "");
   mocks.rateLimit.mockResolvedValue(true);
   ticket(null);
@@ -195,5 +199,78 @@ describe("GET /api/ticket/:token/events", () => {
     expect(mocks.unsubscribes[0]).toHaveBeenCalledTimes(1);
     publishTicketCheckedIn({ rsvpId: "rsvp_1", checkedInAt: CHECKED_AT });
     await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it("keeps an attendee's phone and laptop connected at the same time", async () => {
+    mocks.clientIp = "198.51.100.20";
+    const phone = (await call(getEvents, TOKEN)).body!.getReader();
+    mocks.clientIp = "203.0.113.7";
+    const laptop = (await call(getEvents, TOKEN)).body!.getReader();
+    await expect(readChunk(phone)).resolves.toContain("event: state");
+    await expect(readChunk(laptop)).resolves.toContain("event: state");
+    expect(ticketStreamCounts("rsvp_1").ticket).toBe(2);
+
+    publishTicketCheckedIn({ rsvpId: "rsvp_1", checkedInAt: CHECKED_AT });
+    await expect(readChunk(phone)).resolves.toContain("event: checked-in");
+    await expect(readChunk(laptop)).resolves.toContain("event: checked-in");
+    expect(ticketStreamCounts("rsvp_1").ticket).toBe(0);
+  });
+
+  it("closes the oldest stream of a ticket instead of letting one ticket hold many", async () => {
+    const readers: Array<ReadableStreamDefaultReader<Uint8Array>> = [];
+    for (let i = 0; i < MAX_STREAMS_PER_TICKET; i += 1) {
+      const reader = (await call(getEvents, TOKEN)).body!.getReader();
+      await expect(readChunk(reader)).resolves.toContain("event: state");
+      readers.push(reader);
+    }
+    expect(ticketStreamCounts("rsvp_1").ticket).toBe(MAX_STREAMS_PER_TICKET);
+
+    for (let extra = 0; extra < 3; extra += 1) {
+      const response = await call(getEvents, TOKEN);
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      await expect(readChunk(reader)).resolves.toContain("event: state");
+      readers.push(reader);
+      expect(await readers[extra]!.read()).toEqual({ value: undefined, done: true });
+      expect(mocks.unsubscribes[extra]).toHaveBeenCalledTimes(1);
+      expect(ticketStreamCounts("rsvp_1").ticket).toBe(MAX_STREAMS_PER_TICKET);
+    }
+
+    publishTicketCheckedIn({ rsvpId: "rsvp_1", checkedInAt: CHECKED_AT });
+    for (const reader of readers.slice(3)) await expect(readChunk(reader)).resolves.toContain("event: checked-in");
+  });
+
+  it("answers 429 to one more stream from an address that already holds its maximum", async () => {
+    for (let i = 0; i < MAX_STREAMS_PER_ADDRESS; i += 1) openTicketStream(`rsvp_other_${i}`, "203.0.113.7", vi.fn());
+    const refused = await call(getEvents, TOKEN);
+    expect(refused.status).toBe(429);
+    expect(await refused.text()).toBe("");
+    expect(ticketStreamCounts("rsvp_1", "203.0.113.7")).toEqual({ total: MAX_STREAMS_PER_ADDRESS, ticket: 0, address: MAX_STREAMS_PER_ADDRESS });
+    expect(mocks.unsubscribes).toHaveLength(0);
+
+    mocks.clientIp = "198.51.100.30";
+    const other = await call(getEvents, TOKEN);
+    expect(other.status).toBe(200);
+    await other.body!.cancel();
+  });
+
+  it("serves a new attendee when the process is full by closing a stream of the busiest address", async () => {
+    const heavy: Array<ReturnType<typeof vi.fn>> = [];
+    for (let i = 0; i < MAX_OPEN_TICKET_STREAMS; i += 1) {
+      const close = vi.fn();
+      const address = `10.0.${i % (MAX_OPEN_TICKET_STREAMS / MAX_STREAMS_PER_ADDRESS)}.1`;
+      expect(openTicketStream(`rsvp_heavy_${i}`, address, close)).not.toBeNull();
+      heavy.push(close);
+    }
+    expect(ticketStreamCounts().total).toBe(MAX_OPEN_TICKET_STREAMS);
+
+    const response = await call(getEvents, TOKEN);
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    await expect(readChunk(reader)).resolves.toContain("event: state");
+    expect(heavy.filter((close) => close.mock.calls.length > 0)).toHaveLength(1);
+    expect(ticketStreamCounts("rsvp_1", "203.0.113.7")).toEqual({ total: MAX_OPEN_TICKET_STREAMS, ticket: 1, address: 1 });
+    await reader.cancel();
+    expect(ticketStreamCounts().total).toBe(MAX_OPEN_TICKET_STREAMS - 1);
   });
 });

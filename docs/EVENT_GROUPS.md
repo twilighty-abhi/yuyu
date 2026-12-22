@@ -429,7 +429,10 @@ A grouped event takes registrations **only** through its group. Its own
 public page and embed hide the sign-up form, and the mobile API reports
 `registrationOpen: false` with the reason "Registration for this event is
 through its event group." (`registrationClosedReason` in
-`lib/core/registrationWindow.ts`). Anything that still reaches the server,
+`lib/core/registrationWindow.ts`). From mobile contract 1.3.0 the public event
+DTO also carries `eventGroup` (`{ title, url, entry }`) once the group is
+published, so the app can link the group page like the web event page does
+(docs/MOBILE_API.md, "Event-group link"). Anything that still reaches the server,
 `POST /api/rsvp`, the mobile RSVP route, the embed or an organiser's manual
 add, is refused under the `Event` row lock with code `PASS_REQUIRED`
 (HTTP 409 from `POST /api/rsvp` and the mobile API). The message is "This

@@ -9,7 +9,14 @@ import { createOrRotateCheckInStation, disableCheckInStation, revealCheckInStati
 import { useToast } from "@/components/feedback/ToastProvider";
 import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 
-export function CheckInStationSettings({ organisationSlug, eventId, stationUrl, enabled }: { organisationSlug: string; eventId: string; stationUrl: string; enabled: boolean }) {
+export function CheckInStationSettings({ organisationSlug, eventId, stationUrl, enabled, expired = false }: {
+  organisationSlug: string;
+  eventId: string;
+  stationUrl: string;
+  enabled: boolean;
+  /** The event ended more than 7 days ago: the station is off and the server refuses a new PIN. */
+  expired?: boolean;
+}) {
   const [pending, startTransition] = useTransition();
   const [pin, setPin] = useState<string | null>(null);
   const { showToast } = useToast();
@@ -59,11 +66,15 @@ export function CheckInStationSettings({ organisationSlug, eventId, stationUrl, 
           PIN: <strong className="font-mono tracking-[0.12em]">{pin}</strong>. Organisation admins can use “Show PIN” here again until it is rotated or disabled.
         </Callout>
       ) : null}
+      {expired ? (
+        <p className="text-body-ui text-ink-secondary">The station turned off automatically 7 days after the event ended. Move the event&apos;s end date later to use it again.</p>
+      ) : (
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={generate} disabled={pending}>{enabled ? "Rotate PIN" : "Create station PIN"}</Button>
         {enabled ? <Button variant="secondary" onClick={reveal} disabled={pending}>Show PIN</Button> : null}
         {enabled ? <Button variant="dangerQuiet" onClick={disable} disabled={pending}>Disable station</Button> : null}
       </div>
+      )}
     </section>
   );
 }

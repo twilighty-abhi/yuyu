@@ -207,7 +207,8 @@ export function EventCheckInClient(props: {
   attendeeExportHref: string | null;
   /**
    * Walk-in entry (docs/EVENT_GROUPS.md): this desk or station may add pass
-   * holders who aren't registered, and may add them past capacity. Absent:
+   * holders who aren't registered, and whether it may add them past capacity
+   * (desk: registration managers only; station: its own setting). Absent:
    * a scan never adds anyone. The server decides again on every scan.
    */
   walkIns?: { canOverride: boolean } | null;
@@ -1382,7 +1383,7 @@ export function EventCheckInClient(props: {
                 {walkInDialog.preview.full ? (
                   <Callout tone="danger">
                     Full: {placesTakenLabel(walkInDialog.preview.placesTaken, walkInDialog.preview.capacity)}.
-                    {walkInDialog.preview.canOverride ? " You can still add them over capacity; this is recorded in the audit log." : " Nobody more can be added at the door."}
+                    {walkInDialog.preview.canOverride ? " You can still add them over capacity; this is recorded in the audit log." : stationMode ? " Nobody more can be added at the door." : " Only someone who manages registrations can add them over capacity."}
                   </Callout>
                 ) : (
                   <p className="text-sm text-ink">

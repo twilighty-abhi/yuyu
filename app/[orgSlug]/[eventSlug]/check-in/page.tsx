@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof, isStationExpired } from "@/lib/checkInStation";
 import { EventCheckInClient } from "@/components/checkin/EventCheckInClient";
 import { CheckInStationUnlock } from "@/components/checkin/CheckInStationUnlock";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
@@ -17,8 +17,9 @@ type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 export default async function VenueCheckInStationPage({ params }: Props) {
   const { orgSlug, eventSlug } = await params;
   const event = await prisma.event.findFirst({ where: { slug: eventSlug, organisation: { slug: orgSlug } }, include: { organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  // A disabled/missing station deliberately looks identical to an unknown URL.
-  if (!event?.checkInStationPinHash) notFound();
+  // A disabled/missing station, or one switched off automatically 7 days
+  // after the event ended, deliberately looks identical to an unknown URL.
+  if (!event?.checkInStationPinHash || isStationExpired(event)) notFound();
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
   if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
   // Per-day check-in: the station always works on today (docs/DAILY_CHECK_IN.md).

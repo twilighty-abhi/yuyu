@@ -9,7 +9,7 @@ import { getClientIpFromHeaders, checkRateLimitById, hasRateLimitRoom, recordRat
 import { recordAuditEvent } from "@/lib/audit";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { maskNameForStation, maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
-import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, isStationExpired, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
@@ -103,7 +103,8 @@ export async function POST(request: Request) {
   let input: z.infer<typeof bodySchema>;
   try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
   const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  if (!event || !event.checkInStationPinHash) return failure();
+  // Off, or switched off automatically 7 days after the event ended: the same answer.
+  if (!event || !event.checkInStationPinHash || isStationExpired(event)) return failure();
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
     if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);

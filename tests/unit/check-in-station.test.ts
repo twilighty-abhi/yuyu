@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import crypto from "crypto";
-import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, decryptStationPin, encryptStationPin, hasValidCheckInStationProof, stationProofExpiresAt } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_SESSION_MS, createCheckInStationProof, decryptStationPin, encryptStationPin, hasValidCheckInStationProof, isStationExpired, STATION_AUTO_OFF_AFTER_END_MS, stationAutoOffAt, stationProofExpiresAt } from "@/lib/checkInStation";
 
 const originalSecret = process.env.AUTH_SECRET;
 const originalEncryptionKey = process.env.MFA_ENCRYPTION_KEY;
@@ -54,5 +54,30 @@ describe("check-in station proof", () => {
     expect(encrypted.startsWith("v2.")).toBe(true);
     expect(encrypted).not.toContain("12345678");
     expect(decryptStationPin(encrypted)).toBe("12345678");
+  });
+});
+
+describe("door station auto-off", () => {
+  const event = { endDateTime: new Date("2026-08-30T18:00:00.000Z") };
+  const end = event.endDateTime.getTime();
+
+  it("turns off 7 days after the event ends", () => {
+    expect(STATION_AUTO_OFF_AFTER_END_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    expect(stationAutoOffAt(event).toISOString()).toBe("2026-09-06T18:00:00.000Z");
+  });
+
+  it("works any time before, during and up to the cutoff, and is off after it", () => {
+    expect(isStationExpired(event, new Date("2020-01-01T00:00:00.000Z"))).toBe(false);
+    expect(isStationExpired(event, end - 1)).toBe(false);
+    expect(isStationExpired(event, end + 6 * 24 * 60 * 60 * 1000)).toBe(false);
+    expect(isStationExpired(event, end + STATION_AUTO_OFF_AFTER_END_MS)).toBe(false);
+    expect(isStationExpired(event, end + STATION_AUTO_OFF_AFTER_END_MS + 1)).toBe(true);
+    expect(isStationExpired(event, new Date("2027-01-01T00:00:00.000Z"))).toBe(true);
+  });
+
+  it("comes back when the end date moves later", () => {
+    const now = end + 30 * 24 * 60 * 60 * 1000;
+    expect(isStationExpired(event, now)).toBe(true);
+    expect(isStationExpired({ endDateTime: new Date(now) }, now)).toBe(false);
   });
 });

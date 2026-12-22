@@ -166,7 +166,7 @@ describe("walk-in admission at the desk", () => {
     expect(await prisma.checkInEvent.count({ where: { rsvpId: rows[0]!.id, action: "CHECKED_IN" } })).toBe(1);
   });
 
-  it("answers Full with the count and creates nothing, unless check-in staff override (audited)", async () => {
+  it("answers Full with the count and creates nothing, unless a registration manager overrides (audited)", async () => {
     const event = await makeEvent("full", { capacity: 3 });
     await fill(event.id, 3);
     const pass = await makePass(groupId, "Cy Late");
@@ -177,14 +177,50 @@ describe("walk-in admission at the desk", () => {
     expect(refused).toEqual({ ok: false, error: "Full: 3 of 3 places taken.", code: "CAPACITY_FULL" });
     expect(await prisma.rSVP.count({ where: { eventId: event.id, passId: pass.id } })).toBe(0);
 
-    // A member with only the CHECK_IN grant may override at the desk.
-    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN"] } });
+    // A member with only the CHECK_IN grant sees Full without the override,
+    // and the server refuses an override it sends anyway: nothing is created.
+    const collaborator = await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN"] } });
+    const staffPreview = await previewWalkInForUser(staffId, desk(event.id, pass.scanCode));
+    expect(staffPreview.ok && staffPreview.data).toMatchObject({ full: true, canOverride: false });
+    const forced = await admitWalkInForUser(staffId, desk(event.id, pass.scanCode, { overrideCapacity: true }));
+    expect(forced).toEqual({ ok: false, error: "Full: 3 of 3 places taken.", code: "CAPACITY_FULL" });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id, passId: pass.id } })).toBe(0);
+    expect(await prisma.auditEvent.count({ where: { organisationId, action: "EVENT_WALK_IN_CAPACITY_OVERRIDE", metadata: { path: ["eventId"], equals: event.id } } })).toBe(0);
+
+    // With MANAGE_REGISTRATIONS as well, the same collaborator may override.
+    await prisma.eventCollaborator.update({ where: { id: collaborator.id }, data: { permissions: ["CHECK_IN", "MANAGE_REGISTRATIONS"] } });
+    expect(await previewWalkInForUser(staffId, desk(event.id, pass.scanCode))).toMatchObject({ ok: true, data: { full: true, canOverride: true } });
     const overridden = await admitWalkInForUser(staffId, desk(event.id, pass.scanCode, { overrideCapacity: true }));
     expect(overridden.ok && overridden.data).toMatchObject({ walkIn: "added", placesTaken: 4, capacity: 3 });
     const audit = await prisma.auditEvent.findFirst({ where: { organisationId, action: "EVENT_WALK_IN_CAPACITY_OVERRIDE", targetId: overridden.ok ? overridden.data!.rsvpId : "" } });
     expect(audit).toMatchObject({ actorUserId: staffId });
     expect(audit?.metadata).toMatchObject({ eventId: event.id, placesTaken: 3, capacity: 3, viaStation: false });
     expect(JSON.stringify(audit?.metadata)).not.toContain(pass.scanCode);
+
+    // An organisation owner (no grant needed) may override too.
+    const another = await makePass(groupId, "Cy Later");
+    const byOwner = await admitWalkInForUser(ownerId, desk(event.id, another.scanCode, { overrideCapacity: true }));
+    expect(byOwner.ok && byOwner.data).toMatchObject({ walkIn: "added", placesTaken: 5, capacity: 3 });
+    expect(await prisma.auditEvent.findFirst({ where: { organisationId, action: "EVENT_WALK_IN_CAPACITY_OVERRIDE", targetId: byOwner.ok ? byOwner.data!.rsvpId : "" } })).toMatchObject({ actorUserId: ownerId });
+  });
+
+  it("lets a CHECK_IN-only member add walk-ins while there is room", async () => {
+    const event = await makeEvent("room-staff", { capacity: 5 });
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN"] } });
+    const pass = await makePass(groupId, "Ro Room");
+    expect(await previewWalkInForUser(staffId, desk(event.id, pass.scanCode))).toMatchObject({ ok: true, data: { full: false, canOverride: false } });
+    const added = await admitWalkInForUser(staffId, desk(event.id, pass.scanCode));
+    expect(added.ok && added.data).toMatchObject({ walkIn: "added", placesTaken: 1, capacity: 5 });
+  });
+
+  it("checks the override grant under the Event lock: a direct core call by a CHECK_IN-only member is refused", async () => {
+    const event = await makeEvent("core-staff", { capacity: 1 });
+    await fill(event.id, 1);
+    await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN"] } });
+    const pass = await makePass(groupId, "Co Core");
+    const outcome = await admitWalkIn(event.id, pass.scanCode, { kind: "desk", userId: staffId }, { overrideCapacity: true, day: null, source: "online" });
+    expect(outcome).toEqual({ state: "full", placesTaken: 1, capacity: 1 });
+    expect(await confirmedCount(event.id)).toBe(1);
   });
 
   it("confirms and checks in a waitlisted pass holder while there is room", async () => {

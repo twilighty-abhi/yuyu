@@ -15,7 +15,16 @@ import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
  * re-check admin role, recent sign-in and rate limits. The PIN only reaches
  * the browser when an admin explicitly asks for it and is kept in memory.
  */
-export function DoorStationControls({ organisationSlug, eventId, stationUrl, enabled }: { organisationSlug: string; eventId: string; stationUrl: string; enabled: boolean }) {
+export function DoorStationControls({ organisationSlug, eventId, stationUrl, enabled, expired = false, pinSet = enabled }: {
+  organisationSlug: string;
+  eventId: string;
+  stationUrl: string;
+  enabled: boolean;
+  /** The event ended more than 7 days ago: the station is off and the server refuses a new PIN. */
+  expired?: boolean;
+  /** A PIN is still stored (it no longer opens anything once `expired`). */
+  pinSet?: boolean;
+}) {
   const router = useRouter();
   const { showToast } = useToast();
   const showActionError = useActionErrorToast();
@@ -55,6 +64,19 @@ export function DoorStationControls({ organisationSlug, eventId, stationUrl, ena
       if (!result.ok) return showActionError(result);
       setPin(result.data!.pin);
     });
+
+  if (expired) {
+    return (
+      <div className="flex flex-col gap-3">
+        {pinSet ? null : <p className="text-sm text-ink-secondary">The event ended more than 7 days ago, so the station can&apos;t be turned on. Move the event&apos;s end date later to use it again.</p>}
+        {pinSet ? (
+          <Button size="sm" variant="dangerQuiet" className="self-start" onClick={disable} loading={pending}>
+            Delete the old PIN
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
 
   if (!enabled) {
     return (

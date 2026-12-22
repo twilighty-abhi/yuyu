@@ -542,32 +542,35 @@ model Event {
 /// work onwards, one QR pass per person (docs/EVENT_GROUPS.md). Each member
 /// event keeps its own places, waitlist, guest list and check-in.
 model EventGroup {
-  id                      String   @id @default(cuid())
+  id                      String    @id @default(cuid())
   organisationId          String
   title                   String
   slug                    String
-  description             String   @default("")
+  description             String    @default("")
   coverImageUrl           String?
   startDateTime           DateTime
   endDateTime             DateTime
   timezone                String
-  location                String   @default("")
+  location                String    @default("")
   mapLinkUrl              String?
   /// Public group page switch. It stays false until pass scanning exists.
-  isPublished             Boolean  @default(false)
+  isPublished             Boolean   @default(false)
   /// People one contact may register in one booking; 1 turns off registering
   /// others. A CHECK constraint keeps it in 1..20.
-  maxPeoplePerBooking     Int      @default(1)
+  maxPeoplePerBooking     Int       @default(1)
   /// Ask whether each person is a minor and require guardian details and consent.
-  collectMinorDetails     Boolean  @default(false)
+  collectMinorDetails     Boolean   @default(false)
   /// People under this age count as minors. A CHECK constraint keeps it in 1..25.
-  minorAgeLimit           Int      @default(18)
+  minorAgeLimit           Int       @default(18)
   /// Registering for an activity also needs a main-entry event on the same date.
-  activitiesNeedMainEntry Boolean  @default(false)
+  activitiesNeedMainEntry Boolean   @default(false)
   /// Optional "#rrggbb" accent for the public group page; null uses Yuyu's default.
   accentColor             String?
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  /// When an owner/admin last removed guardian details and question answers
+  /// after the group ended (lib/core/groupPersonalData.ts); null if never.
+  personalDataRemovedAt   DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
 
   organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   events       Event[]
@@ -618,6 +621,9 @@ model PassBooking {
   manageTokenHash    String    @unique
   guardianConsentAt  DateTime?
   consentTextVersion String?
+  /// Set when the organiser removed this booking's guardian details, consent
+  /// and question answers after the group ended; exports show them as removed.
+  dataRemovedAt      DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -1763,6 +1769,15 @@ model InstanceSetting {
   hostingCreditDescription    String?
   /// Show the built-in logo; only the default provider has one.
   hostingCreditShowLogo       Boolean   @default(true)
+  /// The privacy page (/privacy, lib/privacyPolicy.ts). Null text columns and
+  /// a disabled children's section keep the built-in wording unchanged.
+  privacyOperatorName         String?
+  privacyContactEmail         String?
+  privacyChildrenEnabled      Boolean   @default(false)
+  /// Null uses the built-in children's section text.
+  privacyChildrenText         String?
+  /// When the privacy settings were last saved; shown as the page's date.
+  privacyUpdatedAt            DateTime?
   updatedAt                   DateTime  @updatedAt
 }
 

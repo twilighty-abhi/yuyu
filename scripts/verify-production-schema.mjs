@@ -167,6 +167,17 @@ try {
     ...["Asset_key_key", "RSVP_event_attendee_unique", "RSVP_instance_attendee_unique", "ApiClient_organisationId_status_idx", "ApiCredential_apiClientId_revokedAt_idx", "Team_eventId_nameKey_key", "Team_joinToken_key", "Team_manageTokenHash_key", "TeamJoinRequest_one_pending_per_team_rsvp", "Submission_teamId_key", "Submission_rsvpId_key", "SubmissionLink_tokenHash_key", "JudgeScore_submissionId_judgeUserId_criterionId_key", "JudgeReview_submissionId_judgeUserId_key", "JudgeAssignment_judgeUserId_submissionId_key", "EventAwardWinner_awardId_place_key", "EventAwardWinner_awardId_submissionId_key", "CheckInList_eventId_active_name_key", "CheckInListRecord_listId_rsvpId_key", "SavedView_eventId_surface_idx", "RSVP_eventId_createdAt_id_idx", "RSVP_eventId_checkedInAt_id_idx", "Team_eventId_createdAt_id_idx", "Submission_eventId_createdAt_id_idx", "Submission_eventId_status_submittedAt_id_idx", "EventInvite_eventId_createdAt_id_idx", "AttendanceCheck_rsvpId_key", "AttendanceCheck_tokenHash_key", "AttendanceCheck_eventId_response_idx"].filter((name) => !indexNames.has(name)),
     ...["audit_fallback_organisation", "audit_fallback_membership", "audit_fallback_event", "audit_fallback_eventseries", "audit_fallback_organisationinvite", "audit_fallback_eventinvite", "audit_fallback_seriesinvite", "audit_fallback_rsvp", "audit_fallback_eventcollaborator", "audit_fallback_eventcollaboratorinvite", "audit_fallback_apiclient", "audit_fallback_apiclientscope", "audit_fallback_apicredential"].filter((name) => !triggerNames.has(name)),
   ];
+  // Privacy settings and removing personal details (20261229000000_privacy_settings).
+  const privacyColumns = await prisma.$queryRaw`
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name IN ('InstanceSetting', 'EventGroup', 'PassBooking')
+  `;
+  const privacyColumnNames = new Set(privacyColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  missing.push(...[
+    "InstanceSetting.privacyOperatorName", "InstanceSetting.privacyContactEmail", "InstanceSetting.privacyChildrenEnabled",
+    "InstanceSetting.privacyChildrenText", "InstanceSetting.privacyUpdatedAt", "EventGroup.personalDataRemovedAt", "PassBooking.dataRemovedAt",
+  ].filter((column) => !privacyColumnNames.has(column)));
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

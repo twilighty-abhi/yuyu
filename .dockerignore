@@ -1,17 +1,82 @@
 # Keep local secrets, generated output, and developer-only files out of Docker
 # build contexts. Runtime secrets must be injected by the deployment platform.
-.env
-.env.*
-!.env.example
+#
+# This file must exclude at least everything .gitignore does: `COPY . .` in the
+# Dockerfile's builder stage copies whatever is left. A .gitignore entry
+# without a slash matches at any depth; here that needs a leading `**/`.
+# tests/unit/container-image-hardening.test.ts fails when an entry is missing.
+
+# version control and CI definitions (not needed by any build stage)
 .git
 .github
-.next
+
+# env files; only the template with empty secrets is kept
+**/.env*
+!.env.example
+**/.direnv
+**/.envrc
+
+# editors / IDEs / OS
+**/.idea
+**/.vscode
+**/*.swp
+**/*.swo
+**/.DS_Store
+**/Thumbs.db
+**/Desktop.ini
+
+# AI assistants / agents (local state only)
+**/.claude
+**/.cursor
+
+# dependencies (installed inside the image)
 node_modules
-backups/
+.pnp
+**/.pnp.*
+.yarn/*
+
+# testing
 coverage
 playwright-report
 test-results
-*.log
-*.tsbuildinfo
-.DS_Store
+**/test-reports
+screenshots
 
+# next.js and other build output
+.next
+out
+build
+**/.vercel
+**/*.tsbuildinfo
+**/next-env.d.ts
+
+# database backups, local databases and one-off fixtures
+backups
+prisma/*.db
+prisma/*.db-journal
+prisma/.env
+scripts/seed-t4gcc-summit-2026.cjs
+
+# keys, logs, archives and other local files
+**/*.pem
+**/*.log
+**/*.pid
+**/*.pid.lock
+**/*.seed
+**/*.tgz
+**/logs
+**/npm-debug.log*
+**/yarn-debug.log*
+**/yarn-error.log*
+**/.pnpm-debug.log*
+
+# local caches and temp
+**/.eslintcache
+**/.stylelintcache
+**/.cache
+**/.parcel-cache
+**/.turbo
+**/.swc
+**/tmp
+**/temp
+**/*.tmp

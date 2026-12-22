@@ -140,12 +140,12 @@ migration:
     - DATABASE_URL
   # true loads the whole Secret with envFrom, as chart 0.1.0 did.
   envFromSecret: false
-  # The migrator image has no user with uid 1001; the Job runs under that uid
-  # without a home directory, as it did in chart 0.1.0.
+  # uid and gid 1000 are the `node` user and group of the migrator image (its
+  # Dockerfile stage ends with `USER 1000:1000`), with /home/node as home.
   podSecurityContext:
     runAsNonRoot: true
-    runAsUser: 1001
-    runAsGroup: 1001
+    runAsUser: 1000
+    runAsGroup: 1000
     seccompProfile:
       type: RuntimeDefault
   securityContext:

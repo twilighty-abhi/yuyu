@@ -98,7 +98,7 @@ Set `migration.checkInstanceSecrets=true` to also run `scripts/check-instance-se
 | `migration.existingSecret` | `""` | Secret the Job reads from. Empty means `existingSecret`. Point it at a Secret that holds only `DATABASE_URL` to keep the session, scheduler, SMTP and storage secrets away from the Job completely; that Secret can also carry the migrator-only `lock_timeout` URL option described in `docs/production-operations.md`. |
 | `migration.secretKeys` | `[DATABASE_URL]` | Keys of that Secret passed to the Job as environment variables. `MFA_ENCRYPTION_KEY` is added when `checkInstanceSecrets` is true. A key that is missing from the Secret stops the Job with `CreateContainerConfigError`. |
 | `migration.envFromSecret` | `false` | `true` loads the whole Secret with `envFrom`, as chart 0.1.0 did. |
-| `migration.podSecurityContext`, `migration.securityContext` | non-root uid/gid 1001, `RuntimeDefault` seccomp, no privilege escalation, all capabilities dropped | Security context of the Job's pod and container. A migrator image that declares its own non-root user also works with `runAsUser`/`runAsGroup` set to that user. |
+| `migration.podSecurityContext`, `migration.securityContext` | non-root uid/gid 1000 (the migrator image's `node` user), `RuntimeDefault` seccomp, no privilege escalation, all capabilities dropped | Security context of the Job's pod and container. |
 | `migration.resources` | requests 100m / 256Mi, limits 1 CPU / 1Gi | The Job had no requests or limits before. Raise the memory limit if a migration is killed with `OOMKilled`. |
 | `migration.ttlSecondsAfterFinished` | `86400` | Helm deletes the Job when it succeeds. A failed Job is kept this long for its log, then removed by Kubernetes. `null` keeps it. |
 

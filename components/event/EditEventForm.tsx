@@ -386,6 +386,7 @@ export function EditEventForm(props: {
               soloPolicy: event.soloPolicy,
             }}
             teamModeLocked={(registrations?.total ?? 0) > 0}
+            inEventGroup={event.eventGroupId != null}
             largestTeam={registrations?.largestTeam ?? 0}
           />
         </FormCard>

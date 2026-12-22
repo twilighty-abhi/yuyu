@@ -1,4 +1,5 @@
 import { applicationSecretProblems } from "./production-secret-rules.mjs";
+import { databaseTlsStatus } from "./database-tls-rules.mjs";
 
 const required = [
   "DATABASE_URL",
@@ -76,16 +77,18 @@ if (!["cf-connecting-ip", "x-forwarded-for", "x-real-ip"].includes(process.env.T
 try {
   const authUrl = new URL(process.env.AUTH_URL);
   const baseUrl = new URL(process.env.NEXT_PUBLIC_BASE_URL);
-  const databaseUrl = new URL(process.env.DATABASE_URL);
+  new URL(process.env.DATABASE_URL);
   const redisUrl = new URL(process.env.REDIS_URL);
   const s3Endpoint = process.env.S3_ENDPOINT ? new URL(process.env.S3_ENDPOINT) : null;
   const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
   if ((!insecureCiTest && (authUrl.protocol !== "https:" || baseUrl.protocol !== "https:")) || authUrl.origin !== baseUrl.origin) {
     throw new Error("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin.");
   }
-  if (!insecureCiTest && !["require", "verify-ca", "verify-full"].includes(databaseUrl.searchParams.get("sslmode") ?? "")) {
-    throw new Error("DATABASE_URL must require TLS using sslmode=require, verify-ca, or verify-full.");
+  const databaseTls = databaseTlsStatus(process.env.DATABASE_URL, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
+  if (!insecureCiTest && databaseTls.error) {
+    throw new Error(databaseTls.error);
   }
+  if (!insecureCiTest && databaseTls.warning) console.warn(databaseTls.warning);
   if (!insecureCiTest && redisUrl.protocol !== "rediss:") {
     throw new Error("REDIS_URL must use TLS (rediss://) in production.");
   }

@@ -12,7 +12,7 @@ const secretNames = ["AUTH_SECRET", "CRON_SECRET", "HEALTHCHECK_SECRET", "NEXT_S
 
 const base = {
   PATH: process.env.PATH ?? "",
-  DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=require",
+  DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=require&sslaccept=strict",
   AUTH_SECRET: generated(),
   AUTH_URL: "https://events.example.test",
   NEXT_PUBLIC_BASE_URL: "https://events.example.test",
@@ -154,7 +154,7 @@ describe("npm run production:check: secrets that are not secret", () => {
 
   it("rejects an application secret that doubles as another credential", () => {
     const shared = randomBytes(24).toString("hex");
-    const database = run({ ...base, HEALTHCHECK_SECRET: shared, DATABASE_URL: `postgresql://yuyu:${shared}@db.example.test/yuyu?sslmode=require` });
+    const database = run({ ...base, HEALTHCHECK_SECRET: shared, DATABASE_URL: `postgresql://yuyu:${shared}@db.example.test/yuyu?sslmode=require&sslaccept=strict` });
     expect(database.status).toBe(1);
     expect(database.stderr).toMatch(/HEALTHCHECK_SECRET has the same value as the password in DATABASE_URL/);
     const storage = run({ ...base, AUTH_SECRET: shared, S3_ACCESS_KEY_ID: "access", S3_SECRET_ACCESS_KEY: shared });

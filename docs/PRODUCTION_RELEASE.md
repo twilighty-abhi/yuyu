@@ -129,7 +129,7 @@ build, the old build on the new schema, and a restore drill).
    opens peak at about 1.4 GB. Keep the Helm default limit of 4 GiB.
 6. **Record the rollback point.** Note the running image tag. Then, on a
    trusted host with PostgreSQL client tools and the production
-   `DATABASE_URL` (which must use `sslmode=require`), run `npm run db:backup`.
+   `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
    Copy the `.dump` and its `.dump.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
    it is the full rollback path.

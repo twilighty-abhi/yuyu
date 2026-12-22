@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { libpqTlsEnvironment } from "./database-tls-rules.mjs";
 
 const rootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const backupDirectory = path.join(rootDirectory, "backups");
@@ -84,11 +85,17 @@ export async function createDatabaseEnvironment(database) {
   for (const key of Object.keys(environment)) {
     if (key.startsWith("PG")) delete environment[key];
   }
-  Object.assign(environment, { PGHOST: host, PGPORT: port, PGUSER: user, PGDATABASE: database.databaseName, PGPASSFILE: passfile, PGSSLMODE: url.searchParams.get("sslmode") });
+  // DATABASE_URL is written for Prisma, whose TLS parameters differ from
+  // libpq's; translate them so pg_dump/psql verify the server when the
+  // application does (scripts/database-tls-rules.mjs).
+  const tlsEnvironment = libpqTlsEnvironment(url);
+  Object.assign(environment, { PGHOST: host, PGPORT: port, PGUSER: user, PGDATABASE: database.databaseName, PGPASSFILE: passfile }, tlsEnvironment);
   const queryEnvironment = {
     sslrootcert: "PGSSLROOTCERT", sslcert: "PGSSLCERT", sslkey: "PGSSLKEY", sslcrl: "PGSSLCRL",
     connect_timeout: "PGCONNECT_TIMEOUT", application_name: "PGAPPNAME", target_session_attrs: "PGTARGETSESSIONATTRS",
   };
+  // In strict mode `sslcert` is Prisma's CA file and already became PGSSLROOTCERT; it is not a libpq client certificate.
+  if (tlsEnvironment.PGSSLROOTCERT) { delete queryEnvironment.sslrootcert; delete queryEnvironment.sslcert; }
   for (const [queryKey, environmentKey] of Object.entries(queryEnvironment)) {
     const value = url.searchParams.get(queryKey);
     if (value) environment[environmentKey] = value;

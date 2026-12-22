@@ -10,7 +10,8 @@ Blank values (for example `SMTP_HOST=""` left over from `.env.example`) are trea
 
 | Variable | Production | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Required | PostgreSQL URL; production requires `sslmode=require`, `verify-ca`, or `verify-full` |
+| `DATABASE_URL` | Required | PostgreSQL URL. Production requires `sslmode=require&sslaccept=strict`; see [Database TLS](#database-tls) |
+| `DATABASE_TLS_ALLOW_UNVERIFIED` | Avoid | `1` accepts `sslmode=require` without `sslaccept=strict`: encrypted, but the server certificate is not verified. Only for a provider whose certificate cannot be verified. The server and `npm run production:check` print a warning while it is set |
 | `AUTH_SECRET` | Required | Auth.js signing/encryption secret, at least 32 characters |
 | `AUTH_URL` | Required | Canonical Auth.js HTTPS origin |
 | `NEXT_PUBLIC_BASE_URL` | Required | Public link origin; must exactly match `AUTH_URL`. Sent emails also use it to make site-relative images and links (event cover, organisation logo, event page) absolute; without it those are left out of delivered broadcasts, while the dashboard preview still renders them |
@@ -22,6 +23,30 @@ Blank values (for example `SMTP_HOST=""` left over from `.env.example`) are trea
 | `APPLE_APP_IDS` | Optional | Comma-separated `TEAMID.bundle.id` values (for example `ABCDE12345.com.twilighty.yuyu`) published in `/.well-known/apple-app-site-association` for iOS Universal Links (tickets, event pages and feedback forms; see [Mobile API](MOBILE_API.md#app-links)); unset serves empty details |
 
 `.env.example` also lists `NEXTAUTH_SECRET`/`NEXTAUTH_URL`, commented out. Yuyu's code and `npm run production:check` read only `AUTH_SECRET` and `AUTH_URL`; the `NEXTAUTH_*` names are Auth.js compatibility aliases and are not a substitute in production.
+
+### Database TLS
+
+The application connects through Prisma, and Prisma does not read the TLS parameters the way `psql` and other libpq tools do:
+
+| In `DATABASE_URL` | What Prisma does |
+| --- | --- |
+| no `sslmode`, or `sslmode=prefer` | TLS if the server offers it, otherwise plaintext |
+| `sslmode=require` | TLS always; the server certificate is **not** checked |
+| `sslmode=require&sslaccept=strict` | TLS always; certificate chain and host name are checked against the system trust store |
+| `…&sslaccept=strict&sslcert=/path/ca.pem` | the same, trusting the given certificate authority file (use an absolute path; Prisma resolves a relative one from `prisma/`) |
+| `sslmode=verify-ca` or `verify-full` | **not supported**: silently treated as `prefer` |
+
+So the production startup check and `npm run production:check` accept only:
+
+```env
+DATABASE_URL="postgresql://USER:PASSWORD@db.example.com:5432/yuyu?sslmode=require&sslaccept=strict"
+```
+
+with `&sslcert=/path/ca.pem` added when the database uses a private certificate authority (most managed providers publish a CA bundle to download). `sslmode=verify-ca` and `verify-full` are refused with a message that names the Prisma spelling.
+
+Two cases need no verified certificate: a Unix socket (`?host=/var/run/postgresql`, no TLS at all) and a loopback host (`localhost`, `127.0.0.1`, `[::1]`; still `sslmode=require`), because nothing on the network sits between the application and a server on the same host. If a provider's certificate cannot be verified, `DATABASE_TLS_ALLOW_UNVERIFIED=1` accepts `sslmode=require` alone and warns on every start; an attacker on the network path can then impersonate the database.
+
+`npm run db:backup` and `npm run db:restore` use the PostgreSQL client tools and translate the same URL for them: `sslaccept=strict` becomes `PGSSLMODE=verify-full` and `sslcert` becomes the root certificate. Without `sslcert` they ask for the system trust store, which needs PostgreSQL client 16 or newer.
 
 ### Deployment example: `events.example.com`
 

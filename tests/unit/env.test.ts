@@ -15,7 +15,7 @@ const secrets = {
 beforeEach(() => {
   Object.assign(process.env, {
     NODE_ENV: "production",
-    DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=require",
+    DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=require&sslaccept=strict",
     ...secrets, AUTH_URL: "https://events.example.test", NEXT_PUBLIC_BASE_URL: "https://events.example.test",
     REDIS_URL: "rediss://redis.example.test",
     EMAIL_FROM: "Yuyu <noreply@example.test>",
@@ -36,7 +36,7 @@ describe("production environment validation", () => {
   it("rejects plaintext database and public origins", () => {
     process.env.DATABASE_URL = "postgresql://user:pass@db.example.test/yuyu?sslmode=disable";
     expect(validateRuntimeEnvironment).toThrow(/DATABASE_URL must require TLS/);
-    process.env.DATABASE_URL = "postgresql://user:pass@db.example.test/yuyu?sslmode=require";
+    process.env.DATABASE_URL = "postgresql://user:pass@db.example.test/yuyu?sslmode=require&sslaccept=strict";
     process.env.AUTH_URL = "http://events.example.test";
     process.env.NEXT_PUBLIC_BASE_URL = "http://events.example.test";
     expect(validateRuntimeEnvironment).toThrow(/same HTTPS origin/);

@@ -107,7 +107,7 @@ whole upgrade takes well under a second. Before running the migration job:
 3. Give the migration job a lock timeout, so it fails fast instead of
    queueing the whole site behind a long transaction. Add it to the
    migrator's `DATABASE_URL` only (not the application's):
-   `…?sslmode=require&options=-c%20lock_timeout%3D5s`. A migration that
+   `…?sslmode=require&sslaccept=strict&options=-c%20lock_timeout%3D5s`. A migration that
    times out rolls back atomically (nothing from it is left behind); mark it
    with `npx prisma migrate resolve --rolled-back <migration_name>`, end the
    blocker, and run `npm run db:deploy` again.

@@ -102,7 +102,11 @@ touch /secure/path/yuyu.env
 At minimum, verify that:
 
 - `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` are the same public HTTPS origin;
-- `DATABASE_URL` requires TLS;
+- `DATABASE_URL` requires TLS and verifies the server:
+  `?sslmode=require&sslaccept=strict`, plus `&sslcert=/path/ca.pem` for a
+  private certificate authority (mount that file into the container).
+  `sslmode=verify-full` is a `psql` setting that Prisma ignores; see
+  [Database TLS](CONFIGURATION.md#database-tls);
 - `REDIS_URL` starts with `rediss://`;
 - a custom `S3_ENDPOINT`, when used, starts with `https://`;
 - the S3 bucket is private;

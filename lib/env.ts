@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
+import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
 
 const secret = z.string().min(32, "must be at least 32 characters");
 
@@ -36,6 +37,8 @@ const mfaEncryptionKey = z.string().refine((value) => {
 
 export const envSchema = z.object({
   DATABASE_URL: z.string().url("must be a valid database connection URL"),
+  // Explicit acceptance of an encrypted but unverified database connection (scripts/database-tls-rules.mjs).
+  DATABASE_TLS_ALLOW_UNVERIFIED: z.enum(["0", "1"]).optional(),
   AUTH_SECRET: secret,
   AUTH_URL: z.string().url("must be a valid URL").optional(),
   EMAIL_FROM: z.string().min(3).optional(),
@@ -130,10 +133,12 @@ export function validateRuntimeEnvironment() {
   if ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin) {
     throw new Error("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin in production.");
   }
-  const databaseUrl = new URL(process.env.DATABASE_URL!);
-  if (!insecureCiTest && !["require", "verify-ca", "verify-full"].includes(databaseUrl.searchParams.get("sslmode") ?? "")) {
-    throw new Error("DATABASE_URL must require TLS using sslmode=require, verify-ca, or verify-full.");
+  // Prisma, not libpq, decides what the TLS parameters mean: see scripts/database-tls-rules.mjs.
+  const databaseTls = databaseTlsStatus(process.env.DATABASE_URL!, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
+  if (!insecureCiTest && databaseTls.error) {
+    throw new Error(databaseTls.error);
   }
+  if (!insecureCiTest && databaseTls.warning) console.warn(databaseTls.warning);
   const redisUrl = new URL(process.env.REDIS_URL!);
   if (!insecureCiTest && redisUrl.protocol !== "rediss:") {
     throw new Error("REDIS_URL must use TLS (rediss://) in production.");

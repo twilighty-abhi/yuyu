@@ -34,6 +34,8 @@ export type RegistrationWindowState = {
   registrationManuallyClosed: boolean;
 };
 
+export const GROUPED_EVENT_CLOSED_REASON = "Registration for this event is through its event group.";
+
 type CutoffFields = {
   status: EventStatus;
   startDateTime: Date;
@@ -41,6 +43,8 @@ type CutoffFields = {
   registrationClosesAt: Date | null;
   registrationLeadMinutes: number | null;
   registrationManuallyClosedAt?: Date | null;
+  /** Set for events in an event group, which register only through the group (docs/EVENT_GROUPS.md). */
+  eventGroupId?: string | null;
 };
 
 /** Why registration is closed (UI-safe), or null when it is open. Mirrors the public page's rule. */
@@ -48,6 +52,7 @@ export function registrationClosedReason(event: CutoffFields, now = new Date()):
   if (event.status === EventStatus.CANCELLED) return "This event has been cancelled.";
   if (event.status !== EventStatus.PUBLISHED) return "Registration is not open yet.";
   if (event.endDateTime <= now) return "This event has ended.";
+  if (event.eventGroupId) return GROUPED_EVENT_CLOSED_REASON;
   if (isRegistrationClosed(event, now)) return "Registration has closed.";
   return null;
 }
@@ -76,6 +81,7 @@ const stateSelect = {
   registrationManuallyClosedAt: true,
   registrationCutoffBeforeManualClose: true,
   registrationLeadBeforeManualClose: true,
+  eventGroupId: true,
 } as const;
 
 export const NOTHING_TO_REOPEN = "Sign-ups were not closed from the app, so there is nothing to reopen. Change the registration cutoff on the website.";

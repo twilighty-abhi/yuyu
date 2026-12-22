@@ -157,6 +157,12 @@ describe.sequential("per-day check-in surfaces", () => {
     const rowB = rows.find((row) => row.includes(b.guestEmail!))!;
     expect(rowB).toContain(`,,2035-03-07T11:30:00+00:00,,`);
 
+    // A custom list named like a day column keeps a distinct header.
+    await prisma.checkInList.create({ data: { eventId: event.id, name: `Day 2 (${DAY2})` } });
+    const withList = await (await exportAttendees(new Request(`https://events.example.test/api/exports/events/${event.id}/attendees`), { params: Promise.resolve({ eventId: event.id }) })).text();
+    const listHeader = withList.trim().split(/\r?\n/)[0]!;
+    expect(listHeader).toContain(`Check-in: Day 2 (${DAY2}),Check-in: Day 3 (2035-03-08),Check-in: Day 2 (${DAY2}) (list)`);
+
     const filtered = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${event.id}/attendees?status=checkedIn&day=${DAY1}`), { params: Promise.resolve({ eventId: event.id }) });
     const filteredText = await filtered.text();
     expect(filteredText).toContain(a.guestEmail!);

@@ -35,6 +35,19 @@ function dayColumnHeader(day: { number: number; date: string }) {
   return `Check-in: Day ${day.number} (${day.date})`;
 }
 
+/**
+ * "Check-in: Lunch" per custom list. A list whose name would repeat a day
+ * column ("Check-in: Day 2 (2027-03-07)") is marked "(list)" so each column
+ * keeps a distinct header; other headers are unchanged.
+ */
+function listColumnHeaders(lists: ReadonlyArray<{ name: string; archived: boolean }>, days: ReadonlyArray<{ number: number; date: string }>) {
+  const dayHeaders = new Set(days.map(dayColumnHeader));
+  return lists.map((list) => {
+    const header = `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`;
+    return dayHeaders.has(header) ? `${header} (list)` : header;
+  });
+}
+
 function answerValue(answer: { valueText: string | null; valueBool: boolean | null; valueNumber: number | null; valueDate: Date | null }) {
   return answer.valueText
     ?? (answer.valueBool == null ? null : answer.valueBool ? "Yes" : "No")
@@ -123,7 +136,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...lists.map((list) => `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`), "Attendance confirmation", "Attendance note"],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note"],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {

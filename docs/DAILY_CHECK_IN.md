@@ -170,7 +170,11 @@ by registration id.
 - The post-event report keeps "checked in" as everyone who came on any day
   and adds a count per day.
 - The attendee CSV keeps **Checked In At** (first entry) and adds one column
-  per day, `Check-in: Day 2 (2027-03-07)`.
+  per day, `Check-in: Day 2 (2027-03-07)`. **Checked In At** stays a UTC ISO
+  time, byte-for-byte as before; the day columns are in the event's time zone
+  with its offset (`2027-03-07T09:30:00+05:30`), so each matches the day it
+  names. A custom list whose name would repeat a day column's header is
+  exported as `Check-in: … (list)`.
 - The machine API attendee list (with attendance) and the personal data
   export include per-day check-ins for per-day events.
 - **Guests → People** can filter checked in or not checked in for one day

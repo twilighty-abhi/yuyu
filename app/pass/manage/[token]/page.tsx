@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getManageView } from "@/lib/core/groupPasses";
-import { groupPagePath, passViewPath } from "@/lib/passTokens";
+import { groupPagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { accentStyle } from "@/lib/theme/accent";
 import { formatDayTime, formatTime } from "@/lib/format/datetime";
 import { EmptyState } from "@/components/ui/display";
@@ -62,6 +62,7 @@ export default async function ManageBookingPage({ params }: Props) {
             checkedInLabel: event.checkedInAt ? `Checked in at ${formatTime(event.checkedInAt, event.timezone)}` : null,
           })),
         }))}
+        printHref={view.passes.length > 1 ? passPrintPath(view.passes.map((pass) => pass.viewToken)) : null}
         openEvents={group.events.map((event) => ({ id: event.id, title: event.title, role: event.role, when: formatDayTime(event.startDateTime, event.timezone), startDateTime: event.startDateTime, endDateTime: event.endDateTime, full: event.full }))}
       />
     </div>

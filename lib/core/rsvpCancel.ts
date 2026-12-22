@@ -38,6 +38,12 @@ export async function cancelRsvpForUser(
      * "Your place has been released". Both public pages render per request.
      */
     revalidate?: boolean;
+    /**
+     * The caller has already rate limited this request and cancels several
+     * registrations for one capability (an event-group booking's manage link
+     * cancelling a whole booking), so the per-ticket check is skipped.
+     */
+    callerRateLimited?: boolean;
   } = {},
 ): Promise<ActionResult<{ cancelled: true }>> {
   const parsed = cancelRsvpSchema.safeParse(input);
@@ -45,7 +51,7 @@ export async function cancelRsvpForUser(
     return { ok: false, error: "Missing token." };
   }
   const { checkInToken } = parsed.data;
-  if (await isActionRateLimited("rsvp", checkInToken)) return { ok: false, error: "Too many cancellation attempts. Please try again shortly." };
+  if (!options.callerRateLimited && (await isActionRateLimited("rsvp", checkInToken))) return { ok: false, error: "Too many cancellation attempts. Please try again shortly." };
 
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: checkInToken.trim() },

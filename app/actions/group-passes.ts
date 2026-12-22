@@ -10,6 +10,8 @@ import {
   addEventsWithManageToken,
   bookGroupPasses,
   cancelEventWithManageToken,
+  cancelManyWithManageToken,
+  type CancelManyOutcome,
   requestLostPass,
   type BookingOutcome,
   type PassResult,
@@ -81,6 +83,17 @@ export async function manageCancelEventAction(input: unknown): Promise<PassResul
   if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
   const { token, ...rest } = parsed.data;
   const result = await cancelEventWithManageToken(token, rest);
+  if (result.ok) revalidatePath("/pass", "layout");
+  return result;
+}
+
+/** Cancels every event for one person (`passId`) or for the whole booking. Rate limited once per request. */
+export async function manageCancelManyAction(input: unknown): Promise<PassResult<CancelManyOutcome>> {
+  const parsed = manageTarget.passthrough().safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
+  if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
+  const { token, ...rest } = parsed.data;
+  const result = await cancelManyWithManageToken(token, rest);
   if (result.ok) revalidatePath("/pass", "layout");
   return result;
 }

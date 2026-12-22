@@ -7,6 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // the cookie jar, Next's navigation throws and the action limiter are stubbed.
 const env = vi.hoisted(() => {
   process.env.AUTH_SECRET ||= "integration-test-only-auth-secret-0123456789";
+  // Store the logo in the database provider: CI sets S3_* for the build, with no bucket behind it.
+  delete process.env.S3_BUCKET;
+  delete process.env.S3_REGION;
   return { userId: null as string | null, cookies: new Map<string, string>() };
 });
 

@@ -30,6 +30,7 @@ export type ActionResult<T = void> =
  * Machine-readable refusal reasons the mobile API passes through as error
  * codes (docs/MOBILE_API.md). The web shows only `error`.
  * - TEAM_REQUIRED: a TEAMS_ONLY event refusing a solo registration.
+ * - PASS_REQUIRED: an event in an event group refusing a registration made outside the group (docs/EVENT_GROUPS.md).
  * - TEAM_MEMBER: an individual approve/reject/promote/re-accept on an RSVP that belongs to a team.
  * - TEAM_INCOMPLETE: approving a team below the event's minimum team size.
  * - CAPACITY_FULL: approving or promoting a team with no free unit.
@@ -37,6 +38,7 @@ export type ActionResult<T = void> =
  */
 export type ActionErrorCode =
   | "TEAM_REQUIRED"
+  | "PASS_REQUIRED"
   | "TEAM_MEMBER"
   | "TEAM_INCOMPLETE"
   | "CAPACITY_FULL"
@@ -200,6 +202,7 @@ const RESERVED_SLUGS = new Set([
   "super-admin",
   "api",
   "ticket",
+  "pass",
   "submit",
   "attend",
   "team",

@@ -1,4 +1,6 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { passViewTokenForTicket } from "@/lib/core/groupPasses";
+import { passViewPath } from "@/lib/passTokens";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -92,6 +94,12 @@ export default async function TicketPage({ params }: Props) {
   const { token } = await params;
   const safeToken = validToken(token);
   if (!safeToken) notFound();
+
+  // A registration made with an event-group pass lives on its pass page,
+  // whose QR works at every event in the group (docs/EVENT_GROUPS.md). The
+  // pass page never shows the booking's manage link.
+  const passViewToken = await passViewTokenForTicket(safeToken);
+  if (passViewToken) redirect(passViewPath(passViewToken));
 
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: safeToken },

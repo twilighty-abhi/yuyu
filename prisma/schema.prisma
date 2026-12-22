@@ -233,6 +233,7 @@ model User {
   judgeReviews                 JudgeReview[]
   webhookEndpointsCreated      WebhookEndpoint[]         @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
+  passBookings                 PassBooking[]
 }
 
 model Account {
@@ -555,12 +556,16 @@ model EventGroup {
   minorAgeLimit           Int      @default(18)
   /// Registering for an activity also needs a main-entry event on the same date.
   activitiesNeedMainEntry Boolean  @default(false)
+  /// Optional "#rrggbb" accent for the public group page; null uses Yuyu's default.
+  accentColor             String?
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 
   organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   events       Event[]
   fields       EventGroupField[]
+  bookings     PassBooking[]
+  passes       Pass[]
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -584,10 +589,84 @@ model EventGroupField {
   createdAt   DateTime              @default(now())
   updatedAt   DateTime              @updatedAt
 
-  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group   EventGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  answers PassAnswer[]
 
   @@unique([groupId, key])
   @@index([groupId, sortOrder])
+}
+
+/// One contact and the people they registered in an event group
+/// (docs/EVENT_GROUPS.md). The manage token is a bearer capability stored
+/// only as a SHA-256 digest; it lets the contact add or cancel events for
+/// everyone in the booking.
+model PassBooking {
+  id                 String    @id @default(cuid())
+  eventGroupId       String
+  contactName        String
+  /// Normalised (trimmed, lower case).
+  contactEmail       String
+  userId             String?
+  manageTokenHash    String    @unique
+  guardianConsentAt  DateTime?
+  consentTextVersion String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  eventGroup EventGroup   @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
+  user       User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  passes     Pass[]
+  answers    PassAnswer[]
+
+  @@unique([eventGroupId, contactEmail])
+  @@index([userId])
+}
+
+/// One person's pass in an event group. `scanCode` is the only thing in the
+/// QR and allows check-in by authorised staff only; `viewToken` opens this
+/// pass read-only. Both are random bearer values: never log them.
+model Pass {
+  id            String   @id @default(cuid())
+  bookingId     String
+  eventGroupId  String
+  name          String
+  isMinor       Boolean  @default(false)
+  guardianName  String?
+  guardianPhone String?
+  scanCode      String   @unique
+  viewToken     String   @unique
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  booking    PassBooking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  eventGroup EventGroup   @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
+  rsvps      RSVP[]
+  answers    PassAnswer[]
+
+  @@index([bookingId, sortOrder])
+  @@index([eventGroupId])
+}
+
+/// An answer to an event-group question. PERSON questions are answered per
+/// pass (passId set); BOOKING questions once per booking (passId null).
+model PassAnswer {
+  id          String    @id @default(cuid())
+  bookingId   String
+  passId      String?
+  fieldId     String
+  valueText   String?
+  valueBool   Boolean?
+  valueNumber Float?
+  valueDate   DateTime?
+  createdAt   DateTime  @default(now())
+
+  booking PassBooking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  pass    Pass?           @relation(fields: [passId], references: [id], onDelete: Cascade)
+  field   EventGroupField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([passId])
+  @@index([fieldId])
 }
 
 /// An organiser email sent to a selected set of existing registrations.
@@ -1030,6 +1109,10 @@ model RSVP {
   /// The ticket of an event crew member (EventCrewMember). Always CONFIRMED,
   /// never in a team, and never counted against Event.capacity (docs/CREW.md).
   isCrew          Boolean    @default(false)
+  /// The event-group pass this registration belongs to (docs/EVENT_GROUPS.md).
+  /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
+  /// booking can share the contact's email. One RSVP per pass per event.
+  passId          String?
   createdAt       DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1048,9 +1131,13 @@ model RSVP {
   checkInListEvents  CheckInListEvent[]
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
+  /// NoAction: a pass is deleted only after its registrations are cancelled.
+  pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
 
+  @@unique([eventId, passId])
   @@index([eventId])
   @@index([teamId])
+  @@index([passId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")

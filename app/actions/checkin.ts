@@ -3,6 +3,7 @@
 import { auth } from "@/lib/auth";
 import type { ActionResult } from "./org";
 import {
+  checkInBookingForUser,
   checkInByRsvpIdForUser,
   checkInByTokenForUser,
   downloadOfflineCheckInRosterForUser,
@@ -12,6 +13,7 @@ import {
   previewCheckInByTokenForUser,
   syncOfflineCheckInsForUser,
   undoCheckInForUser,
+  type BookingCheckInData,
   type CheckInPreviewData,
   type CheckInResultData,
   type LookupRow,
@@ -24,7 +26,7 @@ import type { RecentCheckInsPage } from "@/lib/checkInRecent";
  * and are shared with the mobile API, so both surfaces behave identically.
  */
 
-export type { CheckInPreviewData, CheckInResultData, LookupRow, OfflineCheckInRosterRow };
+export type { BookingCheckInData, CheckInPreviewData, CheckInResultData, LookupRow, OfflineCheckInRosterRow };
 
 async function currentUserId() {
   const session = await auth();
@@ -69,4 +71,9 @@ export async function checkInByRsvpId(input: unknown): Promise<ActionResult<Chec
 
 export async function loadRecentCheckIns(input: unknown): Promise<ActionResult<RecentCheckInsPage>> {
   return loadRecentCheckInsForUser(await currentUserId(), input);
+}
+
+/** "Check in all" for an event-group booking at the desk. */
+export async function checkInBooking(input: unknown): Promise<ActionResult<BookingCheckInData>> {
+  return checkInBookingForUser(await currentUserId(), input);
 }

@@ -92,6 +92,12 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
             {ATTENDANCE_STATE_LABELS[attendanceState]}
           </Chip>
         ) : null}
+        {guest.pass && !guest.pass.isContact ? (
+          <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[220px]">
+            <span className="truncate">Booked by {guest.pass.contactName}</span>
+          </Chip>
+        ) : null}
+        {guest.pass?.isMinor ? <Chip size="sm" tone="neutral">Minor</Chip> : null}
         {guest.team ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[200px]">
             <span className="sr-only">Team: </span>

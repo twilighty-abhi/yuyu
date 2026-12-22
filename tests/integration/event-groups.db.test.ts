@@ -455,8 +455,8 @@ describe.sequential("event groups", () => {
       const event = await createEvent();
       await addEventToGroup(ctx(), group.id, event.id, "ACTIVITY");
       const fresh = await prisma.event.findUniqueOrThrow({ where: { id: event.id } });
-      expect(await register(fresh)).toEqual({ ok: false, error: GROUPED_EVENT_REGISTRATION });
-      expect(await submitManualGuestRsvpCore({ organisationSlug: orgSlug, eventId: event.id, guestEmail: email("manual"), name: "Manual Person" }, { organisationId })).toEqual({ ok: false, error: GROUPED_EVENT_REGISTRATION });
+      expect(await register(fresh)).toEqual({ ok: false, error: GROUPED_EVENT_REGISTRATION, code: "PASS_REQUIRED" });
+      expect(await submitManualGuestRsvpCore({ organisationSlug: orgSlug, eventId: event.id, guestEmail: email("manual"), name: "Manual Person" }, { organisationId })).toEqual({ ok: false, error: GROUPED_EVENT_REGISTRATION, code: "PASS_REQUIRED" });
       await expect(prisma.rSVP.count({ where: { eventId: event.id } })).resolves.toBe(0);
     });
 

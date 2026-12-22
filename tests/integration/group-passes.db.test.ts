@@ -13,6 +13,7 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
+import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { deleteEventGroup, removeEventFromGroup, type OrganiserGroupContext } from "@/lib/core/eventGroups";
@@ -20,6 +21,7 @@ import { hashPassManageToken, isPassTokenShape, isScanCodeShape } from "@/lib/pa
 import {
   GUARDIAN_CONSENT_VERSION,
   LOST_PASS_REPLY,
+  MANAGE_LINK_RESEND_MS,
   addEventsWithManageToken,
   bookGroupPasses,
   cancelEventWithManageToken,
@@ -137,6 +139,12 @@ async function outboxFor(bookingId: string) {
 async function latestManageToken(bookingId: string): Promise<string> {
   const rows = await outboxFor(bookingId);
   return rows.at(-1)!.manageToken;
+}
+
+/** Moves a booking's last change back past the manage-link resend cooldown. */
+async function ageBooking(bookingId: string) {
+  const past = new Date(Date.now() - MANAGE_LINK_RESEND_MS - 60_000);
+  await prisma.$executeRaw`UPDATE "PassBooking" SET "updatedAt" = ${sqlUtcTimestamp(past)} WHERE "id" = ${bookingId}`;
 }
 
 async function addField(group: EventGroup, input: { key: string; label?: string; type?: RegistrationFieldType; required?: boolean; askPer?: GroupQuestionScope; options?: string[]; settings?: object; sortOrder?: number }) {
@@ -373,6 +381,7 @@ describe.sequential("event-group passes", () => {
       const event = await makeEvent(group);
       const first = await bookOk(group, [event.id]);
       const before = { passes: await prisma.pass.count({ where: { eventGroupId: group.id } }), rsvps: await prisma.rSVP.count({ where: { eventId: event.id } }) };
+      await ageBooking(first.booking.id);
 
       const again = await bookGroupPasses(booking(group, [{ name: "Someone Else", eventIds: [event.id] }], { contactEmail: first.contactEmail.toUpperCase() }), { userId: null });
       expect(again).toEqual({ ok: true, data: { kind: "existing" } });
@@ -386,6 +395,12 @@ describe.sequential("event-group passes", () => {
       expect(stored.manageTokenHash).not.toBe(first.booking.manageTokenHash);
       expect(stored.manageTokenHash).toBe(hashPassManageToken(emails[1]!.manageToken));
       await expect(getManageView(first.manageToken)).resolves.toBeNull();
+
+      // Within the cooldown a third attempt gets the same reply and sends nothing.
+      const third = await bookGroupPasses(booking(group, [{ eventIds: [event.id] }], { contactEmail: first.contactEmail }), { userId: null });
+      expect(third).toEqual({ ok: true, data: { kind: "existing" } });
+      expect((await outboxFor(first.booking.id)).map((row) => row.reason)).toEqual(["booked", "existing"]);
+      await expect(prisma.passBooking.findUniqueOrThrow({ where: { id: first.booking.id } })).resolves.toMatchObject({ manageTokenHash: stored.manageTokenHash });
     });
   });
 
@@ -510,6 +525,7 @@ describe.sequential("event-group passes", () => {
       const group = await makeGroup();
       const event = await makeEvent(group);
       const booked = await bookOk(group, [event.id]);
+      await ageBooking(booked.booking.id);
 
       const known = await requestLostPass({ orgSlug, groupSlug: group.slug, email: booked.contactEmail.toUpperCase() });
       const unknown = await requestLostPass({ orgSlug, groupSlug: group.slug, email: email("nobody") });
@@ -523,6 +539,12 @@ describe.sequential("event-group passes", () => {
       await expect(getManageView(booked.manageToken)).resolves.toBeNull();
       await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
 
+      // A second request inside the cooldown: same reply, no new email, link unchanged.
+      const repeat = await requestLostPass({ orgSlug, groupSlug: group.slug, email: booked.contactEmail });
+      expect(repeat).toEqual(known);
+      expect((await outboxFor(booked.booking.id)).map((row) => row.reason)).toEqual(["booked", "lost"]);
+      await expect(getManageView(emails[1]!.manageToken)).resolves.not.toBeNull();
+
       await expect(requestLostPass({ orgSlug, groupSlug: group.slug, email: "not an email" })).resolves.toMatchObject({ ok: false });
     });
 
@@ -531,6 +553,7 @@ describe.sequential("event-group passes", () => {
       const event = await makeEvent(group);
       const contactEmail = email("hidden");
       await bookGroupPasses(booking(group, [{ eventIds: [event.id] }], { contactEmail }), { userId: null, preview: true });
+      await prisma.passBooking.findUniqueOrThrow({ where: { eventGroupId_contactEmail: { eventGroupId: group.id, contactEmail } } }).then((row) => ageBooking(row.id));
       const stored = await prisma.passBooking.findUniqueOrThrow({ where: { eventGroupId_contactEmail: { eventGroupId: group.id, contactEmail } } });
       const result = await requestLostPass({ orgSlug, groupSlug: group.slug, email: contactEmail });
       expect(result).toEqual({ ok: true, data: { message: LOST_PASS_REPLY } });

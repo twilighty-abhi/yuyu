@@ -128,6 +128,7 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
     where: { refreshTokenHash: presentedHash },
     select: {
       id: true, userId: true, revokedAt: true, createdAt: true, accessExpiresAt: true, refreshExpiresAt: true,
+      previousRefreshTokenHash: true, rotatedAt: true,
       sessionVersion: true, user: { select: { sessionVersion: true } },
     },
   });
@@ -179,6 +180,15 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
     // Remember the replaced digest for the life of the session, in the same
     // transaction, so a later replay of any stale token is recognised.
     await tx.mobileRefreshTokenHistory.create({ data: { tokenHash: presentedHash, sessionId: session.id, rotatedAt: now } });
+    // The token the previous rotation replaced is about to leave the single
+    // `previousRefreshTokenHash` slot. A release without the history (or the
+    // first rotation after upgrading) never recorded it, so keep it too.
+    if (session.previousRefreshTokenHash) {
+      await tx.mobileRefreshTokenHistory.createMany({
+        data: [{ tokenHash: session.previousRefreshTokenHash, sessionId: session.id, rotatedAt: session.rotatedAt ?? now }],
+        skipDuplicates: true,
+      });
+    }
     return true;
   });
   if (!rotated) return { ok: false, reason: "invalid" };

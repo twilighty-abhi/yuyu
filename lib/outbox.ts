@@ -15,7 +15,7 @@ import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
-import { sendMfaLockoutNoticeEmail } from "@/lib/email/securityNotice";
+import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
@@ -236,7 +236,7 @@ export async function enqueueEmailVerification(
 }
 
 /** Tells an account owner that second-factor code entry was paused (lib/mfaLockout.ts). No link or code. */
-export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string }) {
+export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string; surface: MfaLockoutSurface }) {
   return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
 }
 
@@ -902,7 +902,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       } else if (message.kind === "mfa-lockout-notice") {
         const payload = message.payload as Record<string, unknown> | null;
         if (!payload || typeof payload !== "object" || Array.isArray(payload) || !isEmail(payload.to)) throw new PermanentOutboxError();
-        await sendMfaLockoutNoticeEmail({ to: payload.to, messageId: stableMessageId });
+        // A row without a surface (none exist yet) reads as a sign-in.
+        await sendMfaLockoutNoticeEmail({ to: payload.to, surface: isMfaLockoutSurface(payload.surface) ? payload.surface : "sign_in", messageId: stableMessageId });
       } else if (message.kind === "event-invite") {
         const payload = asEventInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

@@ -2,6 +2,7 @@ import "server-only";
 
 import { OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -27,9 +28,16 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     }),
     // Rotated refresh-token digests matter only while their session can still
     // be refreshed. Drop them as soon as it is revoked or expired; whatever
-    // is left goes with the session row below (cascade).
+    // is left goes with the session row below (cascade). An active session
+    // adds one row per refresh (about every 15 minutes of use), so rows
+    // rotated away longer ago than a refresh token lives are dropped too:
+    // that token had expired on its own, and a replay of it is refused as
+    // invalid rather than revoking the session.
     prisma.mobileRefreshTokenHistory.deleteMany({
-      where: { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
+      where: { OR: [
+        { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
+        { rotatedAt: { lt: new Date(now.getTime() - REFRESH_TOKEN_TTL_MS) } },
+      ] },
     }),
     // Mobile sessions hold only token digests; drop them once they can never
     // be refreshed again, keeping revoked rows briefly for support.

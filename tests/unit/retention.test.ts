@@ -65,7 +65,10 @@ describe("operational retention", () => {
     expect(mocks.outbox).toHaveBeenNthCalledWith(1, { where: { status: OutboxStatus.SENT, sentAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
     expect(mocks.outbox).toHaveBeenNthCalledWith(2, { where: { status: OutboxStatus.FAILED, createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
     // Rotated refresh-token digests go as soon as their session is revoked or expired.
-    expect(mocks.mobileRefreshTokenHistory).toHaveBeenCalledWith({ where: { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } } });
+    expect(mocks.mobileRefreshTokenHistory).toHaveBeenCalledWith({ where: { OR: [
+      { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
+      { rotatedAt: { lt: new Date(now.getTime() - 60 * 24 * 60 * 60_000) } },
+    ] } });
     // Webhook delivery history is kept for 30 days whatever OUTBOX_RETENTION_DAYS says; live leases are never purged.
     expect(mocks.webhookDelivery).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") }, status: { not: "PROCESSING" } } });
   });

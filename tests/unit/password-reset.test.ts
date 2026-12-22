@@ -54,7 +54,7 @@ describe("confirmPasswordReset", () => {
 
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { email: "person@example.com" },
-      data: { passwordHash: "new-password-hash", emailVerified: expect.any(Date), sessionVersion: { increment: 1 } },
+      data: { passwordHash: "new-password-hash", emailVerified: expect.any(Date), sessionVersion: { increment: 1 }, mfaFailedAttempts: 0, mfaLastFailedAt: null },
       select: { id: true },
     });
   });

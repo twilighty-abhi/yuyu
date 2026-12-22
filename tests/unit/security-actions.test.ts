@@ -147,6 +147,15 @@ describe("recovery codes", () => {
     expect(JSON.stringify(mocks.auditCreate.mock.calls)).not.toContain("ABCD");
   });
 
+  it("counts the code with the account's other second-factor attempts and gives out nothing while they are paused", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", sessionVersion: 3 });
+    mocks.attempt.mockResolvedValue({ status: "locked", retryAfterSeconds: 120 });
+    await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "Too many incorrect codes. Try again in 2 minutes." });
+    expect(mocks.attempt).toHaveBeenCalledWith("user_1", "regenerate_recovery_codes", expect.any(Function));
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
   it("requires a recent sign-in before reading the account", async () => {
     mocks.recent.mockResolvedValue(false);
     await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "Sign in again before replacing recovery codes." });

@@ -108,6 +108,19 @@ describe.sequential("mobile refresh-token reuse detection", () => {
     expect((await sessionRow(issued.sessionId)).revokedAt).not.toBeNull();
   });
 
+  it("keeps the token an older release replaced when the first rotation after the upgrade moves it out of the previous slot", async () => {
+    const issued = await issue();
+    const second = tokenOf(await refreshMobileSession(issued.refreshToken));
+    // As if the older release had rotated: the replaced token is only in previousRefreshTokenHash.
+    await prisma.mobileRefreshTokenHistory.deleteMany({ where: { sessionId: issued.sessionId } });
+    await ageLastRotation(issued.sessionId);
+    tokenOf(await refreshMobileSession(second));
+    await ageLastRotation(issued.sessionId);
+    await expect(refreshMobileSession(issued.refreshToken)).resolves.toEqual({ ok: false, reason: "reused" });
+    expect((await sessionRow(issued.sessionId)).revokedAt).not.toBeNull();
+    await expect(reuseEvents(issued.sessionId)).resolves.toBe(1);
+  });
+
   it("ends a session a fixed time after sign-in instead of sliding the expiry", async () => {
     const issued = await issue();
     // Ten days before the end of its life: a rotation gets ten days, not sixty.
@@ -138,6 +151,8 @@ describe.sequential("mobile refresh-token reuse detection", () => {
     await prisma.mobileSession.update({ where: { id: revoked.sessionId }, data: { revokedAt: new Date() } });
     await prisma.mobileSession.update({ where: { id: expired.sessionId }, data: { refreshExpiresAt: new Date(Date.now() - 1_000) } });
 
+    // A live session also loses digests rotated away longer ago than a refresh token lives.
+    await prisma.mobileRefreshTokenHistory.create({ data: { tokenHash: `aged-${randomUUID()}`, sessionId: live.sessionId, rotatedAt: new Date(Date.now() - 61 * DAY_MS) } });
     const purged = await purgeExpiredOperationalData();
     expect(purged.mobileRefreshTokens).toBeGreaterThanOrEqual(2);
     const left = (sessionId: string) => prisma.mobileRefreshTokenHistory.count({ where: { sessionId } });

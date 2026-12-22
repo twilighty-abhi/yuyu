@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import * as OTPAuth from "otpauth";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,7 +26,8 @@ import { prisma } from "@/lib/db";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { createMfaEnrollment, encryptMfaSecret, hashRecoveryCode } from "@/lib/mfa";
 import { MFA_FAILURE_MEMORY_MS, MFA_FREE_FAILED_ATTEMPTS } from "@/lib/mfaLockout";
-import { disableMfa } from "@/app/actions/security";
+import { disableMfa, regenerateRecoveryCodes } from "@/app/actions/security";
+import { confirmPasswordReset } from "@/app/actions/password-reset";
 import { verifySuperAdminMfa } from "@/app/actions/super-admin-mfa";
 import { POST as mobileLogin } from "@/app/api/mobile/v1/auth/login/route";
 
@@ -121,7 +122,7 @@ describe.sequential("second-factor attempt lockout", () => {
     expect(JSON.stringify(failures)).not.toContain(wrong);
     const queued = await notices();
     expect(queued).toHaveLength(1);
-    expect(queued[0]!.payload).toEqual({ to: identity.email });
+    expect(queued[0]!.payload).toEqual({ to: identity.email, surface: "sign_in" });
   });
 
   it("doubles the wait with each further wrong code and clears the count on a correct one", async () => {
@@ -223,5 +224,31 @@ describe.sequential("second-factor attempt lockout", () => {
     await expect(signIn(validCodes()[1]!)).rejects.toThrow();
     expect(await state()).toEqual(before);
     await expect(lockAudits()).resolves.toHaveLength(0);
+  });
+
+  it("counts wrong codes when replacing recovery codes, and refuses to replace them during a wait", async () => {
+    const wrong = wrongCode();
+    for (let attempt = 0; attempt < MFA_FREE_FAILED_ATTEMPTS; attempt += 1) {
+      await expect(regenerateRecoveryCodes({ code: wrong })).resolves.toEqual({ ok: false, error: "Invalid authenticator code." });
+    }
+    expect((await state()).mfaFailedAttempts).toBe(MFA_FREE_FAILED_ATTEMPTS);
+    expect((await failedAudits()).map((event) => event.metadata)).toContainEqual({ surface: "regenerate_recovery_codes", failedAttempts: 1 });
+    expect((await lockAudits()).map((event) => event.metadata)).toEqual([{ surface: "regenerate_recovery_codes", failedAttempts: 5, lockSeconds: 60 }]);
+
+    // A correct code during the wait gives out no new codes, and the old ones stay.
+    await expect(regenerateRecoveryCodes({ code: validCodes()[1]! })).resolves.toEqual({ ok: false, error: "Too many incorrect codes. Try again in 1 minute." });
+    await expect(prisma.user.findUniqueOrThrow({ where: { id: identity.id }, select: { recoveryCodeHashes: true } }))
+      .resolves.toEqual({ recoveryCodeHashes: [hashRecoveryCode(identity.id, RECOVERY_CODE)] });
+    await expect(prisma.auditEvent.count({ where: { actorUserId: identity.id, action: "MFA_RECOVERY_CODES_REGENERATED" } })).resolves.toBe(0);
+  });
+
+  it("clears the count when the owner resets the password through the inbox", async () => {
+    await setState(7, 10);
+    const token = randomBytes(32).toString("hex");
+    await prisma.verificationToken.create({ data: { identifier: `reset:${identity.email}`, token: createHash("sha256").update(token).digest("hex"), expires: new Date(Date.now() + 60_000) } });
+    await expect(confirmPasswordReset({ email: identity.email, token, password: PASSWORD })).resolves.toMatchObject({ ok: true });
+    expect(await state()).toEqual({ mfaFailedAttempts: 0, mfaLastFailedAt: null });
+    // The authenticator stays on, and its code is accepted straight away.
+    await expect(signIn(validCodes()[1]!)).resolves.toMatchObject({ ok: true });
   });
 });

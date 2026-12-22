@@ -38,7 +38,7 @@ export function mfaLockedMessage(retryAfterSeconds: number) {
 }
 
 /** Where the code was asked for. Stored in audit metadata; never holds the code. */
-export type MfaChallengeSurface = "sign_in" | "super_admin_step_up" | "disable_mfa";
+export type MfaChallengeSurface = "sign_in" | "super_admin_step_up" | "disable_mfa" | "regenerate_recovery_codes";
 
 export type SecondFactorOutcome =
   | { status: "ok" }
@@ -120,7 +120,7 @@ export async function attemptSecondFactor(
     });
     // One notice when a run of wrong codes first pauses entry, not one per further code.
     if (reservation.failedAttempts === MFA_FREE_FAILED_ATTEMPTS && reservation.email) {
-      await enqueueMfaLockoutNotice(tx, { to: reservation.email });
+      await enqueueMfaLockoutNotice(tx, { to: reservation.email, surface });
     }
   });
   return { status: "invalid" };

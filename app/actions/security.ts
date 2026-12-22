@@ -133,10 +133,14 @@ export async function regenerateRecoveryCodes(input: unknown): Promise<ActionRes
   if (!(await hasRecentAuthentication())) return { ok: false, error: "Sign in again before replacing recovery codes." };
   const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { mfaSecretEncrypted: true, sessionVersion: true } });
   if (!user?.mfaSecretEncrypted) return { ok: false, error: "MFA is not enabled." };
-  // Claimed like a sign-in code, so the same code cannot be replayed here.
-  if (!(await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), session.user.email, parsed.data.code))) {
-    return { ok: false, error: "Invalid authenticator code." };
-  }
+  const email = session.user.email;
+  const mfaSecretEncrypted = user.mfaSecretEncrypted;
+  // Claimed like a sign-in code, so the same code cannot be replayed here, and
+  // counted with the account's other second-factor attempts (lib/mfaLockout.ts).
+  const attempt = await attemptSecondFactor(session.user.id, "regenerate_recovery_codes", async () =>
+    consumeMfaCode(decryptMfaSecret(mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), email, parsed.data.code));
+  if (attempt.status === "locked") return { ok: false, error: mfaLockedMessage(attempt.retryAfterSeconds) };
+  if (attempt.status !== "ok") return { ok: false, error: "Invalid authenticator code." };
   const recoveryCodes = generateRecoveryCodes();
   const replaced = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.user.id} FOR UPDATE`;

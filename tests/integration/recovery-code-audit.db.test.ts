@@ -52,7 +52,7 @@ describe.sequential("recovery codes: audit of use and regeneration", () => {
     await prisma.auditEvent.deleteMany({ where: { actorUserId: identity.id } });
     await prisma.user.update({
       where: { id: identity.id },
-      data: { mfaSecretEncrypted: encryptMfaSecret(enrollment.secret, { userId: identity.id, purpose: "seed" }), mfaEnabledAt: new Date(), recoveryCodeHashes: OLD_CODES.map((code) => hashRecoveryCode(identity.id, code)) },
+      data: { mfaSecretEncrypted: encryptMfaSecret(enrollment.secret, { userId: identity.id, purpose: "seed" }), mfaEnabledAt: new Date(), recoveryCodeHashes: OLD_CODES.map((code) => hashRecoveryCode(identity.id, code)), mfaFailedAttempts: 0, mfaLastFailedAt: null },
     });
   });
 
@@ -130,7 +130,8 @@ describe.sequential("recovery codes: audit of use and regeneration", () => {
     await expect(regenerateRecoveryCodes({ code: OLD_CODES[0]! })).resolves.toEqual({ ok: false, error: "Enter the six-digit code from your authenticator app." });
     await expect(regenerateRecoveryCodes({ code: wrongCode() })).resolves.toEqual({ ok: false, error: "Invalid authenticator code." });
     expect((await account()).recoveryCodeHashes).toEqual(original);
-    await expect(audits()).resolves.toHaveLength(0);
+    // Only the wrong authenticator code is recorded, as a second-factor failure (lib/mfaLockout.ts).
+    expect((await audits()).map((event) => [event.action, event.metadata])).toEqual([["MFA_CHALLENGE_FAILED", { surface: "regenerate_recovery_codes", failedAttempts: 1 }]]);
 
     // A code already used to sign in cannot be replayed to mint recovery codes.
     const code = validCodes()[1]!;

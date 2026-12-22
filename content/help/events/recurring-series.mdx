@@ -39,6 +39,10 @@ The **Recurrence (RRULE)** field uses a standard calendar format. Type the rule 
 
 Without a day in the rule, the series repeats on the same day and time as the first occurrence, which is usually what you want. Use `COUNT=` to stop after a number of dates, or `UNTIL=` with a date to stop on a day.
 
+Yuyu accepts rules that repeat daily, weekly, monthly or yearly, with the parts `INTERVAL`, `COUNT` (up to 500), `UNTIL`, `BYDAY` (for example `BYDAY=MO,WE` or `BYDAY=-1FR` for the last Friday), `BYMONTHDAY`, `BYMONTH`, `BYSETPOS` and `WKST`. Rules that repeat more often than daily, and other parts, are refused. A rule that never produces a date in the next year (such as 30 February) can't be used.
+
+Dates keep the local time of the first occurrence in the series' time zone, including after clocks change for summer time: a weekly 18:00 meetup stays at 18:00. A time that doesn't exist on the day the clocks go forward moves forward by the change (02:30 becomes 03:30).
+
 Yuyu creates dates from now onwards, up to 48 of them within the next year. Dates before today are skipped.
 
 ## Status and audience
@@ -54,7 +58,7 @@ Open a series from **Series** on your organisation's dashboard. The series page 
 
 - **Series details**: change the title, description, time zone, capacity per occurrence, status and audience, then choose **Save**.
 - **Invites**: the email list for invite-only series. Everyone on it can sign up for any date.
-- **Schedule**: a simple programme shared by the dates.
+- **Schedule**: a simple programme shared by the dates. Enter the times once, for one date, in the series' time zone; every date shows the same local times. **Running late** applies to the date in progress (or the next one) only, and a delay is absorbed by a gap before the next item.
 - **Upcoming instances**: each date, with **View event** to open its public page. Share these links for people to sign up.
 - **Reports**: a PDF report for each date once it has finished.
 - **Attendees (first upcoming occurrence)**: the guest list for the first date in the list, where you can approve, decline and manage guests.

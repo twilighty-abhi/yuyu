@@ -65,6 +65,11 @@ member.
   `PENDING_APPROVAL`; otherwise `WAITLISTED` when confirmed units reach capacity,
   else `CONFIRMED`.
 - Joining a team never changes capacity. The new RSVP takes the team's status.
+  On an approval-required event this means one approval admits the whole
+  team: members who join a `CONFIRMED` team later (by link, invitation, or
+  the leader adding them) are `CONFIRMED` without a separate approval, up to
+  `teamMaxSize`. Organisers who need to vet every person should check team
+  rosters on Guests → Teams.
   `REJECTED` teams cannot be joined. A join that would exceed `teamMaxSize`
   fails. The leader of a `REJECTED` team can still view it, remove members and
   disband it, and members can leave; rename, join/management link resets,
@@ -184,7 +189,10 @@ to 30 characters).
 - Accepting moves the seeker's RSVP into the team under the event lock with the
   same move as joining by link (size rechecked, team status taken, profile
   hidden, other pending requests cancelled, freed solo unit promotes, checked-in
-  registrations only into a `CONFIRMED` team).
+  registrations only into a `CONFIRMED` team). Like the join link, sending an
+  invitation or request and accepting one need the event and its page to be
+  published and the event not to have ended (`takesTeamChanges`); a pending
+  one left over from before can still be declined or withdrawn.
 - Saving the profile from the ticket page resets the edit form to the stored
   values (trimmed, duplicate skills dropped).
 

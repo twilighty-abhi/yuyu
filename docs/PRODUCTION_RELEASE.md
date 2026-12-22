@@ -507,3 +507,17 @@ and its rollback note.
   The new enum values are only in the new columns, which the previous
   release never reads. The columns can stay; rolling forward picks the
   settings up again.
+
+### `20270103000900_series_schedule_delay_occurrence`
+
+- **What it adds.** Nullable `EventScheduleItem.delayInstanceId`: the
+  recurring-series occurrence a running-order delay was set for. No enum
+  changes, no constraints, no foreign key and no backfill. Existing delays
+  keep their value with no occurrence, so they stop showing; they were set
+  for a date that has in all likelihood passed.
+- **Locks.** `ALTER TABLE "EventScheduleItem"` takes a brief ACCESS EXCLUSIVE
+  lock; the column is nullable without a default, so nothing is rewritten or
+  scanned. `EventScheduleItem` is not a registration or check-in table.
+- **Rollback.** The previous release's Prisma client never selects the
+  column, so an image-only rollback keeps working: a delay shows on every
+  occurrence of the series again, as before. The column can stay.

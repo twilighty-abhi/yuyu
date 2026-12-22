@@ -179,6 +179,13 @@ wording; neither the built-in text nor this editor is legal advice.
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Provider-dependent | Configure both, or neither when using a workload/IAM role |
 | `S3_FORCE_PATH_STYLE` | Optional | Set to `1` for providers that require path-style addressing |
 
+The storage credentials need `s3:PutObject` and `s3:GetObject` on the bucket's
+objects, `s3:DeleteObject` to delete replaced and unused uploads, and
+`s3:ListBucket` to remove a deleted organisation's files
+(`lib/uploadCleanup.ts`). Without the delete permissions uploads keep working,
+the files are simply never removed, and the server logs
+`[uploads] … could not be deleted`.
+
 The bucket must remain private. Existing database-backed assets can be moved with `npm run storage:migrate` after S3 is configured.
 
 ## Operational metadata

@@ -87,11 +87,19 @@ export async function deleteUnreferencedUploads(keys: string[]): Promise<number>
   if (candidates.length === 0) return 0;
   const referenced = await referencedUploadKeys(candidates);
   let deleted = 0;
+  let failed = 0;
   for (const key of candidates) {
     if (referenced.has(key)) continue;
-    await deleteFile(key);
-    deleted += 1;
+    // One failure (for example a storage key without delete permission) must
+    // not stop the rest of the batch; the next sweep tries again.
+    try {
+      await deleteFile(key);
+      deleted += 1;
+    } catch {
+      failed += 1;
+    }
   }
+  if (failed > 0) console.error(`[uploads] ${failed} unused upload(s) could not be deleted; check that the storage credentials allow s3:DeleteObject`);
   return deleted;
 }
 
@@ -145,7 +153,7 @@ export async function purgeOrganisationUploads(organisationId: string): Promise<
   try {
     await deleteOrganisationObjects(organisationId);
   } catch {
-    console.error("[uploads] could not delete a deleted organisation's files");
+    console.error("[uploads] could not delete a deleted organisation's files; check that the storage credentials allow s3:ListBucket and s3:DeleteObject");
   }
 }
 

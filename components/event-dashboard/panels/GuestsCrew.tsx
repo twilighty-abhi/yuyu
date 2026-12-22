@@ -14,6 +14,7 @@ import { CrewJoinLinkCard } from "@/components/event-dashboard/crew/CrewJoinLink
 import { CrewMemberDialog } from "@/components/event-dashboard/crew/CrewMemberDialog";
 import type { OrganiserCrewMember } from "@/lib/core/crew";
 import type { DashboardCrew } from "@/lib/eventDashboard/crew";
+import { safeHttpUrl } from "@/lib/safeHttpUrl";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -212,8 +213,9 @@ function CrewRow({
       <div className="flex min-w-0 flex-[1_1_220px] flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-bold text-ink">{member.name}</span>
-          {member.linkedinUrl ? (
-            <a href={member.linkedinUrl} target="_blank" rel="noopener noreferrer" className="shrink-0 text-ink-muted hover:text-ink" aria-label={`${member.name} on LinkedIn (opens in a new tab)`}>
+          {/* Entered by anyone with the crew link: only an http(s) link is rendered. */}
+          {safeHttpUrl(member.linkedinUrl) ? (
+            <a href={safeHttpUrl(member.linkedinUrl)!} target="_blank" rel="noopener noreferrer" className="shrink-0 text-ink-muted hover:text-ink" aria-label={`${member.name} on LinkedIn (opens in a new tab)`}>
               <ExternalLink aria-hidden className="size-3.5" />
             </a>
           ) : null}

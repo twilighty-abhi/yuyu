@@ -38,7 +38,10 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     }),
   ]);
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
-  const orphanUploads = await sweepOrphanUploads(now).catch(() => 0);
+  const orphanUploads = await sweepOrphanUploads(now).catch(() => {
+    console.error("[retention] the unused-upload sweep failed");
+    return 0;
+  });
   return {
     verificationTokens: tokens.count,
     expiredSessions: sessions.count,

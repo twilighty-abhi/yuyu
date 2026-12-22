@@ -25,7 +25,7 @@ export const POST = mobileRoute("POST /api/mobile/v1/auth/google", async (reques
   if (!identity) return mobileError("UNAUTHENTICATED", REJECTED);
 
   // Same linking and account-creation policy as web Google sign-in.
-  const decision = await evaluateGoogleSignIn({ email: identity.email, emailVerified: true, providerAccountId: identity.sub });
+  const decision = await evaluateGoogleSignIn({ email: identity.email, emailVerified: true, emailAuthoritative: identity.emailAuthoritative, providerAccountId: identity.sub });
   if (decision === "account_creation_disabled") return mobileError("FORBIDDEN", "New account creation is currently unavailable.");
   if (decision === "deny") return mobileError("FORBIDDEN", REJECTED);
 

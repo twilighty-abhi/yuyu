@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const prismaMock = vi.hoisted(() => ({ $transaction: vi.fn() }));
+const prismaMock = vi.hoisted(() => ({
+  $transaction: vi.fn(),
+  verificationToken: { findUnique: vi.fn() },
+  user: { findUnique: vi.fn() },
+}));
 const enqueueMock = vi.hoisted(() => vi.fn());
+const compareMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db", () => ({ prisma: prismaMock }));
 vi.mock("@/lib/outbox", () => ({ enqueueEmailVerification: enqueueMock }));
+vi.mock("bcryptjs", () => ({ default: { compare: compareMock } }));
 
 import { issueEmailVerification, verifyEmail } from "@/lib/emailVerification";
 
@@ -13,10 +19,11 @@ const tx = {
   verificationToken: {
     deleteMany: vi.fn(),
     create: vi.fn(),
-    findUnique: vi.fn(),
   },
-  user: { update: vi.fn() },
+  user: { update: vi.fn(), findUnique: vi.fn() },
 };
+
+const liveLink = () => ({ identifier: "email-verification:user_1", expires: new Date(Date.now() + 60_000) });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -24,6 +31,11 @@ beforeEach(() => {
   tx.verificationToken.deleteMany.mockResolvedValue({ count: 1 });
   tx.verificationToken.create.mockResolvedValue({});
   tx.user.update.mockResolvedValue({});
+  tx.user.findUnique.mockResolvedValue({ passwordHash: "stored-hash" });
+  prismaMock.verificationToken.findUnique.mockResolvedValue(liveLink());
+  prismaMock.user.findUnique.mockResolvedValue({ passwordHash: "stored-hash" });
+  prismaMock.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
+  compareMock.mockResolvedValue(true);
   enqueueMock.mockResolvedValue({});
 });
 
@@ -47,14 +59,8 @@ describe("email verification", () => {
   });
 
   it("atomically consumes a valid token and marks the user verified", async () => {
-    const rawToken = "a".repeat(64);
-    tx.verificationToken.findUnique.mockResolvedValue({
-      identifier: "email-verification:user_1",
-      expires: new Date(Date.now() + 60_000),
-    });
-    prismaMock.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<boolean>) => callback(tx));
-
-    await expect(verifyEmail(rawToken)).resolves.toBe(true);
+    await expect(verifyEmail("a".repeat(64), "the-account-password")).resolves.toBe("verified");
+    expect(compareMock).toHaveBeenCalledWith("the-account-password", "stored-hash");
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { id: "user_1" },
       data: { emailVerified: expect.any(Date) },
@@ -63,13 +69,43 @@ describe("email verification", () => {
   });
 
   it("rejects expired links without changing the user", async () => {
-    tx.verificationToken.findUnique.mockResolvedValue({
-      identifier: "email-verification:user_1",
-      expires: new Date(Date.now() - 1),
-    });
-    prismaMock.$transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<boolean>) => callback(tx));
+    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "email-verification:user_1", expires: new Date(Date.now() - 1) });
 
-    await expect(verifyEmail("a".repeat(64))).resolves.toBe(false);
+    await expect(verifyEmail("a".repeat(64), "the-account-password")).resolves.toBe("invalid");
+    expect(compareMock).not.toHaveBeenCalled();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
     expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("does not activate the account or consume the link for a wrong password", async () => {
+    compareMock.mockResolvedValue(false);
+
+    await expect(verifyEmail("a".repeat(64), "someone-elses-guess")).resolves.toBe("wrong_password");
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(tx.verificationToken.deleteMany).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a link for an account without a password", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ passwordHash: null });
+
+    await expect(verifyEmail("a".repeat(64), "any-password")).resolves.toBe("invalid");
+    expect(compareMock).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to activate a password that changed after it was checked", async () => {
+    tx.user.findUnique.mockResolvedValue({ passwordHash: "replaced-hash" });
+
+    await expect(verifyEmail("a".repeat(64), "the-account-password")).resolves.toBe("invalid");
+    expect(tx.verificationToken.deleteMany).not.toHaveBeenCalled();
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("ignores tokens that belong to another purpose", async () => {
+    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "reset:person@example.com", expires: new Date(Date.now() + 60_000) });
+
+    await expect(verifyEmail("a".repeat(64), "the-account-password")).resolves.toBe("invalid");
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
   });
 });

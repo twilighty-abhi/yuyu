@@ -39,6 +39,18 @@ describe("capability page caching", () => {
     }
   });
 
+  it("marks the PIN venue check-in station no-store, and not the help article about it", async () => {
+    for (const path of ["/acme/launch/check-in", "/acme/launch/check-in/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/help/check-in/door-station", "/acme/launch/check-in-guide"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
   it("marks signed-in areas, invitations, and reset/verify links no-store", async () => {
     for (const path of [
       "/dashboard/acme",

@@ -42,8 +42,12 @@ export type CheckInResultData = {
   status: string;
   alreadyCheckedIn: boolean;
   checkedInAt: string | null;
-  /** Bearer QR token for the active, authorised print flow. Never persist or audit it. */
-  checkInQrToken: string;
+  /**
+   * Bearer QR token for the active, authorised print flow. Never persist or
+   * audit it. Null only from the PIN venue station for a guest it did not
+   * scan (found by search): the station never hands out a ticket token.
+   */
+  checkInQrToken: string | null;
   checkInDetails: CheckInDetail[];
   registrationDetails: RegistrationDetail[];
   /** TEAM events: the attendee's team name, shown at the desk, on badges and in the mobile `CheckInResult.teamName`. */

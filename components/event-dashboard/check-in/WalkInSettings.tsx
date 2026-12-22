@@ -19,11 +19,12 @@ const MODE_HELP: Record<EventEntryMode, string> = {
 
 /**
  * Walk-in entry (docs/EVENT_GROUPS.md, "Walk-in entry"), on the Check-in tab
- * of an event in an event group. The entry mode needs the event's edit
- * grant; the door-station switches need an organisation owner or admin. The
- * server re-checks both and every rule.
+ * of an event in an event group. The entry mode, the places held for the
+ * door and the door-station switches change who can get in and how many, so
+ * only organisation owners and admins can change them; others see the
+ * settings read-only. The server re-checks this and every rule.
  */
-export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPlaces, capacity, stationCanAdmitWalkIns, stationCanOverrideCapacity, canManageStation }: {
+export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPlaces, capacity, stationCanAdmitWalkIns, stationCanOverrideCapacity, canManage }: {
   organisationSlug: string;
   eventId: string;
   entryMode: EventEntryMode;
@@ -31,8 +32,8 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
   capacity: number | null;
   stationCanAdmitWalkIns: boolean;
   stationCanOverrideCapacity: boolean;
-  /** Owners and admins: the door-station switches. */
-  canManageStation: boolean;
+  /** Organisation owners and admins: every setting here. */
+  canManage: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -91,10 +92,11 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
   return (
     <div className="flex flex-col gap-3">
       <p role="status" aria-live="polite" className="sr-only">{status}</p>
+      {!canManage ? <p className="text-sm text-ink-secondary">Only organisation owners and admins can change walk-in entry, because it changes who can register and how many places are free.</p> : null}
       <Field label="Entry" helperText={MODE_HELP[mode]}>
         <Dropdown
           value={mode}
-          disabled={pending}
+          disabled={pending || !canManage}
           onChange={(event) => {
             const next = event.target.value as EventEntryMode;
             setMode(next);
@@ -120,14 +122,16 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
             label="Places held for walk-ins"
             helperText={capacity == null ? "Set a capacity for the event to hold places back." : `Online registration stops at ${capacity} minus these places. Walk-ins can use any free place up to ${capacity}. Leave empty to hold none.`}
           >
-            <Input type="number" inputMode="numeric" min={1} max={capacity == null ? undefined : capacity - 1} value={held} disabled={pending || capacity == null} onChange={(event) => setHeld(event.target.value)} />
+            <Input type="number" inputMode="numeric" min={1} max={capacity == null ? undefined : capacity - 1} value={held} disabled={pending || !canManage || capacity == null} onChange={(event) => setHeld(event.target.value)} />
           </Field>
-          <Button type="submit" size="sm" variant="secondary" className="self-start" disabled={pending || capacity == null}>
-            Save places
-          </Button>
+          {canManage ? (
+            <Button type="submit" size="sm" variant="secondary" className="self-start" disabled={pending || capacity == null}>
+              Save places
+            </Button>
+          ) : null}
         </form>
       ) : null}
-      {takesWalkIns && canManageStation ? (
+      {takesWalkIns && canManage ? (
         <>
           <SwitchRow
             label="Door station can add walk-ins"

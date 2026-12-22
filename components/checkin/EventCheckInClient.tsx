@@ -79,6 +79,9 @@ import {
   unlockFastScanAudio,
 } from "@/components/checkin/fastScan";
 
+/** Shown when the PIN station has no ticket code to print for a guest found by search. */
+const STATION_NO_BADGE_HINT = "ID cards print only for guests whose ticket was scanned. Scan their ticket QR to print one.";
+
 export type CheckInRecentRow = {
   rsvpId: string;
   displayName: string;
@@ -251,6 +254,10 @@ export function EventCheckInClient(props: {
   }, [eventSlug, organisationSlug]);
 
   const showIdCard = useCallback((attendee: CheckInResultData) => {
+    // The PIN station prints a card only for a guest whose ticket it scanned
+    // (lib/stationPrivacy.ts): it never receives the ticket of a guest found by search.
+    // The result panel says why (STATION_NO_BADGE_HINT).
+    if (!attendee.checkInQrToken) return;
     setIdCardAttendee(attendee);
     setIdCardOpen(true);
   }, []);
@@ -772,7 +779,11 @@ export function EventCheckInClient(props: {
         }
         return;
       }
-      const d = res.data!;
+      // The station's confirm goes by registration id, so keep the ticket code
+      // and email the scanned preview already showed for this same guest.
+      const d = stationMode && scanPreview.rsvpId === res.data!.rsvpId
+        ? { ...res.data!, checkInQrToken: res.data!.checkInQrToken ?? scanPreview.checkInQrToken, email: scanPreview.email ?? res.data!.email }
+        : res.data!;
       if (d.alreadyCheckedIn) {
         setLastResult({ ...d, kind: "already" });
         showToast("Already checked in", "info");
@@ -1157,11 +1168,12 @@ export function EventCheckInClient(props: {
                 <Button size="sm" variant={lastResult.kind === "already" ? "secondary" : "inverse"} startIcon={<X />} onClick={() => setLastResult(null)}>
                   Next guest
                 </Button>
-                {idCardPrintingEnabled ? (
+                {idCardPrintingEnabled && lastResult.checkInQrToken ? (
                   <Button size="sm" variant="secondary" startIcon={<Printer />} onClick={() => showIdCard(lastResult)}>
                     Print ID card
                   </Button>
                 ) : null}
+                {idCardPrintingEnabled && !lastResult.checkInQrToken ? <p className="basis-full text-sm opacity-90">{STATION_NO_BADGE_HINT}</p> : null}
               </div>
             </section>
           ) : null}
@@ -1348,7 +1360,7 @@ export function EventCheckInClient(props: {
         attendee={idCardAttendee ? {
           displayName: idCardAttendee.displayName,
           email: idCardAttendee.email,
-          checkInQrToken: idCardAttendee.checkInQrToken,
+          checkInQrToken: idCardAttendee.checkInQrToken ?? "",
           checkInDetails: idCardAttendee.checkInDetails,
           registrationDetails: idCardAttendee.registrationDetails,
           teamName: idCardAttendee.teamName ?? null,

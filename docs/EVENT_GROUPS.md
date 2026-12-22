@@ -622,7 +622,7 @@ only (people carry a pass only there):
 
 | Setting | Default | Who | Meaning |
 | --- | --- | --- | --- |
-| **Entry** (`entryMode`) | Registration only | Event **Edit details** grant (owners and admins have it) | `REGISTRATION_ONLY`: a scan never adds anyone. `WALK_IN`: no online registration; the group page shows "No registration needed" and the form doesn't offer the event. `BOTH`: online registration and walk-ins. |
+| **Entry** (`entryMode`) | Registration only | organisation owners and admins (a co-organiser's **Edit details** grant is not enough) | `REGISTRATION_ONLY`: a scan never adds anyone. `WALK_IN`: no online registration; the group page shows "No registration needed" and the form doesn't offer the event. `BOTH`: online registration and walk-ins. |
 | **Places held for walk-ins** (`walkInPlaces`) | none | same | `BOTH` only, below the capacity. Online registration stops at `capacity - walkInPlaces`. |
 | **Door station can add walk-ins** | off | organisation owners and admins (like the station itself) | Lets the PIN station add walk-ins. |
 | **Door station can add walk-ins when full** | off | same | Lets the station override capacity; needs the switch above. |

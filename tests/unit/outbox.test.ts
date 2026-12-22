@@ -320,24 +320,41 @@ describe("event broadcast delivery", () => {
     }));
   });
 
-  it("claims transactional email before a bulk backlog queued earlier", async () => {
+  it("claims account emails, then other transactional email, then bulk, whatever was queued first", async () => {
     const bulk = Array.from({ length: 3 }, (_, index) => message({ id: `bulk_${index}`, kind: "attendance-check", createdAt: new Date("2030-01-01T00:00:00Z") }));
-    const urgent = message({ id: "reset_1", kind: "password-reset", createdAt: new Date("2030-01-02T00:00:00Z") });
+    const tickets = Array.from({ length: 3 }, (_, index) => message({ id: `ticket_${index}`, kind: "rsvp-confirmation", createdAt: new Date("2030-01-01T12:00:00Z") }));
+    const reset = message({ id: "reset_1", kind: "password-reset", createdAt: new Date("2030-01-02T00:00:00Z") });
     mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind: { in?: string[]; notIn?: string[] } }; take: number }) =>
-      (where.kind.notIn ? [urgent] : bulk).slice(0, take),
+      (where.kind.notIn ? tickets : where.kind.in?.includes("password-reset") ? [reset] : bulk).slice(0, take),
+    );
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await deliverOutboxBatch(4);
+    const [account, transactional, bulkLane] = mocks.findMany.mock.calls.map(([args]) => args);
+    expect(account.where.kind.in).toEqual(expect.arrayContaining(["password-reset", "email-verification", "collaborator-invite"]));
+    expect(account.where.kind.in).not.toContain("rsvp-confirmation");
+    expect(transactional.where.kind.notIn).toEqual(expect.arrayContaining(["password-reset", "email-verification", "attendance-check", "event-broadcast", "results-published"]));
+    expect(transactional.where.kind.notIn).not.toContain("rsvp-confirmation");
+    expect(transactional.take).toBe(3);
+    expect(bulkLane).toBeUndefined();
+    const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
+    expect(claimed).toEqual(["reset_1", "ticket_0", "ticket_1", "ticket_2"]);
+  });
+
+  it("fills the rest of the batch from bulk only after both transactional tiers", async () => {
+    const bulk = Array.from({ length: 3 }, (_, index) => message({ id: `bulk_${index}`, kind: "attendance-check", createdAt: new Date("2030-01-01T00:00:00Z") }));
+    const ticket = message({ id: "ticket_0", kind: "rsvp-confirmation", createdAt: new Date("2030-01-02T00:00:00Z") });
+    mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind: { in?: string[]; notIn?: string[] } }; take: number }) =>
+      (where.kind.notIn ? [ticket] : where.kind.in?.includes("password-reset") ? [] : bulk).slice(0, take),
     );
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await deliverOutboxBatch(2);
-    const [first, second] = mocks.findMany.mock.calls.map(([args]) => args);
-    expect(first.where.kind.notIn).toEqual(expect.arrayContaining(["attendance-check", "event-broadcast", "results-published"]));
-    expect(first.where.kind.notIn).not.toContain("password-reset");
-    expect(second.take).toBe(1);
+    expect(mocks.findMany.mock.calls[2]![0].take).toBe(1);
     const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
-    expect(claimed).toEqual(["reset_1", "bulk_0"]);
+    expect(claimed).toEqual(["ticket_0", "bulk_0"]);
   });
 
-  it("does not query the bulk lane when transactional mail fills the batch", async () => {
-    mocks.findMany.mockResolvedValueOnce([message({ id: "a", kind: "rsvp-confirmation" }), message({ id: "b", kind: "email-verification" })]);
+  it("does not query later tiers when account email fills the batch", async () => {
+    mocks.findMany.mockResolvedValueOnce([message({ id: "a", kind: "password-reset" }), message({ id: "b", kind: "email-verification" })]);
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await deliverOutboxBatch(2);
     expect(mocks.findMany).toHaveBeenCalledTimes(1);

@@ -123,12 +123,15 @@ Success → `Session`:
 the Google ID token's signature against Google's JWKS, the issuer
 (`accounts.google.com`), expiry, and that `aud` is the instance's web Google
 client id or one of `GOOGLE_MOBILE_CLIENT_IDS` (Android and iOS OAuth client
-ids). When `aud` is the web client id (the usual "server client id" flow) and
-`GOOGLE_MOBILE_CLIENT_IDS` is configured, the token's `azp` must be one of
-those mobile ids. Requires `email_verified: true`. Applies the same linking and
+ids). `GOOGLE_MOBILE_CLIENT_IDS` is required: while it is unset the endpoint
+answers `FORBIDDEN` and `GET /auth/config` reports Google sign-in disabled.
+When `aud` is the web client id (the usual "server client id" flow), the
+token's `azp` must be one of those mobile ids. Requires `email_verified: true`.
+Applies the same linking and
 account-creation policy as web Google sign-in (`lib/googleSignIn.ts`); new
 Google links keep identity fields only. Success → `Session`.
-`FORBIDDEN` when Google sign-in is not configured on the instance, account
+`FORBIDDEN` when Google sign-in is not configured on the instance (no web
+Google client, or no `GOOGLE_MOBILE_CLIENT_IDS`), account
 creation is disabled, or linking is refused (an unverified password account
 with that email, or a first link to a password account from an address Google
 is not authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to
@@ -155,7 +158,8 @@ because it can only reduce access (it signs this device out too).
 ### `GET /auth/config` (public)
 
 `{ "instanceName": "Yuyu", "googleSignIn": { "enabled": true, "webClientId": "…|null" }, "signupEnabled": true, "baseUrl": "https://…" }`.
-Google sign-in is enabled when web Google SSO is configured; use `webClientId`
+Google sign-in is enabled when web Google SSO is configured and
+`GOOGLE_MOBILE_CLIENT_IDS` lists the apps' OAuth client ids; use `webClientId`
 as the server client id when requesting an ID token. Never includes secrets.
 Account creation and password reset happen on the website.
 

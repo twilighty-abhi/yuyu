@@ -97,37 +97,44 @@ export type GoogleIdentity = {
   picture: string | null;
 };
 
-/** Comma-separated extra OAuth client ids (Android and iOS apps) accepted as `aud`. */
+/** Comma-separated OAuth client ids of the Yuyu mobile apps (Android and iOS). */
 export function mobileGoogleClientIds(raw = process.env.GOOGLE_MOBILE_CLIENT_IDS): string[] {
   return (raw ?? "").split(",").map((value) => value.trim()).filter(Boolean);
 }
 
 /**
- * Mobile Google sign-in is available when web Google SSO is configured. The
- * accepted audiences are the web client id plus `GOOGLE_MOBILE_CLIENT_IDS`.
+ * Mobile Google sign-in is available when web Google SSO is configured and
+ * `GOOGLE_MOBILE_CLIENT_IDS` names the apps. Without that list a token issued
+ * for the web client id cannot be tied to one of the apps (`azp`), so the
+ * exchange is off rather than open to every client of the web id. The
+ * accepted audiences are the web client id plus the listed mobile ids.
  */
 export type MobileGoogleConfig = { webClientId: string; mobileClientIds: string[] };
 
 export async function getMobileGoogleConfig(): Promise<MobileGoogleConfig | null> {
   const settings = await loadGoogleSsoSettings();
   if (!settings) return null;
-  return { webClientId: settings.clientId, mobileClientIds: mobileGoogleClientIds() };
+  const mobileClientIds = mobileGoogleClientIds();
+  if (mobileClientIds.length === 0) return null;
+  return { webClientId: settings.clientId, mobileClientIds };
 }
 
 /**
  * Verify a Google ID token's signature (Google JWKS), issuer, expiry and
  * audience, and require a verified email. `aud` must be the web client id or
  * a mobile client id. When the app requested the token for the web client id
- * (the usual Android/iOS "server client id" flow) and mobile client ids are
- * configured, the authorised party `azp` must be one of them, so a token
- * minted for some other client of the web id is refused. Returns null on any
- * failure.
+ * (the usual Android/iOS "server client id" flow), the authorised party `azp`
+ * must be one of the configured mobile client ids, so a token minted for some
+ * other client of the web id is refused. With no mobile client ids configured
+ * every token is refused. Returns null on any failure.
  */
 export async function verifyGoogleIdToken(
   idToken: string,
   config: MobileGoogleConfig,
   keySet: JWTVerifyGetKey = defaultGoogleKeySet(),
 ): Promise<GoogleIdentity | null> {
+  // Fail closed: the `azp` rule below needs the list of mobile client ids.
+  if (config.mobileClientIds.length === 0) return null;
   const audiences = Array.from(new Set([config.webClientId, ...config.mobileClientIds].filter(Boolean)));
   if (audiences.length === 0 || idToken.length > 8192) return null;
   try {
@@ -140,7 +147,7 @@ export async function verifyGoogleIdToken(
     });
     if (payload.email_verified !== true) return null;
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (aud.includes(config.webClientId) && config.mobileClientIds.length > 0) {
+    if (aud.includes(config.webClientId)) {
       if (typeof payload.azp !== "string" || !config.mobileClientIds.includes(payload.azp)) return null;
     }
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";

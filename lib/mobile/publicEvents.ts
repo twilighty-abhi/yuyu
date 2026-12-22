@@ -8,7 +8,7 @@ import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolvePublicEventAccessForUser } from "@/lib/publicEventAccess";
 import { registrationClosedReason } from "@/lib/core/registrationWindow";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
-import { absoluteUrl, eventSummarySelect, toEventSummary, toRegistrationField } from "@/lib/mobile/dto";
+import { absoluteUrl, eventSummarySelect, toEventGroupLink, toEventSummary, toRegistrationField } from "@/lib/mobile/dto";
 import { eventListDtoSchema, feedbackFormDtoSchema, publicEventDtoSchema } from "@/lib/mobile/schemas";
 
 /* Public (anonymous-capable) event reads for the mobile apps. */
@@ -90,6 +90,10 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
       registrationLeadMinutes: true,
       registrationMode: true,
       eventGroupId: true,
+      entryMode: true,
+      organisationId: true,
+      // Only what the group link needs; a hidden group is dropped by toEventGroupLink.
+      eventGroup: { select: { title: true, slug: true, isPublished: true, organisationId: true } },
       page: { select: { accentColor: true, isPublished: true } },
       feedbackForm: { select: { isOpen: true } },
     },
@@ -137,6 +141,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
 
   const now = new Date();
   const reason = registrationClosedReason(event, now);
+  const groupLink = toEventGroupLink(event, event.eventGroup, params.baseUrl, now);
   const program = effectiveEventProgram(sessions);
   const tracks = new Map<string, { trackName: string | null; sortOrder: number; sessions: Array<{ id: string; title: string; startDateTime: string; endDateTime: string; delayMinutes: number; room: string | null; speakers: string[] }> }>();
   for (const session of program) {
@@ -168,6 +173,9 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
       registrationClosedReason: reason,
       // Yuyu does not store a separate online-joining URL; reserved for future use.
       onlineUrl: null,
+      // Contract 1.3.0: registrationOpen stays false with the grouped reason, so
+      // older apps behave as before; newer apps can link to the group page.
+      ...(groupLink ? { eventGroup: groupLink } : {}),
     },
     registration: {
       requiresApproval: event.privacyType === EventPrivacyType.APPROVAL_REQUIRED,

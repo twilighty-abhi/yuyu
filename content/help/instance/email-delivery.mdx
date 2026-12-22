@@ -9,8 +9,8 @@ The instance super-admin only, with a current super-admin check. See [The super-
 ## How sending works
 
 1. When something needs an email, Yuyu adds a message to the outbox and carries on. The person's action never waits for the mail server.
-2. Every app server runs a background sender once a minute. Each run picks up to 20 messages that are due, oldest first, and hands them to your SMTP server. A secret-protected scheduler can trigger the same run; it uses `CRON_SECRET`.
-3. If sending fails, the message waits and tries again: after 2, 4, 8, 16 and 32 minutes, then every hour. Password-reset and email-verification messages wait at most 8 minutes between tries, because their links expire after an hour.
+2. Every app server runs a background sender once a minute. Each run logs in to your SMTP server once and hands it the messages that are due, oldest first, spaced out over the minute. All servers together send at most the **Sending rate** set in [Instance settings](/help/instance/settings) (20 a minute unless you change it). A secret-protected scheduler can trigger the same run; it uses `CRON_SECRET`, and it shares the same limit.
+3. If the SMTP server refuses the login or can't be reached, sending pauses until the next minute and the message keeps its place, without using up a try. If one message fails, it waits and tries again: after 2, 4, 8, 16 and 32 minutes, then every hour. Password-reset and email-verification messages wait at most 8 minutes between tries, because their links expire after an hour.
 4. After 8 failed tries, the message is marked **Failed**.
 
 Messages that contain a private link, such as tickets, password resets, email verification, co-organiser invitations, team links and submission links, are deleted as soon as they are sent, and also deleted if they fail for good. They never sit in the outbox with a working link inside. Other sent and failed messages are kept for 30 days by default (`OUTBOX_RETENTION_DAYS`) so you can see the history.

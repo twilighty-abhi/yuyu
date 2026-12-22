@@ -5,13 +5,14 @@ import { OutboxStatus } from "@prisma/client";
 import { requireSuperAdminMfa } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
-import { deliverOutboxBatch } from "@/lib/outbox";
+import { drainOutbox } from "@/lib/outboxWorker";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "./org";
 
 const RATE_LIMITED = "Too many requests. Try again shortly.";
 /** Messages one manual "deliver" click processes; the scheduler keeps draining the rest. */
-const MANUAL_DELIVERY_BATCH = 50;
+/** A manual "send now" waits at most this long for the operator's request. */
+const MANUAL_DELIVERY_BUDGET_MS = 20_000;
 
 /**
  * Every maintenance control on the operations page shares these steps: fresh
@@ -36,7 +37,9 @@ async function runMaintenance<T>(failure: string, operation: (actorUserId: strin
 
 export async function deliverInstanceOutbox(): Promise<ActionResult<{ sent: number; failed: number }>> {
   return runMaintenance("Could not process the email queue. Check the database connection and try again.", async (actorUserId) => {
-    const result = await deliverOutboxBatch(MANUAL_DELIVERY_BATCH);
+    // Same rate, shared budget and pooled connection as the scheduler, so a
+    // manual run can never exceed the configured sending rate.
+    const result = await drainOutbox({ budgetMs: MANUAL_DELIVERY_BUDGET_MS });
     await recordAuditEvent({
       action: "INSTANCE_OUTBOX_DELIVERED",
       actorUserId,

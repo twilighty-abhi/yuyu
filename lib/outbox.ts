@@ -17,6 +17,7 @@ import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
+import { isSmtpConnectionError } from "@/lib/email/sendRate";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -573,7 +574,16 @@ export async function deliverOutboxBatch(limit = 20) {
  * no longer works) count as neither sent nor failed, so only `due` tells the
  * drain loop whether the queue is empty.
  */
-export async function deliverOutboxBatchWithCount(limit = 20) {
+export type OutboxBatchOptions = {
+  /**
+   * Called before each message is claimed; false ends the batch with the
+   * message left untouched (the send budget for this minute is spent, or the
+   * pass ran out of time). The worker uses it for the shared send rate.
+   */
+  reserve?: () => Promise<boolean>;
+};
+
+export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
   await prisma.outboxMessage.updateMany({
@@ -592,7 +602,12 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
 
   let sent = 0;
   let failed = 0;
+  let stopped: "budget" | "connection" | null = null;
   for (const message of messages) {
+    if (options.reserve && !(await options.reserve())) {
+      stopped = "budget";
+      break;
+    }
     const claimTime = new Date();
     const claim = await prisma.outboxMessage.updateMany({
       where: { id: message.id, status: OutboxStatus.PENDING },
@@ -976,6 +991,25 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
       }
       sent += 1;
     } catch (error) {
+      if (isSmtpConnectionError(error)) {
+        // A login or connection failure says nothing about this message: put it
+        // back as it was (no attempt used) and end the batch, so the rest of the
+        // queue waits for the next pass instead of prolonging a provider lockout.
+        await prisma.outboxMessage.updateMany({
+          where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime },
+          data: { status: OutboxStatus.PENDING, availableAt: new Date(), lockedAt: null, attempts: message.attempts, lastError: describeOperationalError(error) },
+        });
+        reportOpsAlert({
+          level: "warning",
+          source: "email",
+          title: "Email delivery paused: the SMTP login or connection failed",
+          error,
+          context: { kind: message.kind },
+        });
+        failed += 1;
+        stopped = "connection";
+        break;
+      }
       const attempts = message.attempts + 1;
       const retryAt = new Date(Date.now() + retryDelayMs(message.kind, attempts));
       const terminal = error instanceof PermanentOutboxError || attempts >= 8;
@@ -1002,5 +1036,5 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
       failed += 1;
     }
   }
-  return { sent, failed, due: messages.length };
+  return { sent, failed, due: messages.length, stopped };
 }

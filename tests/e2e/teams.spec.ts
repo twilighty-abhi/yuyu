@@ -546,7 +546,7 @@ test("a leader's team page lists invited seekers accurately and a declined team 
   await expect(matching.getByText("Everyone looking for a team has already been invited. Check back later.")).toBeVisible();
   await expect(matching.getByText("No one is looking for a team yet")).toHaveCount(0);
 
-  // A declined team: viewing and disbanding stay; rename and link resets are gone.
+  // A declined team can only be viewed: rename, link resets, removing members and disbanding are gone.
   await prisma.$transaction([
     prisma.team.update({ where: { id: rejected.team.id }, data: { status: RsvpStatus.REJECTED } }),
     prisma.rSVP.updateMany({ where: { teamId: rejected.team.id }, data: { status: RsvpStatus.REJECTED } }),
@@ -558,7 +558,8 @@ test("a leader's team page lists invited seekers accurately and a declined team 
   await expect(main.getByRole("button", { name: "Rename" })).toHaveCount(0);
   await expect(main.getByRole("button", { name: /Reset management link/ })).toHaveCount(0);
   await expect(main.getByRole("button", { name: /Create a new link/ })).toHaveCount(0);
-  await expect(main.getByRole("button", { name: "Disband team…" })).toBeVisible();
+  await expect(main.getByRole("button", { name: "Disband team…" })).toHaveCount(0);
+  await expect(main.getByRole("button", { name: /^Actions for / })).toHaveCount(0);
   await discardQueuedTestEmail();
   expect(errors).toEqual([]);
   await context.close();

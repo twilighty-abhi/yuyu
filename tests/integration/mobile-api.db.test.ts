@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { EventPermission, EventPrivacyType, EventStatus, RsvpStatus } from "@prisma/client";
+import { EventEntryMode, EventGroupRole, EventPermission, EventPrivacyType, EventStatus, RsvpStatus } from "@prisma/client";
 
 // Never let an ambient Redis or base URL leak into this suite.
 process.env.REDIS_URL = "";
@@ -33,6 +33,8 @@ import { POST as checkIn } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[even
 import { POST as sendBroadcast } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/broadcasts/route";
 import { GET as broadcastsMeta } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/broadcasts/meta/route";
 import { GET as publicEvent } from "@/app/api/mobile/v1/public/events/[orgSlug]/[eventSlug]/route";
+import { POST as mobileRsvp } from "@/app/api/mobile/v1/rsvp/route";
+import { publicEventDtoSchema } from "@/lib/mobile/schemas";
 import { GET as schedule } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/schedule/route";
 import { POST as registrationState } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/registration/state/route";
 import { DELETE as deleteGuest } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/guests/[rsvpId]/route";
@@ -344,6 +346,50 @@ describe.sequential("mobile API integration", () => {
       registrationLeadMinutes: 30, registrationClosesAt: null, registrationManuallyClosedAt: null, registrationLeadBeforeManualClose: null, registrationCutoffBeforeManualClose: null,
     });
     expect((await registrationState(post("/x", { open: true }, owner.accessToken), target)).status).toBe(409);
+  });
+
+  it("links a grouped event to its published group page and never reveals a hidden group (contract 1.3.0)", async () => {
+    const group = await prisma.eventGroup.create({ data: {
+      organisationId: ids.orgA, title: "Open Day", slug: `open-day-${suffix}`, timezone: "UTC",
+      startDateTime: new Date(Date.now() + 60 * 60_000), endDateTime: new Date(Date.now() + 6 * 60 * 60_000),
+    } });
+    const grouped = await prisma.event.create({ data: {
+      organisationId: ids.orgA, title: "Workshop", slug: `workshop-${suffix}`,
+      startDateTime: new Date(Date.now() + 2 * 60 * 60_000), endDateTime: new Date(Date.now() + 3 * 60 * 60_000),
+      timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC,
+      eventGroupId: group.id, groupRole: EventGroupRole.ACTIVITY, page: { create: { isPublished: true } },
+    } });
+    const read = async (eventSlug: string) => {
+      const response = await publicEvent(get("/x"), params({ orgSlug: slugs.orgA, eventSlug }));
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(publicEventDtoSchema.safeParse(body.data).success).toBe(true);
+      return body.data.event as Record<string, unknown>;
+    };
+    const closed = { registrationOpen: false, registrationClosedReason: "Registration for this event is through its event group." };
+
+    // Unpublished group: closed as before, and nothing about the group.
+    const hidden = await read(grouped.slug);
+    expect(hidden).toMatchObject(closed);
+    expect(hidden).not.toHaveProperty("eventGroup");
+    expect(JSON.stringify(hidden)).not.toContain(group.slug);
+
+    await prisma.eventGroup.update({ where: { id: group.id }, data: { isPublished: true } });
+    const url = `https://yuyu.test/${slugs.orgA}/g/${group.slug}`;
+    await expect(read(grouped.slug)).resolves.toMatchObject({ ...closed, eventGroup: { title: "Open Day", url, entry: "registration" } });
+    await prisma.event.update({ where: { id: grouped.id }, data: { entryMode: EventEntryMode.WALK_IN } });
+    const walkIn = await read(grouped.slug);
+    expect(walkIn).toMatchObject({ ...closed, eventGroup: { title: "Open Day", url, entry: "walk_in" } });
+    expect(Object.keys(walkIn.eventGroup as object).sort()).toEqual(["entry", "title", "url"]);
+
+    // An ordinary event is unchanged.
+    expect(await read(slugs.eventA)).not.toHaveProperty("eventGroup");
+
+    // Registering through the app still answers PASS_REQUIRED, naming the group page.
+    const refused = await mobileRsvp(post("/api/mobile/v1/rsvp", { orgSlug: slugs.orgA, eventSlug: grouped.slug, guestEmail: email("grouped"), name: "Grouped Person", answers: {} }), none);
+    expect(refused.status).toBe(409);
+    await expect(refused.json()).resolves.toMatchObject({ ok: false, error: { code: "PASS_REQUIRED", message: expect.stringContaining(url) } });
+    await expect(prisma.rSVP.count({ where: { eventId: grouped.id } })).resolves.toBe(0);
   });
 
   it("restores a deleted guest only through the event it was deleted from", async () => {

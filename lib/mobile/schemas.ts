@@ -186,6 +186,19 @@ export const registrationFieldSchema = z.object({
   showIf: z.object({ fieldKey: z.string(), values: z.array(z.string()) }).strict().nullable(),
 }).strict();
 
+/*
+ * Contract 1.3.0 (docs/EVENT_GROUPS.md): where to register for an event that
+ * belongs to an event group. Present only while the event is published and
+ * has not ended and its group page is published, so a hidden group is never
+ * revealed. `entry` mirrors the event's entry mode: "walk_in" takes no online
+ * registration (show a pass at the door), "both" takes either.
+ */
+export const eventGroupLinkSchema = z.object({
+  title: z.string(),
+  url,
+  entry: z.enum(["registration", "walk_in", "both"]),
+}).strict();
+
 export const publicEventDtoSchema = z.object({
   event: eventSummarySchema.extend({
     description: z.string(),
@@ -198,6 +211,7 @@ export const publicEventDtoSchema = z.object({
     registrationFull: z.boolean(),
     registrationClosedReason: z.string().nullable(),
     onlineUrl: z.string().nullable(),
+    eventGroup: eventGroupLinkSchema.optional(),
   }).strict(),
   registration: z.object({
     requiresApproval: z.boolean(),
@@ -552,6 +566,7 @@ export const judgeScoresSavedDtoSchema = z.object({
 
 export type UserDto = z.infer<typeof userDtoSchema>;
 export type EventSummaryDto = z.infer<typeof eventSummarySchema>;
+export type EventGroupLinkDto = z.infer<typeof eventGroupLinkSchema>;
 export type GuestDto = z.infer<typeof guestSchema>;
 export type EventPermissionsDto = z.infer<typeof eventPermissionsSchema>;
 export type EventCountsDto = z.infer<typeof eventCountsSchema>;

@@ -185,7 +185,7 @@ describe("recovery codes", () => {
   });
 
   it("audits a recovery code used to disable MFA, and none when an authenticator code was used", async () => {
-    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: ["hash:ABCD-EF12-3456"], sessionVersion: 3 });
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: ["hash:user_1:ABCD-EF12-3456"], sessionVersion: 3 });
     mocks.verify.mockReturnValue(false);
     await expect(disableMfa({ code: "ABCD-EF12-3456" })).resolves.toEqual({ ok: true });
     expect(mocks.auditCreate.mock.calls.map(([call]) => call.data)).toEqual([

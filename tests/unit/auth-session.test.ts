@@ -9,7 +9,7 @@ vi.mock("next-auth", () => ({
 }));
 vi.mock("next-auth/providers/credentials", () => ({ default: (options: unknown) => options }));
 vi.mock("@/lib/authAdapter", () => ({ authAdapter: {} }));
-vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, account: { findUnique: mocks.accountFind } } }));
+vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, account: { findUnique: mocks.accountFind }, auditEvent: { create: vi.fn() }, $transaction: (run: (tx: unknown) => unknown) => run({ auditEvent: { create: vi.fn() } }) } }));
 vi.mock("bcryptjs", () => ({ default: { compare: mocks.compare } }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limit }));
 vi.mock("@/lib/mfa", () => ({ consumeMfaCode: mocks.consume, consumeRecoveryCode: mocks.recovery, decryptMfaSecret: () => "synthetic-seed" }));

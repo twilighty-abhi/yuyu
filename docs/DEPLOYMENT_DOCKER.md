@@ -22,8 +22,10 @@ load balancer. Supply these production services separately:
 - private S3-compatible object storage, using an HTTPS endpoint when one is
   configured;
 - authenticated transactional SMTP; and
-- a CDN/WAF or reverse proxy that overwrites the configured trusted client-IP
-  header.
+- a CDN/WAF or reverse proxy that reports the client address in the configured
+  trusted header, sets `Host`/`X-Forwarded-Host` itself, and is the only way to
+  reach the container (see
+  [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)).
 
 The application container needs outbound network access to all of these, and
 to the operational alert webhook (for example Mattermost) over HTTPS when
@@ -113,7 +115,12 @@ At minimum, verify that:
 - optionally, `EMAIL_FROM` and an authenticated `SMTP_SERVICE` or `SMTP_HOST`
   fallback for bootstrap and disaster recovery (once SMTP is saved in the
   panel these variables are ignored entirely);
-- `TRUSTED_PROXY_IP_HEADER` names a header overwritten by the edge; and
+- `TRUSTED_PROXY_IP_HEADER` and, with `x-forwarded-for`, `TRUSTED_PROXY_HOPS`
+  match the proxies in front of the container. For the usual single reverse
+  proxy on the same host set `TRUSTED_PROXY_IP_HEADER=x-forwarded-for` and
+  `TRUSTED_PROXY_HOPS=1`; with a CDN or second proxy in front, follow
+  [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)
+  and run its forged-header check after deploying; and
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is exactly the value used for the
   application image build.
 

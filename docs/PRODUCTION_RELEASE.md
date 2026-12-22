@@ -37,7 +37,7 @@ When replacing the current hostname, update the two canonical URL variables, OAu
 - Define organiser data export approvals, account export/delete handling, retention periods, and a subprocessor register.
 - Run periodic restore drills, access reviews, dependency scans, load tests, and security tests.
 - Require high-risk organisers to enable authenticator MFA from `/account/security`; Google-based users must also be covered by the organisation's Google MFA policy. Super-admin access additionally requires a fresh TOTP step-up and cannot be used until application MFA is enrolled. Session revocation is available from the same page.
-- Set `TRUSTED_PROXY_IP_HEADER` to the one client-IP header your CDN overwrites; do not expose the application directly to the internet behind an arbitrary forwarded header.
+- Set `TRUSTED_PROXY_IP_HEADER` (and `TRUSTED_PROXY_HOPS` with `x-forwarded-for`) for the proxies in front of the application as described in [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies); do not expose the application directly to the internet. The edge must also set `Host`/`X-Forwarded-Host` itself and should refuse `TRACE`.
 - Preserve `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` across every container serving a release. Rotating it invalidates outstanding Server Action forms.
 
 ## Cover-image safety
@@ -117,10 +117,19 @@ build, the old build on the new schema, and a restore drill).
    refuses the first). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production
    the outbox refuses and deletes capability emails (verification, password
    reset, attendance confirmation and similar) whose links would be `http`.
-   Make sure `TRUSTED_PROXY_IP_HEADER` names the header your edge overwrites
+   Make sure `TRUSTED_PROXY_IP_HEADER` names the header your edge fills in
    (for example `cf-connecting-ip` behind Cloudflare); a wrong value puts
-   every user in one per-IP budget of 10 sign-ins a minute. Allow outbound
-   HTTPS on 443 and 8443 for organisation webhooks.
+   every user in one per-IP budget of 10 sign-ins a minute. With
+   `x-forwarded-for`, Yuyu now reads the entry `TRUSTED_PROXY_HOPS` places from
+   the right (default 1, the last entry) instead of the first: set it to the
+   number of proxies that append to the header. Server Actions are now refused
+   (`403`) from any origin other than `NEXT_PUBLIC_BASE_URL` or a host in
+   `ALLOWED_ACTION_ORIGINS`, so list any other hostname that serves the app.
+   After the deploy, run the forged-header check in
+   [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies):
+   eleven sign-in posts with a different forged `X-Forwarded-For` each must
+   still end in `429`. Allow outbound HTTPS on 443 and 8443 for organisation
+   webhooks.
 4. **Database time zone.** Any server `TimeZone` works: raw SQL converts
    timestamps to UTC explicitly. `SHOW timezone;` is still worth knowing when
    reading rows by hand.

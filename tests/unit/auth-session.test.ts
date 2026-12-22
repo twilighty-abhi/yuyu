@@ -70,6 +70,36 @@ describe("authentication boundary", () => {
     expect(await callback({ user: { email: "person@example.test" }, account: { provider: "google" }, profile: { email_verified: true } } as Parameters<typeof callback>[0])).toBe(false);
   });
 
+  it("refuses a first Google link to a password account unless Google is authoritative for the address", async () => {
+    const callback = config.callbacks!.signIn!;
+    const attempt = (email: string, profile: Record<string, unknown>) => callback({
+      user: { email }, account: { provider: "google", providerAccountId: "google-user" }, profile: { email_verified: true, ...profile },
+    } as Parameters<typeof callback>[0]);
+
+    // The default mock is a verified password account with no Google link.
+    await expect(attempt("person@example.test", {})).resolves.toBe(false);
+    await expect(attempt("person@example.test", { hd: "other.test" })).resolves.toBe(false);
+    await expect(attempt("person@example.test", { hd: "example.test" })).resolves.toBe(true);
+    await expect(attempt("Person@Gmail.com", {})).resolves.toBe(true);
+    expect(mocks.find).toHaveBeenLastCalledWith(expect.objectContaining({ where: { email: "person@gmail.com" } }));
+  });
+
+  it("keeps signing in a Google identity that is already linked, whatever its address", async () => {
+    mocks.accountFind.mockResolvedValue({ id: "account_1" });
+    const callback = config.callbacks!.signIn!;
+    await expect(callback({
+      user: { email: "person@example.test" }, account: { provider: "google", providerAccountId: "google-user" }, profile: { email_verified: true },
+    } as Parameters<typeof callback>[0])).resolves.toBe(true);
+  });
+
+  it("still links Google to an existing account that has no password", async () => {
+    mocks.find.mockResolvedValue({ passwordHash: null, emailVerified: new Date() });
+    const callback = config.callbacks!.signIn!;
+    await expect(callback({
+      user: { email: "person@example.test" }, account: { provider: "google", providerAccountId: "google-user" }, profile: { email_verified: true },
+    } as Parameters<typeof callback>[0])).resolves.toBe(true);
+  });
+
   it("creates an account for a verified new Google identity when registration is enabled", async () => {
     mocks.find.mockResolvedValue(null);
     const callback = config.callbacks!.signIn!;

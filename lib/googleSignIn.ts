@@ -3,13 +3,16 @@ import "server-only";
 import { cache } from "react";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { prisma } from "@/lib/db";
+import { isGoogleAuthoritativeEmail } from "@/lib/googleAuth";
 import { getGoogleSsoSettings, isNewUserRegistrationEnabled } from "@/lib/instanceSettings";
 import { logOpsError } from "@/lib/opsAlerts";
 
 /*
  * Google sign-in policy shared by the web Auth.js callback and the mobile
  * ID-token exchange: verified email only, never link to an unverified
- * password account, and create new accounts only while the instance allows it.
+ * password account, link to a verified password account only when Google is
+ * authoritative for the address, and create new accounts only while the
+ * instance allows it.
  */
 
 /**
@@ -43,6 +46,8 @@ export type GoogleSignInDecision = "allow" | "deny" | "account_creation_disabled
 export async function evaluateGoogleSignIn(params: {
   email: string | null | undefined;
   emailVerified: boolean;
+  /** Google hosts this mailbox (`isGoogleAuthoritativeEmail`). */
+  emailAuthoritative: boolean;
   providerAccountId: string;
 }): Promise<GoogleSignInDecision> {
   if (!params.emailVerified) return "deny";
@@ -59,7 +64,14 @@ export async function evaluateGoogleSignIn(params: {
     where: { provider_providerAccountId: { provider: "google", providerAccountId: params.providerAccountId } },
     select: { id: true },
   });
-  if (existingAccount || existing) return "allow";
+  if (existingAccount) return "allow";
+  if (existing) {
+    // First link of this Google identity to a password account. A Google
+    // account on an address Google does not host proves only that someone
+    // once received mail there, so the password stays the way in.
+    if (existing.passwordHash && !params.emailAuthoritative) return "deny";
+    return "allow";
+  }
 
   // A verified Google identity may create an account only while the
   // instance-wide account-creation policy permits it.
@@ -79,6 +91,8 @@ function defaultGoogleKeySet() {
 export type GoogleIdentity = {
   sub: string;
   email: string;
+  /** Google hosts this mailbox; required before a first link to a password account. */
+  emailAuthoritative: boolean;
   name: string | null;
   picture: string | null;
 };
@@ -134,6 +148,7 @@ export async function verifyGoogleIdToken(
     return {
       sub: payload.sub,
       email,
+      emailAuthoritative: isGoogleAuthoritativeEmail({ email, email_verified: payload.email_verified, hd: payload.hd }),
       name: typeof payload.name === "string" ? payload.name.slice(0, 120) : null,
       picture: typeof payload.picture === "string" && payload.picture.startsWith("https://") ? payload.picture.slice(0, 2048) : null,
     };
@@ -163,6 +178,8 @@ export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ 
       // Recheck at linking time, as the web adapter does: registration can
       // race the policy check.
       if (existing?.passwordHash && !existing.emailVerified) return null;
+      // Same rule as evaluateGoogleSignIn, rechecked for the same reason.
+      if (existing?.passwordHash && !identity.emailAuthoritative) return null;
       if (existing) {
         userId = existing.id;
       } else {

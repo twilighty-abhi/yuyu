@@ -5,7 +5,7 @@ import { authAdapter } from "@/lib/authAdapter";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@/lib/db";
-import { hasVerifiedGoogleEmail } from "@/lib/googleAuth";
+import { hasVerifiedGoogleEmail, isGoogleAuthoritativeEmail } from "@/lib/googleAuth";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { evaluateGoogleSignIn, loadGoogleSsoSettings } from "@/lib/googleSignIn";
 import { logAuthError } from "@/lib/authLogger";
@@ -86,6 +86,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
       const decision = await evaluateGoogleSignIn({
         email,
         emailVerified: hasVerifiedGoogleEmail(profile),
+        // Judged on the address being linked, with Google's own claims about it.
+        emailAuthoritative: isGoogleAuthoritativeEmail({ email, email_verified: profile?.email_verified, hd: profile?.hd }),
         providerAccountId: account.providerAccountId,
       });
       if (decision === "deny") return false;

@@ -130,7 +130,10 @@ account-creation policy as web Google sign-in (`lib/googleSignIn.ts`); new
 Google links keep identity fields only. Success → `Session`.
 `FORBIDDEN` when Google sign-in is not configured on the instance, account
 creation is disabled, or linking is refused (an unverified password account
-with that email). `UNAUTHENTICATED` when the token fails verification.
+with that email, or a first link to a password account from an address Google
+is not authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to
+the email's domain; the person signs in with their password instead).
+`UNAUTHENTICATED` when the token fails verification.
 
 ### `POST /auth/refresh`
 

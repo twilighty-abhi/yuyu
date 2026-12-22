@@ -35,7 +35,7 @@ beforeAll(async () => {
 
 describe("Google ID-token verification", () => {
   it("accepts a valid token for a configured audience", async () => {
-    await expect(verifyGoogleIdToken(await token({}), webOnly, keySet)).resolves.toEqual({ sub: "google-sub-1", email: "ada@example.test", name: "Ada", picture: null });
+    await expect(verifyGoogleIdToken(await token({}), webOnly, keySet)).resolves.toEqual({ sub: "google-sub-1", email: "ada@example.test", emailAuthoritative: false, name: "Ada", picture: null });
     await expect(verifyGoogleIdToken(await token({}, { issuer: "accounts.google.com" }), webOnly, keySet)).resolves.not.toBeNull();
   });
 
@@ -59,6 +59,14 @@ describe("Google ID-token verification", () => {
     await expect(verifyGoogleIdToken(await token({}, { audience: ANDROID }), withMobile, keySet)).resolves.not.toBeNull();
     // With no mobile ids configured, the web audience alone is accepted.
     await expect(verifyGoogleIdToken(await token({ azp: "anything" }), webOnly, keySet)).resolves.not.toBeNull();
+  });
+
+  it("marks the identity authoritative only for Gmail or a hosted domain equal to the email's domain", async () => {
+    const authoritative = async (claims: Record<string, unknown>) => (await verifyGoogleIdToken(await token(claims), webOnly, keySet))?.emailAuthoritative;
+    await expect(authoritative({ email: "Ada@Gmail.com" })).resolves.toBe(true);
+    await expect(authoritative({ hd: "example.test" })).resolves.toBe(true);
+    await expect(authoritative({ hd: "other.test" })).resolves.toBe(false);
+    await expect(authoritative({})).resolves.toBe(false);
   });
 
   it("parses the extra mobile client ids", () => {

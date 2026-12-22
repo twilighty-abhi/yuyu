@@ -237,6 +237,50 @@ show. Tokens from more than one booking, more than 20, or any unknown token
 give "not found". The email and the manage page link to it when the booking
 has several passes.
 
+## Organiser side of bookings
+
+### Check in a whole booking
+
+At the signed-in check-in desk, the confirm window for a pass registration
+(by QR or search) lists **Also in this booking**: everyone else in the same
+booking registered for this event, with their status and whether they have
+checked in (on the chosen day for per-day events). `bookingCompanions` on
+the desk preview (`loadBookingCompanions` in `lib/core/checkin.ts`) carries
+only RSVP ids, names, statuses and check-in state; the mobile DTO does not
+include it.
+
+**Check in all** (`checkInBookingForUser`, the `checkInBooking` action)
+needs the event's CHECK_IN access, is rate limited once, and checks in the
+scanned person and each companion through the ordinary desk commit
+(`commitCheckInProjection`), so each person gets their own check-in row,
+history entry, live ticket update and webhook, per day for per-day events
+(the day rules of [Daily check-in](DAILY_CHECK_IN.md) apply, including the
+refusal of future days). It never overrides: anyone not confirmed is
+skipped and listed, to be checked in one by one. The PIN door station and
+offline mode keep one-person check-in.
+
+### Guest list and CSV
+
+For registration managers (organisation owners and admins, or the event's
+**Registrations** grant), Guests · People shows on a pass registration who
+booked it (**Booked by**, for people other than the contact), **Minor**, and
+under **Answers**: the contact's name and email, the guardian's name and
+phone for a minor, and the group's answers (the pass's "each person" answers
+and the booking's "once per booking" answers), in the group's question
+order.
+
+The **Any answer** filter (`answer=<fieldId>|<option>`, `groupAnswerWhere`
+in `lib/attendeeListQuery.ts`) lists the group's choice questions (list,
+drop-down, multiple choice) and keeps people whose pass, or whose booking,
+gave that answer. It is kept in saved views and carried to both exports;
+the export audit records only that an answer filter was used, never the
+answer.
+
+The attendee CSV of a grouped event appends, after the existing columns:
+**Pass holder**, **Booking contact**, **Booking contact email**, **Minor**,
+**Parent or guardian**, **Guardian phone**, then one column per group
+question. Events outside a group keep their columns.
+
 ## The pass page
 
 `/pass/{viewToken}` (`getPassView`) shows one person's pass: their name, a
@@ -759,7 +803,12 @@ only promise.
   `tests/e2e/group-booking-others.spec.ts` (a contact registers two others
   with different activities; three passes and the print page).
 - Unit: `tests/unit/group-booking-places.test.ts` (the never-split rule and
-  print links).
+  print links) and `tests/unit/booking-guest-list.test.ts` (the answer
+  filter).
+- PostgreSQL: `tests/integration/booking-checkin.db.test.ts` (Check in all
+  with one record per person, per day, no override, permissions and tenant
+  isolation; the guest list details, the answer filter and the CSV
+  columns).
 
 ## Known limits
 

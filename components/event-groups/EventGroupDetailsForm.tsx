@@ -9,6 +9,8 @@ import { Dropdown, Field, Input, Textarea } from "@/components/ui/field";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuard";
 import { updateEventGroupAction } from "@/app/actions/event-groups";
+import { uploadEventCoverImage } from "@/app/actions/event";
+import { CoverImagePicker } from "@/components/event/CoverImagePicker";
 import { GROUP_MAX_PEOPLE_LIMIT, GROUP_MINOR_AGE_MAX, GROUP_MINOR_AGE_MIN } from "@/lib/eventGroupRules";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { ACCENT_PRESETS, DEFAULT_EVENT_ACCENT } from "@/lib/theme/accent";
@@ -18,7 +20,11 @@ import { timezoneOptions } from "./timezones";
 export type EventGroupFormValues = {
   title: string;
   description: string;
-  /** Kept as stored; the dashboard has no cover upload for groups yet. */
+  /**
+   * The stored cover, "" for none. While a new photo is chosen and not yet
+   * saved it holds the picker's local preview; saving uploads the file
+   * through the event cover path (same validation and re-encoding) first.
+   */
   coverImageUrl: string;
   /** `datetime-local` wall-clock values in `timezone`. */
   startDateTime: string;
@@ -45,6 +51,7 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
   const [values, setValues] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [coverFile, setCoverFile] = useState<File | null>(null);
   const dirty = !same(values, saved);
   useUnsavedChangesGuard(dirty);
   const set = <K extends keyof EventGroupFormValues>(key: K, value: EventGroupFormValues[K]) => setValues((current) => ({ ...current, [key]: value }));
@@ -58,14 +65,28 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
         event.preventDefault();
         setError(null);
         setFieldErrors({});
-        const submitted = values;
+        const chosenCover = coverFile;
         startTransition(async () => {
+          let submitted = values;
+          if (chosenCover) {
+            const uploadData = new FormData();
+            uploadData.set("organisationSlug", organisationSlug);
+            uploadData.set("file", chosenCover);
+            const upload = await uploadEventCoverImage(uploadData);
+            if (!upload.ok) {
+              setError(upload.error);
+              return;
+            }
+            submitted = { ...values, coverImageUrl: upload.data!.url };
+          }
           const res = await updateEventGroupAction({ organisationSlug, groupId, ...submitted });
           if (!res.ok) {
             setError(res.error);
             setFieldErrors(res.fieldErrors ?? {});
             return;
           }
+          setCoverFile(null);
+          setValues(submitted);
           setSaved(submitted);
           showToast("Event group saved", "success");
           router.refresh();
@@ -107,6 +128,21 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
         <Field label="Map link" optional helperText="A link to the venue on a map." error={fieldErrors.mapLinkUrl}>
           <Input type="url" inputMode="url" value={values.mapLinkUrl} placeholder="https://" onChange={(e) => set("mapLinkUrl", e.target.value)} />
         </Field>
+      </Card>
+
+      <Card as="section" padding="lg" aria-labelledby="group-cover-title" className="flex flex-col gap-3">
+        <div>
+          <h2 id="group-cover-title" className="text-h4 text-ink">Cover image</h2>
+          <p className="mt-0.5 text-body-ui text-ink-muted">Shown at the top of the public group page and when its link is shared.</p>
+        </div>
+        <CoverImagePicker
+          initialUrl={initial.coverImageUrl}
+          disabled={pending}
+          onChange={(file, previewUrl) => {
+            setCoverFile(file);
+            set("coverImageUrl", previewUrl);
+          }}
+        />
       </Card>
 
       <Card as="section" padding="lg" aria-labelledby="group-colour-title" className="flex flex-col gap-3">

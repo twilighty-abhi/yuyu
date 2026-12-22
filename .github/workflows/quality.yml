@@ -95,6 +95,15 @@ jobs:
           fi
           docker exec yuyu-ci node -e "require('sharp'); console.log('sharp loads in the image')"
           docker rm -f yuyu-ci
+      # The migration image is published as well, and no other step builds it.
+      # It must contain production dependencies only, which is the set that
+      # `npm audit --omit=dev` above checks, and its Prisma CLI must reach the
+      # database (already migrated by `npm run db:deploy` earlier in this job).
+      - name: Build and smoke-test the migration image
+        run: |
+          docker build --target migrator -t yuyu-migrator:ci .
+          docker run --rm yuyu-migrator:ci sh -c 'for name in eslint typescript vitest @playwright/test; do if [ -e "node_modules/$name" ]; then echo "development package in the migration image: $name"; exit 1; fi; done'
+          docker run --rm --network host -e DATABASE_URL yuyu-migrator:ci npx prisma migrate status
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e:production
         env:

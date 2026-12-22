@@ -5,7 +5,7 @@
 # tag the digest belongs to.
 #   node:22-alpine as published on 2026-12-16, multi-platform
 #   index (linux/amd64 and linux/arm64 among others).
-# The three FROM lines must name the same digest; update them together.
+# The four FROM lines must name the same digest; update them together.
 # Stage 1: Install dependencies
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 RUN apk add --no-cache libc6-compat
@@ -16,9 +16,22 @@ COPY package.json package-lock.json .npmrc ./
 COPY prisma/schema.prisma ./prisma/schema.prisma
 RUN npm ci
 
+# Production dependencies only, for the migration image. The Prisma CLI is a
+# production dependency (package.json) because this image runs it against the
+# production database. Everything installed here is what `npm audit --omit=dev`
+# checks in CI; lint, test and build tooling is left out.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS migrator-deps
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+
+COPY package.json package-lock.json .npmrc ./
+# `npm ci` runs the Prisma postinstall hook, which needs the schema available.
+COPY prisma/schema.prisma ./prisma/schema.prisma
+RUN npm ci --omit=dev
+
 # A small, purpose-built target for CI/CD or Helm pre-upgrade migration Jobs.
 # Build and publish this target separately from the application runtime image.
-FROM deps AS migrator
+FROM migrator-deps AS migrator
 WORKDIR /app
 COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:

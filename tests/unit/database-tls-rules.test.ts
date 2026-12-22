@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 function preflight(extra: Record<string, string>) {
-  return spawnSync(process.execPath, [script], { env: { ...environment, NODE_ENV: "production", ...extra }, encoding: "utf8" });
+  return spawnSync(process.execPath, [script, "--allow-insecure-test-mode"], { env: { ...environment, NODE_ENV: "production", ...extra }, encoding: "utf8" });
 }
 
 function startup(extra: Record<string, string>) {

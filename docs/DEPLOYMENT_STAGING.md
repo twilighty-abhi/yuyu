@@ -77,11 +77,24 @@ Start infrastructure services:
 docker compose --env-file .env.staging -f compose.staging.yml up -d postgres redis minio mailpit
 ```
 
-Initialize the private MinIO bucket:
+Initialize the private MinIO bucket and the application's MinIO user:
 
 ```bash
 docker compose --env-file .env.staging -f compose.staging.yml up minio-init
 ```
+
+`minio-init` signs in with `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`, creates
+`S3_BUCKET`, and creates the user `S3_ACCESS_KEY_ID` with a policy that allows
+object reads and writes in that bucket only. The application uses that user,
+never the root account, so `S3_ACCESS_KEY_ID` must differ from
+`MINIO_ROOT_USER` (`minio-init` stops otherwise). An existing staging host whose
+`.env.staging` still reuses the root credentials for `S3_*` needs a new
+`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair, then `minio-init` again and a
+recreated `app` container.
+
+The MinIO, `mc` and Mailpit images are pinned to release tags rather than
+`latest`. Set `MINIO_IMAGE`, `MINIO_MC_IMAGE` or `MAILPIT_IMAGE` in
+`.env.staging` to move to a newer release deliberately.
 
 Run database migrations (starting `app` also runs `migrate` first and waits
 for it to succeed, but running it explicitly shows the output):

@@ -155,7 +155,7 @@ describe("production secret rules at startup", () => {
       let startupAccepts = true;
       try { validateRuntimeEnvironment(); } catch { startupAccepts = false; }
       const environment: Record<string, string> = Object.fromEntries(names.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
-      const preflight = spawnSync(process.execPath, [script], { env: { NODE_ENV: "production", ...environment }, encoding: "utf8" });
+      const preflight = spawnSync(process.execPath, [script, "--allow-insecure-test-mode"], { env: { NODE_ENV: "production", ...environment }, encoding: "utf8" });
       const label = Object.keys(change).join(", ") || "valid configuration";
       expect(startupAccepts, `startup: ${label}`).toBe(accepted);
       expect(preflight.status === 0, `preflight: ${label}`).toBe(accepted);

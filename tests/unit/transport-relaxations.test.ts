@@ -45,7 +45,7 @@ function filledStagingTemplate() {
   values.REDIS_PASSWORD = redisPassword;
   values.REDIS_URL = values.REDIS_URL.replace("REDIS_PASSWORD", redisPassword);
   values.MINIO_ROOT_PASSWORD = storagePassword;
-  values.S3_SECRET_ACCESS_KEY = storagePassword;
+  values.S3_SECRET_ACCESS_KEY = randomBytes(18).toString("hex");
   return values;
 }
 
@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 function preflight(env: Record<string, string>) {
-  return spawnSync(process.execPath, [script], { env: { PATH: process.env.PATH ?? "", ...env, NODE_ENV: "production" }, encoding: "utf8" });
+  return spawnSync(process.execPath, [script, "--allow-insecure-test-mode"], { env: { PATH: process.env.PATH ?? "", ...env, NODE_ENV: "production" }, encoding: "utf8" });
 }
 
 function startup(env: Record<string, string>) {
@@ -101,6 +101,17 @@ describe("shipped templates", () => {
     }
     const chart = load(read("charts/yuyu/values.yaml")) as { ingress: { hosts: Array<{ host: string }> } };
     expect(chart.ingress.hosts.map((entry) => entry.host)).toEqual(["events.example.com"]);
+  });
+
+  it("the staging stack pins its images and does not give the application the MinIO root account", () => {
+    const compose = load(read("compose.staging.yml")) as { services: Record<string, { image?: string }> };
+    for (const [service, definition] of Object.entries(compose.services)) {
+      if (definition.image) expect(definition.image, service).not.toMatch(/:latest\b|^[^:]+$/);
+    }
+    const values = templateValues(".env.staging.example");
+    expect(values.S3_ACCESS_KEY_ID).toBeTruthy();
+    expect(values.S3_ACCESS_KEY_ID).not.toBe(values.MINIO_ROOT_USER);
+    expect(read("compose.staging.yml")).toMatch(/mc admin policy attach local yuyu-app --user "\$\$S3_ACCESS_KEY_ID"/);
   });
 
   it("compose files publish ports on the loopback interface only", () => {

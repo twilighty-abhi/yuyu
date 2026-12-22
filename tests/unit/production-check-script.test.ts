@@ -26,8 +26,8 @@ const base = {
   S3_REGION: "us-east-1",
 };
 
-function run(env: Record<string, string>) {
-  return spawnSync(process.execPath, [script], { env: { NODE_ENV: "production", ...env }, encoding: "utf8" });
+function run(env: Record<string, string>, args: string[] = ["--allow-insecure-test-mode"]) {
+  return spawnSync(process.execPath, [script, ...args], { env: { NODE_ENV: "production", ...env }, encoding: "utf8" });
 }
 
 /**
@@ -82,6 +82,30 @@ describe("npm run production:check", () => {
     expect(refused.stderr).toMatch(/WEBHOOKS_ALLOW_PRIVATE_TARGETS/);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "" }).status).toBe(0);
     expect(run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1", CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" }).status).toBe(0);
+  });
+});
+
+describe("npm run production:check: insecure test mode", () => {
+  const testMode = { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1" };
+
+  it("refuses CI=true with ALLOW_INSECURE_PRODUCTION_TESTS=1 unless --allow-insecure-test-mode is passed", () => {
+    const refused = run({ ...base, ...testMode }, []);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toMatch(/insecure test mode/);
+    expect(refused.stderr).toMatch(/--allow-insecure-test-mode/);
+    const allowed = run({ ...base, ...testMode }, ["--allow-insecure-test-mode"]);
+    expect(allowed.status).toBe(0);
+    expect(allowed.stdout).toMatch(/passed IN INSECURE TEST MODE/);
+  });
+
+  it("does not need the flag when only one half of the pair is set", () => {
+    expect(run({ ...base, CI: "true" }, []).status).toBe(0);
+    expect(run({ ...base, ALLOW_INSECURE_PRODUCTION_TESTS: "1" }, []).status).toBe(0);
+  });
+
+  it("is what the Quality gate passes", () => {
+    const workflow = readFileSync(path.join(process.cwd(), ".github/workflows/quality.yml"), "utf8");
+    expect(workflow).toMatch(/npm run production:check -- --allow-insecure-test-mode/);
   });
 });
 

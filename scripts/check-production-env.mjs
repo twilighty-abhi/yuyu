@@ -31,6 +31,19 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
+// CI=true with ALLOW_INSECURE_PRODUCTION_TESTS=1 switches off every transport
+// check below. It exists for the automated tests of a production build, which
+// pass --allow-insecure-test-mode; anywhere else the preflight refuses it, so a
+// deployment copied from a test configuration cannot pass with a green result.
+if (insecureTestModeEnabled() && !process.argv.slice(2).includes("--allow-insecure-test-mode")) {
+  console.error([
+    "CI=true with ALLOW_INSECURE_PRODUCTION_TESTS=1 is the insecure test mode of the automated production-build tests: it switches off HTTPS and TLS checks for every service.",
+    "Remove both variables from a deployment (a single-host staging stack needs ALLOW_PLAINTEXT_LOCAL_SERVICES=1 instead).",
+    "Automated tests run this check with --allow-insecure-test-mode.",
+  ].join("\n"));
+  process.exit(1);
+}
+
 for (const key of ["AUTH_SECRET", "CRON_SECRET", "HEALTHCHECK_SECRET"]) {
   if (process.env[key].trim().length < 32) {
     console.error(`${key} must be at least 32 characters.`);

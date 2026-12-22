@@ -61,7 +61,7 @@ jobs:
       - run: npm run test:unit
       - run: npm run test:coverage
       - run: npm run test:integration
-      - run: npm run production:check
+      - run: npm run production:check -- --allow-insecure-test-mode
       - run: npm run build
       - run: docker build --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" -t yuyu:ci .
       - name: Smoke-test standalone container

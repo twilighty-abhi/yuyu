@@ -31,7 +31,10 @@ Not built yet (see [Planned](#planned)): **scanning passes**, and therefore
 **publishing**. Groups **cannot be published** yet (`EventGroup.isPublished`
 stays false and no screen changes it), so the public group page and
 lost-pass form answer "not found" to everyone except the organisation's
-owners and admins, who see an unpublished group as a preview. Nobody can be
+owners and admins, who see an unpublished group as a preview and can
+register on it to try the flow (`bookGroupPassesAction` in
+`app/actions/group-passes.ts`). The lost-pass form works only for published
+groups. Nobody can be
 given a QR code the check-in desk can't read yet. Registering several people
 in one booking also comes later: a booking holds exactly one person for now.
 

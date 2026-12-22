@@ -562,6 +562,10 @@ export async function createEventReportPdf(metrics: EventReportMetrics, now = ne
       if (parts.length) doorFacts.push(["Checked in by", parts.join(", ")]);
     }
     facts(doorFacts);
+    if (metrics.checkInDays?.length) {
+      subheading("Each day", "Confirmed guests checked in on each day of the event. “Checked in” above counts each person once, whichever days they came.", 210);
+      barRows(metrics.checkInDays.map((day) => ({ label: day.label, value: day.checkedIn, whole: metrics.confirmed, color: C.successSolid })));
+    }
     if (arrivals && arrivals.columns.length > 1) {
       subheading("Arrivals", `Check-ins per ${arrivals.minutes < 60 ? `${arrivals.minutes} minutes` : arrivals.minutes === 60 ? "hour" : `${arrivals.minutes / 60} hours`}, in ${formatTimeZoneName(metrics.startDateTime, tz)}.`, 210);
       columnChart(arrivals.columns, C.successSolid, `Times show when each guest was checked in, from the first arrival to the last.`);

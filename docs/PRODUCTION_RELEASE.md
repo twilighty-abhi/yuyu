@@ -363,3 +363,36 @@ and its rollback note.
   SELECT "id", "organisationId", "slug" FROM "Event" WHERE "slug" IN ('g', 'i');
   SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'pass';
   ```
+
+### `20261225000000_daily_check_in`
+
+- **What it adds.** [Separate check-in for each day](DAILY_CHECK_IN.md):
+  `Event.dailyCheckIn` (default `false`) and `Event.checkInDayStartMinute`
+  (default 240) with the `Event_check_in_day_start_range` CHECK; nullable
+  `CheckInEvent.day` and `CheckInList.eventDay`; and the `RsvpDayCheckIn`
+  table with the `RsvpDayCheckIn_known_source` CHECK, which adds the new
+  source `enable-backfill`. No enum changes, and no existing row changes:
+  every event keeps the setting off and every existing check-in history row
+  keeps `day` `NULL`.
+- **Locks.** `ALTER TABLE` on `Event`, `CheckInEvent` and `CheckInList`
+  takes ACCESS EXCLUSIVE on each, held until commit through the CHECK
+  validation (a scan of `Event`). The new columns have constant defaults or
+  none, so nothing is rewritten and the migration is quick, but reads and
+  writes of those tables, including check-in, wait for it. Run it outside
+  doors-open hours and follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or table, so an image-only rollback keeps working, but it checks
+  in once per event: per-day events behave as whole-event check-in again, and
+  their day rows are ignored. `RSVP.checkedInAt` already holds each person's
+  first entry, so nobody looks un-checked-in. If you roll back during a
+  multi-day event, tell the door teams that a person checked in on an earlier
+  day will show as "Already checked in". To see which events use the
+  setting first:
+
+  ```sql
+  SELECT count(*) FROM "Event" WHERE "dailyCheckIn";
+  ```
+
+  The columns and table can stay; rolling forward picks the day rows up
+  again.

@@ -148,6 +148,7 @@ export const helpSections = [
       { slug: "check-in/check-in-desk", title: "The check-in desk", summary: "Scan tickets, type codes or search by name, and undo mistakes." },
       { slug: "check-in/offline", title: "Checking in offline", summary: "Keep the door moving when the Wi-Fi drops." },
       { slug: "check-in/door-station", title: "The door station", summary: "A PIN-locked check-in page for volunteers without an account." },
+      { slug: "check-in/daily-check-in", title: "Separate check-in for each day", summary: "Check people in again on every day of a multi-day event." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges and print one after each check-in." },
     ],

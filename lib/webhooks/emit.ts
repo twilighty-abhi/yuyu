@@ -44,8 +44,10 @@ export type WebhookEmission =
       /** Required when the RSVP row has been deleted (cancelled or removed). */
       snapshot?: RsvpWebhookSnapshot;
     }
-  | { type: "checkin.created"; rsvpId: string; checkedInAt: Date }
-  | { type: "checkin.undone"; rsvpId: string; undoneAt: Date }
+  /** `day` (YYYY-MM-DD) only for events with per-day check-in. */
+  /** `day` is fixed at commit time (lib/checkInMutations.ts), so later setting or date changes can't drop or renumber it. */
+  | { type: "checkin.created"; rsvpId: string; checkedInAt: Date; day?: { date: string; number: number } | null }
+  | { type: "checkin.undone"; rsvpId: string; undoneAt: Date; day?: { date: string; number: number } | null }
   | { type: "event.published" | "event.cancelled"; eventId: string; previousStatus: EventStatus | null }
   | { type: "feedback.submitted"; feedbackResponseId: string };
 
@@ -168,11 +170,12 @@ async function buildData(emission: WebhookEmission): Promise<Built | null> {
       const loaded = await loadRegistration(emission.rsvpId);
       if (!loaded?.currentStatus) return null;
       const registration = webhookRegistration(loaded.rsvp, loaded.currentStatus);
+      const day = emission.day ? { date: emission.day.date, number: emission.day.number } : null;
       return {
         organisation: loaded.target.organisation,
         data: emission.type === "checkin.created"
-          ? { event: loaded.target.ref, registration, checkedInAt: emission.checkedInAt.toISOString() }
-          : { event: loaded.target.ref, registration, undoneAt: emission.undoneAt.toISOString() },
+          ? { event: loaded.target.ref, registration, checkedInAt: emission.checkedInAt.toISOString(), ...(day ? { day } : {}) }
+          : { event: loaded.target.ref, registration, undoneAt: emission.undoneAt.toISOString(), ...(day ? { day } : {}) },
       };
     }
     case "event.published":

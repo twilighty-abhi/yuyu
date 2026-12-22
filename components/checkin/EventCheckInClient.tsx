@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import type { RsvpStatus } from "@prisma/client";
 import { useRouter } from "next/navigation";
 import { BadgeCheck, Check, CloudCheck, CloudOff, Download, Info, Printer, RefreshCw, Search, Users, X } from "lucide-react";
@@ -38,6 +38,13 @@ import {
   removeOfflineRoster,
   removeQueuedOfflineCheckIns,
   saveOfflineRoster,
+  completedOfflineQueueIds,
+  isQueuedOffline,
+  markOfflineCheckIn,
+  offlineCheckedInAt,
+  offlineRosterDay,
+  offlineRosterNeedsRefresh,
+  offlineSyncEntries,
   type OfflineAttendee,
   type OfflineRoster,
 } from "@/lib/offline-checkin.client";
@@ -48,6 +55,9 @@ import { shouldRefreshCheckIn } from "@/lib/checkInRefresh";
 import { appendRecentPage, mergeRecentFirstPage, type RecentList } from "@/lib/checkInRecentMerge";
 import { InstallCheckInAppButton } from "@/components/checkin/InstallCheckInAppButton";
 import { playSuccessFeedback } from "@/components/checkin/checkInFeedback";
+import { CheckInDayPicker } from "@/components/checkin/CheckInDayPicker";
+import type { CheckInDay } from "@/lib/checkInDays";
+import { checkInDayHeading } from "@/lib/checkInDayPicker";
 
 export type CheckInRecentRow = {
   rsvpId: string;
@@ -139,7 +149,19 @@ export function EventCheckInClient(props: {
   registrationFields: Array<{ key: string; label: string }>;
   /** TEAM event: team names on badges ({{team}} and the Team line). */
   teamEvent?: boolean;
-  stats: { confirmed: number; checkedIn: number };
+  /** For events with per-day check-in, `checkedIn` counts the selected day and `checkedInAnyDay` everyone who came in on any day. */
+  stats: { confirmed: number; checkedIn: number; checkedInAnyDay?: number };
+  /**
+   * Events with per-day check-in (docs/DAILY_CHECK_IN.md): the day this desk
+   * or station works on. The desk can pick another day; the station can't.
+   */
+  checkInDay?: CheckInDay | null;
+  /** Desk only: every event day, for the picker. */
+  checkInDays?: CheckInDay[];
+  /** Today's event day (`YYYY-MM-DD`), to warn when the desk is on another day. */
+  todayCheckInDate?: string;
+  /** Desk only: the day came from the URL rather than defaulting to today. */
+  dayFromUrl?: boolean;
   /** The newest page of check-ins (server-rendered on every refresh). */
   recent: CheckInRecentRow[];
   /** Cursor for the next, older page ("Load more"), or null when that was all. */
@@ -147,7 +169,18 @@ export function EventCheckInClient(props: {
   /** The full attendee CSV, for operators allowed to export it; null hides the download. */
   attendeeExportHref: string | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false } = props;
+  // The desk sends its chosen day with every action; the station never does
+  // (the server picks today), and other events send nothing.
+  const selectedDate = !stationMode && checkInDay ? checkInDay.date : null;
+  const dayInput = useMemo(() => (selectedDate ? { day: selectedDate } : {}), [selectedDate]);
+  // Offline scans count for the day the desk picked, or else the roster's
+  // own today (the page itself may be a cached render from another day).
+  const offlineDayFor = useCallback(
+    (roster: OfflineRoster | null | undefined): CheckInDay | null =>
+      (dayFromUrl && checkInDay ? checkInDay : null) ?? (roster ? offlineRosterDay(roster) : null) ?? (stationMode ? null : checkInDay),
+    [checkInDay, dayFromUrl, stationMode],
+  );
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -256,24 +289,13 @@ export function EventCheckInClient(props: {
       const res = await syncOfflineCheckIns({
         organisationSlug,
         eventId,
-        checkIns: pendingCheckIns.map(({ rsvpId, id, checkedInAt, force }) => ({
-          rsvpId,
-          clientMutationId: id,
-          checkedInAt,
-          force,
-        })),
+        checkIns: offlineSyncEntries(pendingCheckIns),
       });
       if (!res.ok) {
         showToast(res.error, "error");
         return;
       }
-      const completedRsvpIds = new Set([
-        ...res.data!.syncedIds,
-        ...res.data!.alreadyCheckedInIds,
-      ]);
-      await removeQueuedOfflineCheckIns(
-        pendingCheckIns.filter((item) => completedRsvpIds.has(item.rsvpId)).map((item) => item.id),
-      );
+      await removeQueuedOfflineCheckIns(completedOfflineQueueIds(pendingCheckIns, res.data!));
       await refreshOfflineState();
       router.refresh();
       if (res.data!.failed.length > 0) {
@@ -326,12 +348,13 @@ export function EventCheckInClient(props: {
       showToast("No offline roster is available for this event.", "error");
       return;
     }
-    const updatedRoster: OfflineRoster = {
-      ...roster,
-      rows: roster.rows.map((row) => row.rsvpId === attendee.rsvpId ? { ...row, checkedInAt } : row),
-    };
-    await saveOfflineRoster(updatedRoster);
-    await queueOfflineCheckIn({ eventId, rsvpId: attendee.rsvpId, checkedInAt, force: override });
+    const day = offlineDayFor(roster);
+    if (isQueuedOffline(await getPendingOfflineCheckIns(eventId), attendee.rsvpId, day)) {
+      showToast(`${attendee.displayName} is already waiting to sync${day ? ` for ${day.label}` : ""}.`, "info");
+      return;
+    }
+    await saveOfflineRoster(markOfflineCheckIn(roster, attendee.rsvpId, checkedInAt, day));
+    await queueOfflineCheckIn({ eventId, rsvpId: attendee.rsvpId, checkedInAt, force: override, ...(day ? { day: day.date } : {}) });
     setLastResult({
       rsvpId: attendee.rsvpId,
       displayName: attendee.displayName,
@@ -344,6 +367,7 @@ export function EventCheckInClient(props: {
       registrationDetails: attendee.registrationDetails ?? [],
       teamName: attendee.teamName ?? null,
       attendance: attendee.attendance ?? null,
+      ...(day ? { checkInDay: day } : {}),
       kind: "success",
     });
     if (idCardPrintingEnabled) showIdCard({
@@ -362,7 +386,7 @@ export function EventCheckInClient(props: {
     playSuccessFeedback();
     await refreshOfflineState();
     showToast(`Checked in offline: ${attendee.displayName}`, "success");
-  }, [eventId, idCardPrintingEnabled, override, refreshOfflineState, showIdCard, showToast]);
+  }, [eventId, idCardPrintingEnabled, offlineDayFor, override, refreshOfflineState, showIdCard, showToast]);
 
   const openPreviewForScan = useCallback(
     (text: string) => {
@@ -388,13 +412,16 @@ export function EventCheckInClient(props: {
           }
           const attendee = match.attendee;
           const gate = gateCheckInForStatus(attendee.status as RsvpStatus, override);
+          const day = offlineDayFor(roster);
+          const dayCheckedInAt = offlineCheckedInAt(attendee, day);
           setScanPreview({
             rsvpId: attendee.rsvpId,
             displayName: attendee.displayName,
             email: attendee.email,
             status: attendee.status,
-            alreadyCheckedIn: Boolean(attendee.checkedInAt),
-            checkedInAt: attendee.checkedInAt,
+            alreadyCheckedIn: Boolean(dayCheckedInAt),
+            checkedInAt: dayCheckedInAt,
+            ...(day ? { checkInDay: day } : {}),
             checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
             checkInDetails: attendee.checkInDetails ?? [],
             registrationDetails: attendee.registrationDetails ?? [],
@@ -410,7 +437,7 @@ export function EventCheckInClient(props: {
       startTransition(async () => {
         const res = stationMode
           ? await stationRequest("previewToken", { rawInput: text, force: override })
-          : await previewCheckInByToken({ organisationSlug, eventId, rawInput: text, force: override });
+          : await previewCheckInByToken({ organisationSlug, eventId, rawInput: text, force: override, ...dayInput });
         if (!res.ok) {
           showToast(res.error, "error");
           setScanPreview(null);
@@ -422,7 +449,7 @@ export function EventCheckInClient(props: {
         setScanOpen(true);
       });
     },
-    [eventId, organisationSlug, override, showToast, stationMode, stationRequest],
+    [dayInput, eventId, offlineDayFor, organisationSlug, override, showToast, stationMode, stationRequest],
   );
 
   const onScan = useCallback(
@@ -445,7 +472,7 @@ export function EventCheckInClient(props: {
           showToast("This attendee is no longer in the offline roster.", "error");
           return;
         }
-        if (attendee.checkedInAt) {
+        if (offlineCheckedInAt(attendee, offlineDayFor(roster))) {
           setLastResult({ ...scanPreview, kind: "already" });
           showToast("Already checked in on this device", "info");
         } else {
@@ -461,7 +488,7 @@ export function EventCheckInClient(props: {
     startTransition(async () => {
       const res = stationMode
         ? await stationRequest("checkInRsvp", { rsvpId: scanPreview.rsvpId, force: override })
-        : await checkInByRsvpId({ organisationSlug, eventId, rsvpId: scanPreview.rsvpId, force: override });
+        : await checkInByRsvpId({ organisationSlug, eventId, rsvpId: scanPreview.rsvpId, force: override, ...dayInput });
       if (!res.ok) {
         if (res.needsForce) {
           showToast(`${res.error} Enable “Override” and try again.`, "warning");
@@ -490,7 +517,7 @@ export function EventCheckInClient(props: {
       setManual("");
       router.refresh();
     });
-  }, [eventId, idCardPrintingEnabled, organisationSlug, override, queueLocalCheckIn, router, scanIsOffline, scanPreview, showIdCard, showToast, stationMode, stationRequest]);
+  }, [dayInput, eventId, idCardPrintingEnabled, offlineDayFor, organisationSlug, override, queueLocalCheckIn, router, scanIsOffline, scanPreview, showIdCard, showToast, stationMode, stationRequest]);
 
   useEffect(() => {
     if (!scanOpen) return;
@@ -520,7 +547,7 @@ export function EventCheckInClient(props: {
             : roster.rows
                 .filter((row) => row.displayName.toLowerCase().includes(q) || row.email?.toLowerCase().includes(q) || row.teamName?.toLowerCase().includes(q))
                 .slice(0, 12)
-                .map(({ rsvpId, displayName, email, status, checkedInAt, teamName, attendance }) => ({ rsvpId, displayName, email, status, checkedInAt, teamName, attendance })),
+                .map((row) => ({ rsvpId: row.rsvpId, displayName: row.displayName, email: row.email, status: row.status, checkedInAt: offlineCheckedInAt(row, offlineDayFor(roster)), teamName: row.teamName, attendance: row.attendance })),
         );
       })();
       return;
@@ -528,14 +555,14 @@ export function EventCheckInClient(props: {
     startTransition(async () => {
       const res = stationMode
         ? await stationRequest("lookup", { query: lookupQuery })
-        : await lookupAttendeesForCheckIn({ organisationSlug, eventId, query: lookupQuery });
+        : await lookupAttendeesForCheckIn({ organisationSlug, eventId, query: lookupQuery, ...dayInput });
       if (!res.ok) {
         showToast(res.error, "error");
         return;
       }
       setLookupRows(res.data!.rows);
     });
-  }, [eventId, lookupQuery, organisationSlug, showToast, stationMode, stationRequest]);
+  }, [dayInput, eventId, lookupQuery, offlineDayFor, organisationSlug, showToast, stationMode, stationRequest]);
 
   const checkInRow = (row: LookupRow, force: boolean) => {
     if (!navigator.onLine && !stationMode) {
@@ -551,7 +578,7 @@ export function EventCheckInClient(props: {
           showToast(gate.reason, "warning");
           return;
         }
-        if (attendee.checkedInAt) {
+        if (offlineCheckedInAt(attendee, offlineDayFor(roster))) {
           showToast(`${attendee.displayName} was already checked in.`, "info");
           return;
         }
@@ -577,7 +604,7 @@ export function EventCheckInClient(props: {
     startTransition(async () => {
       const res = stationMode
         ? await stationRequest("previewRsvp", { rsvpId: row.rsvpId, force })
-        : await previewCheckInByRsvpId({ organisationSlug, eventId, rsvpId: row.rsvpId, force });
+        : await previewCheckInByRsvpId({ organisationSlug, eventId, rsvpId: row.rsvpId, force, ...dayInput });
       if (!res.ok) {
         if (res.needsForce) {
           showToast(`${res.error} Enable “Override” and try again.`, "warning");
@@ -596,7 +623,7 @@ export function EventCheckInClient(props: {
     startTransition(async () => {
       const res = stationMode
         ? await stationRequest("previewRsvp", { rsvpId: row.rsvpId, force: false })
-        : await previewCheckInByRsvpId({ organisationSlug, eventId, rsvpId: row.rsvpId, force: false });
+        : await previewCheckInByRsvpId({ organisationSlug, eventId, rsvpId: row.rsvpId, force: false, ...dayInput });
       if (!res.ok) return showToast(res.error, "error");
       setDetailsAttendee(res.data!);
     });
@@ -628,7 +655,7 @@ export function EventCheckInClient(props: {
         if (result.ok) page = result.data;
         else error = result.error;
       } else {
-        const result = await loadRecentCheckIns({ organisationSlug, eventId, cursor });
+        const result = await loadRecentCheckIns({ organisationSlug, eventId, cursor, ...dayInput });
         if (result.ok && result.data) page = result.data;
         else if (!result.ok) error = result.error;
       }
@@ -648,7 +675,7 @@ export function EventCheckInClient(props: {
 
   const onUndo = (rsvpId: string) => {
     startTransition(async () => {
-      const res = stationMode ? await stationRequest("undo", { rsvpId }) : await undoCheckIn({ organisationSlug, eventId, rsvpId });
+      const res = stationMode ? await stationRequest("undo", { rsvpId }) : await undoCheckIn({ organisationSlug, eventId, rsvpId, ...dayInput });
       if (!res.ok) {
         showToast(res.error, "error");
         return;
@@ -658,6 +685,8 @@ export function EventCheckInClient(props: {
       router.refresh();
     });
   };
+
+  const rosterNeedsRefresh = !stationMode && offlineRoster ? offlineRosterNeedsRefresh(offlineRoster, { dailyCheckIn: Boolean(checkInDay) }) : false;
 
   const rate =
     stats.confirmed > 0
@@ -684,16 +713,22 @@ export function EventCheckInClient(props: {
         </div>
         <div className="flex items-center gap-4">
           <div className="min-w-[132px]">
+            {checkInDay ? <p className="text-caption font-semibold text-ink-muted">{todayCheckInDate ? checkInDayHeading(checkInDay, todayCheckInDate) : checkInDay.label}</p> : null}
             <p className="font-display text-ink">
               <span className="text-[28px] font-extrabold">{stats.checkedIn}</span>
               <span className="text-base font-semibold text-ink-muted"> / {stats.confirmed} confirmed</span>
             </p>
             <p className="text-caption text-ink-muted">{stats.confirmed > 0 ? `${rate}% checked in` : "No confirmed RSVPs yet"}</p>
+            {checkInDay && stats.checkedInAnyDay !== undefined ? <p className="text-caption text-ink-muted">Any day: {stats.checkedInAnyDay}</p> : null}
             {stats.confirmed > 0 ? <ProgressBar value={stats.checkedIn} max={stats.confirmed} tone="success" label="Checked in" className="mt-1.5" /> : null}
           </div>
           {!stationMode ? <Chip tone={isOnline ? "success" : "warning"} icon={<span className="size-2 rounded-full bg-current" />}>{isOnline ? "Online" : "Offline"}</Chip> : null}
         </div>
       </header>
+
+      {!stationMode && checkInDay && checkInDays.length > 0 && todayCheckInDate ? (
+        <CheckInDayPicker eventId={eventId} days={checkInDays} selected={checkInDay} todayDate={todayCheckInDate} fromUrl={dayFromUrl} />
+      ) : null}
 
       {!stationMode ? (
         <section className={cn("flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between", offlineRoster ? "border-transparent bg-success-bg" : "border-line bg-subtle")}>
@@ -706,6 +741,11 @@ export function EventCheckInClient(props: {
                   ? `${offlineRoster.rows.length} attendees saved on this device${queuedCount ? ` · ${queuedCount} waiting to sync` : ""}.`
                   : "Download the attendee roster while online to scan and search without a connection."}
               </p>
+              {rosterNeedsRefresh ? (
+                <p role="status" className="mt-1 text-sm font-semibold text-warning-fg">
+                  This event&apos;s check-in has changed since the roster was saved. Download the roster again before going offline.
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -786,7 +826,10 @@ export function EventCheckInClient(props: {
                 </span>
               )}
               <div>
-                <p className="text-[15px] font-semibold">{lastResult.kind === "already" ? "Already checked in" : "Checked in"}</p>
+                <p className="text-[15px] font-semibold">
+                  {lastResult.kind === "already" ? "Already checked in" : "Checked in"}
+                  {lastResult.checkInDay ? ` · ${lastResult.checkInDay.label}` : null}
+                </p>
                 <p className="break-words font-display text-[34px] font-extrabold leading-none tracking-[-0.03em]">{lastResult.displayName}</p>
                 {lastResult.teamName ? <p className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold"><Users aria-hidden className="size-4 shrink-0" /><span className="sr-only">Team: </span>{lastResult.teamName}</p> : null}
                 {isCrewTicket(lastResult) ? <p className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold"><BadgeCheck aria-hidden className="size-4 shrink-0" />Event crew</p> : null}

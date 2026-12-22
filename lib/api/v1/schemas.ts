@@ -51,6 +51,8 @@ export const participantDtoSchema = z.object({
   displayName: z.string(),
   registeredAt: z.string().datetime(),
   checkedInAt: z.string().datetime().nullable().optional(),
+  /** Only with attendance included, and only for events with per-day check-in (docs/DAILY_CHECK_IN.md). */
+  dayCheckIns: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), checkedInAt: z.string().datetime() }).strict()).optional(),
 }).strict();
 
 export const eventResponseSchema = z.object({ data: eventDtoSchema }).strict();

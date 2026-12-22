@@ -1,4 +1,5 @@
 import "server-only";
+import { checkInDayFromDbDate, eventCheckInDays, type CheckInDay } from "@/lib/checkInDays";
 
 import type { EventPrivacyType, RegistrationFieldType, RsvpStatus, SponsorTier } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -32,6 +33,8 @@ export type ReportSpeaker = { name: string; detail: string };
 export type ReportSponsor = { name: string; tier: SponsorTier };
 export type ReportBroadcast = { subject: string; sentAt: Date; recipientCount: number };
 export type ReportCheckInSources = { organiser: number; offline: number; station: number };
+/** One event day's entry check-ins, for events with per-day check-in (docs/DAILY_CHECK_IN.md). */
+export type ReportCheckInDay = { date: string; number: number; label: string; checkedIn: number };
 
 /**
  * TEAM events (docs/TEAMS.md): team and solo counts only. Never team names,
@@ -79,6 +82,8 @@ export type EventReportMetrics = ReportRsvpMetrics & {
   /** When each confirmed guest was checked in. */
   checkInTimes?: Date[];
   checkInSources?: ReportCheckInSources | null;
+  /** Per-day entry check-ins of confirmed guests; null unless the event checks in each day separately. "Checked in" stays any day. */
+  checkInDays?: ReportCheckInDay[] | null;
   registrationQuestions?: ReportQuestion[];
   feedbackTitle?: string;
   feedbackQuestions?: ReportQuestion[];
@@ -121,6 +126,19 @@ export function calculateReportRsvpMetrics(rsvps: ReportRsvp[]): ReportRsvpMetri
 }
 
 /** Team counts from each registration's team and status. Rejected registrations are left out. */
+/** Confirmed guests checked in on each event day. */
+export function calculateReportCheckInDays(days: readonly CheckInDay[], rsvps: ReadonlyArray<{ status: RsvpStatus; dayCheckIns: ReadonlyArray<{ day: Date }> }>): ReportCheckInDay[] {
+  const counts = new Map<string, number>();
+  for (const rsvp of rsvps) {
+    if (rsvp.status !== "CONFIRMED") continue;
+    for (const row of rsvp.dayCheckIns) {
+      const date = checkInDayFromDbDate(row.day);
+      counts.set(date, (counts.get(date) ?? 0) + 1);
+    }
+  }
+  return days.map((day) => ({ date: day.date, number: day.number, label: day.label, checkedIn: counts.get(day.date) ?? 0 }));
+}
+
 export function calculateReportTeamMetrics(rsvps: Array<{ status: RsvpStatus; teamId: string | null }>): ReportTeamMetrics {
   const sizes = new Map<string, number>();
   const confirmed = new Set<string>();
@@ -223,6 +241,8 @@ export async function getEventReportMetrics(eventId: string): Promise<EventRepor
       tags: true,
       registrationClosesAt: true,
       registrationMode: true,
+      dailyCheckIn: true,
+      checkInDayStartMinute: true,
       organisation: { select: { id: true, name: true } },
       page: { select: { accentColor: true, tagline: true } },
       venue: { select: { name: true, visibility: true } },
@@ -233,6 +253,7 @@ export async function getEventReportMetrics(eventId: string): Promise<EventRepor
           checkedInAt: true,
           createdAt: true,
           teamId: true,
+          dayCheckIns: { select: { day: true } },
           answers: { select: { fieldId: true, valueText: true, valueBool: true } },
           checkInEvents: { where: { action: "CHECKED_IN" }, orderBy: { occurredAt: "desc" }, take: 1, select: { source: true } },
         },
@@ -296,6 +317,7 @@ export async function getEventReportMetrics(eventId: string): Promise<EventRepor
     signupDates: event.rsvps.map((rsvp) => rsvp.createdAt),
     checkInTimes: checkedIn.map((rsvp) => rsvp.checkedInAt!),
     checkInSources: countCheckInSources(checkedIn.map((rsvp) => rsvp.checkInEvents[0]?.source ?? null)),
+    checkInDays: event.dailyCheckIn ? calculateReportCheckInDays(eventCheckInDays(event), event.rsvps) : null,
     registrationQuestions: summariseQuestions(event.registrationForm?.fields ?? [], registrationAnswers),
     feedbackTitle: event.feedbackForm?.title ?? "",
     feedbackQuestions: summariseQuestions(event.feedbackForm?.fields ?? [], feedbackAnswers),

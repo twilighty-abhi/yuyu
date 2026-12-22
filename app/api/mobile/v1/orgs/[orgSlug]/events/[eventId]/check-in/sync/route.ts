@@ -4,6 +4,7 @@ import { syncOfflineCheckInsForUser } from "@/lib/core/checkin";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody } from "@/lib/mobile/http";
 import { syncDtoSchema } from "@/lib/mobile/schemas";
+import { loadDailyEvent } from "@/lib/mobile/dailyCheckIn";
 
 const bodySchema = z.object({
   checkIns: z.array(z.object({
@@ -11,6 +12,8 @@ const bodySchema = z.object({
     checkedInAt: z.string().datetime(),
     force: z.boolean().default(false),
     clientMutationId: z.string().min(8).max(128).optional(),
+    /** Per-day check-in: the day chosen when scanning; omitted means the day the scan time falls on. */
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   }).strict()).min(1).max(500),
 }).strict();
 
@@ -24,5 +27,11 @@ export const POST = eventRoute("POST /api/mobile/v1/orgs/:orgSlug/events/:eventI
     checkIns: body.data.checkIns.map((entry) => ({ ...entry, clientMutationId: entry.clientMutationId ?? crypto.randomUUID() })),
   });
   if (!result.ok) return mobileActionError(result);
-  return result.data ? mobileOk(syncDtoSchema.parse(result.data)) : mobileError("INTERNAL_ERROR");
+  if (!result.data) return mobileError("INTERNAL_ERROR");
+  // Responses for events without per-day check-in keep the 1.0.0 shape.
+  const daily = await loadDailyEvent(event.event.id);
+  const { completedMutationIds, failed, ...rest } = result.data;
+  return mobileOk(syncDtoSchema.parse(daily
+    ? { ...rest, failed, completedMutationIds }
+    : { ...rest, failed: failed.map(({ rsvpId, error }) => ({ rsvpId, error })) }));
 });

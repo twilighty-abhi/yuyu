@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "data": {
+    "confirmed": 120,
+    "checkedIn": 41,
+    "recent": [ { "rsvpId": "clrsvp000000000000000021", "displayName": "Day Two", "checkedInAt": "2031-03-07T04:12:00.000Z" } ],
+    "checkInDay": { "date": "2031-03-07", "number": 2, "label": "Day 2 · Fri 7 Mar" },
+    "checkedInAnyDay": 98,
+    "days": [
+      { "date": "2031-03-06", "number": 1, "label": "Day 1 · Thu 6 Mar", "checkedIn": 87 },
+      { "date": "2031-03-07", "number": 2, "label": "Day 2 · Fri 7 Mar", "checkedIn": 41 }
+    ]
+  }
+}

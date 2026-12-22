@@ -11,6 +11,8 @@ export type AttendeeRow = {
   guestName?: string | null;
   user: { id: string; name: string | null; email: string | null } | null;
   checkedInAt: string | null;
+  /** Per-day check-in events: the days this guest was checked in on ("Day 2 · 10:14"). */
+  dayCheckIns?: { date: string; number: number | null; checkedInAt: string }[];
   /** Custom check-in lists ("Swag", "Lunch") this guest has been checked into. */
   listCheckIns?: { listName: string; checkedInAt: string }[];
   ticketUrl: string;

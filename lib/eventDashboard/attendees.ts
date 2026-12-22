@@ -18,7 +18,9 @@ import {
   type AttendeeAttendanceFilter,
   type AttendeeScope,
   type AttendeeStatusFilter,
+  attendeeCheckInDay,
 } from "@/lib/attendeeListQuery";
+import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
 import { encodeTimeCursor } from "@/lib/keysetCursor";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 
@@ -30,7 +32,7 @@ import type { EventDashboardContext } from "@/lib/eventDashboard/context";
  * scope's organisation is re-checked inside each query.
  */
 
-const attendeeInclude = {
+const attendeeIncludeBase = {
   user: { select: { id: true, name: true, email: true } },
   answers: { include: { field: true } },
   team: { select: { id: true, name: true, leaderRsvpId: true } },
@@ -39,10 +41,17 @@ const attendeeInclude = {
   attendanceCheck: { select: { response: true, respondedAt: true, note: true } },
 } satisfies Prisma.RSVPInclude;
 
-type AttendeeRecord = Prisma.RSVPGetPayload<{ include: typeof attendeeInclude }>;
+/** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
+const attendeeIncludeWithDays = {
+  ...attendeeIncludeBase,
+  dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" } },
+} satisfies Prisma.RSVPInclude;
+
+type AttendeeRecord = Prisma.RSVPGetPayload<{ include: typeof attendeeIncludeBase }> & { dayCheckIns?: Array<{ day: Date; checkedInAt: Date }> };
 
 /** One registration as GuestRow and EditRsvpDialog receive it. */
-export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean } = {}) {
+export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null } = {}) {
+  const dayNumbers = new Map((options.checkInDays ?? []).map((day) => [day.date, day.number]));
   return {
     id: rsvp.id,
     status: rsvp.status,
@@ -51,6 +60,11 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
     guestName: rsvp.guestName,
     user: rsvp.user ? { id: rsvp.user.id, name: rsvp.user.name, email: rsvp.user.email } : null,
     checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
+    /** Per-day check-in events: the days this guest was checked in on. */
+    dayCheckIns: (rsvp.dayCheckIns ?? []).map((row) => {
+      const date = checkInDayFromDbDate(row.day);
+      return { date, number: dayNumbers.get(date) ?? null, checkedInAt: row.checkedInAt.toISOString() };
+    }),
     /** An event crew ticket: managed in Guests → Crew, never edited or removed here. */
     isCrew: rsvp.isCrew,
     /** Custom check-in lists this guest is in (never changes entry check-in). */
@@ -110,16 +124,30 @@ export type AttendeesPage = {
    * someone at the event has been asked, so the filter stays hidden.
    */
   attendanceCounts: AttendeeAttendanceCounts | null;
+  /** The event's check-in days when it checks in each day separately; null otherwise. */
+  checkInDays: Array<{ date: string; number: number; label: string }> | null;
+  /** The day the checked-in chips count, when one applies. */
+  day: string | null;
 };
 
-const EMPTY_PAGE: AttendeesPage = { rows: [], nextCursor: null, counts: null, total: null, matching: null, attendanceCounts: null };
+const EMPTY_PAGE: AttendeesPage = { rows: [], nextCursor: null, counts: null, total: null, matching: null, attendanceCounts: null, checkInDays: null, day: null };
+
+/** A one-off event's check-in days when it has per-day check-in, else null. */
+export async function attendeeCheckInDays(scope: AttendeeScope): Promise<AttendeesPage["checkInDays"]> {
+  if (scope.kind !== "event") return null;
+  const event = await prisma.event.findFirst({
+    where: { id: scope.eventId, organisationId: scope.organisationId },
+    select: { dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true },
+  });
+  return event?.dailyCheckIn ? eventCheckInDays(event).map((day) => ({ date: day.date, number: day.number, label: day.label })) : null;
+}
 
 /** The chip counts: one grouped count by status plus the checked-in counts, under the given condition. */
-export async function countAttendeeFilters(base: Prisma.RSVPWhereInput): Promise<AttendeeFilterCounts> {
+export async function countAttendeeFilters(base: Prisma.RSVPWhereInput, day: string | null = null): Promise<AttendeeFilterCounts> {
   const [groups, checkedIn, notCheckedIn] = await Promise.all([
     prisma.rSVP.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
-    prisma.rSVP.count({ where: { AND: [base, attendeeStatusWhere("checkedIn")] } }),
-    prisma.rSVP.count({ where: { AND: [base, attendeeStatusWhere("notCheckedIn")] } }),
+    prisma.rSVP.count({ where: { AND: [base, attendeeStatusWhere("checkedIn", day)] } }),
+    prisma.rSVP.count({ where: { AND: [base, attendeeStatusWhere("notCheckedIn", day)] } }),
   ]);
   const of = (status: string) => groups.find((group) => group.status === status)?._count._all ?? 0;
   const counts = Object.fromEntries(ATTENDEE_STATUS_FILTERS.map((filter) => [filter, 0])) as AttendeeFilterCounts;
@@ -162,30 +190,33 @@ export async function listAttendeesPage(scope: AttendeeScope, input: unknown, op
   if (!after) return EMPTY_PAGE;
   const base = attendeeBaseWhere(scope, view, { teamMode: options.teamMode });
   const firstPage = !view.cursor;
-  const attendanceAsked = await attendanceAskedFor(scope);
+  const [attendanceAsked, checkInDays] = await Promise.all([attendanceAskedFor(scope), attendeeCheckInDays(scope)]);
+  const day = attendeeCheckInDay(view.day, checkInDays?.map((entry) => entry.date) ?? null);
   // The attendance counts describe every other filter (status chip included) but not their own dropdown.
-  const attendanceBase = { AND: [attendeeBaseWhere(scope, { ...view, attendance: "all" }, { teamMode: options.teamMode }), attendeeStatusWhere(view.status)] };
-  const viewWhere = { AND: [base, attendeeStatusWhere(view.status)] };
+  const attendanceBase = { AND: [attendeeBaseWhere(scope, { ...view, attendance: "all" }, { teamMode: options.teamMode }), attendeeStatusWhere(view.status, day)] };
+  const viewWhere = { AND: [base, attendeeStatusWhere(view.status, day)] };
   const [records, counts, matching, attendanceCounts] = await Promise.all([
     prisma.rSVP.findMany({
       where: { AND: [viewWhere, after] },
-      include: attendeeInclude,
+      include: checkInDays ? attendeeIncludeWithDays : attendeeIncludeBase,
       orderBy: ATTENDEE_ORDER,
       take: ATTENDEES_PAGE_SIZE + 1,
     }),
-    firstPage ? countAttendeeFilters(attendeeScopeWhere(scope)) : Promise.resolve(null),
+    firstPage ? countAttendeeFilters(attendeeScopeWhere(scope), day) : Promise.resolve(null),
     firstPage ? prisma.rSVP.count({ where: viewWhere }) : Promise.resolve(null),
     firstPage && attendanceAsked ? countAttendanceFilters(attendanceBase) : Promise.resolve(null),
   ]);
   const page = records.slice(0, ATTENDEES_PAGE_SIZE);
   const last = page[page.length - 1];
   return {
-    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked })),
+    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked, checkInDays })),
     nextCursor: records.length > ATTENDEES_PAGE_SIZE && last ? encodeTimeCursor({ at: last.createdAt, id: last.id }) : null,
     counts,
     total: counts?.all ?? null,
     matching,
     attendanceCounts,
+    checkInDays,
+    day,
   };
 }
 

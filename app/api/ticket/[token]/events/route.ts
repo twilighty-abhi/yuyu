@@ -1,11 +1,12 @@
-import { prisma } from "@/lib/db";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { subscribeTicketCheckedIn, type TicketCheckInUnsubscribe } from "@/lib/ticketCheckInEvents";
 import {
   emptyTicketResponse,
   findTicketCheckIn,
+  findTicketCheckInById,
   parseTicketToken,
   TICKET_STATE_BASE_HEADERS,
+  ticketCheckedInAt,
   toTicketCheckInState,
 } from "@/lib/ticketCheckInState";
 
@@ -51,14 +52,16 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
 
   const encoder = new TextEncoder();
 
-  if (ticket.checkedInAt) {
-    const body = encoder.encode(frame("state", toTicketCheckInState(ticket.checkedInAt)));
+  if (ticketCheckedInAt(ticket)) {
+    const body = encoder.encode(frame("state", toTicketCheckInState(ticket)));
     return new Response(body, { headers: SSE_HEADERS });
   }
 
   if (openStreams >= MAX_OPEN_STREAMS) return emptyTicketResponse(503);
 
   const { rsvpId } = ticket;
+  // Per-day events: only today's check-in ends the stream (another day's is not "now").
+  const today = ticket.daily?.today.date ?? null;
   let cleanup = () => {};
 
   const stream = new ReadableStream<Uint8Array>({
@@ -102,13 +105,14 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
 
       // Subscribe before reading state so a check-in that commits in between
       // is still delivered.
-      unsubscribe = subscribeTicketCheckedIn(rsvpId, ({ checkedInAt }) => {
+      unsubscribe = subscribeTicketCheckedIn(rsvpId, ({ checkedInAt, day }) => {
         if (closed) return;
+        if (today !== null && day !== today) return;
         if (!initialSent) {
           pendingCheckedInAt = checkedInAt;
           return;
         }
-        send(frame("checked-in", { checkedInAt }));
+        send(frame("checked-in", today !== null ? { checkedInAt, day } : { checkedInAt }));
         close();
       });
 
@@ -123,15 +127,15 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
         clearTimeout(waitTimer);
         if (closed) return;
 
-        const current = await prisma.rSVP.findUnique({ where: { id: rsvpId }, select: { checkedInAt: true } });
+        const current = await findTicketCheckInById(rsvpId);
         if (closed) return;
         if (!current) return close();
 
-        send(frame("state", toTicketCheckInState(current.checkedInAt)));
+        send(frame("state", toTicketCheckInState(current)));
         initialSent = true;
-        if (current.checkedInAt) return close();
+        if (ticketCheckedInAt(current)) return close();
         if (pendingCheckedInAt) {
-          send(frame("checked-in", { checkedInAt: pendingCheckedInAt }));
+          send(frame("checked-in", today !== null ? { checkedInAt: pendingCheckedInAt, day: today } : { checkedInAt: pendingCheckedInAt }));
           return close();
         }
       } catch {

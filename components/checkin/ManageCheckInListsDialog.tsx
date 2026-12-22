@@ -10,19 +10,23 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTr
 import { Input } from "@/components/ui/field";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { CHECK_IN_LIST_NAME_MAX } from "@/lib/checkInLists";
+import { formatCheckInDate } from "@/lib/checkInDays";
 
-export type ManagedCheckInList = { id: string; name: string; archived: boolean; requiresEntryCheckIn: boolean };
+/** `eventDay`: per-day events only, the day the list belongs to (`YYYY-MM-DD`). */
+export type ManagedCheckInList = { id: string; name: string; archived: boolean; requiresEntryCheckIn: boolean; eventDay?: string | null };
 
 /*
  * Create, rename, reorder, archive and restore an event's custom check-in
  * lists. Shown only to organisation admins and `EDIT_DETAILS` co-organisers;
  * every action re-checks that on the server (lib/core/checkinLists.ts).
  */
-export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, triggerLabel = "Manage lists" }: {
+export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, triggerLabel = "Manage lists", perDayAvailable = false }: {
   organisationSlug: string;
   eventId: string;
   lists: ManagedCheckInList[];
   triggerLabel?: string;
+  /** The event has per-day check-in (docs/DAILY_CHECK_IN.md): offer one list for each day. */
+  perDayAvailable?: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -30,6 +34,7 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
   const [pending, startTransition] = useTransition();
   const [newName, setNewName] = useState("");
   const [newRequiresEntry, setNewRequiresEntry] = useState(false);
+  const [newEachDay, setNewEachDay] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [status, setStatus] = useState("");
   const active = lists.filter((list) => !list.archived);
@@ -53,9 +58,11 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
   const create = () => {
     const name = newName.trim();
     if (!name) return;
-    run(() => createCheckInList({ ...target, name, requiresEntryCheckIn: newRequiresEntry }), `Added ${name}.`, () => {
+    const eachDay = perDayAvailable && newEachDay;
+    run(() => createCheckInList({ ...target, name, requiresEntryCheckIn: newRequiresEntry, ...(eachDay ? { eachDay: true } : {}) }), eachDay ? `Added ${name} for each day.` : `Added ${name}.`, () => {
       setNewName("");
       setNewRequiresEntry(false);
+      setNewEachDay(false);
     });
   };
 
@@ -98,7 +105,10 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
               <Input id="new-check-in-list" placeholder="Swag collection" maxLength={CHECK_IN_LIST_NAME_MAX} value={newName} onChange={(event) => setNewName(event.target.value)} disabled={pending} />
               <Button type="submit" variant="primary" startIcon={<Plus />} disabled={pending || !newName.trim()}>Add list</Button>
             </div>
-            <SwitchRow label="Only after entry check-in" description="Guests must be checked in at the door first." checked={newRequiresEntry} onCheckedChange={setNewRequiresEntry} disabled={pending} />
+            <SwitchRow label="Only after entry check-in" description={perDayAvailable ? "Guests must be checked in at the door that day first." : "Guests must be checked in at the door first."} checked={newRequiresEntry} onCheckedChange={setNewRequiresEntry} disabled={pending} />
+            {perDayAvailable ? (
+              <SwitchRow label="Create one for each day" description="Makes a separate list for every day of the event, such as “Lunch · Day 1”." checked={newEachDay} onCheckedChange={setNewEachDay} disabled={pending} />
+            ) : null}
           </form>
 
           {active.length === 0 ? (
@@ -144,6 +154,7 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
                         />
                         <label htmlFor={entryId} className="text-sm text-ink">Only after entry check-in</label>
                       </div>
+                      {list.eventDay ? <span className="text-caption text-ink-muted">{formatCheckInDate(list.eventDay)} only</span> : null}
                       <Button size="sm" variant="quiet" startIcon={<Archive />} onClick={() => run(() => updateCheckInList({ ...target, listId: list.id, archived: true }), `Archived ${list.name}.`)} disabled={pending}>
                         Archive
                       </Button>

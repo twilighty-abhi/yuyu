@@ -8,6 +8,10 @@ import { isEligibleForListCount } from "@/lib/checkInLists";
 import type { CheckInListSummary } from "@/lib/core/checkinLists";
 import { decodeTimeCursor, encodeTimeCursor } from "@/lib/keysetCursor";
 import { containsText } from "@/lib/attendeeListQuery";
+import { checkInDayFromDbDate } from "@/lib/checkInDays";
+import { listEntryDay, listEntryTimes, type DailyCheckInEvent } from "@/lib/checkInDayState";
+
+const dailyEventSelect = { id: true, dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true } as const;
 
 /*
  * Read models for custom check-in lists on the Check-in tab and the check-in
@@ -24,22 +28,34 @@ export type CheckInListView = CheckInListSummary & {
 };
 
 export const loadCheckInLists = cache(async (eventId: string): Promise<CheckInListView[]> => {
-  const [lists, confirmed, confirmedAtEntry, collected] = await Promise.all([
+  const [event, lists, confirmed, confirmedAtEntry, collected] = await Promise.all([
+    prisma.event.findUnique({ where: { id: eventId }, select: dailyEventSelect }),
     prisma.checkInList.findMany({
       where: { eventId },
       orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
-      select: { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true },
+      select: { id: true, name: true, sortOrder: true, archived: true, requiresEntryCheckIn: true, eventDay: true },
     }),
     prisma.rSVP.count({ where: { eventId, status: "CONFIRMED" } }),
     prisma.rSVP.count({ where: { eventId, status: "CONFIRMED", checkedInAt: { not: null } } }),
     prisma.checkInListRecord.groupBy({ by: ["listId"], where: { list: { eventId } }, _count: { _all: true } }),
   ]);
+  // Per-day events (docs/DAILY_CHECK_IN.md): a list that needs entry counts
+  // confirmed guests who came in on its day (or today for an any-day list).
+  const atEntryByDay = event?.dailyCheckIn
+    ? new Map(
+        (await prisma.rsvpDayCheckIn.groupBy({ by: ["day"], where: { eventId, rsvp: { status: "CONFIRMED" } }, _count: { _all: true } })).map((row) => [checkInDayFromDbDate(row.day), row._count._all]),
+      )
+    : null;
   const collectedByList = new Map(collected.map((row) => [row.listId, row._count._all]));
-  return lists.map((list) => ({
-    ...list,
-    collected: collectedByList.get(list.id) ?? 0,
-    eligible: list.requiresEntryCheckIn ? confirmedAtEntry : confirmed,
-  }));
+  return lists.map((list) => {
+    const entryDay = event && atEntryByDay ? listEntryDay(event, list) : null;
+    return {
+      ...list,
+      eventDay: list.eventDay ? checkInDayFromDbDate(list.eventDay) : null,
+      collected: collectedByList.get(list.id) ?? 0,
+      eligible: list.requiresEntryCheckIn ? (entryDay ? atEntryByDay!.get(entryDay) ?? 0 : confirmedAtEntry) : confirmed,
+    };
+  });
 });
 
 /** Guests per page in "Guests for <list>"; "Show more" fetches the next one. */
@@ -80,7 +96,7 @@ export type ListRosterPage = {
  * registration order (`createdAt, id` keyset), filtered, searched and
  * counted in PostgreSQL. The first page also carries the chip counts.
  */
-export async function loadCheckInListRosterPage(eventId: string, list: { id: string; requiresEntryCheckIn: boolean }, input: unknown = {}): Promise<ListRosterPage> {
+export async function loadCheckInListRosterPage(eventId: string, list: { id: string; requiresEntryCheckIn: boolean; eventDay?: Date | string | null }, input: unknown = {}): Promise<ListRosterPage> {
   const empty: ListRosterPage = { rows: [], nextCursor: null, counts: null };
   const parsed = listRosterViewSchema.safeParse(input ?? {});
   if (!parsed.success) return empty;
@@ -124,15 +140,19 @@ export async function loadCheckInListRosterPage(eventId: string, list: { id: str
   ]);
   const page = rsvps.slice(0, LIST_ROSTER_PAGE_SIZE);
   const last = page[page.length - 1];
+  // Per-day events: "entered" means entry on the list's day (or today).
+  const event: DailyCheckInEvent | null = await prisma.event.findUnique({ where: { id: eventId }, select: dailyEventSelect });
+  const listDay = typeof list.eventDay === "string" ? new Date(`${list.eventDay}T00:00:00.000Z`) : list.eventDay ?? null;
+  const entry = event ? await listEntryTimes(event, { eventDay: listDay }, page) : new Map(page.map((rsvp) => [rsvp.id, rsvp.checkedInAt]));
   return {
     rows: page.map((rsvp) => ({
       rsvpId: rsvp.id,
       displayName: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || rsvp.user?.email || rsvp.guestEmail || "Guest",
       email: rsvp.user?.email ?? rsvp.guestEmail,
       status: rsvp.status,
-      entryCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null,
+      entryCheckedInAt: entry.get(rsvp.id)?.toISOString() ?? null,
       listCheckedInAt: rsvp.checkInListRecords[0]?.checkedInAt.toISOString() ?? null,
-      eligible: isEligibleForListCount({ status: rsvp.status, entryCheckedInAt: rsvp.checkedInAt }, list),
+      eligible: isEligibleForListCount({ status: rsvp.status, entryCheckedInAt: entry.get(rsvp.id) ?? null }, list),
     })),
     nextCursor: rsvps.length > LIST_ROSTER_PAGE_SIZE && last ? encodeTimeCursor({ at: last.createdAt, id: last.id }) : null,
     counts,

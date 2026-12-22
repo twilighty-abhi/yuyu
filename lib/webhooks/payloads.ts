@@ -49,8 +49,14 @@ const registrationStatusData = z.object({
   registration: webhookRegistrationSchema,
   previousStatus: z.enum(REGISTRATION_WEBHOOK_STATUSES).nullable(),
 }).strict();
-const checkInCreatedData = z.object({ event: webhookEventRefSchema, registration: webhookRegistrationSchema, checkedInAt: isoDate }).strict();
-const checkInUndoneData = z.object({ event: webhookEventRefSchema, registration: webhookRegistrationSchema, undoneAt: isoDate }).strict();
+/**
+ * The event day a check-in counts for. Present only for events with
+ * "Separate check-in for each day" (docs/DAILY_CHECK_IN.md); other events'
+ * payloads carry no `day` key at all.
+ */
+export const webhookCheckInDaySchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), number: z.number().int().min(1) }).strict();
+const checkInCreatedData = z.object({ event: webhookEventRefSchema, registration: webhookRegistrationSchema, checkedInAt: isoDate, day: webhookCheckInDaySchema.optional() }).strict();
+const checkInUndoneData = z.object({ event: webhookEventRefSchema, registration: webhookRegistrationSchema, undoneAt: isoDate, day: webhookCheckInDaySchema.optional() }).strict();
 const eventStatusData = z.object({
   event: webhookEventRefSchema.extend({ status: z.nativeEnum(EventStatus) }).strict(),
   previousStatus: z.nativeEnum(EventStatus).nullable(),

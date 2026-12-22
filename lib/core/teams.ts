@@ -11,6 +11,7 @@ import {
   TeamJoinRequestStatus,
 } from "@prisma/client";
 import { z } from "zod";
+import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import type { ActionErrorCode, ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
@@ -922,6 +923,8 @@ const teamSnapshotRsvpSchema = z.object({
     valueNumber: z.number().finite().nullable(),
     valueDate: z.string().datetime().nullable(),
   })).max(200),
+  /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md); optional for older snapshots. */
+  dayCheckIns: dayCheckInSnapshotSchema,
   /** Custom check-in list records (same shape as the single-RSVP undo); optional for older snapshots. */
   listCheckIns: z.array(z.object({
     listId: z.string().min(1).max(128),
@@ -956,7 +959,7 @@ export function isTeamDeletionSnapshot(payload: unknown): boolean {
 
 const teamSnapshotInclude = {
   members: {
-    include: { answers: true, checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } } },
+    include: { answers: true, checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } }, dayCheckIns: dayCheckInSnapshotSelect },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   },
 } satisfies Prisma.TeamInclude;
@@ -1005,6 +1008,7 @@ async function teamDeletionSnapshot(tx: Prisma.TransactionClient, team: TeamWith
         checkedInAt: record.checkedInAt.toISOString(),
         source: record.source,
       })),
+      ...(rsvp.dayCheckIns.length ? { dayCheckIns: toDayCheckInSnapshot(rsvp.dayCheckIns) } : {}),
     })),
     submission,
   };
@@ -1126,6 +1130,7 @@ export async function restoreTeamDeletionSnapshot(
         });
         webhooks.push({ type: "registration.status_changed", rsvpId: rsvp.id, status: data.team.status, previousStatus: "REMOVED" });
       }
+      await restoreDayCheckInsTx(tx, data.rsvps.map((rsvp) => ({ rsvpId: rsvp.id, eventId: event.id, snapshot: rsvp.dayCheckIns })));
       // Custom check-in list records, exactly as the single-RSVP undo restores
       // them: only lists that still belong to this event; history is not rewritten.
       const listCheckIns = data.rsvps.flatMap((rsvp) => (rsvp.listCheckIns ?? []).map((entry) => ({ ...entry, rsvpId: rsvp.id })));

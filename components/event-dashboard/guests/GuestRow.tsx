@@ -191,6 +191,17 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
           </MenuContent>
         </Menu>
       </div>
+      {guest.dayCheckIns && guest.dayCheckIns.length > 0 ? (
+        <ul aria-label={`Days ${name} was checked in`} className="flex basis-full flex-wrap gap-1.5">
+          {guest.dayCheckIns.map((entry) => (
+            <li key={entry.date}>
+              <Chip size="sm" tone="success" icon={<Check />}>
+                {entry.number != null ? `Day ${entry.number}` : entry.date} · {formatTime(entry.checkedInAt, timeZone)}
+              </Chip>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {guest.listCheckIns && guest.listCheckIns.length > 0 ? (
         <ul aria-label={`Check-in lists for ${name}`} className="flex basis-full flex-wrap gap-1.5">
           {guest.listCheckIns.map((entry) => (

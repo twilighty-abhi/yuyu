@@ -3,6 +3,7 @@ import "server-only";
 import { Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { deleteRsvpSchema, manualRsvpSchema, restoreRsvpSchema, updateRsvpRegistrationSchema } from "@/lib/validators";
@@ -163,6 +164,8 @@ const snapshotSchema = z.object({
   })).max(200),
   /** A solo registrant's project and its judging record (docs/HACKATHON.md), recreated on undo. */
   submission: submissionSnapshotSchema.nullable().optional(),
+  /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md); optional for older snapshots. */
+  dayCheckIns: dayCheckInSnapshotSchema,
   /** Custom check-in list records, restored for lists that still belong to the event. */
   listCheckIns: z.array(z.object({
     listId: z.string().min(1).max(128),
@@ -210,6 +213,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       answers: true,
       event: { select: { slug: true, registrationMode: true } },
       checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } },
+      dayCheckIns: dayCheckInSnapshotSelect,
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -241,6 +245,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       checkedInAt: record.checkedInAt.toISOString(),
       source: record.source,
     })),
+    ...(rsvp.dayCheckIns.length ? { dayCheckIns: toDayCheckInSnapshot(rsvp.dayCheckIns) } : {}),
   };
 
   const promotedWebhooks: RegistrationStatusWebhook[] = [];
@@ -423,6 +428,9 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
       });
       if (snapshot.data.submission && snapshot.data.eventId && !teamId) {
         await restoreSubmissionSnapshotTx(tx, snapshot.data.submission, { eventId: snapshot.data.eventId, rsvpId: created.id });
+      }
+      if (snapshot.data.eventId) {
+        await restoreDayCheckInsTx(tx, [{ rsvpId: created.id, eventId: snapshot.data.eventId, snapshot: snapshot.data.dayCheckIns }]);
       }
       const listCheckIns = snapshot.data.listCheckIns ?? [];
       if (snapshot.data.eventId && listCheckIns.length > 0) {

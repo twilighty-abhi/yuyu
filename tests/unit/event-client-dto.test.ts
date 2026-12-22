@@ -27,6 +27,8 @@ describe("event browser DTO", () => {
       registrationLeadMinutes: null,
       eventGroupId: null,
       groupRole: null,
+      dailyCheckIn: false,
+      checkInDayStartMinute: 240,
       registrationManuallyClosedAt: new Date("2034-01-01T00:00:00Z"),
       registrationCutoffBeforeManualClose: null,
       registrationLeadBeforeManualClose: 90,

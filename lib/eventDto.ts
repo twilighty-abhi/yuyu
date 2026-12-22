@@ -41,6 +41,8 @@ export function toEventClientDto(event: Event): EventClientDto {
     soloPolicy: event.soloPolicy,
     eventGroupId: event.eventGroupId,
     groupRole: event.groupRole,
+    dailyCheckIn: event.dailyCheckIn,
+    checkInDayStartMinute: event.checkInDayStartMinute,
     createdAt: event.createdAt,
   };
 }

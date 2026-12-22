@@ -233,6 +233,7 @@ model User {
   judgeReviews                 JudgeReview[]
   webhookEndpointsCreated      WebhookEndpoint[]         @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
+  dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
 }
 
@@ -490,6 +491,12 @@ model Event {
   /// A CHECK constraint keeps groupRole set exactly when this is set.
   eventGroupId                        String?
   groupRole                           EventGroupRole?
+  /// Separate entry check-in for each operating day (docs/DAILY_CHECK_IN.md).
+  /// Off by default; only events spanning 2 to 31 days can turn it on.
+  dailyCheckIn                        Boolean            @default(false)
+  /// When a new check-in day starts, in minutes after local midnight in the
+  /// event's time zone (240 = 04:00). A CHECK constraint keeps it in 0..720.
+  checkInDayStartMinute               Int                @default(240)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -520,6 +527,7 @@ model Event {
   attendanceChecks    AttendanceCheck[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
+  dayCheckIns         RsvpDayCheckIn[]
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -1131,6 +1139,7 @@ model RSVP {
   checkInListEvents  CheckInListEvent[]
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
+  dayCheckIns        RsvpDayCheckIn[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
 
@@ -1584,12 +1593,14 @@ model AuditEvent {
 /// Immutable record of every check-in and undo operation, including offline
 /// synchronisation. `RSVP.checkedInAt` remains the current projection.
 model CheckInEvent {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   rsvpId      String?
   actorUserId String?
   action      String
   source      String
-  occurredAt  DateTime @default(now())
+  occurredAt  DateTime  @default(now())
+  /// The operating day of a per-day check-in or its undo; null for a whole-event one.
+  day         DateTime? @db.Date
 
   rsvp  RSVP? @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
@@ -1598,21 +1609,46 @@ model CheckInEvent {
   @@index([actorUserId, occurredAt])
 }
 
+/// One person's entry check-in on one operating day of an event with
+/// per-day check-in (docs/DAILY_CHECK_IN.md). `RSVP.checkedInAt` keeps the
+/// earliest remaining one, so code that reads it still means "attended".
+model RsvpDayCheckIn {
+  id          String   @id @default(cuid())
+  eventId     String
+  rsvpId      String
+  day         DateTime @db.Date
+  checkedInAt DateTime
+  actorUserId String?
+  /// CheckInEvent sources plus "enable-backfill" (RsvpDayCheckIn_known_source).
+  source      String
+  createdAt   DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rsvp  RSVP  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@unique([rsvpId, day])
+  @@index([eventId, day, checkedInAt, id])
+  @@index([actorUserId])
+}
+
 /// An organiser-defined check-in list beyond venue entry ("Swag collection",
 /// "Lunch – Day 1", "Workshop B"). Standalone events only. Names are unique per
 /// event among non-archived lists, case-insensitively, through the partial
 /// index `CheckInList_eventId_active_name_key` (declared in the migration,
 /// because Prisma cannot model it). Archived lists are read-only.
 model CheckInList {
-  id                   String   @id @default(cuid())
+  id                   String    @id @default(cuid())
   eventId              String
   name                 String
-  sortOrder            Int      @default(0)
-  archived             Boolean  @default(false)
+  sortOrder            Int       @default(0)
+  archived             Boolean   @default(false)
   /// Guests must already be checked in at entry before they can be marked here.
-  requiresEntryCheckIn Boolean  @default(false)
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  requiresEntryCheckIn Boolean   @default(false)
+  /// For events with per-day check-in: the day this list belongs to; null for any day.
+  eventDay             DateTime? @db.Date
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   event   Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   records CheckInListRecord[]

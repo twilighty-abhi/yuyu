@@ -5,7 +5,7 @@ import { loadCheckInDesk } from "@/lib/eventDashboard/checkIn";
 import { Button } from "@/components/ui/button";
 import { Callout, Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
-import { doorsStatus, seatDots, stationLeftOn, type DoorsTone } from "@/components/event-dashboard/check-in/doors";
+import { doorsStatus, seatDots, stationAutoOffNotice, type DoorsTone } from "@/components/event-dashboard/check-in/doors";
 import { DoorStationControls } from "@/components/event-dashboard/check-in/DoorStationControls";
 import { DailyCheckInSettings } from "@/components/event-dashboard/check-in/DailyCheckInSettings";
 import { WalkInSettings } from "@/components/event-dashboard/check-in/WalkInSettings";
@@ -49,6 +49,7 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
   const [desk, lists] = await Promise.all([loadCheckInDesk(ctx), loadCheckInLists(event.id)]);
   const doors = doorsStatus({ start: event.startDateTime, end: event.endDateTime, timezone: event.timezone, now, cancelled: event.status === "CANCELLED" });
   const { seats, lit } = seatDots(desk.checkedIn, desk.confirmed);
+  const autoOffNotice = stationAutoOffNotice({ pinSet: desk.stationPinSet, expired: desk.stationExpired, offAt: desk.stationAutoOffAt, end: event.endDateTime, timezone: event.timezone, now });
 
   return (
     <div className="flex flex-col gap-5">
@@ -104,11 +105,9 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
           <p className="text-sm text-ink-secondary">
             Volunteers without an account open the station link on a phone or tablet and enter the PIN. It permits online check-in only; roster and CSV exports stay in this dashboard.
           </p>
-          {stationLeftOn({ enabled: desk.stationEnabled, end: event.endDateTime, now }) ? (
-            <Callout tone="warning">The door station is still on. Turn it off if the event is over.</Callout>
-          ) : null}
+          {autoOffNotice ? <Callout tone="info">{autoOffNotice}</Callout> : null}
           {desk.canManageStation ? (
-            <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} />
+            <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} expired={desk.stationExpired} pinSet={desk.stationPinSet} />
           ) : (
             <p className="text-sm text-ink-muted">Only organisation admins can turn the station on, show its PIN, or change it.</p>
           )}

@@ -27,6 +27,7 @@ vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: () => ({
 vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: vi.fn().mockResolvedValue(true) }));
 vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.9", checkRateLimitById: vi.fn().mockResolvedValue(true) }));
 vi.mock("@/lib/checkInStation", () => ({
+  isStationExpired: () => false,
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: () => "proof",
   hasValidCheckInStationProof: () => true,

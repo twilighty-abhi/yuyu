@@ -32,7 +32,9 @@ vi.mock("@/lib/rateLimit", () => ({
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.opsAlert }));
 vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: (value: string | undefined) => (value ? { payload: "p", proof: { eventId: "event_1", version: 1, expiresAt: 1, device: "device_1" } } : null), stationRateLimitKey: () => "station:event_1:device_1" }));
-vi.mock("@/lib/checkInStation", () => ({
+vi.mock("@/lib/checkInStation", async (importOriginal) => ({
+  // The real auto-off rule (isStationExpired); proofs and PINs are stubbed.
+  isStationExpired: (await importOriginal<typeof import("@/lib/checkInStation")>()).isStationExpired,
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: mocks.createProof,
   hasValidCheckInStationProof: () => true,
@@ -41,6 +43,8 @@ vi.mock("@/lib/checkInStation", () => ({
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// "Check in all" (lib/core/checkin.ts) is covered by tests/integration/booking-checkin-anywhere.db.test.ts.
+vi.mock("@/lib/core/checkin", () => ({ checkInBookingInContext: vi.fn(), loadBookingCompanions: async () => [] }));
 
 import { POST } from "@/app/api/check-in/station/route";
 
@@ -95,15 +99,34 @@ beforeEach(() => {
 });
 
 describe("venue check-in station route", () => {
-  it("opens with the PIN at any time, long before or after the event", async () => {
+  it("opens with the PIN at any time before the event and up to 7 days after it ends", async () => {
     // The fixture event starts in 2035.
     const early = await POST(request("unlock", { pin: "12345678" }));
     expect(early.status).toBe(200);
     expect(early.headers.get("set-cookie")).toContain("station-proof=proof");
-    mocks.eventFind.mockResolvedValue({ ...event, startDateTime: new Date("2020-01-01T10:00:00.000Z"), endDateTime: new Date("2020-01-01T12:00:00.000Z") });
+    const day = 86_400_000;
+    mocks.eventFind.mockResolvedValue({ ...event, startDateTime: new Date(Date.now() - 7 * day), endDateTime: new Date(Date.now() - 6 * day) });
     const late = await POST(request("unlock", { pin: "12345678" }));
     expect(late.status).toBe(200);
     expect(mocks.createProof).toHaveBeenLastCalledWith("event_1", 2, expect.any(Number));
+  });
+
+  it("turns itself off 7 days after the event ended: unlock and an open device answer like a disabled station", async () => {
+    const day = 86_400_000;
+    mocks.eventFind.mockResolvedValue({ ...event, startDateTime: new Date(Date.now() - 9 * day), endDateTime: new Date(Date.now() - 8 * day) });
+    const disabled = await (async () => {
+      mocks.eventFind.mockResolvedValueOnce({ ...event, checkInStationPinHash: null });
+      const response = await POST(request("unlock", { pin: "12345678" }));
+      return { status: response.status, body: await response.json() };
+    })();
+    const unlock = await POST(request("unlock", { pin: "12345678" }));
+    expect({ status: unlock.status, body: await unlock.json() }).toEqual(disabled);
+    expect(mocks.verifyPin).not.toHaveBeenCalled();
+    expect(mocks.createProof).not.toHaveBeenCalled();
+    // A device unlocked before the cutoff (its proof is still valid) is refused too.
+    const bootstrap = await POST(request("bootstrap"));
+    expect({ status: bootstrap.status, body: await bootstrap.json() }).toEqual(disabled);
+    expect(mocks.rsvpFindFirst).not.toHaveBeenCalled();
   });
 
   it("rejects action-specific payloads before querying attendee data", async () => {

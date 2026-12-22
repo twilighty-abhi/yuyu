@@ -1,4 +1,4 @@
-import { formatDayShort, formatTime } from "@/lib/format/datetime";
+import { formatDate, formatDayShort, formatTime, formatTimeZoneName } from "@/lib/format/datetime";
 
 /* Pure helpers for the Check-in tab. No I/O; safe on server and client. */
 
@@ -13,11 +13,17 @@ function plural(value: number, unit: string) {
 }
 
 /**
- * The door station is still on more than a day after the event ended: the
- * Check-in tab reminds organisers to turn it off. Nothing changes by itself.
+ * The Check-in tab's note about the door station switching itself off 7 days
+ * after the event ends (lib/checkInStation.ts decides `expired` and `offAt`).
+ * Shown only while a PIN is set: after the event, the date it turns off;
+ * after that date, that it has turned off. Null otherwise.
  */
-export function stationLeftOn(input: { enabled: boolean; end: Date | string; now: Date | string }): boolean {
-  return input.enabled && new Date(input.now).getTime() - new Date(input.end).getTime() > DAY;
+export function stationAutoOffNotice(input: { pinSet: boolean; expired: boolean; offAt: Date | string; end: Date | string; timezone: string; now: Date | string }): string | null {
+  if (!input.pinSet) return null;
+  if (input.expired) return "The door station turned off automatically 7 days after the event ended. Move the event's end date later to use it again.";
+  if (new Date(input.now).getTime() < new Date(input.end).getTime()) return null;
+  const when = `${formatDate(input.offAt, input.timezone)}, ${formatTime(input.offAt, input.timezone)} ${formatTimeZoneName(input.offAt, input.timezone)}`;
+  return `The door station turns off automatically on ${when} (7 days after the event ends).`;
 }
 
 /**

@@ -10,11 +10,36 @@ import { readSignedStationProof, signStationProofPayload, type StationProofPaylo
 export { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
 /**
  * How long one PIN entry keeps a device unlocked. The station has no opening
- * hours: it works whenever the organiser has a PIN set, and a new PIN or
+ * hours: it works whenever the organiser has a PIN set, before and during the
+ * event and for a week afterwards (see `isStationExpired`), and a new PIN or
  * turning the station off locks every device at once (the proof is bound to
  * the PIN version). The limit only means a forgotten device asks again.
  */
 export const CHECK_IN_STATION_SESSION_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The door station switches itself off this long after the event ends, so a
+ * forgotten PIN does not keep a public check-in page open for good. Derived,
+ * never written: moving the event's end date later turns it back on.
+ */
+export const STATION_AUTO_OFF_AFTER_END_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The moment the door station turns itself off: 7 days after the event ends. */
+export function stationAutoOffAt(event: { endDateTime: Date }): Date {
+  return new Date(event.endDateTime.getTime() + STATION_AUTO_OFF_AFTER_END_MS);
+}
+
+/**
+ * Whether the door station is off because the event ended more than 7 days
+ * ago. An expired station answers exactly like a turned-off one: the page is
+ * an unknown page, unlock is refused, and existing proofs stop working.
+ */
+export function isStationExpired(event: { endDateTime: Date }, now: Date | number = Date.now()): boolean {
+  return new Date(now).getTime() > stationAutoOffAt(event).getTime();
+}
+
+/** Why an admin cannot turn the station on or give it a new PIN after the cutoff. */
+export const STATION_EXPIRED_MESSAGE = "The door station turned off automatically 7 days after the event ended, so it can't be turned on again. Move the event's end date later to use it again.";
 
 
 function rootEncryptionKey() {

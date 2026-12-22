@@ -15,6 +15,7 @@ import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
 import { allowsWalkIns } from "@/lib/walkInRules";
+import { isStationExpired } from "@/lib/checkInStation";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
@@ -109,6 +110,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
   ]);
 
   const origin = await getRequestOrigin();
+  const stationExpired = isStationExpired(event);
   const stationUrl = `${origin}/${organisation.slug}/${event.slug}/check-in`;
   return (
     <div className="flex flex-col gap-6">
@@ -130,10 +132,10 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         recent={recentPage.rows}
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
-        walkIns={allowsWalkIns(event) ? { canOverride: true } : null}
+        walkIns={allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
         capacity={event.capacity}
       />
-      {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash)} /> : null}
+      {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash) && !stationExpired} expired={stationExpired} /> : null}
     </div>
   );
 }

@@ -266,8 +266,39 @@ scanned person and each companion through the ordinary desk commit
 history entry, live ticket update and webhook, per day for per-day events
 (the day rules of [Daily check-in](DAILY_CHECK_IN.md) apply, including the
 refusal of future days). It never overrides: anyone not confirmed is
-skipped and listed, to be checked in one by one. The PIN door station and
-offline mode keep one-person check-in.
+skipped and listed, to be checked in one by one. The loop over the booking
+is `checkInBookingInContext`, shared with the PIN door station.
+
+**At the PIN door station** (`app/api/check-in/station/route.ts`):
+
+- The `previewToken` answer for a pass registration carries
+  `bookingCompanions` (RSVP id, name, status, checked in today), names
+  masked if they are emails (`maskNameForStation`). Never emails, ticket
+  tokens or scan codes of the others. A guest found by search
+  (`previewRsvp`) gets no companions.
+- The `checkInBooking` action takes only `rawInput`, the ticket token or
+  pass scan code the station scanned or was typed, and derives the booking
+  from it, exactly as a scan resolves (`resolvePassScanCode`). It does not
+  accept an RSVP id, so the station can't walk bookings by id: it can only
+  check in a booking it holds a code for, which it could already check in
+  person by person. The day is the station's (today, from the server; the
+  body takes no day). Source `venue-station`, no actor, never an override,
+  the station's per-device `checkinStation` rate limit once per request.
+  The answer is `{ people: [{ rsvpId, displayName, outcome, reason? }],
+  scanned }`, where `scanned` is the station's usual result for the scanned
+  person only.
+
+**Offline** (`lib/offline-checkin.client.ts`): roster version 4 gives each
+pass registration a `bookingKey` (`lib/offlineBookingKey.ts`), a truncated
+SHA-256 of the booking id with the event id: the same for everyone in one
+booking at one event, different at every other event, and never the
+booking id. It is not in the mobile roster DTO. The offline desk lists
+**Also in this booking** from the rows sharing the key
+(`offlineBookingCompanions`) and **Check in all** queues each confirmed
+person not yet checked in or queued for the day as an ordinary offline
+check-in (`planOfflineBookingCheckIn`, never forced); sync validates each
+entry as usual. Rosters saved before version 4 simply show no companions.
+Fast scan is unchanged everywhere: one scan checks in one person.
 
 ### Guest list and CSV
 
@@ -704,9 +735,15 @@ Changes are audited (`EVENT_ENTRY_MODE_UPDATED`,
    `isWalkIn = false`) and check it in through `commitCheckInProjectionTx`
    in the same transaction. Full: answer **Full: 20 of 20 places taken.**
    (`CAPACITY_FULL`) and write nothing.
-5. An override past capacity is allowed for signed-in desk users with the
-   `CHECK_IN` grant, and at the station only with
-   `stationCanOverrideCapacity`. It is recorded as
+5. An override past capacity is allowed at the signed-in desk only for
+   registration managers: organisation owners and admins, or a
+   collaborator with `MANAGE_REGISTRATIONS` on the event (as well as the
+   `CHECK_IN` grant that opens the desk). The role and grant are re-read
+   under the same `Event` lock, so an override from anyone else is answered
+   **Full** and nothing is written. Desk staff with only `CHECK_IN` add
+   walk-ins while there is room and see **Full** without the override
+   button. At the station an override needs `stationCanOverrideCapacity`
+   (unchanged). It is recorded as
    `EVENT_WALK_IN_CAPACITY_OVERRIDE` (event id, places taken, capacity,
    whether by the station) in the same transaction.
 6. After commit: `registration.created` (or `registration.status_changed`
@@ -879,7 +916,8 @@ Nothing else is planned for event groups right now.
   publishing).
 - PostgreSQL: `tests/integration/walk-in-entry.db.test.ts` (10
   simultaneous scans for 5 places admit exactly 5, double scans, the full
-  answer and audited override, waitlist confirmation, `BOTH` quota,
+  answer and audited override, only registration managers overriding at
+  the desk, waitlist confirmation, `BOTH` quota,
   registration-only refusal, tenant isolation, undo freeing the place, per-day
   walk-ins, the PIN station switches, settings permissions, publishing).
 - Unit: `tests/unit/walk-in-rules.test.ts` (place rules) and
@@ -909,7 +947,14 @@ Nothing else is planned for event groups right now.
 - PostgreSQL: `tests/integration/booking-checkin.db.test.ts` (Check in all
   with one record per person, per day, no override, permissions and tenant
   isolation; the guest list details, the answer filter and the CSV
-  columns).
+  columns) and `tests/integration/booking-checkin-anywhere.db.test.ts`
+  (Check in all at the PIN station: companions only for a scanned pass, the
+  booking only from a scanned code, waitlist skipped, today's day, tenant
+  isolation, no tokens or emails of the others; the offline booking key).
+- Unit: `tests/unit/offline-booking-check-in.test.ts` (booking key,
+  offline companions and queueing). End to end:
+  `tests/e2e/station-check-in-all.spec.ts` (one scanned pass, Check in all,
+  three checked in).
 
 ## Known limits
 

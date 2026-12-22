@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/permissions", () => ({ requireOrgRole: mocks.requireRole }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limited }));
-vi.mock("@/lib/checkInStation", () => ({
+vi.mock("@/lib/checkInStation", async (importOriginal) => ({
+  // The real auto-off rule (isStationExpired); the PIN helpers are stubbed.
+  ...(await importOriginal<typeof import("@/lib/checkInStation")>()),
   createStationPin: () => "12345678",
   hashStationPin: async () => "pin-hash",
   encryptStationPin: () => "v2.encrypted-pin",
@@ -37,7 +39,7 @@ beforeEach(() => {
   mocks.requireRole.mockResolvedValue({ organisation: { id: "org_1", slug: "org" }, userId: "admin_1" });
   mocks.recent.mockResolvedValue(true);
   mocks.limited.mockResolvedValue(false);
-  mocks.eventFind.mockResolvedValue({ id: "event_1", slug: "event", checkInStationPinEncrypted: null });
+  mocks.eventFind.mockResolvedValue({ id: "event_1", slug: "event", endDateTime: new Date(Date.now() + 86_400_000), checkInStationPinEncrypted: null });
   mocks.transaction.mockImplementation(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx));
 });
 
@@ -61,5 +63,18 @@ describe("check-in station secret actions", () => {
     }));
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ client: tx, action: "CHECK_IN_STATION_PIN_ROTATED" }));
     expect(JSON.stringify(mocks.audit.mock.calls)).not.toContain("12345678");
+  });
+
+  it("refuses a new PIN once the station has turned itself off, 7 days after the event ended", async () => {
+    mocks.eventFind.mockResolvedValue({ id: "event_1", slug: "event", endDateTime: new Date(Date.now() - 8 * 86_400_000), checkInStationPinEncrypted: null });
+    const result = await createOrRotateCheckInStation({ organisationSlug: "org", eventId: "event_1" });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("turned off automatically 7 days after the event ended") });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("still gives a new PIN 6 days after the event ended", async () => {
+    mocks.eventFind.mockResolvedValue({ id: "event_1", slug: "event", endDateTime: new Date(Date.now() - 6 * 86_400_000), checkInStationPinEncrypted: null });
+    await expect(createOrRotateCheckInStation({ organisationSlug: "org", eventId: "event_1" })).resolves.toEqual({ ok: true, data: { pin: "12345678" } });
   });
 });

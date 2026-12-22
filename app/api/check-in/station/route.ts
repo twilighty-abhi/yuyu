@@ -8,8 +8,8 @@ import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanc
 import { getClientIpFromHeaders, checkRateLimitById, hasRateLimitRoom, recordRateLimitHit } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { reportOpsAlert } from "@/lib/opsAlerts";
-import { maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
-import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
+import { maskNameForStation, maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
+import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, isStationExpired, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
@@ -20,12 +20,13 @@ import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
+import { checkInBookingInContext, loadBookingCompanions } from "@/lib/core/checkin";
 import { dayCheckInTime, dayCheckInTimes, loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { CheckInDay } from "@/lib/checkInDays";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
-  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn", "fastScan"]),
+  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn", "fastScan", "checkInBooking"]),
   pin: z.string().trim().regex(/^\d{8}$/).optional(), rawInput: z.string().trim().min(1).max(2048).optional(),
   rsvpId: z.string().trim().min(1).max(128).optional(), query: z.string().trim().min(2).max(200).optional(), force: z.boolean().optional(),
   /** "recent": the keyset cursor from the previous page of Recent check-ins. */
@@ -34,7 +35,7 @@ const bodySchema = z.object({
   overrideCapacity: z.boolean().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.action === "unlock" && !value.pin) ctx.addIssue({ code: "custom", path: ["pin"], message: "PIN is required." });
-  if (["previewToken", "previewWalkIn", "admitWalkIn", "fastScan"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
+  if (["previewToken", "previewWalkIn", "admitWalkIn", "fastScan", "checkInBooking"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
   if (["previewRsvp", "checkInRsvp", "undo"].includes(value.action) && !value.rsvpId) ctx.addIssue({ code: "custom", path: ["rsvpId"], message: "RSVP is required." });
   if (value.action === "lookup" && !value.query) ctx.addIssue({ code: "custom", path: ["query"], message: "Search query is required." });
 });
@@ -52,7 +53,7 @@ function attendeeEmail(r: { user: { email: string | null } | null; guestEmail: s
   const email = r.user?.email ?? r.guestEmail;
   return scanned ? email : maskOptionalEmail(email);
 }
-const rsvpInclude = { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } }, answers: { include: { field: { select: { key: true, label: true } } } }, pass: { select: { scanCode: true } } } as const;
+const rsvpInclude = { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } }, answers: { include: { field: { select: { key: true, label: true } } } }, pass: { select: { scanCode: true, bookingId: true } } } as const;
 /** The attendance confirmation badge, only for guests who were asked (never the note). */
 function stationAttendance(check: { response: AttendanceResponseValue | null } | null) {
   return check ? attendanceStateOf(check) : null;
@@ -102,7 +103,8 @@ export async function POST(request: Request) {
   let input: z.infer<typeof bodySchema>;
   try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
   const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  if (!event || !event.checkInStationPinHash) return failure();
+  // Off, or switched off automatically 7 days after the event ended: the same answer.
+  if (!event || !event.checkInStationPinHash || isStationExpired(event)) return failure();
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
     if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);
@@ -188,7 +190,7 @@ export async function POST(request: Request) {
   let rsvp: StationRsvp | null = null;
   /** The ticket code this request carried (scan or typed), never one looked up. */
   let supplied: string | null = null;
-  if (input.action === "previewToken" || input.action === "fastScan") {
+  if (input.action === "previewToken" || input.action === "fastScan" || input.action === "checkInBooking") {
     const token = input.rawInput ? parseCheckInPayload(input.rawInput) : null;
     if (!token) return failure("Could not read a ticket code from that input.");
     supplied = token;
@@ -208,6 +210,33 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, data: { rows: rows.map((r) => ({ rsvpId: r.id, displayName: attendeeLabel(r), email: attendeeEmail(r), status: r.status, checkedInAt: (dayTimes ? dayTimes.get(r.id) ?? null : r.checkedInAt)?.toISOString() ?? null, teamName: r.team?.name ?? null, attendance: stationAttendance(r.attendanceCheck) })) } });
   }
   if (!rsvp) return failure("RSVP not found.");
+  if (input.action === "checkInBooking") {
+    // "Check in all" (docs/EVENT_GROUPS.md, "Check in a whole booking"): the
+    // booking comes only from the ticket or pass code this request carried,
+    // never from an RSVP id, so the station can't walk bookings by id.
+    if (!rsvp.pass) return failure("This registration isn't part of a group booking.", 409);
+    const scannedHere = wasScanned(rsvp, supplied);
+    const outcome = await checkInBookingInContext(
+      { event, orgSlug: event.organisation.slug, actorUserId: null },
+      rsvp.id,
+      rsvp.pass.bookingId,
+      day,
+      "venue-station",
+      // Station privacy: a companion named only by an email shows it masked.
+      (row) => attendeeLabel({ user: row.user, guestName: row.guestName ?? null, guestEmail: row.guestEmail }, scannedHere && row.id === rsvp!.id),
+    );
+    let scanned = null;
+    if (outcome.scanned) {
+      const fresh = await prisma.rSVP.findFirst({ where: { id: rsvp.id, eventId: event.id }, include: rsvpInclude });
+      if (fresh) {
+        const at = await dayCheckInTime(event.id, fresh, day);
+        scanned = { ...toData(fresh, at, day, supplied), alreadyCheckedIn: outcome.scanned.alreadyCheckedIn, ...(outcome.scanned.notAtMainEntryToday ? { notAtMainEntryToday: true as const } : {}), gate: undefined };
+      }
+    }
+    revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
+    // Per person: id, (masked) name, outcome and reason; no emails, tokens or scan codes.
+    return NextResponse.json({ ok: true, data: { people: outcome.people.map(({ rsvpId, displayName, outcome: result, reason }) => ({ rsvpId, displayName, outcome: result, ...(reason ? { reason } : {}) })), scanned } });
+  }
   if (input.action === "undo") {
     let undone: { undone: boolean; walkInRemoved: boolean };
     try {
@@ -227,7 +256,11 @@ export async function POST(request: Request) {
   if (input.action.startsWith("preview")) {
     // A waitlisted pass at an event that takes walk-ins: the station can confirm them at the door.
     const walkInPromotion = input.action === "previewToken" && rsvp.status === "WAITLISTED" && rsvp.pass && event.stationCanAdmitWalkIns ? await previewWalkIn(event, rsvp.pass.scanCode, { kind: "station" }) : null;
-    return NextResponse.json({ ok: true, data: { ...data, ...(walkInPromotion ? { walkInPromotion } : {}) } });
+    // "Also in this booking", only for a pass this request scanned (never for
+    // a guest found by search): names, statuses and today's check-in state.
+    const companions = input.action === "previewToken" ? await loadBookingCompanions(event.id, rsvp, day) : [];
+    const bookingCompanions = companions.map((person) => ({ rsvpId: person.rsvpId, displayName: maskNameForStation(person.displayName), status: person.status, alreadyCheckedIn: person.alreadyCheckedIn }));
+    return NextResponse.json({ ok: true, data: { ...data, ...(bookingCompanions.length ? { bookingCompanions } : {}), ...(walkInPromotion ? { walkInPromotion } : {}) } });
   }
   const gate = data.gate;
   if (!gate.ok) return NextResponse.json({ ok: false, error: gate.reason, needsForce: !gate.blocked });

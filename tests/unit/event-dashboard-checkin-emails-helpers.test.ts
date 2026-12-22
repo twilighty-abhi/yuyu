@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doorsStatus, seatDots, stationLeftOn } from "@/components/event-dashboard/check-in/doors";
+import { doorsStatus, seatDots, stationAutoOffNotice } from "@/components/event-dashboard/check-in/doors";
 import { recipientDots, recipientSummary, sendBarLabel } from "@/components/event-dashboard/emails/recipients";
 
 const start = new Date("2026-10-15T13:00:00.000Z");
@@ -35,15 +35,20 @@ describe("doorsStatus", () => {
   });
 });
 
-describe("stationLeftOn", () => {
+describe("stationAutoOffNotice", () => {
   const end = new Date("2030-05-01T18:00:00.000Z");
-  it("flags a station still on more than a day after the event ended", () => {
-    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-02T18:00:01.000Z") })).toBe(true);
+  const offAt = new Date("2030-05-08T18:00:00.000Z");
+  const base = { pinSet: true, expired: false, offAt, end, timezone: "UTC" };
+  it("says when the station turns itself off once the event has ended", () => {
+    expect(stationAutoOffNotice({ ...base, now: new Date("2030-05-02T09:00:00.000Z") })).toBe("The door station turns off automatically on 8 May 2030, 6:00 PM UTC (7 days after the event ends).");
   });
-  it("stays quiet during the event, within a day after it, or when the station is off", () => {
-    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-01T12:00:00.000Z") })).toBe(false);
-    expect(stationLeftOn({ enabled: true, end, now: new Date("2030-05-02T17:59:59.000Z") })).toBe(false);
-    expect(stationLeftOn({ enabled: false, end, now: new Date("2030-06-01T00:00:00.000Z") })).toBe(false);
+  it("says it has turned off after the cutoff", () => {
+    expect(stationAutoOffNotice({ ...base, expired: true, now: new Date("2030-05-09T00:00:00.000Z") })).toBe("The door station turned off automatically 7 days after the event ended. Move the event's end date later to use it again.");
+  });
+  it("stays quiet before the event ends, or when no PIN is set", () => {
+    expect(stationAutoOffNotice({ ...base, now: new Date("2030-05-01T12:00:00.000Z") })).toBeNull();
+    expect(stationAutoOffNotice({ ...base, pinSet: false, now: new Date("2030-05-02T09:00:00.000Z") })).toBeNull();
+    expect(stationAutoOffNotice({ ...base, pinSet: false, expired: true, now: new Date("2030-06-01T00:00:00.000Z") })).toBeNull();
   });
 });
 

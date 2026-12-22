@@ -164,3 +164,31 @@ export function isSmtpConnectionError(error: unknown): boolean {
   if (typeof code === "string" && CONNECTION_CODES.has(code)) return true;
   return responseCode === 421 || responseCode === 454;
 }
+
+/** System codes for a connection that was never made. */
+const NEVER_CONNECTED_CODES = new Set(["ECONNREFUSED", "EDNS", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "ETLS"]);
+/** Timeouts that happen before the session can carry a message. */
+const SETUP_TIMEOUTS = new Set(["CONNECT_TIMEOUT", "GREETING_TIMEOUT", "UPGRADE_TIMEOUT"]);
+/** SMTP commands sent before any message: greeting, hello, TLS upgrade and login. */
+const SETUP_COMMAND = /^(EHLO|HELO|LHLO|STARTTLS|AUTH\b)/;
+
+/**
+ * Of the errors `isSmtpConnectionError` accepts, those that certainly
+ * happened before the current message was handed to the server: the login,
+ * a connection that never opened, or a refusal during the greeting or hello.
+ * Only these put the message back without using an attempt. A reset, timeout
+ * or 421 while the message was being sent may be caused by the message, or
+ * hide a message the server already accepted, so those use an attempt
+ * (lib/outbox.ts) and the message cannot block the queue or be resent forever.
+ */
+export function isSmtpErrorBeforeMessage(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { code, originalCode, responseCode, name, command, timeoutType, message } = error as Record<string, unknown>;
+  if (name === "EmailTransportUnavailableError") return true;
+  if (code === "EAUTH") return true;
+  if ((typeof code === "string" && NEVER_CONNECTED_CODES.has(code)) || (typeof originalCode === "string" && NEVER_CONNECTED_CODES.has(originalCode))) return true;
+  if (code === "ETIMEDOUT" && typeof timeoutType === "string" && SETUP_TIMEOUTS.has(timeoutType)) return true;
+  if (responseCode !== 421 && responseCode !== 454) return false;
+  // A 421 greeting ("service not available") is reported against the connection itself.
+  return (typeof command === "string" && SETUP_COMMAND.test(command)) || (typeof message === "string" && message.startsWith("Invalid greeting"));
+}

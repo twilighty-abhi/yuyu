@@ -27,6 +27,7 @@ import {
   DEFAULT_EMAIL_SEND_RATE_PER_MINUTE,
   getEmailSendRate,
   isSmtpConnectionError,
+  isSmtpErrorBeforeMessage,
   resetLocalSendBudget,
   resolveEmailSendRate,
   sendSpacingMs,
@@ -85,6 +86,25 @@ describe("email send rate", () => {
     expect(isSmtpConnectionError({ code: "EENVELOPE", responseCode: 550 })).toBe(false);
     expect(isSmtpConnectionError(new Error("render failed"))).toBe(false);
     expect(isSmtpConnectionError(null)).toBe(false);
+  });
+
+  it("tells failures before the message apart from ones while it was being sent", () => {
+    // Before the message: no attempt is used.
+    expect(isSmtpErrorBeforeMessage({ code: "EAUTH", responseCode: 454, command: "AUTH PLAIN" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ name: "EmailTransportUnavailableError" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ code: "ESOCKET", originalCode: "ECONNREFUSED", command: "CONN" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ code: "EDNS", command: "CONN" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ code: "ETIMEDOUT", timeoutType: "GREETING_TIMEOUT", command: "CONN" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ code: "ECONNECTION", responseCode: 421, command: "EHLO" })).toBe(true);
+    expect(isSmtpErrorBeforeMessage({ code: "EPROTOCOL", responseCode: 421, command: "CONN", message: "Invalid greeting. response=421 busy" })).toBe(true);
+    // While (or after) the message was sent: an attempt is used.
+    expect(isSmtpErrorBeforeMessage({ code: "ETIMEDOUT", timeoutType: "SOCKET_TIMEOUT", command: "CONN" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage({ code: "ESOCKET", originalCode: "ECONNRESET", command: "CONN" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage({ code: "ESOCKET", originalCode: "EPIPE", command: "CONN" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage({ code: "ECONNECTION", responseCode: 421, command: "CONN", message: "Server closed the connection: 421" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage({ code: "EMESSAGE", responseCode: 421, command: "DATA" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage({ code: "EENVELOPE", responseCode: 421, command: "RCPT TO" })).toBe(false);
+    expect(isSmtpErrorBeforeMessage(null)).toBe(false);
   });
 });
 

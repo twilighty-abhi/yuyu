@@ -17,7 +17,7 @@ import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
-import { isSmtpConnectionError } from "@/lib/email/sendRate";
+import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -519,22 +519,39 @@ function asCollaboratorInvitePayload(value: Prisma.JsonValue): CollaboratorInvit
  */
 export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite"];
 
-/** Due messages, oldest first: transactional kinds before bulk ones. */
+/**
+ * Kinds that let someone into their account or a dashboard: password reset,
+ * email verification and collaborator invitations. They go before every other
+ * kind, so a burst of sign-up confirmations (a full venue registering at once)
+ * can never hold back someone trying to sign in. Reset and verification links
+ * also expire within the hour.
+ */
+export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite"];
+
+/**
+ * Due messages, oldest first within each tier: account access kinds, then the
+ * other transactional kinds (tickets, bookings, team and submission emails),
+ * then bulk kinds.
+ */
 async function dueMessages(take: number) {
   const due = { status: OutboxStatus.PENDING, availableAt: { lte: new Date() } };
-  const urgent = await prisma.outboxMessage.findMany({
-    where: { ...due, kind: { notIn: [...BULK_OUTBOX_KINDS] } },
-    orderBy: { createdAt: "asc" },
-    take,
-  });
-  if (urgent.length >= take) return urgent;
-  const bulk = await prisma.outboxMessage.findMany({
-    where: { ...due, kind: { in: [...BULK_OUTBOX_KINDS] } },
-    orderBy: { createdAt: "asc" },
-    take: take - urgent.length,
-  });
-  const seen = new Set(urgent.map((message) => message.id));
-  return [...urgent, ...bulk.filter((message) => !seen.has(message.id))];
+  const tiers = [
+    { kind: { in: [...ACCOUNT_OUTBOX_KINDS] } },
+    { kind: { notIn: [...ACCOUNT_OUTBOX_KINDS, ...BULK_OUTBOX_KINDS] } },
+    { kind: { in: [...BULK_OUTBOX_KINDS] } },
+  ];
+  const messages: Awaited<ReturnType<typeof prisma.outboxMessage.findMany>> = [];
+  const seen = new Set<string>();
+  for (const tier of tiers) {
+    if (messages.length >= take) break;
+    const rows = await prisma.outboxMessage.findMany({ where: { ...due, ...tier }, orderBy: { createdAt: "asc" }, take: take - messages.length });
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      messages.push(row);
+    }
+  }
+  return messages;
 }
 
 /**
@@ -992,10 +1009,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       }
       sent += 1;
     } catch (error) {
-      if (isSmtpConnectionError(error)) {
-        // A login or connection failure says nothing about this message: put it
-        // back as it was (no attempt used) and end the batch, so the rest of the
-        // queue waits for the next pass instead of prolonging a provider lockout.
+      if (isSmtpConnectionError(error) && isSmtpErrorBeforeMessage(error)) {
+        // A login, or a connection that never got as far as this message, says
+        // nothing about the message: put it back as it was (no attempt used) and
+        // end the batch, so the rest of the queue waits for the next pass
+        // instead of prolonging a provider lockout.
         await prisma.outboxMessage.updateMany({
           where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime },
           data: { status: OutboxStatus.PENDING, availableAt: new Date(), lockedAt: null, attempts: message.attempts, lastError: describeOperationalError(error) },
@@ -1011,6 +1029,13 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         stopped = "connection";
         break;
       }
+      // Everything else uses an attempt with the normal backoff. That includes a
+      // connection lost or refused (421) while this message was being sent: the
+      // message itself may be the cause, or the server may have accepted it
+      // before the reply was lost, so it must neither stay first in line every
+      // pass nor be resent without limit. A connection error still ends the
+      // pass, since the connection is likely gone.
+      const connectionLost = isSmtpConnectionError(error);
       const attempts = message.attempts + 1;
       const retryAt = new Date(Date.now() + retryDelayMs(message.kind, attempts));
       const terminal = error instanceof PermanentOutboxError || attempts >= 8;
@@ -1035,6 +1060,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         context: { kind: message.kind, attempt: attempts },
       });
       failed += 1;
+      if (connectionLost) {
+        stopped = "connection";
+        break;
+      }
     }
   }
   return { sent, failed, due: messages.length, stopped };

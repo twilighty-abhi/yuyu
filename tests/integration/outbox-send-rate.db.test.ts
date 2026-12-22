@@ -79,3 +79,50 @@ describe("outbox batch on an SMTP login failure", () => {
     expect(rows[1]!.lastError).toBeNull();
   });
 });
+
+describe("outbox batch when the connection drops while a message is sent", () => {
+  it("uses an attempt with backoff, so one bad message cannot hold the head of the queue or be resent forever", async () => {
+    await prisma.outboxMessage.deleteMany({ where: { id: { in: createdIds.splice(0) } } });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const row = await prisma.outboxMessage.create({
+        data: {
+          kind: "collaborator-invite",
+          payload: { to: `drop-${i}-${suffix}@example.test`, eventTitle: "Weekend workshop", inviteUrl: `https://events.example.test/invite/drop-${suffix}-${i}` },
+          createdAt: new Date(Date.UTC(2000, 0, 1, 0, 0, i)),
+        },
+        select: { id: true },
+      });
+      ids.push(row.id);
+      createdIds.push(row.id);
+    }
+    const [bad, ...rest] = ids;
+    // The connection resets while the first message is on the wire.
+    mocks.collaborator.mockReset();
+    mocks.collaborator.mockImplementation(async ({ to }: { to: string }) => {
+      if (to.startsWith("drop-0-")) throw Object.assign(new Error("Connection reset"), { code: "ESOCKET", originalCode: "ECONNRESET", command: "CONN" });
+    });
+
+    const first = await deliverOutboxBatchWithCount(3);
+    expect(first).toMatchObject({ sent: 0, failed: 1, stopped: "connection" });
+    const afterFirst = await prisma.outboxMessage.findUniqueOrThrow({ where: { id: bad! } });
+    expect(afterFirst.status).toBe(OutboxStatus.PENDING);
+    expect(afterFirst.attempts).toBe(1);
+    expect(afterFirst.availableAt.getTime()).toBeGreaterThan(Date.now() + 60_000);
+
+    // The next pass reaches the messages behind it.
+    const second = await deliverOutboxBatchWithCount(3);
+    expect(second).toMatchObject({ sent: 2, failed: 0, stopped: null });
+    expect(await prisma.outboxMessage.count({ where: { id: { in: rest }, status: OutboxStatus.PENDING } })).toBe(0);
+
+    // Retrying it again and again ends after the attempt limit instead of forever.
+    for (let pass = 0; pass < 10; pass += 1) {
+      await prisma.outboxMessage.updateMany({ where: { id: bad!, status: OutboxStatus.PENDING }, data: { availableAt: new Date(0) } });
+      await deliverOutboxBatchWithCount(1);
+    }
+    const left = await prisma.outboxMessage.findUnique({ where: { id: bad! } });
+    // A message carrying an invite link is deleted when it fails for good; others are marked FAILED.
+    expect(left === null || left.status === OutboxStatus.FAILED).toBe(true);
+    expect(mocks.collaborator.mock.calls.filter(([args]) => (args as { to: string }).to.startsWith("drop-0-")).length).toBe(8);
+  });
+});

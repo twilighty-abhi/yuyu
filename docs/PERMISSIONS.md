@@ -78,6 +78,8 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 | Check-in: check-in lists card, list switcher, scan/search into a list, undo, list guest view | `lib/core/checkinLists.ts` (`checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`): `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: Manage lists (create, rename, reorder, archive, restore, requires entry check-in) | `lib/core/checkinLists.ts` (`createCheckInListForUser`, `updateCheckInListForUser`, `reorderCheckInListsForUser`): `EDIT_DETAILS` (`canManageCheckInLists`) | Yes | — | Yes² | — | — | — | — | — | Yes |
 | Check-in: door station PIN on/reveal/rotate/off | `app/actions/checkin-station.ts`: admin + fresh sign-in | Yes | — | — | — | — | — | — | — | — |
+| Check-in settings: walk-in **Entry** mode and **Places held for walk-ins** (grouped events; others see them read-only) | `setEntryModeForUser` in `lib/core/walkInSettings.ts`: admin (a co-organiser's `EDIT_DETAILS` is not enough, because it changes who can register and how many places are free) | Yes | — | — | — | — | — | — | — | — |
+| Check-in settings: **Door station can add walk-ins** (and **…when full**) | `setStationWalkInsForUser` in `lib/core/walkInSettings.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Check-in: Export attendance | attendee CSV route | Yes | — | — | —¹ | — | — | — | — | Yes |
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |

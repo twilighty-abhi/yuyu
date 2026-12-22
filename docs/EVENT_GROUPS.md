@@ -259,8 +259,10 @@ through its event group." (`registrationClosedReason` in
 `lib/core/registrationWindow.ts`). Anything that still reaches the server,
 `POST /api/rsvp`, the mobile RSVP route, the embed or an organiser's manual
 add, is refused under the `Event` row lock with code `PASS_REQUIRED`
-("This event is part of an event group. Register through the group
-instead."). The organiser's **Add events** picker warns before adding a
+(HTTP 409 from `POST /api/rsvp` and the mobile API). The message is "This
+event is part of an event group. Register through the group instead.", and
+once the group is published it names the group page's path instead, so the
+person knows where to go; an unpublished group's address is never revealed. The organiser's **Add events** picker warns before adding a
 published event, because its sign-ups close at once.
 
 ## Who can manage groups
@@ -398,12 +400,18 @@ only promise.
 ## Testing
 
 - Unit: `tests/unit/event-group-rules.test.ts` (eligibility rules, settings
-  limits and defaults, event ordering) and `tests/unit/pass-tokens.test.ts`
-  (secret formats and shape checks).
+  limits and defaults, event ordering), `tests/unit/pass-tokens.test.ts`
+  (secret formats and shape checks), `tests/unit/group-pass-guards.test.ts`
+  (409 `PASS_REQUIRED`, reserved slugs, private `/pass/` pages) and
+  `tests/unit/group-pass-pages.test.ts` (ticket redirect, no attendance
+  confirmation on grouped events).
 - PostgreSQL: `tests/integration/event-groups.db.test.ts` (tenant
   isolation, eligibility under the lock, the grouped-event guards, delete
-  and remove rules, questions) and `tests/integration/group-passes.db.test.ts`
+  and remove rules, questions), `tests/integration/group-passes.db.test.ts`
   (booking, places and waitlist under concurrent registrations, repeat
-  emails, lost passes, the pass and manage pages, `PASS_REQUIRED`).
-- End to end: `tests/e2e/group-passes.spec.ts` (registering through a group
-  page, the pass page and the manage page).
+  emails, lost passes, the pass and manage pages) and
+  `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
+  slugs, guest edits, Undo, feedback, attendance confirmation).
+- End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
+  `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
+  a waitlist for one full activity, cancelling from the manage link).

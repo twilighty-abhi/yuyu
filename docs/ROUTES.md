@@ -80,7 +80,7 @@ Every super-admin page additionally requires a current TOTP verification, and ea
 
 | Method and route | Authentication | Purpose |
 | --- | --- | --- |
-| `POST /api/rsvp` | Optional session | Submit an event or instance RSVP; on a team event the optional `team` field creates a team, joins one by join token, or registers solo. An event in an event group refuses with code `PASS_REQUIRED` ([Event groups](EVENT_GROUPS.md#registration-on-grouped-events)) |
+| `POST /api/rsvp` | Optional session | Submit an event or instance RSVP; on a team event the optional `team` field creates a team, joins one by join token, or registers solo. An event in an event group refuses with 409 and code `PASS_REQUIRED` ([Event groups](EVENT_GROUPS.md#registration-on-grouped-events)); other refusals stay 400 |
 | `POST /api/feedback` | Public, rate-limited | Submit feedback; email is used only for certificate-enabled forms |
 | `POST /api/check-in/station` | PIN-scoped station session, rate-limited | Open and operate a venue check-in station |
 | `GET /api/search?q=...` | Public, rate-limited | Return matching public events |

@@ -25,6 +25,11 @@ const required = [
 // decrypt the secrets already saved in the panel.
 const missing = required.filter((key) => !process.env[key]?.trim());
 const hasSmtpFallback = Boolean(process.env.SMTP_SERVICE?.trim() || process.env.SMTP_HOST?.trim());
+// Mobile Google sign-in is off unless GOOGLE_MOBILE_CLIENT_IDS lists the apps'
+// OAuth client ids (lib/googleSignIn.ts). Only an environment Google client is
+// visible here; a client saved in Super admin -> Settings needs the same list.
+const hasGoogleFallback = Boolean(process.env.AUTH_GOOGLE_ID?.trim() || process.env.GOOGLE_CLIENT_ID?.trim());
+const mobileGoogleClientIds = (process.env.GOOGLE_MOBILE_CLIENT_IDS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
 
 if (missing.length > 0) {
   console.error(`Missing required production configuration: ${missing.join(", ")}`);
@@ -83,6 +88,11 @@ if (Boolean(process.env.S3_ACCESS_KEY_ID) !== Boolean(process.env.S3_SECRET_ACCE
   process.exit(1);
 }
 
+if (mobileGoogleClientIds.some((id) => !/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(id))) {
+  console.error("GOOGLE_MOBILE_CLIENT_IDS must be a comma-separated list of Google OAuth client ids ending in .apps.googleusercontent.com.");
+  process.exit(1);
+}
+
 if (!["cf-connecting-ip", "x-forwarded-for", "x-real-ip"].includes(process.env.TRUSTED_PROXY_IP_HEADER)) {
   console.error("TRUSTED_PROXY_IP_HEADER must be cf-connecting-ip, x-forwarded-for, or x-real-ip.");
   process.exit(1);
@@ -125,6 +135,10 @@ try {
 
 if (!hasSmtpFallback) {
   console.warn("Note: no SMTP_SERVICE/SMTP_HOST fallback is set. Email is sent only once SMTP is configured in Super admin -> Settings.");
+}
+
+if (hasGoogleFallback && mobileGoogleClientIds.length === 0) {
+  console.warn("Note: Google sign-in is configured but GOOGLE_MOBILE_CLIENT_IDS is not set. Google sign-in in the Yuyu mobile apps stays off until it lists their Android and iOS OAuth client ids.");
 }
 
 // A passed preflight must not hide that the checks above were switched off.

@@ -108,7 +108,12 @@ export async function confirmPasswordReset(
   }
 
   const { email, token, password } = parsed.data;
-  if (await isActionRateLimited("passwordReset", email)) {
+  // Limited per client address and per link, never per email address. The
+  // per-email bucket is filled by reset *requests*, which anyone can send for
+  // any address; sharing it here let a third party make the owner's valid
+  // link unusable. The token is 256 random bits, so it needs no guess limit
+  // tied to the account.
+  if (await isActionRateLimited("auth", token)) {
     return { ok: false, error: "Invalid or expired reset link." };
   }
   const tokenHash = hashToken(token);

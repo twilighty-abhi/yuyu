@@ -12,6 +12,7 @@ export const SECURITY_ACTIVITY_LABELS = {
   ACCOUNT_PASSWORD_CHANGED: "Password changed",
   ACCOUNT_PASSWORD_RESET: "Password reset by email link",
   SESSIONS_REVOKED: "Signed out everywhere",
+  GOOGLE_ACCOUNT_LINKED: "Google sign-in linked",
 } as const satisfies Record<string, string>;
 
 export type SecurityActivityAction = keyof typeof SECURITY_ACTIVITY_LABELS;

@@ -512,12 +512,8 @@ export async function deleteEvent(input: unknown): Promise<ActionResult> {
     // many rows), so the audit record exists exactly when the delete happened.
     await prisma.$transaction([
       prisma.event.delete({ where: { id: event.id } }),
-      recordAuditEvent({
-        action: "EVENT_DELETED",
-        actorUserId: session.user.id,
-        organisationId: org.id,
-        targetType: "Event",
-        targetId: event.id,
+      prisma.auditEvent.create({
+        data: { action: "EVENT_DELETED", actorUserId: session.user.id, organisationId: org.id, targetType: "Event", targetId: event.id },
       }),
     ]);
     revalidatePath(`/${org.slug}`);

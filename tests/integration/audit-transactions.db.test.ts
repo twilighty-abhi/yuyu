@@ -7,13 +7,8 @@ vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: id
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => true }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
-vi.mock("@/lib/audit", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/audit")>();
-  return { ...actual, recordAuditEvent: vi.fn(actual.recordAuditEvent) };
-});
 
 import { prisma } from "@/lib/db";
-import { recordAuditEvent } from "@/lib/audit";
 import { deleteOrganisation } from "@/app/actions/membership";
 import { deleteEvent } from "@/app/actions/event";
 import { reorderCrewMember } from "@/app/actions/crew";
@@ -53,13 +48,11 @@ async function event(organisationId: string, label: string) {
   });
 }
 
-/** The audit record for `action` was written in the same batch transaction as one delete. */
-function auditedInTransaction(action: string, transaction: ReturnType<typeof vi.spyOn>) {
-  const auditCall = vi.mocked(recordAuditEvent).mock.results.findIndex((_, index) => vi.mocked(recordAuditEvent).mock.calls[index]![0].action === action);
-  expect(auditCall).toBeGreaterThanOrEqual(0);
-  const auditPromise = vi.mocked(recordAuditEvent).mock.results[auditCall]!.value;
-  const batch = transaction.mock.calls.find(([operations]) => Array.isArray(operations) && operations.includes(auditPromise));
-  expect(batch?.[0]).toHaveLength(2);
+/** The delete and its audit record went to the database as one batch transaction of two operations. */
+function deletedInOneBatch(transaction: { mock: { calls: unknown[][] } }) {
+  const batches = transaction.mock.calls.filter(([operations]) => Array.isArray(operations));
+  expect(batches).toHaveLength(1);
+  expect(batches[0]![0]).toHaveLength(2);
 }
 
 describe.sequential("audit records written with their change", () => {
@@ -84,7 +77,7 @@ describe.sequential("audit records written with their change", () => {
     await expect(deleteOrganisation({ organisationSlug: org.slug })).resolves.toEqual({ ok: true });
     await expect(prisma.organisation.count({ where: { id: org.id } })).resolves.toBe(0);
     await expect(prisma.auditEvent.count({ where: { action: "ORGANISATION_DELETED", targetId: org.id, organisationId: null } })).resolves.toBe(1);
-    auditedInTransaction("ORGANISATION_DELETED", transaction);
+    deletedInOneBatch(transaction);
     transaction.mockRestore();
   });
 
@@ -95,7 +88,7 @@ describe.sequential("audit records written with their change", () => {
     await expect(deleteEvent({ organisationSlug: org.slug, eventId: created.id })).resolves.toEqual({ ok: true });
     await expect(prisma.event.count({ where: { id: created.id } })).resolves.toBe(0);
     await expect(prisma.auditEvent.count({ where: { action: "EVENT_DELETED", targetId: created.id, organisationId: org.id } })).resolves.toBe(1);
-    auditedInTransaction("EVENT_DELETED", transaction);
+    deletedInOneBatch(transaction);
     transaction.mockRestore();
   });
 

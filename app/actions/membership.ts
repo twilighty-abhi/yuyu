@@ -180,11 +180,8 @@ export async function deleteOrganisation(input: unknown): Promise<ActionResult> 
   // organisation cascades its scoped records, while this one must survive at
   // instance level.
   await prisma.$transaction([
-    recordAuditEvent({
-      action: "ORGANISATION_DELETED",
-      actorUserId: session.user.id,
-      targetType: "organisation",
-      targetId: org.id,
+    prisma.auditEvent.create({
+      data: { action: "ORGANISATION_DELETED", actorUserId: session.user.id, targetType: "organisation", targetId: org.id },
     }),
     prisma.organisation.delete({ where: { id: org.id } }),
   ]);

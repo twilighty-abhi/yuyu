@@ -139,6 +139,25 @@ describe("the preflight and the startup check agree on DATABASE_URL", () => {
     expect(`${startupError} ${result.stderr} ${result.stdout}`).not.toContain(databasePassword);
   });
 
+  it("refuses a URL that repeats a connection parameter, because Prisma uses the last copy", () => {
+    const repeated = [
+      "?sslmode=require&sslaccept=strict&sslaccept=accept_invalid_certs",
+      "?sslmode=require&sslmode=prefer&sslaccept=strict",
+      "?host=/var/run/postgresql&host=db.example.test&sslmode=require",
+      "?sslmode=require&sslaccept=strict&sslcert=/a.pem&sslcert=/b.pem",
+    ];
+    for (const query of repeated) {
+      const variables = { DATABASE_URL: databaseUrl(query) };
+      expect(databaseTlsStatus(variables.DATABASE_URL).error, query).toMatch(/repeats/);
+      expect(databaseTlsStatus(variables.DATABASE_URL, { allowUnverified: true }).error, query).toMatch(/repeats/);
+      expect(startup(variables), query).toMatch(/repeats/);
+      const result = preflight(variables);
+      expect(result.status, query).toBe(1);
+      expect(result.stderr, query).toMatch(/repeats/);
+      expect(() => libpqTlsEnvironment(new URL(variables.DATABASE_URL)), query).toThrow(/repeats/);
+    }
+  });
+
   it("explains the Prisma spelling when an operator picked verify-full", () => {
     const variables = { DATABASE_URL: databaseUrl("?sslmode=verify-full") };
     expect(startup(variables)).toMatch(/sslmode=verify-full, which the Prisma driver does not implement/);
@@ -167,6 +186,8 @@ describe("backup tools verify the server when the application does", () => {
     // Without strict mode the libpq meaning of the URL is kept.
     expect(libpqTlsEnvironment(new URL(databaseUrl("?sslmode=require")))).toEqual({ PGSSLMODE: "require" });
     expect(libpqTlsEnvironment(new URL(databaseUrl("?sslmode=verify-full")))).toEqual({ PGSSLMODE: "verify-full" });
+    // No sslmode (Unix socket, staging): leave PGSSLMODE unset, libpq rejects an empty value.
+    expect(libpqTlsEnvironment(new URL(databaseUrl("")))).toEqual({});
   });
 
   it("gives pg_dump and psql the translated settings", async () => {

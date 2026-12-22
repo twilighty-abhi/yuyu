@@ -42,7 +42,7 @@ So the production startup check and `npm run production:check` accept only:
 DATABASE_URL="postgresql://USER:PASSWORD@db.example.com:5432/yuyu?sslmode=require&sslaccept=strict"
 ```
 
-with `&sslcert=/path/ca.pem` added when the database uses a private certificate authority (most managed providers publish a CA bundle to download). `sslmode=verify-ca` and `verify-full` are refused with a message that names the Prisma spelling.
+with `&sslcert=/path/ca.pem` added when the database uses a private certificate authority (most managed providers publish a CA bundle to download). With the Helm chart, `database.caSecret` mounts that bundle at `/etc/yuyu/db-ca/ca.pem` (see the chart README). `sslmode=verify-ca` and `verify-full` are refused with a message that names the Prisma spelling. A URL that gives `sslmode`, `sslaccept`, `sslcert`, `sslrootcert` or `host` more than once is refused too: Prisma uses the last copy, so a repeated parameter could quietly undo the one the check read.
 
 Two cases need no verified certificate: a Unix socket (`?host=/var/run/postgresql`, no TLS at all) and a loopback host (`localhost`, `127.0.0.1`, `[::1]`; still `sslmode=require`), because nothing on the network sits between the application and a server on the same host. If a provider's certificate cannot be verified, `DATABASE_TLS_ALLOW_UNVERIFIED=1` accepts `sslmode=require` alone and warns on every start; an attacker on the network path can then impersonate the database.
 
@@ -244,7 +244,7 @@ Webhook signing secrets are encrypted with a domain-separated key derived from `
 
 | Variable | Production | Purpose |
 | --- | --- | --- |
-| `ALLOW_PLAINTEXT_LOCAL_SERVICES` | **Never** (single-host staging only) | `1` lets PostgreSQL, Redis, the S3 endpoint and the SMTP relay be used without TLS when their host is a loopback address or a single-label service name such as `postgres` or `minio`, as in `compose.staging.yml`. A host with a dot in its name or any other IP address still needs TLS, and nothing else is relaxed: HTTPS origins, the webhook SSRF guard and the Redis requirement stay enforced. The server and the preflight print a warning while it is set |
+| `ALLOW_PLAINTEXT_LOCAL_SERVICES` | **Never** (single-host staging only) | `1` lets PostgreSQL, Redis, the S3 endpoint and the SMTP relay be used without TLS when their host is a loopback address or a single-label service name such as `postgres` or `minio`, as in `compose.staging.yml`. A host with a dot in its name or any other IP address still needs TLS, and nothing else is relaxed: HTTPS origins, the webhook SSRF guard and the Redis requirement stay enforced. The server and the preflight print a warning while it is set. Only for a single-host Docker Compose stack: never set it in Kubernetes or any cluster, where a single-label name is a Service that may run on another node, nor on a host whose resolver has a DNS search domain that could turn such a name into another machine |
 
 Validate production configuration with:
 

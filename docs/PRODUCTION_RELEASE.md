@@ -121,6 +121,31 @@ build, the old build on the new schema, and a restore drill).
    (for example `cf-connecting-ip` behind Cloudflare); a wrong value puts
    every user in one per-IP budget of 10 sign-ins a minute. Allow outbound
    HTTPS on 443 and 8443 for organisation webhooks.
+
+   **This release refuses to start on two settings that earlier releases
+   accepted.** Before the deploy window, run this release's
+   `npm run production:check` (from a checkout of the commit you deploy) with
+   the production environment, and fix everything it reports:
+   - **Database TLS.** A remote `DATABASE_URL` must end in
+     `sslmode=require&sslaccept=strict`; plain `sslmode=require` (the form
+     these docs used to recommend) and `sslmode=verify-full` are refused. If the
+     provider signs with its own certificate authority (Amazon RDS, Google
+     Cloud SQL and others), download its CA bundle, make it available to the
+     application and the migrator (Helm: `database.caSecret`; Docker: a
+     read-only bind mount) and add `&sslcert=/path/to/ca.pem`. Only if the
+     certificate cannot be verified at all, set
+     `DATABASE_TLS_ALLOW_UNVERIFIED=1`, knowing that the connection can then
+     be impersonated ([Database TLS](CONFIGURATION.md#database-tls)).
+   - **Secrets.** `AUTH_SECRET`, `CRON_SECRET`, `HEALTHCHECK_SECRET`,
+     `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` and `MFA_ENCRYPTION_KEY` must each be
+     an independent generated value (`openssl rand -base64 32`): a placeholder
+     from the templates, a predictable value, or one value used for two
+     secrets is refused. Rotating `AUTH_SECRET` signs everyone out and
+     invalidates recovery codes; a new `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+     needs a rebuild of the image; when the Server Actions key and the MFA key
+     are equal, change the Server Actions key and keep the MFA key, which
+     decrypts stored seeds and panel secrets. See
+     [Configuration](CONFIGURATION.md) for the full rules.
 4. **Database time zone.** Any server `TimeZone` works: raw SQL converts
    timestamps to UTC explicitly. `SHOW timezone;` is still worth knowing when
    reading rows by hand.
@@ -132,7 +157,11 @@ build, the old build on the new schema, and a restore drill).
    `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
    Copy the `.dump` and its `.dump.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
-   it is the full rollback path.
+   it is the full rollback path. With `sslaccept=strict` the backup tools run
+   with `PGSSLMODE=verify-full`: add `sslcert=` to the URL for a provider CA, or
+   use PostgreSQL client 16 or newer, which can use the system trust store
+   (`PGSSLROOTCERT=system`); older clients fail the backup otherwise
+   ([Database TLS](CONFIGURATION.md#database-tls)).
 7. **Read-only pre-checks.** With the production environment, run
    `node scripts/check-instance-secrets.mjs`. From a checkout of `bf7a04d`, run
    `npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma`

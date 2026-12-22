@@ -56,3 +56,29 @@ A digest wins over the tag, so a release can name exactly the image that was tes
 {{- printf "%s:%s" .image.repository (default .appVersion .image.tag) }}
 {{- end }}
 {{- end }}
+
+{{/*
+Database CA certificate (database.caSecret), mounted read-only at
+/etc/yuyu/db-ca/ca.pem in the application pods and the migration Job, so that
+DATABASE_URL can use ...&sslaccept=strict&sslcert=/etc/yuyu/db-ca/ca.pem.
+Both render nothing when database.caSecret.name is empty.
+*/}}
+{{- define "yuyu.databaseCaMount" -}}
+{{- if .Values.database.caSecret.name -}}
+- name: database-ca
+  mountPath: /etc/yuyu/db-ca
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "yuyu.databaseCaVolume" -}}
+{{- if .Values.database.caSecret.name -}}
+- name: database-ca
+  secret:
+    secretName: {{ .Values.database.caSecret.name }}
+    defaultMode: 0444
+    items:
+      - key: {{ default "ca.pem" .Values.database.caSecret.key }}
+        path: ca.pem
+{{- end }}
+{{- end }}

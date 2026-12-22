@@ -53,11 +53,16 @@ spec:
           securityContext:
             {{- $readOnly := dict "readOnlyRootFilesystem" .Values.readOnlyRootFilesystem.enabled }}
             {{- toYaml (mustMergeOverwrite (deepCopy .Values.securityContext) $readOnly) | nindent 12 }}
-          {{- if .Values.readOnlyRootFilesystem.enabled }}
+          {{- if or .Values.readOnlyRootFilesystem.enabled .Values.database.caSecret.name }}
           volumeMounts:
+            {{- if .Values.readOnlyRootFilesystem.enabled }}
             {{- range .Values.readOnlyRootFilesystem.writablePaths }}
             - name: {{ .name }}
               mountPath: {{ .mountPath }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.database.caSecret.name }}
+            {{- include "yuyu.databaseCaMount" . | nindent 12 }}
             {{- end }}
           {{- end }}
           resources:
@@ -85,8 +90,9 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 3
-      {{- if .Values.readOnlyRootFilesystem.enabled }}
+      {{- if or .Values.readOnlyRootFilesystem.enabled .Values.database.caSecret.name }}
       volumes:
+        {{- if .Values.readOnlyRootFilesystem.enabled }}
         {{- range .Values.readOnlyRootFilesystem.writablePaths }}
         - name: {{ .name }}
           {{- if .sizeLimit }}
@@ -95,6 +101,10 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.database.caSecret.name }}
+        {{- include "yuyu.databaseCaVolume" . | nindent 8 }}
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

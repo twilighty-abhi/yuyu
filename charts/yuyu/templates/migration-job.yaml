@@ -67,4 +67,16 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if .Values.database.caSecret.name }}
+          volumeMounts:
+            {{- if .Values.database.caSecret.name }}
+            {{- include "yuyu.databaseCaMount" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if .Values.database.caSecret.name }}
+      volumes:
+        {{- if .Values.database.caSecret.name }}
+        {{- include "yuyu.databaseCaVolume" . | nindent 8 }}
+        {{- end }}
+      {{- end }}
 {{- end }}

@@ -88,8 +88,25 @@ readOnlyRootFilesystem:
 #   only. See "Client address" in the chart README.
 # - DATABASE_URL should set Prisma's pool per pod, for example
 #   `...&connection_limit=10&pool_timeout=20`. Keep replicas x connection_limit
-#   (plus the migration Job) below the database's connection limit.
+#   (plus the migration Job) below the database's connection limit. It must
+#   also verify the server: `sslmode=require&sslaccept=strict`, with
+#   `sslcert=/etc/yuyu/db-ca/ca.pem` when `database.caSecret` is set.
+#
+# Never put ALLOW_PLAINTEXT_LOCAL_SERVICES in this Secret: it is for a
+# single-host Docker Compose stack only. In a cluster a single-label host name
+# is a Service whose pods may run on another node.
 existingSecret: yuyu-runtime
+
+# CA certificate of the database server, for providers that sign with their own
+# certificate authority (Amazon RDS, Google Cloud SQL and others publish a CA
+# bundle). Create a Secret holding the PEM bundle, set its name (and key) here,
+# and the chart mounts it read-only at /etc/yuyu/db-ca/ca.pem in the application
+# pods and the migration Job. Then use, in DATABASE_URL:
+#   ...?sslmode=require&sslaccept=strict&sslcert=/etc/yuyu/db-ca/ca.pem
+database:
+  caSecret:
+    name: ""
+    key: ca.pem
 
 # libuv thread pool size for the application container (sharp image rendering,
 # bcrypt, zlib, DNS). The image already sets 16; this keeps the value explicit

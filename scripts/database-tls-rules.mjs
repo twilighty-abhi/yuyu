@@ -26,6 +26,22 @@ export function isLoopbackHost(hostname) {
   return host === "localhost" || host === "[::1]" || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
 }
 
+/** URL parameters that decide where and how securely the connection goes. */
+export const TLS_PARAMETERS = ["sslmode", "sslaccept", "sslcert", "sslrootcert", "host"];
+
+/**
+ * Parameters that appear more than once. These checks read the first copy
+ * (`URLSearchParams.get`), but Prisma's parser lets the last one win, so a
+ * repeated parameter could pass here while the engine connects differently.
+ * Such a URL is refused rather than interpreted.
+ *
+ * @param {URL} url
+ * @returns {string[]}
+ */
+export function repeatedTlsParameters(url) {
+  return TLS_PARAMETERS.filter((name) => url.searchParams.getAll(name).length > 1);
+}
+
 /** Prisma selects a Unix socket with `?host=/directory`; PostgreSQL has no TLS on a socket. */
 export function usesUnixSocket(url) {
   return (url.searchParams.get("host") ?? "").startsWith("/");
@@ -55,6 +71,10 @@ export function databaseTlsStatus(databaseUrl, { allowUnverified = false } = {})
     url = new URL(databaseUrl);
   } catch {
     return { error: "DATABASE_URL must be a valid PostgreSQL URL.", warning: null };
+  }
+  const repeated = repeatedTlsParameters(url);
+  if (repeated.length > 0) {
+    return { error: `DATABASE_URL repeats ${repeated.join(", ")}. Give each connection parameter once: Prisma uses the last copy, so a repeated one can silently weaken the connection.`, warning: null };
   }
   if (usesUnixSocket(url)) return { error: null, warning: null };
 
@@ -97,8 +117,11 @@ export function databaseTlsStatus(databaseUrl, { allowUnverified = false } = {})
  * @returns {Record<string, string>}
  */
 export function libpqTlsEnvironment(url) {
-  const sslMode = url.searchParams.get("sslmode") ?? "";
-  if (url.searchParams.get("sslaccept") !== "strict") return { PGSSLMODE: sslMode };
+  const repeated = repeatedTlsParameters(url);
+  if (repeated.length > 0) throw new Error(`DATABASE_URL repeats ${repeated.join(", ")}; give each connection parameter once.`);
+  const sslMode = url.searchParams.get("sslmode");
+  // libpq rejects an empty PGSSLMODE; without sslmode its own default applies.
+  if (url.searchParams.get("sslaccept") !== "strict") return sslMode ? { PGSSLMODE: sslMode } : {};
   return {
     PGSSLMODE: "verify-full",
     PGSSLROOTCERT: url.searchParams.get("sslrootcert") || url.searchParams.get("sslcert") || "system",

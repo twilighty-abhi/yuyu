@@ -172,7 +172,7 @@ describe("npm run production:check: secrets that are not secret", () => {
       expect(result.status, value).toBe(1);
       expect(result.stderr).toMatch(/AUTH_SECRET looks like a template placeholder/);
     }
-    for (const value of ["a".repeat(32), "passwordpasswordpasswordpassword", "8f3k2j9d1m".repeat(4), "abcdefghijklmnopqrstuvwxyz0123456789"]) {
+    for (const value of ["a".repeat(32), "passwordpasswordpasswordpassword", "8f3k2j9d1m".repeat(4), "abcdefghijklmnopqrstuvwxyz0123456789", `${"Kx7qPz2wRm".repeat(4)}42`, `v1-${"Tg5nWq8Lr3".repeat(3)}`]) {
       const result = run({ ...base, CRON_SECRET: value });
       expect(result.status, value).toBe(1);
       expect(result.stderr).toMatch(/CRON_SECRET is predictable/);

@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { libpqTlsEnvironment } from "./database-tls-rules.mjs";
+import { libpqTlsEnvironment, repeatedTlsParameters } from "./database-tls-rules.mjs";
 
 const rootDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const backupDirectory = path.join(rootDirectory, "backups");
@@ -141,6 +141,8 @@ export async function createDatabaseEnvironment(database) {
   const user = decodeUrlPart(url.username);
   const password = decodeUrlPart(url.password);
   if (!host || !user || !password) fail("DATABASE_URL must include host, user, and password for backup operations.");
+  const repeated = repeatedTlsParameters(url);
+  if (repeated.length > 0) fail(`DATABASE_URL repeats ${repeated.join(", ")}; give each connection parameter once.`);
   const passfile = trackTemporaryFile(path.join(backupDirectory, `.pgpass-${randomUUID()}`));
   // "wx": create the file, never write through something that already has this name.
   await writeFile(passfile, `${pgpassEscape(host)}:${pgpassEscape(port)}:${pgpassEscape(database.databaseName)}:${pgpassEscape(user)}:${pgpassEscape(password)}\n`, { mode: 0o600, flag: "wx" });

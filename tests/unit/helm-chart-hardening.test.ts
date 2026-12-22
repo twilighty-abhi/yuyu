@@ -22,6 +22,7 @@ type Values = {
     podSecurityContext: { runAsNonRoot: boolean; runAsUser: number };
   };
   networkPolicy: { enabled: boolean };
+  database: { caSecret: { name: string; key: string } };
 };
 const values = load(read("values.yaml")) as Values;
 
@@ -72,5 +73,14 @@ describe("Helm chart hardening", () => {
     const text = read("values.yaml");
     expect(text).toMatch(/TRUSTED_PROXY_IP_HEADER/);
     expect(text).toMatch(/connection_limit/);
+  });
+
+  it("can mount a database CA bundle into the application pods and the migration Job", () => {
+    expect(values.database.caSecret).toEqual({ name: "", key: "ca.pem" });
+    for (const template of [deployment, job]) {
+      expect(template).toMatch(/include "yuyu\.databaseCaMount"/);
+      expect(template).toMatch(/include "yuyu\.databaseCaVolume"/);
+    }
+    expect(read("templates/_helpers.tpl")).toMatch(/mountPath: \/etc\/yuyu\/db-ca/);
   });
 });

@@ -68,8 +68,12 @@ function withoutPadding(value) {
 export function isPredictableSequence(symbols) {
   const units = Array.from(symbols);
   if (new Set(units).size < 8) return true;
+  // One block repeated, also with a short prefix or suffix ("word" four times
+  // plus two digits): most positions equal the one a period earlier.
   for (let period = 1; period <= units.length >> 1; period += 1) {
-    if (units.every((unit, index) => index < period || unit === units[index - period])) return true;
+    let repeats = 0;
+    for (let index = period; index < units.length; index += 1) if (units[index] === units[index - period]) repeats += 1;
+    if (repeats >= (units.length - period) * 0.75) return true;
   }
   let neighbours = 0;
   for (let index = 1; index < units.length; index += 1) {

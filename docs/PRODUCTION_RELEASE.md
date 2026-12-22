@@ -507,3 +507,28 @@ and its rollback note.
   The new enum values are only in the new columns, which the previous
   release never reads. The columns can stay; rolling forward picks the
   settings up again.
+
+### `20270103000700_org_invite_token_hash`
+
+- **What it changes.** Organisation invite links are stored only as a
+  SHA-256 digest: the migration adds `OrganisationInvite.tokenHash` (unique,
+  with the `OrganisationInvite_token_hash_shape` CHECK), hashes every stored
+  `OrganisationInvite.token` into it, sets the raw `token` to `NULL` and makes
+  that column nullable. It also adds `EventCollaborator.updatedAt` (existing
+  rows take their `createdAt`), which co-organiser invite acceptance compares
+  with the invite's age. Links already sent keep working with the new
+  release, but an admin can no longer copy an existing link from the Members
+  page: a link is shown once, when it is created.
+- **Locks.** `ALTER TABLE` and one `UPDATE` of every row on
+  `OrganisationInvite` and on `EventCollaborator`, each under ACCESS
+  EXCLUSIVE until commit. Both tables are small and neither is used by
+  registration or check-in; invite acceptance and the Members page wait for
+  it, typically well under a second.
+- **Rollback.** An image-only rollback starts, but the previous release looks
+  invite links up by the raw token, which is gone, so every open
+  organisation invite link answers "Invite unavailable" and its Members page
+  shows open links with broken URLs. Revoke them and create new ones after
+  the rollback. Links created by the previous release while both releases
+  run (rolling deploy) are stored raw and are not found by the new release;
+  re-create those too. The new columns are ignored by the previous release.
+  Co-organiser grants and invites are unaffected.

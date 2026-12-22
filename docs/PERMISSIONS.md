@@ -24,12 +24,30 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
   `canAccessEvent` (`lib/eventAccess.ts`): OWNER/ADMIN, or the exact grant on
   that event or series. A member who also holds a grant gets the grant.
 
+Grants and invites follow changes to the people behind them:
+
+- Removing a member (`removeMember`) or a member leaving (`leaveOrganisation`)
+  ends all their access to the organisation: their `EventCollaborator` grants
+  on its events and series, and unused co-organiser invites addressed to
+  their email there, are deleted in the same transaction (audited as
+  `coOrganiserGrantsRemoved`). The remove dialog says how many co-organiser
+  roles end. To keep someone as a non-member co-organiser, invite them again.
+- Removing, demoting to member, or the leaving of an owner or admin also
+  deletes the unused organisation invite links and co-organiser invites they
+  created (`lib/memberInviteCleanup.ts`, audited as `invitesRevoked`).
+- Revoking a co-organiser or changing their grants deletes the unused invites
+  for their email on that event or series; a new invite replaces earlier
+  unused ones for the same email and target, and accepting one retires the
+  others. Acceptance refuses an invite created before the grant's last change
+  (`EventCollaborator.updatedAt`), so an older invite can neither restore
+  revoked access nor widen narrowed grants.
+
 | Grant | Covers |
 | --- | --- |
 | `EDIT_DETAILS` | Event page content: page settings (tagline, logo, accent, sections, about), highlights, speakers, sponsors, resources, FAQs, venue, and their uploads; creating, renaming, reordering, archiving and restoring custom check-in lists |
 | `MANAGE_REGISTRATIONS` | The guest list: approve, decline, give a waitlist place, add a guest, edit and remove (with undo) registrations, the attendee CSV, registration numbers in the header, Overview and Analytics |
 | `MANAGE_INVITATIONS` | The event's (or series') invite list: add and remove invited emails |
-| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing; checking guests into and out of custom check-in lists |
+| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
 | `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), and series schedule items. Despite the name, setting an event Live stays with owners and admins |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
 
@@ -81,6 +99,8 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 | Check-in desk: attendance confirmation badge on a looked-up guest (no note) | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: check-in lists card, list switcher, scan/search into a list, undo, list guest view | `lib/core/checkinLists.ts` (`checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`): `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: Manage lists (create, rename, reorder, archive, restore, requires entry check-in) | `lib/core/checkinLists.ts` (`createCheckInListForUser`, `updateCheckInListForUser`, `reorderCheckInListsForUser`): `EDIT_DETAILS` (`canManageCheckInLists`) | Yes | — | Yes² | — | — | — | — | — | Yes |
+| Check-in desk: search and offline roster (every registration, with answers, ticket links and pass scan codes); mobile guest list and guest detail | `lookupAttendeesForCheckInForUser`, `downloadOfflineCheckInRosterForUser` in `lib/core/checkin.ts`; mobile `GET …/guests`, `…/guests/:rsvpId` (`lib/mobile/permissions.ts`): `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in settings: **Separate check-in for each day** and **New day starts at** ([Per-day check-in](DAILY_CHECK_IN.md)) | `setDailyCheckInForUser` in `lib/core/checkInDays.ts`, under the Event row lock, audited: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Check-in: door station PIN on/reveal/rotate/off | `app/actions/checkin-station.ts`: admin + fresh sign-in | Yes | — | — | — | — | — | — | — | — |
 | Check-in settings: walk-in **Entry** mode and **Places held for walk-ins** (grouped events; others see them read-only) | `setEntryModeForUser` in `lib/core/walkInSettings.ts`: admin (a co-organiser's `EDIT_DETAILS` is not enough, because it changes who can register and how many places are free) | Yes | — | — | — | — | — | — | — | — |
 | Check-in settings: **Door station can add walk-ins** (and **…when full**) | `setStationWalkInsForUser` in `lib/core/walkInSettings.ts`: admin | Yes | — | — | — | — | — | — | — | — |

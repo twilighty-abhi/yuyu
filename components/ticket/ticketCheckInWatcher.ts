@@ -33,6 +33,12 @@ export type TicketCheckInWatcherEnv = {
 /** Poll interval when EventSource is unavailable or keeps failing. */
 export const TICKET_POLL_INTERVAL_MS = 4_000;
 /**
+ * Longest poll interval after rate-limit answers. Attendees on one venue
+ * network share the status route's per-address budget, so a 429 doubles the
+ * interval (at least the server's `Retry-After`) instead of polling on.
+ */
+export const TICKET_POLL_MAX_BACKOFF_MS = 60_000;
+/**
  * While the live stream is open, also confirm the status this often. A safety
  * net for a missed message (proxy buffering, a replica without Redis, a stale
  * deployment): the ticket still tears within this window.
@@ -93,6 +99,7 @@ export function watchTicketCheckIn(
   let mode: "stream" | "poll" = env.EventSource ? "stream" : "poll";
   let fetching = false;
   let safetyTimer: unknown = null;
+  let pollDelay = TICKET_POLL_INTERVAL_MS;
 
   const visible = () => !doc || doc.visibilityState !== "hidden";
 
@@ -164,7 +171,13 @@ export function watchTicketCheckIn(
         stop();
         return;
       }
+      if (response.status === 429) {
+        const retryAfterMs = Number(response.headers.get("retry-after")) * 1_000;
+        pollDelay = Math.min(TICKET_POLL_MAX_BACKOFF_MS, Math.max(pollDelay * 2, Number.isFinite(retryAfterMs) ? retryAfterMs : 0));
+        return;
+      }
       if (!response.ok) return;
+      pollDelay = TICKET_POLL_INTERVAL_MS;
       const body = (await response.json()) as unknown;
       if (stopped || !body || typeof body !== "object") return;
       const status = body as Partial<TicketCheckInStatus>;
@@ -178,7 +191,7 @@ export function watchTicketCheckIn(
 
   const poll = () => {
     void checkStatus().then(() => {
-      if (!stopped && mode === "poll" && visible()) schedule(TICKET_POLL_INTERVAL_MS, poll);
+      if (!stopped && mode === "poll" && visible()) schedule(pollDelay, poll);
     });
   };
 
@@ -243,7 +256,7 @@ export function watchTicketCheckIn(
     armSafety();
     void checkStatus().then(() => {
       if (stopped || !visible()) return;
-      if (mode === "poll") schedule(TICKET_POLL_INTERVAL_MS, poll);
+      if (mode === "poll") schedule(pollDelay, poll);
       else if (!source) connect();
     });
   }

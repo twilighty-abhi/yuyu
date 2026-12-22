@@ -12,6 +12,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
+import { isReservedOrganisationSlug } from "@/lib/reservedSlugs";
 
 export type ActionResult<T = void> =
   | { ok: true; data?: T }
@@ -73,6 +74,16 @@ export async function createOrganisation(
   }
 
   const { name, slug, description, logoUrl } = parsed.data;
+
+  // The same rule the form's availability check applies, enforced here
+  // because the action can be called directly (lib/reservedSlugs.ts).
+  if (isReservedOrganisationSlug(slug)) {
+    return {
+      ok: false,
+      error: "That organisation URL is reserved. Choose another one.",
+      fieldErrors: { slug: ["Reserved"] },
+    };
+  }
 
   try {
     const org = await prisma.$transaction(async (tx) => {
@@ -197,32 +208,6 @@ export async function updateOrganisation(
   }
 }
 
-const RESERVED_SLUGS = new Set([
-  "dashboard",
-  "discover",
-  "help",
-  "login",
-  "search",
-  "super-admin",
-  "api",
-  "ticket",
-  "pass",
-  "submit",
-  "attend",
-  "team",
-  "crew",
-  "join",
-  "new",
-  "org",
-  "event",
-  "series",
-  "members",
-  "settings",
-  "static",
-  "public",
-  "assets",
-]);
-
 export async function checkSlugAvailability(slug: string): Promise<boolean> {
   const sanitized = slug.toLowerCase().trim();
 
@@ -230,7 +215,7 @@ export async function checkSlugAvailability(slug: string): Promise<boolean> {
     return false;
   }
 
-  if (RESERVED_SLUGS.has(sanitized)) {
+  if (isReservedOrganisationSlug(sanitized)) {
     return false;
   }
 

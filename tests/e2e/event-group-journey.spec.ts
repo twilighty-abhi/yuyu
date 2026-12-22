@@ -121,6 +121,14 @@ test("a family registers, enters on Day 1, one walks in to an open activity, Day
   const visitor = await newContext(browser);
   const page = await visitor.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
+
+  // 0. A grouped event's own page points to the group instead of a dead end.
+  await page.goto(`/${orgSlug}/${day1.slug}`);
+  await expect(page.getByRole("link", { name: `Register on the ${groupTitle} page` }).first()).toHaveAttribute("href", `/${orgSlug}/g/${groupSlug}`);
+  await page.goto(`/${orgSlug}/${lab.slug}`);
+  await expect(page.getByText("No registration needed – show your pass at the door.")).toBeVisible();
+  await expect(page.getByRole("link", { name: `Go to the ${groupTitle} page` }).first()).toBeVisible();
+
   await page.goto(`/${orgSlug}/g/${groupSlug}`);
   await expect(page.getByRole("heading", { name: groupTitle })).toBeVisible();
   const form = page.locator("form").filter({ has: page.getByRole("radio", { name: /^Me and others/ }) });

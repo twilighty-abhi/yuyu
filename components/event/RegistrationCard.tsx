@@ -22,6 +22,12 @@ type RegistrationState = {
   approvalRequired: boolean;
 };
 
+/**
+ * A grouped event registers only through its published group page
+ * (docs/EVENT_GROUPS.md); a walk-in-only event takes no registration at all.
+ */
+export type GroupEntry = { title: string; href: string; walkInOnly: boolean };
+
 const statusLabels: Partial<Record<RsvpStatus, { chip: string; tone: "success" | "warning" | "neutral"; action: string }>> = {
   CONFIRMED: { chip: "You're in", tone: "success", action: "View your ticket" },
   WAITLISTED: { chip: "On the waitlist", tone: "warning", action: "View waitlist status" },
@@ -75,8 +81,11 @@ export function RegistrationCard(props: {
   accentColor?: string | null;
   /** Team event settings (docs/TEAMS.md): counts become places (one per team or solo entrant). */
   team?: TeamRegistrationConfig | null;
+  /** Set only for an event in a published group: points there instead of "Registration closed". */
+  groupEntry?: GroupEntry | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
+  const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
   const storageKey = eventInstanceId ? `yuyu:rsvp:${orgSlug}:i:${eventInstanceId}` : `yuyu:rsvp:${orgSlug}:e:${eventSlug ?? ""}`;
   const router = useRouter();
   const [saved, setSaved] = useSavedRsvp(storageKey);
@@ -115,6 +124,10 @@ export function RegistrationCard(props: {
     <Button variant="accent" size="lg" fullWidth onClick={() => setDialogOpen(true)}>
       {registerLabel}
     </Button>
+  ) : groupEntry ? (
+    <Button asChild variant={groupEntry.walkInOnly ? "secondary" : "accent"} size="lg" fullWidth>
+      <Link href={groupEntry.href}>{groupEntry.walkInOnly ? `Go to the ${groupEntry.title} page` : `Register on the ${groupEntry.title} page`}</Link>
+    </Button>
   ) : (
     <Button variant="accent" size="lg" fullWidth disabled>
       Registration closed
@@ -139,8 +152,13 @@ export function RegistrationCard(props: {
           </div>
         ) : null}
         {state.cancelled ? <Callout tone="danger" title="Event cancelled" /> : null}
+        {groupEntry && groupEntry.walkInOnly && !saved ? <p className="text-sm text-ink">No registration needed – show your pass at the door.</p> : null}
         {primaryAction}
-        {!state.cancelled && !state.open && !saved ? <p className="-mt-2 text-caption text-ink-muted">Registration is closed.</p> : null}
+        {groupEntry && !groupEntry.walkInOnly && !saved ? (
+          <p className="-mt-2 text-caption text-ink-muted">This event is part of {groupEntry.title}. Registration for it happens on the group page.</p>
+        ) : !state.cancelled && !state.open && !saved && !groupEntry ? (
+          <p className="-mt-2 text-caption text-ink-muted">Registration is closed.</p>
+        ) : null}
         <Button variant="secondary" fullWidth onClick={share}>
           <Share2 aria-hidden className="size-[18px]" />
           {shared ? "Link copied" : "Share"}

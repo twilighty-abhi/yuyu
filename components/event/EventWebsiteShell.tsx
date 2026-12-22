@@ -5,7 +5,7 @@ import { formatDateBlock, formatDayLong, formatTime, formatTimeRange, formatTime
 import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
-import { RegistrationCard } from "./RegistrationCard";
+import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
 import { SectionNav } from "./SectionNav";
 
 type Props = {
@@ -58,6 +58,8 @@ type Props = {
   registrationOpen: boolean;
   /** At capacity: new registrations join the waitlist. Derived server-side. */
   registrationFull: boolean;
+  /** Grouped events (docs/EVENT_GROUPS.md): the published group page that takes registrations. */
+  groupEntry?: GroupEntry | null;
   approvalRequired: boolean;
   /** Team event settings (docs/TEAMS.md); null for individual registration. */
   team?: TeamRegistrationConfig | null;
@@ -204,6 +206,7 @@ export function EventWebsiteShell(p: Props) {
               state={{ cancelled: p.event.status === "CANCELLED", open: p.registrationOpen, full: p.registrationFull, approvalRequired: p.approvalRequired }}
               accentColor={p.page.accentColor}
               team={p.team}
+              groupEntry={p.groupEntry ?? null}
             />
           </div>
         </aside>

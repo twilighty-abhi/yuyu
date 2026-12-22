@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "js-yaml";
 
@@ -35,6 +35,21 @@ describe("GitHub Actions workflows", () => {
       expect(typeof job["timeout-minutes"], `${name}: timeout-minutes`).toBe("number");
       // Each job lists its own permissions (an object, never "write-all").
       expect(job.permissions !== null && typeof job.permissions, `${name}: permissions`).toBe("object");
+    }
+  });
+});
+
+describe("Dependabot", () => {
+  type Update = { "package-ecosystem": string; groups?: Record<string, { "applies-to"?: string }> };
+
+  it("proposes version updates for npm, GitHub Actions and the Docker base image", () => {
+    expect(existsSync(".github/dependabot.yml")).toBe(true);
+    const config = load(readFileSync(".github/dependabot.yml", "utf8")) as { version: number; updates: Update[] };
+    expect(config.version).toBe(2);
+    expect(config.updates.map((update) => update["package-ecosystem"]).sort()).toEqual(["docker", "github-actions", "npm"]);
+    // Groups bundle routine version updates only; a security update is never held back by a group.
+    for (const update of config.updates) {
+      for (const [name, group] of Object.entries(update.groups ?? {})) expect(group["applies-to"], name).toBe("version-updates");
     }
   });
 });

@@ -5,6 +5,8 @@ import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
+import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
+import { instanceLogoFromKey } from "@/lib/instanceBranding";
 import { PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, MAX_EMAIL_SEND_RATE_PER_MINUTE, resolveEmailSendRate } from "@/lib/email/sendRate";
@@ -75,7 +77,12 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure email delivery, Google sign-in, backup status, operational alerts, and the public hosting credit for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, operational alerts, and the public hosting credit for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
+      <InstanceBrandingSettingsForm
+        initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
+        logoSrc={instanceLogoFromKey(settings?.instanceLogoKey)?.src ?? null}
+      />
       <InstanceServiceSettingsForm
         fallback={fallback}
         initial={{

@@ -1,4 +1,4 @@
-Instance settings control the services every organisation on this server depends on: who may create an account, how email is sent, whether Google sign-in is offered, where operational alerts go, what the **Operations** page reports about backups, and the hosting credit on the public pages. Changes apply on every server straight away, without a restart.
+Instance settings control the services every organisation on this server depends on: who may create an account, how email is sent, whether Google sign-in is offered, where operational alerts go, what the **Operations** page reports about backups, your instance's name, logo and home page, and the hosting credit on the public pages. Changes apply on every server straight away, without a restart.
 
 <Callout kind="permission">
 
@@ -69,6 +69,23 @@ Yuyu can post problems to a Mattermost or Slack-compatible incoming webhook: ser
 </Steps>
 
 Once saved, only the host name is shown (**Currently sending to**), because the address itself works like a password. Choose **Remove webhook** to delete it. Alert text has email addresses, links and tokens removed before it is sent, repeats are grouped, and each server sends at most 30 alerts a minute. Other servers pick up a change within a minute.
+
+## Branding and home page
+
+If you run Yuyu for your own community or company, you can give it your own name and logo and choose what visitors see first. Under **Branding and home page**:
+
+<Steps>
+
+1. Enter an **Instance name** (plain text, up to 60 characters). It replaces "Yuyu" in browser tab titles, in the site header when there is no logo, in email headers, footers and sign-offs, and on link preview images.
+2. To add a logo, choose a JPEG, PNG or WebP file (up to 2 MB) and choose **Upload logo**. It is used straight away. A wide logo works best: it is resized to fit 800 × 240 pixels and its hidden metadata is removed. Choose **Remove logo** to take it off.
+3. Optionally enter a **Home page path**, such as `/my-organisation` or `/my-organisation/my-event`. Visitors who open your site's address are sent there instead of the Yuyu marketing page.
+4. Choose **Save branding**.
+
+</Steps>
+
+The home page must be a page on this site: a path that starts with a single `/`. Full web addresses, paths starting with `//`, backslashes and `/` itself are refused, so the setting can't send visitors to another website or round in a loop. Leave every field blank to go back to Yuyu's own name, logo and home page.
+
+With a name or logo set, a small "Powered by Yuyu" credit stays in the site footer, email footers and link preview images. The home page change applies on every server at once; the name and logo reach other servers within a minute. Emails use the logo only when the server has a public address (`NEXT_PUBLIC_BASE_URL`); otherwise they show the name.
 
 ## Hosting credit
 

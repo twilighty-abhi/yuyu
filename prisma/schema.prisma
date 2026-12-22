@@ -1766,6 +1766,13 @@ model InstanceSetting {
   hostingCreditDescription    String?
   /// Show the built-in logo; only the default provider has one.
   hostingCreditShowLogo       Boolean   @default(true)
+  /// Instance branding (lib/instanceBranding.ts). Null means Yuyu's own
+  /// name, logo and marketing home page; not secrets. The logo is the storage
+  /// key of a re-encoded WebP derivative (instance/instance-logos/<uuid>.webp),
+  /// never an external URL. The home path is a same-site path only.
+  instanceName                String?
+  instanceLogoKey             String?
+  instanceHomePath            String?
   updatedAt                   DateTime  @updatedAt
 }
 

@@ -16,6 +16,16 @@ import sharp from "sharp";
  */
 
 const HEAVY_IMAGE_SLOTS = 2;
+/** Jobs that may wait for a slot; beyond this a request is told to retry instead of holding its image in memory. */
+const MAX_WAITING_JOBS = 32;
+
+/** Thrown when too many heavy image jobs are already waiting in this process. */
+export class HeavyImageBusyError extends Error {
+  constructor() {
+    super("Too many image jobs are waiting.");
+    this.name = "HeavyImageBusyError";
+  }
+}
 const SHARP_THREADS = 2;
 
 type SlotState = { active: number; waiting: Array<() => void> };
@@ -40,6 +50,7 @@ function shared(): Shared {
 export async function withHeavyImageSlot<T>(work: () => Promise<T>): Promise<T> {
   const slots = shared().slots;
   if (slots.active < HEAVY_IMAGE_SLOTS) slots.active += 1;
+  else if (slots.waiting.length >= MAX_WAITING_JOBS) throw new HeavyImageBusyError();
   else await new Promise<void>((resolve) => slots.waiting.push(resolve));
   try {
     return await work();

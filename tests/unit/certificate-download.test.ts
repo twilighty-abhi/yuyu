@@ -48,13 +48,18 @@ describe("certificate downloads", () => {
     await get();
     expect(mocks.render).toHaveBeenCalledTimes(2);
   });
-  it("limits downloads per address before any lookup or render", async () => {
-    mocks.limit.mockResolvedValue(false);
-    const result = await get();
-    expect(result.status).toBe(429);
+  it("charges the per-address limit only for renders, never for repeat downloads", async () => {
+    await get();
+    await get();
+    expect(mocks.limit).toHaveBeenCalledTimes(1);
     expect(mocks.limit).toHaveBeenCalledWith("certificateDownload", "ip:203.0.113.9");
-    expect(mocks.find).not.toHaveBeenCalled();
-    expect(mocks.render).not.toHaveBeenCalled();
+    mocks.limit.mockResolvedValue(false);
+    // A cached certificate is still served when the address is over its limit.
+    await expect(get()).resolves.toMatchObject({ status: 200 });
+    mocks.find.mockResolvedValue({ ...row(template), rsvp: { status: "CONFIRMED", guestName: "Someone Else", user: null } });
+    const refused = await get();
+    expect(refused.status).toBe(429);
+    expect(mocks.render).toHaveBeenCalledTimes(1);
   });
 });
 

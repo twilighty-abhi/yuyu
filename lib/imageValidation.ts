@@ -1,7 +1,7 @@
 import "server-only";
 
 import sharp from "sharp";
-import { withHeavyImageSlot } from "@/lib/imageWork";
+import { HeavyImageBusyError, withHeavyImageSlot } from "@/lib/imageWork";
 
 const MAX_IMAGE_PIXELS = 25_000_000;
 
@@ -136,7 +136,8 @@ export async function createSafeWebpDerivative(
 
   try {
     return await withHeavyImageSlot(() => encodeDerivative(body, inspected, options));
-  } catch {
+  } catch (error) {
+    if (error instanceof HeavyImageBusyError) return { error: "The server is busy processing images. Try again in a minute." };
     return { error: "Use a valid, single-frame JPEG, PNG, or WebP image no larger than 25 megapixels." };
   }
 }

@@ -9,6 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
-  const [session, hostingCredit] = await Promise.all([auth(), getHostingCredit()]);
+  // auth() reads the request first, so the build never queries the database
+  // for this dynamic page; the credit is cached per process anyway.
+  const session = await auth();
+  const hostingCredit = await getHostingCredit();
   return <AboutPage getStartedHref={session?.user ? "/dashboard" : "/login"} hostingCredit={hostingCredit} />;
 }

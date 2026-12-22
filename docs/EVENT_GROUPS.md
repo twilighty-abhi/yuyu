@@ -192,7 +192,12 @@ or not the group is published, because the token itself is the permission.
 
 - **Adding events** (`addEventsWithManageToken`) uses the same locking,
   checks and waitlist rule as registering. With **Activities need main
-  entry**, main-entry events the pass already holds count.
+  entry**, main-entry events the pass already holds count, confirmed or
+  waitlisted. Adding events the pass already holds says so instead of
+  succeeding silently.
+- **Cancelling a main entry** is refused, with **Activities need main
+  entry**, while the pass still holds an activity on that day and no other
+  main entry for it; cancel the activity first.
 - **Cancelling** (`cancelEventWithManageToken`) goes through the ordinary
   cancel path (`cancelRsvpForUser` in `lib/core/rsvpCancel.ts`), so the
   oldest waitlisted person moves up exactly as for any other cancellation.
@@ -206,9 +211,14 @@ this group, we've sent it a new link to its passes."), whether or not a
 booking exists. When one does, a new manage token replaces the old one and
 the new link is emailed. It answers only for published groups, and it is
 rate limited per IP address and per email. A booking's manage link is
-reissued at most once every five minutes (`MANAGE_LINK_RESEND_MS`), whether
-asked for here or by registering again, so nobody can flood someone else's
-inbox with an address they know; the reply is the same either way.
+reissued at most once an hour (`MANAGE_LINK_RESEND_MS`), whether asked for
+here or by registering again, and both draw on the same strict per-email
+budget (5 an hour, `pass-manage:` key in the `passwordReset` limit). Someone
+who knows an address can therefore send it only a few emails a day and
+rotate its manage link rarely; the reply here is the same either way. A
+new link replaces only the manage link: pass links and QR codes keep
+working. Registering again with an email that already has a booking says so
+on the form (see [Security](SECURITY.md)); the lost-pass form never does.
 
 ## Emails
 
@@ -415,3 +425,21 @@ only promise.
 - End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
   `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
   a waitlist for one full activity, cancelling from the manage link).
+
+## Known limits
+
+- **Crew and pass registrations.** Adding a crew member checks for an
+  existing registration by `guest:<email>` and by account, not by pass. If
+  a booking's contact email is added to a grouped event's crew, that person
+  gets a crew ticket as well as their pass registration. Organisers can
+  remove one of them.
+- **Lock order.** Every path that writes pass registrations takes a share
+  lock on the `EventGroup` row before locking events (`lockGroupShared` in
+  `lib/core/groupPasses.ts`), the same group-then-events order as the
+  organiser's group actions, so they never deadlock.
+- **Question rules.** A "show only if" rule may only depend on a question
+  asked of the same people (each person, or once per booking); a question
+  others depend on can't change who answers it. Registration judges
+  visibility over all group questions together, so older questions with a
+  cross-scope rule still work.
+

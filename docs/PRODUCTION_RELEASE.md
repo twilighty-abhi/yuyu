@@ -349,3 +349,17 @@ and its rollback note.
   published yet, so on a real instance only organiser previews have created
   bookings. Detach grouped events first, as for `20261222000000_event_groups`
   above, so they stop refusing ordinary registrations under the old code.
+  On the old release, editing a pass registration in Guests rebuilds its
+  attendee key as `guest:<email>`, which the `RSVP_pass_attendee_key` CHECK
+  refuses (an error, nothing saved); delete pass registrations instead of
+  editing them while rolled back.
+- **Before deploying.** The new routes take over two paths: an event whose
+  slug is exactly `g` loses its sub-pages under `/{org}/g/…` to the group
+  page, and an organisation whose slug is `pass` loses its pages to
+  `/pass/…`. New slugs can't be either any more, but check existing data and
+  rename any match first:
+
+  ```sql
+  SELECT "id", "organisationId", "slug" FROM "Event" WHERE "slug" IN ('g', 'i');
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'pass';
+  ```

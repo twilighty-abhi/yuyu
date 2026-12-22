@@ -420,6 +420,36 @@ with a member's `rsvpId` for contact details).
   → `{ "syncedIds", "alreadyCheckedInIds", "failed": [{ "rsvpId", "error" }] }`
   (as `syncOfflineCheckIns`, same operating-window rule).
 
+#### Per-day check-in (contract 1.1.0)
+
+An event can turn on "Separate check-in for each day" (docs/DAILY_CHECK_IN.md):
+each day of a multi-day event then has its own entry check-in. Everything
+below is optional and appears only for those events, so 1.0.0 apps keep
+working: they check people in for today and see `checkedIn` as today's count.
+
+- `GET /orgs/:orgSlug/events/:eventId` adds `event.dailyCheckIn: true` and
+  `event.checkInDays: [CheckInDay]`, where `CheckInDay = { "date": "YYYY-MM-DD", "number", "label" }`.
+- `POST …/check-in/preview`, `POST …/check-in`, `POST …/check-in/undo` and
+  `GET …/check-in/lookup` take an optional `day` (`YYYY-MM-DD`, one of the
+  event's days; omitted means today). A day the event doesn't have is refused.
+  `CheckInResult` adds `checkInDay` (the day it describes; `alreadyCheckedIn`
+  and `checkedInAt` are for that day) and `firstCheckedInAt` (first entry on any day).
+- `Guest` (guest list, guest detail, lookup and roster rows) adds `dayCheckIns`:
+  `{ "YYYY-MM-DD": "<time>" }` for each day checked in. `checkedInAt` stays the
+  first entry on any day. The guest list takes an optional `day` query, which
+  makes `checkedIn=yes|no` refer to that day.
+- `GET …/check-in/stats` keeps `checkedIn` and `recent` for today and adds
+  `checkInDay`, `checkedInAnyDay` and `days: [CheckInDay & { "checkedIn" }]`.
+- `GET …/check-in/roster` adds `dailyCheckIn`, `checkInDays`, `rosterDay`,
+  `timezone` and `checkInDayStartMinute`, so the app can work out the day
+  offline (local date in `timezone`, where a new day starts at
+  `checkInDayStartMinute`, clamped to `checkInDays`). Row `checkedInAt` is the
+  check-in on `rosterDay`; use `dayCheckIns` for other days.
+- `POST …/check-in/sync` items take an optional `day` (the day chosen when
+  scanning; omitted means the day `checkedInAt` falls on). One person may be
+  queued once per day. The response adds `completedMutationIds`, and `failed`
+  items carry `clientMutationId` and `day`, so the app clears its queue per item.
+
 All check-in writes go through `commitCheckInProjection` /
 `commitUndoCheckInProjection`, so the live ticket tears off exactly as for web
 check-ins. History sources: `mobile-scan` (by `rawInput`), `mobile-manual` (by

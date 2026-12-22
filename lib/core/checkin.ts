@@ -61,6 +61,13 @@ export type CheckInResultData = {
   /** Per-day events only: the first entry on any day (`RSVP.checkedInAt`), or null. */
   firstCheckedInAt?: string | null;
   /**
+   * Event-group passes (docs/EVENT_GROUPS.md, "Check in a whole booking"):
+   * the other people in this person's booking who are registered for this
+   * event, with their check-in state for the same day. Web desk only; absent
+   * for ordinary registrations. No tokens, emails or answers.
+   */
+  bookingCompanions?: BookingCompanion[];
+  /**
    * Event-group activities only (docs/EVENT_GROUPS.md, "Main-entry note"):
    * present and true when a main entry of the group runs today and this pass
    * has no check-in there today. Informational; it never blocks entry.
@@ -76,6 +83,29 @@ async function withMainEntryNote<T extends CheckInResultData>(
 ): Promise<ActionResult<T>> {
   if (!result.ok || !result.data) return result;
   return { ...result, data: { ...result.data, ...(await mainEntryNoteFields(event, passId)) } };
+}
+
+export type BookingCompanion = { rsvpId: string; displayName: string; status: RsvpStatus; alreadyCheckedIn: boolean };
+
+/**
+ * The others in a pass registration's booking registered for the same event,
+ * in booking order, with whether each has checked in (on `day` for per-day
+ * events). Empty for ordinary registrations.
+ */
+async function loadBookingCompanions(eventId: string, rsvp: { id: string; pass?: { bookingId: string } | null }, day: CheckInDay | null): Promise<BookingCompanion[]> {
+  if (!rsvp.pass) return [];
+  const rows = await prisma.rSVP.findMany({
+    where: { eventId, id: { not: rsvp.id }, pass: { bookingId: rsvp.pass.bookingId } },
+    select: { id: true, guestName: true, status: true, checkedInAt: true, pass: { select: { name: true, sortOrder: true } } },
+  });
+  rows.sort((a, b) => (a.pass?.sortOrder ?? 0) - (b.pass?.sortOrder ?? 0));
+  const dayTimes = day ? await dayCheckInTimes(eventId, rows.map((row) => row.id), day.date) : null;
+  return rows.map((row) => ({
+    rsvpId: row.id,
+    displayName: row.pass?.name ?? row.guestName ?? "Guest",
+    status: row.status,
+    alreadyCheckedIn: dayTimes ? dayTimes.has(row.id) : Boolean(row.checkedInAt),
+  }));
 }
 
 /** Day fields for a per-day event's desk result; nothing for other events. */
@@ -178,7 +208,7 @@ const deskRsvpInclude = {
   eventInstance: {
     include: { series: { select: { organisationId: true } } },
   },
-  pass: { select: { scanCode: true } },
+  pass: { select: { scanCode: true, bookingId: true } },
 } satisfies Prisma.RSVPInclude;
 
 async function resolveRsvpForToken(
@@ -258,6 +288,7 @@ export async function previewCheckInByTokenForUser(
   const shown = await dayCheckInTime(ctx.event.id, rsvp, day);
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
   const walkInPromotion = rsvp.status === "WAITLISTED" && rsvp.pass ? await previewWalkIn(ctx.event, rsvp.pass.scanCode, { kind: "desk", userId: ctx.actorUserId }) : null;
+  const bookingCompanions = await loadBookingCompanions(ctx.event.id, rsvp, day);
 
   return {
     ok: true,
@@ -275,6 +306,7 @@ export async function previewCheckInByTokenForUser(
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
+      ...(bookingCompanions.length ? { bookingCompanions } : {}),
       ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate,
       ...(walkInPromotion ? { walkInPromotion } : {}),
@@ -908,7 +940,7 @@ export async function previewCheckInByRsvpIdForUser(
       crewMember: { select: { foodPreference: true } },
       attendanceCheck: { select: { response: true } },
       answers: { include: { field: { select: { key: true, label: true } } } },
-      pass: { select: { scanCode: true } },
+      pass: { select: { scanCode: true, bookingId: true } },
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -916,6 +948,7 @@ export async function previewCheckInByRsvpIdForUser(
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   const day = resolvedDay.day;
   const shown = await dayCheckInTime(ctx.event.id, rsvp, day);
+  const bookingCompanions = await loadBookingCompanions(ctx.event.id, rsvp, day);
 
   return {
     ok: true,
@@ -933,6 +966,7 @@ export async function previewCheckInByRsvpIdForUser(
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
+      ...(bookingCompanions.length ? { bookingCompanions } : {}),
       ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate: gateCheckInForStatus(rsvp.status, Boolean(force)),
     },
@@ -991,6 +1025,15 @@ export async function checkInByRsvpIdForUser(
   return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
 }
 
+const checkInBookingSchema = z
+  .object({
+    organisationSlug: z.string().trim().min(1).max(120),
+    eventId: z.string().trim().min(1).max(128),
+    rsvpId: z.string().trim().min(1).max(128),
+    day: checkInDayInputSchema,
+  })
+  .strict();
+
 const recentCheckInsSchema = z
   .object({
     organisationSlug: z.string().trim().min(1).max(200),
@@ -1009,6 +1052,75 @@ export async function loadRecentCheckInsForUser(actorUserId: string | null, inpu
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   return { ok: true, data: await listRecentCheckIns(ctx.event.id, parsed.data.cursor ?? null, resolvedDay.day?.date ?? null) };
+}
+
+export type BookingCheckInOutcome = {
+  rsvpId: string;
+  displayName: string;
+  outcome: "checked-in" | "already" | "skipped";
+  /** Why a person was skipped (not confirmed, a settings change, ...). */
+  reason?: string;
+};
+
+export type BookingCheckInData = {
+  /** One entry per person in the booking registered for this event, scanned person first. */
+  people: BookingCheckInOutcome[];
+  /** The scanned person's desk result, when they were checked in or already were. */
+  scanned: CheckInResultData | null;
+};
+
+/**
+ * "Check in all" at the desk (docs/EVENT_GROUPS.md, "Check in a whole
+ * booking"): checks in the scanned pass registration and everyone else in its
+ * booking registered for this event, each through the ordinary desk commit
+ * (`commitCheckInProjection`), so each person gets their own check-in record,
+ * history entry and live update, on the chosen day for per-day events. It
+ * never overrides: anyone not confirmed is skipped and listed, to be checked
+ * in one by one. Needs the event's CHECK_IN access, rate limited once.
+ */
+export async function checkInBookingForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult<BookingCheckInData>> {
+  const parsed = checkInBookingSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
+  const { organisationSlug, eventId, rsvpId } = parsed.data;
+  const ctx = await requireOrgMemberForEvent(actorUserId, organisationSlug, eventId);
+  if (!ctx.ok) return { ok: false, error: ctx.error };
+
+  const scanned = await prisma.rSVP.findFirst({ where: { id: rsvpId, eventId: ctx.event.id }, select: { id: true, pass: { select: { bookingId: true } } } });
+  if (!scanned) return { ok: false, error: "RSVP not found." };
+  if (!scanned.pass) return { ok: false, error: "This registration isn't part of a group booking." };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  const day = resolvedDay.day;
+  if (day && isFutureCheckInDay(ctx.event, day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
+
+  const rows = await prisma.rSVP.findMany({
+    where: { eventId: ctx.event.id, pass: { bookingId: scanned.pass.bookingId } },
+    include: { ...deskRsvpInclude, pass: { select: { scanCode: true, bookingId: true, sortOrder: true, name: true } } },
+  });
+  rows.sort((a, b) => (a.id === scanned.id ? -1 : b.id === scanned.id ? 1 : (a.pass?.sortOrder ?? 0) - (b.pass?.sortOrder ?? 0)));
+
+  const people: BookingCheckInOutcome[] = [];
+  let scannedResult: CheckInResultData | null = null;
+  for (const row of rows) {
+    const displayName = attendeeLabel(row);
+    const gate = gateCheckInForStatus(row.status, false);
+    if (!gate.ok) {
+      people.push({ rsvpId: row.id, displayName, outcome: "skipped", reason: gate.reason });
+      continue;
+    }
+    const result = await commitDeskCheckIn(ctx, row, day, false, options.source ?? "online");
+    if (!result.ok) {
+      people.push({ rsvpId: row.id, displayName, outcome: "skipped", reason: result.error });
+      continue;
+    }
+    people.push({ rsvpId: row.id, displayName, outcome: result.data!.alreadyCheckedIn ? "already" : "checked-in" });
+    // The scanned person's result carries the main-entry note, as a one-person check-in does.
+    if (row.id === scanned.id) {
+      const noted = await withMainEntryNote(result, ctx.event, row.passId);
+      scannedResult = noted.ok ? noted.data! : result.data!;
+    }
+  }
+  return { ok: true, data: { people, scanned: scannedResult } };
 }
 
 /* ---------- Fast scan (docs/EVENT_GROUPS.md, "Fast scan mode") ---------- */

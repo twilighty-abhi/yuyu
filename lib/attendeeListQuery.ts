@@ -30,6 +30,32 @@ export type AttendeeKindFilter = (typeof ATTENDEE_KIND_FILTERS)[number];
 export type AttendeeTeamFilter = (typeof ATTENDEE_TEAM_FILTERS)[number];
 export type AttendeeAttendanceFilter = (typeof ATTENDEE_ATTENDANCE_FILTERS)[number];
 
+/** `<fieldId>|<option>`: a group choice question and one of its options. */
+export const GROUP_ANSWER_PATTERN = /^[A-Za-z0-9_-]{1,64}\|[^\n|][^\n]{0,299}$/;
+
+export function groupAnswerParam(fieldId: string, option: string): string {
+  return `${fieldId}|${option}`;
+}
+
+export function parseGroupAnswerParam(value: string | null | undefined): { fieldId: string; option: string } | null {
+  if (!value || !GROUP_ANSWER_PATTERN.test(value)) return null;
+  const at = value.indexOf("|");
+  return { fieldId: value.slice(0, at), option: value.slice(at + 1) };
+}
+
+/**
+ * Registrations whose pass answered `option` to the group choice question
+ * `fieldId`, whether it is asked of each person (the pass's own answer) or
+ * once per booking (the booking's answer). Matches nothing for registrations
+ * without a pass. Multi-choice answers store one row per chosen option.
+ */
+export function groupAnswerWhere(answer: string | null | undefined): Prisma.RSVPWhereInput | null {
+  const parsed = parseGroupAnswerParam(answer);
+  if (!parsed) return null;
+  const match = { fieldId: parsed.fieldId, valueText: parsed.option };
+  return { pass: { is: { OR: [{ answers: { some: match } }, { booking: { is: { answers: { some: { ...match, passId: null } } } } }] } } };
+}
+
 export const attendeeListViewSchema = z
   .object({
     query: z.string().trim().max(100).optional().default(""),
@@ -43,6 +69,11 @@ export const attendeeListViewSchema = z
      * event's days (`attendeeCheckInDay`); otherwise it is ignored.
      */
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    /**
+     * Events in an event group (docs/EVENT_GROUPS.md): one answer to one of
+     * the group's choice questions, as `<fieldId>|<option>` (`groupAnswerParam`).
+     */
+    answer: z.string().regex(GROUP_ANSWER_PATTERN).optional(),
     cursor: z.string().trim().max(160).nullable().optional(),
   })
   .strict();
@@ -131,10 +162,12 @@ export function attendeeAttendanceWhere(attendance: AttendeeAttendanceFilter): P
  */
 export function attendeeBaseWhere(
   scope: AttendeeScope,
-  view: Pick<AttendeeListView, "query" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter },
+  view: Pick<AttendeeListView, "query" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter; answer?: string },
   options: { teamMode: boolean },
 ): Prisma.RSVPWhereInput {
   const and: Prisma.RSVPWhereInput[] = [attendeeScopeWhere(scope)];
+  const answer = scope.kind === "event" ? groupAnswerWhere(view.answer) : null;
+  if (answer) and.push(answer);
   // Series occurrences are never asked, so the filter only applies to one-off events.
   if (scope.kind === "event" && view.attendance && view.attendance !== "all") and.push(attendeeAttendanceWhere(view.attendance));
   if (view.kind === "guests") and.push({ userId: null });
@@ -168,13 +201,14 @@ export function attendeeCursorWhere(cursor: string | null | undefined): Prisma.R
 }
 
 /** Query-string form of a view, for the filtered email export link. */
-export function attendeeViewSearchParams(view: Pick<AttendeeListView, "query" | "status" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter; day?: string | null }): string {
+export function attendeeViewSearchParams(view: Pick<AttendeeListView, "query" | "status" | "kind" | "team"> & { attendance?: AttendeeAttendanceFilter; day?: string | null; answer?: string | null }): string {
   const params = new URLSearchParams();
   if (view.status !== "all") params.set("status", view.status);
   if (view.kind !== "all") params.set("kind", view.kind);
   if (view.team !== "all") params.set("team", view.team);
   if (view.attendance && view.attendance !== "all") params.set("attendance", view.attendance);
   if (view.day) params.set("day", view.day);
+  if (view.answer) params.set("answer", view.answer);
   if (view.query.trim()) params.set("q", view.query.trim());
   return params.toString();
 }
@@ -188,6 +222,7 @@ export function parseAttendeeViewSearchParams(params: URLSearchParams): Attendee
     team: params.get("team") ?? undefined,
     attendance: params.get("attendance") ?? undefined,
     day: params.get("day") ?? undefined,
+    answer: params.get("answer") ?? undefined,
   });
   return parsed.success ? { ...parsed.data, cursor: null } : null;
 }

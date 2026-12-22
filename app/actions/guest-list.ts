@@ -6,7 +6,7 @@ import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { ATTENDEE_ATTENDANCE_FILTERS, ATTENDEE_KIND_FILTERS, ATTENDEE_STATUS_FILTERS, ATTENDEE_TEAM_FILTERS, type AttendeeScope } from "@/lib/attendeeListQuery";
+import { ATTENDEE_ATTENDANCE_FILTERS, ATTENDEE_KIND_FILTERS, ATTENDEE_STATUS_FILTERS, ATTENDEE_TEAM_FILTERS, GROUP_ANSWER_PATTERN, type AttendeeScope } from "@/lib/attendeeListQuery";
 import { listAttendeesPage, type AttendeesPage } from "@/lib/eventDashboard/attendees";
 import type { ActionResult } from "./org";
 
@@ -33,6 +33,7 @@ const attendeesPageInputSchema = z
     team: z.enum(ATTENDEE_TEAM_FILTERS).optional(),
     attendance: z.enum(ATTENDEE_ATTENDANCE_FILTERS).optional(),
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    answer: z.string().regex(GROUP_ANSWER_PATTERN).optional(),
     cursor: z.string().max(160).nullable().optional(),
   })
   .strict()
@@ -46,7 +47,7 @@ export async function loadAttendeesPage(input: unknown): Promise<ActionResult<At
   if (!userId) return { ok: false, error: "You must be signed in." };
   if (await isActionRateLimited("search", userId)) return { ok: false, error: "Too many searches. Try again shortly." };
 
-  const { organisationSlug, eventId, eventInstanceId, query, status, kind, team, attendance, day, cursor } = parsed.data;
+  const { organisationSlug, eventId, eventInstanceId, query, status, kind, team, attendance, day, answer, cursor } = parsed.data;
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true } });
   if (!org) return { ok: false, error: NO_PERMISSION };
   if (!(await canManageRegistrationsFor({ userId, organisationId: org.id, eventId, eventInstanceId }))) return { ok: false, error: NO_PERMISSION };
@@ -61,6 +62,6 @@ export async function loadAttendeesPage(input: unknown): Promise<ActionResult<At
   } else {
     scope = { kind: "instance", eventInstanceId: eventInstanceId!, organisationId: org.id };
   }
-  const page = await listAttendeesPage(scope, { query, status, kind, team, attendance, day, cursor: cursor ?? null }, { origin: await getRequestOrigin(), teamMode });
+  const page = await listAttendeesPage(scope, { query, status, kind, team, attendance, day, answer, cursor: cursor ?? null }, { origin: await getRequestOrigin(), teamMode });
   return { ok: true, data: page };
 }

@@ -32,6 +32,70 @@ import type { EventDashboardContext } from "@/lib/eventDashboard/context";
  * scope's organisation is re-checked inside each query.
  */
 
+const groupAnswerSelect = {
+  fieldId: true,
+  valueText: true,
+  valueBool: true,
+  valueNumber: true,
+  valueDate: true,
+  field: { select: { label: true, sortOrder: true } },
+} satisfies Prisma.PassAnswerSelect;
+
+/** Event-group pass details for Guests · People (docs/EVENT_GROUPS.md); registration managers only. */
+export const passDetailsSelect = {
+  sortOrder: true,
+  isMinor: true,
+  guardianName: true,
+  guardianPhone: true,
+  answers: { select: groupAnswerSelect },
+  booking: { select: { contactName: true, contactEmail: true, dataRemovedAt: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
+} satisfies Prisma.PassSelect;
+
+export type PassDetails = Prisma.PassGetPayload<{ select: typeof passDetailsSelect }>;
+
+function groupAnswerText(answer: { valueText: string | null; valueBool: boolean | null; valueNumber: number | null; valueDate: Date | null }): string | null {
+  return answer.valueText
+    ?? (answer.valueBool != null ? (answer.valueBool ? "Yes" : "No") : null)
+    ?? (answer.valueNumber != null ? String(answer.valueNumber) : null)
+    ?? (answer.valueDate != null ? answer.valueDate.toISOString().slice(0, 10) : null);
+}
+
+/**
+ * The group's answers for one pass (its own "each person" answers and the
+ * booking's "once per booking" answers), one entry per question in the
+ * group's order, multi-choice values joined. Keyed by field id.
+ */
+export function passGroupAnswers(pass: PassDetails): Array<{ fieldId: string; label: string; value: string }> {
+  const byField = new Map<string, { label: string; sortOrder: number; values: string[] }>();
+  for (const answer of [...pass.booking.answers, ...pass.answers]) {
+    const value = groupAnswerText(answer);
+    if (!value) continue;
+    const entry = byField.get(answer.fieldId) ?? { label: answer.field.label, sortOrder: answer.field.sortOrder, values: [] };
+    entry.values.push(value);
+    byField.set(answer.fieldId, entry);
+  }
+  return [...byField.entries()]
+    .sort((a, b) => a[1].sortOrder - b[1].sortOrder)
+    .map(([fieldId, entry]) => ({ fieldId, label: entry.label, value: entry.values.join(", ") }));
+}
+
+/** Booking and guardian details shown with a pass registration (no group answers). */
+export function passBookingDetails(pass: PassDetails): Array<{ label: string; value: string }> {
+  const details = [{ label: "Booked by", value: `${pass.booking.contactName} (${pass.booking.contactEmail})` }];
+  // After "Remove personal details" (docs/EVENT_GROUPS.md) say so, rather than
+  // showing blanks that read as "not a minor" or "no answers".
+  if (pass.booking.dataRemovedAt) {
+    details.push({ label: "Personal details", value: `Removed on ${pass.booking.dataRemovedAt.toISOString().slice(0, 10)}` });
+    return details;
+  }
+  if (pass.isMinor) {
+    details.push({ label: "Minor", value: "Yes" });
+    if (pass.guardianName) details.push({ label: "Parent or guardian", value: pass.guardianName });
+    if (pass.guardianPhone) details.push({ label: "Guardian phone", value: pass.guardianPhone });
+  }
+  return details;
+}
+
 const attendeeIncludeBase = {
   user: { select: { id: true, name: true, email: true } },
   answers: { include: { field: true } },
@@ -39,6 +103,8 @@ const attendeeIncludeBase = {
   checkInListRecords: { select: { checkedInAt: true, list: { select: { name: true, archived: true } } }, orderBy: { list: { sortOrder: "asc" } } },
   // Attendance confirmation reply only; the check's token hash is never read.
   attendanceCheck: { select: { response: true, respondedAt: true, note: true } },
+  // Event-group passes: who booked, guardian details and the group's answers. Never the scan code or tokens.
+  pass: { select: passDetailsSelect },
 } satisfies Prisma.RSVPInclude;
 
 /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
@@ -88,7 +154,10 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
       valueNumber: answer.valueNumber,
       valueDate: answer.valueDate?.toISOString() ?? null,
     })),
+    /** Event-group pass registrations: the booking's contact (and whether this person is that contact). */
+    pass: rsvp.pass ? { contactName: rsvp.pass.booking.contactName, isContact: rsvp.pass.sortOrder === 0, isMinor: rsvp.pass.isMinor } : null,
     answers: (() => {
+      if (rsvp.pass) return [...passBookingDetails(rsvp.pass), ...passGroupAnswers(rsvp.pass).map(({ label, value }) => ({ label, value }))];
       const byField: Record<string, { label: string; values: string[] }> = {};
       for (const answer of rsvp.answers) {
         const value =
@@ -228,3 +297,23 @@ export const loadAttendeesFirstPage = cache(async (ctx: EventDashboardContext): 
     { origin: ctx.origin, teamMode: ctx.event.registrationMode === "TEAM" },
   ),
 );
+
+/** Question types whose answers are fixed options, filterable in Guests · People. */
+const CHOICE_TYPES = ["SELECT", "MULTI_SELECT", "RADIO"] as const;
+
+/**
+ * The event's group choice questions (docs/EVENT_GROUPS.md), for the People
+ * list's answer filter: empty for events outside a group. Registration
+ * managers only; the group is re-checked against the organisation.
+ */
+export const loadGroupChoiceQuestions = cache(async (ctx: EventDashboardContext): Promise<Array<{ id: string; label: string; options: string[] }>> => {
+  if (!ctx.event.eventGroupId) return [];
+  const fields = await prisma.eventGroupField.findMany({
+    where: { groupId: ctx.event.eventGroupId, group: { organisationId: ctx.organisation.id }, type: { in: [...CHOICE_TYPES] } },
+    orderBy: { sortOrder: "asc" },
+    select: { id: true, label: true, options: true },
+  });
+  return fields
+    .map((field) => ({ id: field.id, label: field.label, options: Array.isArray(field.options) ? field.options.filter((value): value is string => typeof value === "string" && value.length > 0) : [] }))
+    .filter((field) => field.options.length > 0);
+});

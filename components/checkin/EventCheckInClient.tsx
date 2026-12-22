@@ -18,6 +18,7 @@ import { DotFace } from "@/components/brand/DotFace";
 import { MainEntryNote } from "@/components/checkin/MainEntryNote";
 import { MAIN_ENTRY_NOTE_TEXT } from "@/lib/mainEntryNoteRules";
 import {
+  checkInBooking,
   checkInByRsvpId,
   downloadOfflineCheckInRoster,
   lookupAttendeesForCheckIn,
@@ -704,6 +705,38 @@ export function EventCheckInClient(props: {
     [fastScanOn, idCardOpen, openPreviewForScan, runFastScan, scanOpen, walkInDialog],
   );
 
+  /**
+   * "Check in all" for an event-group booking (docs/EVENT_GROUPS.md): checks
+   * in the scanned person and everyone else in their booking registered for
+   * this event, each with their own record. Online desk only; never overrides.
+   */
+  const confirmBooking = useCallback(() => {
+    if (!scanPreview || scanIsOffline || stationMode) return;
+    startTransition(async () => {
+      const res = await checkInBooking({ organisationSlug, eventId, rsvpId: scanPreview.rsvpId, ...dayInput });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return;
+      }
+      const { people, scanned } = res.data!;
+      const done = people.filter((person) => person.outcome === "checked-in").length;
+      const already = people.filter((person) => person.outcome === "already").length;
+      const skipped = people.filter((person) => person.outcome === "skipped");
+      const parts = [
+        done ? `Checked in ${done} ${done === 1 ? "person" : "people"}` : "Nobody new to check in",
+        already ? `${already} already in` : null,
+        skipped.length ? `not checked in: ${skipped.map((person) => `${person.displayName} (${person.reason ?? "skipped"})`).join(", ")}` : null,
+      ].filter(Boolean);
+      showToast(`${parts.join("; ")}.`, skipped.length ? "warning" : done ? "success" : "info");
+      if (done) playSuccessFeedback();
+      if (scanned) setLastResult({ ...scanned, kind: scanned.alreadyCheckedIn ? "already" : "success" });
+      setScanOpen(false);
+      setScanPreview(null);
+      setManual("");
+      router.refresh();
+    });
+  }, [dayInput, eventId, organisationSlug, router, scanIsOffline, scanPreview, showToast, stationMode]);
+
   const confirmScan = useCallback(() => {
     if (!scanPreview) return;
     if (scanIsOffline) {
@@ -1210,12 +1243,34 @@ export function EventCheckInClient(props: {
                 </div>
                 {!scanPreview.gate.ok ? <Callout tone={scanPreview.gate.blocked ? "danger" : "warning"}>{scanPreview.gate.reason}</Callout> : null}
                 <div className="text-ink"><CheckInDetailsList details={scanPreview.checkInDetails} /></div>
+                {scanPreview.bookingCompanions?.length && !scanIsOffline && !stationMode ? (
+                  <section aria-label="Also in this booking" className="mt-1 flex flex-col gap-1.5 rounded-lg border border-line p-3">
+                    <h3 className="text-label text-ink">Also in this booking</h3>
+                    <ul className="flex flex-col gap-1">
+                      {scanPreview.bookingCompanions.map((person) => (
+                        <li key={person.rsvpId} className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink">
+                          <span className="min-w-0 break-words font-semibold">{person.displayName}</span>
+                          {person.alreadyCheckedIn ? <Chip size="sm" tone="success" icon={<Check />}>Checked in</Chip> : <StatusChip status={person.status} />}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
                 <p className="text-caption text-ink-muted">Press Enter to confirm.</p>
               </>
             ) : null}
           </DialogBody>
           <DialogFooter>
             <Button variant="secondary" onClick={closeScan}>Cancel</Button>
+            {scanPreview?.bookingCompanions?.length && !scanIsOffline && !stationMode ? (
+              <Button
+                variant="secondary"
+                onClick={confirmBooking}
+                disabled={pending || (scanPreview.alreadyCheckedIn && scanPreview.bookingCompanions.every((person) => person.alreadyCheckedIn))}
+              >
+                Check in all ({scanPreview.bookingCompanions.length + 1})
+              </Button>
+            ) : null}
             <Button
               ref={(el) => {
                 confirmRef.current = el;

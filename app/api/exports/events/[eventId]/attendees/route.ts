@@ -8,6 +8,7 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { attendanceCsvCells, attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams, type AttendeeListView } from "@/lib/attendeeListQuery";
 import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
 import { zonedIsoWithOffset } from "@/lib/timeZone";
+import { passDetailsSelect, passGroupAnswers, type PassDetails } from "@/lib/eventDashboard/attendees";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,7 +28,30 @@ const EXPORT_BATCH_SIZE = 500;
  */
 
 function isFiltered(view: AttendeeListView) {
-  return view.status !== "all" || view.kind !== "all" || view.team !== "all" || view.attendance !== "all" || Boolean(view.query) || Boolean(view.day);
+  return view.status !== "all" || view.kind !== "all" || view.team !== "all" || view.attendance !== "all" || Boolean(view.query) || Boolean(view.day) || Boolean(view.answer);
+}
+
+/**
+ * Events in an event group (docs/EVENT_GROUPS.md): pass holder, booking
+ * contact and guardian columns, then one column per group question, last so
+ * existing columns keep their positions. Empty cells for registrations
+ * without a pass.
+ */
+const PASS_COLUMNS = ["Pass holder", "Booking contact", "Booking contact email", "Minor", "Parent or guardian", "Guardian phone"];
+
+function passCells(pass: PassDetails | null | undefined, name: string, groupFields: ReadonlyArray<{ id: string }>) {
+  if (!pass) return [...PASS_COLUMNS.map(() => ""), ...groupFields.map(() => "")];
+  const answers = new Map(passGroupAnswers(pass).map((answer) => [answer.fieldId, answer.value]));
+  return [
+    name,
+    pass.booking.contactName,
+    pass.booking.contactEmail,
+    // "Removed" after the organiser removed personal details, not a false "No".
+    pass.booking.dataRemovedAt ? "Removed" : pass.isMinor ? "Yes" : "No",
+    pass.guardianName ?? "",
+    pass.guardianPhone ?? "",
+    ...groupFields.map((field) => answers.get(field.id) ?? ""),
+  ];
 }
 
 /** "Check-in: Day 2 (2027-03-07)": one column per event day for per-day check-in events (docs/DAILY_CHECK_IN.md). */
@@ -84,6 +108,7 @@ export async function GET(request: Request, context: RouteContext) {
       endDateTime: true,
       timezone: true,
       checkInDayStartMinute: true,
+      eventGroup: { select: { organisationId: true, fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } } },
       registrationForm: {
         select: { fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } },
       },
@@ -108,6 +133,8 @@ export async function GET(request: Request, context: RouteContext) {
   if (!isAdmin && !collaborator) return exportNotFound();
 
   const fields = event.registrationForm?.fields ?? [];
+  // Grouped events: pass and group-question columns (the group is always in the event's organisation).
+  const groupFields = event.eventGroup && event.eventGroup.organisationId === event.organisationId ? event.eventGroup.fields : null;
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
   const lists = event.checkInLists;
@@ -131,12 +158,12 @@ export async function GET(request: Request, context: RouteContext) {
     // Filter names only; the search text can contain personal data.
     metadata: {
       surface: "people",
-      filters: exportFilterNames({ status: view.status !== "all", kind: view.kind !== "all", team: teamColumns && view.team !== "all", attendance: view.attendance !== "all", search: Boolean(view.query) }),
+      filters: exportFilterNames({ status: view.status !== "all", kind: view.kind !== "all", team: teamColumns && view.team !== "all", attendance: view.attendance !== "all", answer: Boolean(view.answer), search: Boolean(view.query) }),
     },
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note"],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label)] : [])],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -156,6 +183,7 @@ export async function GET(request: Request, context: RouteContext) {
             ...(days.length ? { dayCheckIns: { select: { day: true, checkedInAt: true } } } : {}),
             // The reply and note only; the check's token hash is never read.
             attendanceCheck: { select: { response: true, note: true } },
+            ...(groupFields ? { pass: { select: passDetailsSelect } } : {}),
           },
         });
         if (!rsvps.length) break;
@@ -176,6 +204,7 @@ export async function GET(request: Request, context: RouteContext) {
             ...days.map((day) => dayCheckIns.get(day.date) ?? ""),
             ...lists.map((list) => listCheckIns.get(list.id) ?? ""),
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
+            ...(groupFields ? passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields) : []),
           ];
         });
         yield rows;

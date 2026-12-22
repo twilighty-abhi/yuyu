@@ -21,6 +21,8 @@ Changes on `main` after the 2026-10-27 production release. Read [Migrations afte
 
 ### Changed
 
+- **The PIN door station has no opening hours.** It used to accept the PIN only from 24 hours before the event until an hour after it ended; it now works at any time while the station is on, so organisers can try it before the day. One PIN entry keeps a device unlocked for 24 hours (previously until an hour after the event). A new PIN or turning the station off still locks every device at once, and offline check-in syncs keep their own time check.
+
 - The "show only if" rule check for registration questions is shared by event forms and event-group forms (`resolveShowIfRule` in `lib/registrationFields.ts`); behaviour is unchanged.
 
 ## [Unreleased] — production release 2026-10-27

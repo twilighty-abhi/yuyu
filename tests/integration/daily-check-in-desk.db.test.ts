@@ -186,7 +186,7 @@ describe("PIN station on an event with per-day check-in", () => {
   it("works on today, reports per-day counts and never takes a day from the client", async () => {
     const start = new Date(Date.now() + 60 * 60 * 1000);
     const event = await createEvent({ start, end: new Date(start.getTime() + 50 * 60 * 60 * 1000), pin: true });
-    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)!;
+    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
     expect(stationCookie.value).toBeTruthy();
     const rsvp = await register(event.id, "Station Guest");
     const call = async (body: Record<string, unknown>) =>

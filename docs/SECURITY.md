@@ -48,7 +48,10 @@ This page documents implemented controls and security boundaries. It is not a su
 
 - Zod validates public/API and action inputs.
 - Registration and feedback answers are validated against current server-owned field definitions.
-- Uploads are size/signature/pixel checked; images are decoded, rotated, resized, metadata-stripped, and re-encoded. WebP dimension checks read lossy (VP8, little-endian), lossless (VP8L), and extended (VP8X) headers before decoding.
+- Uploads are size/signature/pixel checked; images are decoded, rotated, resized, metadata-stripped, and re-encoded. Image URL fields accept only the plain delivery path of an upload, `/api/uploads/<key>` or that path on `NEXT_PUBLIC_BASE_URL` (`lib/uploadUrl.ts`): dot segments, percent-encoding, backslashes, a query or a fragment are refused, so a stored "image" can never make a viewer's browser request another application route. `scripts/clear-invalid-upload-urls.mjs` reports (and with `--apply` clears) values saved before this check.
+- Stored links (speaker website, sponsor, resource, crew LinkedIn, venue map) are checked again with `safeHttpUrl` when the event website renders them, so an old or hand-edited row with another scheme never becomes a link. The venue map embed sends Google the site's origin only (`strict-origin-when-cross-origin`), never the address of an unlisted event.
+- CSV exports (`lib/csv.ts`) neutralise formula sigils at the start of a cell and after a `;` or TAB, and quote cells containing `;` or TAB, so readers that split on those characters see no formula either.
+- Heavy image work is bounded (`lib/imageWork.ts`): at most two sharp jobs at a time per process, two libvips threads each, certificate artwork stored lossy at A4 print size (3508 px; layers 2000 px), certificates always rendered at 3508 px. Rendered certificates, tickets and share cards are cached in process, keyed by everything drawn on them, and limited per IP (`certificateDownload` and `ticketDownload` 20 per minute, `ogImage` 60 share-card renders per minute). WebP dimension checks read lossy (VP8, little-endian), lossless (VP8L), and extended (VP8X) headers before decoding.
 - A per-request nonce protects scripts with a strict Content Security Policy. Normal application pages deny framing; the public `/embed/:orgSlug/:eventSlug` route is framable only by exact HTTPS origins in `ALLOWED_EMBED_ORIGINS`. It reuses the canonical public-event access checks and must not be used for ticket, account, dashboard, or administrative content.
 - Production responses include HSTS, frame denial, MIME sniffing protection, a permissions policy, and a strict referrer policy.
 - Server Actions default to same-origin requests, with an explicit trusted-origin allowlist when required.
@@ -85,8 +88,9 @@ This page documents implemented controls and security boundaries. It is not a su
 
 ## Data privacy
 
-- Certificate-disabled feedback stores answers without email or RSVP identity and allows repeat anonymous submissions.
-- Certificate-enabled feedback requires an email matching a confirmed RSVP, links the response for certificate generation, and allows repeat submissions.
+- The public feedback form has the event page's audience: the page (`/:orgSlug/:eventSlug/feedback`), the mobile form endpoint and `POST /api/feedback` all go through `canReachFeedbackForm` (`lib/feedback.ts`, built on `resolvePublicEventAccessForUser`). The event must be published with its website released, and an invite-only event's form opens only to a signed-in invited viewer, an organiser of the event, or the holder of a personal feedback link (`?t=`, the ticket token of a confirmed registration of that event); everyone else gets the same answer as for an event that does not exist.
+- Certificate-disabled feedback stores answers without email or RSVP identity and allows repeat anonymous submissions. The viewer's identity only decides access and is never stored.
+- Certificate-enabled feedback never identifies anyone by a typed email address. The guest's personal feedback link or the signed-in viewer's own registration links the response and returns the certificate token at once. Otherwise the answers are stored without identity, every address gets the same answer (no attendance oracle), and when the address belongs to an eligible registration, that registration's own address is sent a signed, 14-day link (`lib/feedbackCertificateClaim.ts`, HMAC with `AUTH_SECRET`, ids only, outbox kind `feedback-certificate` holding ids, not the link). The link opens a page that changes nothing until the guest confirms, so mail scanners cannot claim; confirming links that one response and issues the certificate. At most three such emails per registration per hour (`certificateMail`). Organisers can limit certificates to guests who checked in (`EventFeedbackForm.certificateRequiresCheckIn`, off by default). `certificateToken` has no default, so an insert that omits it cannot mint a token.
 - Feedback mode, eligibility, typed answers, and response creation are one locked transaction. PostgreSQL forbids partial identity/certificate linkage, while immutable question snapshots keep historical answers meaningful after form maintenance.
 - Registration counts are omitted from public payloads when the organiser disables count display.
 - The personal data export (`GET /api/exports/account`) resolves the user only from the session, returns allow-listed fields of the user's own profile, memberships, registrations (with the user's own attendance confirmation answer: when asked, the reply, when replied, and the note), feedback, co-organiser roles, and hackathon projects (without any disqualification reason), excludes passwords, hashes, MFA material, and every bearer token, is sent `private, no-store`, and is audited as `ACCOUNT_DATA_EXPORTED`.
@@ -111,7 +115,13 @@ This page documents implemented controls and security boundaries. It is not a su
 - Asset buckets are private; only generated organisation-bound WebP derivatives
   are delivered through the application key allowlist. Uploads are signature-
   checked, decoded under a hard pixel limit, single-frame enforced, resized,
-  metadata-stripped, and re-encoded before storage.
+  metadata-stripped, and re-encoded before storage. Uploads are deleted once
+  nothing uses them (`lib/uploadCleanup.ts`): right after a save replaces or
+  clears a profile photo, organisation or page logo, cover, speaker, sponsor or
+  crew photo; by an hourly retention sweep for anything unused for more than a
+  day; and every object under `organisations/<id>/` when the organisation is
+  deleted. A file still referenced by any image column, certificate design or
+  issued certificate is kept.
 - Capability-bearing outbox rows are deleted after delivery, expiry, or terminal
   failure. Queue/heartbeat failures persist only normalized error class/code,
   and retries use a stable non-sensitive Message-ID under lease-owned state
@@ -144,7 +154,7 @@ Store secrets in a deployment secrets manager. Use a least-privileged database r
 - `WEBHOOKS_ALLOW_PRIVATE_TARGETS=1` (development and CI only) lifts the webhook SSRF rules; a production server ignores it unless both `CI=true` and `ALLOW_INSECURE_PRODUCTION_TESTS=1` are set, and `npm run production:check` refuses it outside that mode. Never set any of the three in production.
 - `TRUSTED_PROXY_IP_HEADER` must name the header the edge overwrites (for example `cf-connecting-ip` behind Cloudflare). If it names a header the edge does not set, every visitor shares one per-IP rate-limit identity, and real users are throttled together (sign-in allows 10 attempts a minute per IP).
 
-- Certificate eligibility currently proves knowledge of the confirmed attendee email, not control of that inbox. Add a one-time emailed verification link if certificates carry material value or personal information.
+- Certificates go to whoever holds the guest's ticket token (personal feedback link) or controls the registered inbox. Old feedback links without a token no longer show a certificate on screen; guests use the emailed link or the **Give feedback** button on their ticket page.
 - Google OAuth accounts do not use the application's normal sign-in TOTP challenge, but an account must enroll application TOTP before it can enter the super-admin panel.
 - Current automated coverage is broad in scope but low in percentage; expand authorization and mutation-path tests before making a high-assurance claim.
 - Application controls cannot replace CDN/WAF configuration, patch management, database backups, restore drills, alerting, access reviews, and incident response.

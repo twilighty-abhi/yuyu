@@ -14,6 +14,7 @@ vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.7",
   checkRateLimitById: mocks.limitById,
   checkRateLimit: mocks.limit,
+  checkRegistrationRateLimit: async () => true,
 }));
 
 import { POST } from "@/app/api/rsvp/route";

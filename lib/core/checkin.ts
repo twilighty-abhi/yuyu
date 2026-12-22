@@ -16,7 +16,7 @@ import {
 } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isUserRateLimited } from "@/lib/actionRateLimit";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "@/lib/core/walkInEntry";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
@@ -111,7 +111,8 @@ async function requireOrgMemberForEvent(
     return { ok: false as const, error: "You must be signed in." };
   }
   const session = { user: { id: actorUserId } };
-  if (await isActionRateLimited("checkin", session.user.id)) {
+  // Per operator, not per venue IP: every gate device shares the venue network.
+  if (await isUserRateLimited("checkinUser", session.user.id)) {
     return { ok: false as const, error: "Too many check-in requests. Please try again shortly." };
   }
   const org = await prisma.organisation.findUnique({

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const session = vi.hoisted(() => ({ userId: null as string | null }));
 const audit = vi.hoisted(() => ({ events: [] as Array<{ action: string; metadata?: Record<string, unknown> }> }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (session.userId ? { user: { id: session.userId } } : null) }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: async (event: { action: string; metadata?: Record<string, unknown> }) => void audit.events.push(event) }));
 vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: async () => "https://events.example.test" }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));

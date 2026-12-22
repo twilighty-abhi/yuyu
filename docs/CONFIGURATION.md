@@ -13,7 +13,7 @@ Blank values (for example `SMTP_HOST=""` left over from `.env.example`) are trea
 | `DATABASE_URL` | Required | PostgreSQL URL. Production requires `sslmode=require&sslaccept=strict`; see [Database TLS](#database-tls) |
 | `DATABASE_TLS_ALLOW_UNVERIFIED` | Avoid | `1` accepts `sslmode=require` without `sslaccept=strict`: encrypted, but the server certificate is not verified. Only for a provider whose certificate cannot be verified. The server and `npm run production:check` print a warning while it is set |
 | `AUTH_SECRET` | Required | Auth.js signing/encryption secret, at least 32 characters |
-| `AUTH_URL` | Required | Canonical Auth.js HTTPS origin |
+| `AUTH_URL` | Required | Canonical Auth.js HTTPS origin. Auth.js is configured to trust the request's `Host` header (`trustHost` in `lib/auth.ts`), which is what makes LAN and tunnel development work without this variable. In production the startup check refuses to start without it, and Auth.js then builds its callback URLs from this origin instead of from a header the client sends. Never run a reachable server without it |
 | `NEXT_PUBLIC_BASE_URL` | Required | Public link origin; must exactly match `AUTH_URL`. Sent emails also use it to make site-relative images and links (event cover, organisation logo, event page) absolute; without it those are left out of delivered broadcasts, while the dashboard preview still renders them |
 | `AUTH_GOOGLE_ID` | Legacy fallback | Google OAuth client ID; configure new instances in Super admin → Settings |
 | `AUTH_GOOGLE_SECRET` | Legacy fallback | Google OAuth client secret; configure new instances in Super admin → Settings |
@@ -65,6 +65,8 @@ https://events.example.com/api/auth/callback/google
 
 Leave `ALLOWED_ACTION_ORIGINS` empty when browsers reach the application on this same hostname. Configure it only if a trusted CDN or reverse proxy uses a different host for Server Action requests.
 
+`ALLOWED_ACTION_ORIGINS` is a **build-time** setting. `next.config.ts` reads it and `next build` freezes the result into the standalone server, so it must be in the environment of the build. Adding it to the runtime environment of an image that is already built (a Kubernetes Secret, `--env-file`, the Compose `env_file`) changes nothing: Server Actions from the other host keep failing, because the server still accepts same-origin requests only. The shipped `Dockerfile` passes only `NEXT_PUBLIC_BASE_URL` into the build; to use this setting with a container image, add `ARG ALLOWED_ACTION_ORIGINS` and `ENV ALLOWED_ACTION_ORIGINS=$ALLOWED_ACTION_ORIGINS` to the `builder` stage and pass `--build-arg`, or build outside Docker with the variable exported. Each entry lets that host submit Server Actions on behalf of signed-in users, so list only hosts you control.
+
 ### Changing the public domain
 
 When the application moves to a new hostname, update `AUTH_URL` and `NEXT_PUBLIC_BASE_URL`, update the Google OAuth callback/origin if used, then rebuild and deploy because `NEXT_PUBLIC_BASE_URL` is build-visible. Update DNS, TLS, the CDN/WAF, scheduler and uptime-monitor targets, and any reverse-proxy host allowlists at the same time.
@@ -96,9 +98,9 @@ It reports which stored values cannot be decrypted, never printing them, and exi
 | --- | --- | --- |
 | `REDIS_URL` | Required | Distributed rate limiter and pub/sub for live ticket check-in across replicas; production requires `rediss://` |
 | `TRUSTED_PROXY_IP_HEADER` | Required | One of `cf-connecting-ip`, `x-forwarded-for`, or `x-real-ip`; the edge must overwrite it |
-| `ALLOWED_ACTION_ORIGINS` | Optional | Comma-separated trusted proxy/CDN hosts allowed to invoke Server Actions |
+| `ALLOWED_ACTION_ORIGINS` | Optional, build time | Comma-separated trusted proxy/CDN hosts allowed to invoke Server Actions. Read only by `next build`; see [the deployment example](#deployment-example-eventsexamplecom) |
 | `ALLOWED_EMBED_ORIGINS` | Optional | Exact HTTPS origins permitted to frame public event embeds; blank disables cross-site framing |
-| `NEXT_DEV_ALLOWED_ORIGINS` | Development only | Comma-separated LAN hosts permitted to request development assets, in addition to the built-in `127.0.0.1` and `*.trycloudflare.com` (Cloudflare quick tunnels for phone testing; `next.config.ts`) |
+| `NEXT_DEV_ALLOWED_ORIGINS` | Development only | Comma-separated LAN hosts permitted to request development assets, in addition to the built-in `127.0.0.1` and `*.trycloudflare.com` (Cloudflare quick tunnels for phone testing; `next.config.ts`). The wildcard is always on and matches every quick-tunnel host, not only your own, so the development server (`npm run dev`) must not be exposed with data that matters. A production build ignores both |
 
 Do not expose the application directly while trusting a client-controlled forwarding header.
 
@@ -185,7 +187,7 @@ Webhook signing secrets are encrypted with a domain-separated key derived from `
 
 ## Test-only bypass
 
-`ALLOW_INSECURE_PRODUCTION_TESTS=1` has an effect only when `CI=true`. Together they permit local HTTP, non-TLS test services, the controlled in-memory Redis fallback, and `WEBHOOKS_ALLOW_PRIVATE_TARGETS` while exercising a production build. Never configure this pair in a deployed environment. While it is set, `npm run production:check` prints a warning and reports "passed IN INSECURE TEST MODE", and the server announces it at every start: as an error in the log and on the operational alerts webhook unless it runs on a GitHub Actions runner, and as "Insecure test mode ON" under Super admin → Monitoring.
+`ALLOW_INSECURE_PRODUCTION_TESTS=1` has an effect only when `CI=true`. Together they permit local HTTP, non-TLS test services, the controlled in-memory Redis fallback, and `WEBHOOKS_ALLOW_PRIVATE_TARGETS` while exercising a production build. Never configure this pair in a deployed environment. While it is set, `npm run production:check` refuses to pass unless it is run as `npm run production:check -- --allow-insecure-test-mode` (the Quality gate does this); with the flag it prints a warning and reports "passed IN INSECURE TEST MODE". The server still starts in this mode, but announces it at every start: as an error in the log and on the operational alerts webhook unless it runs on a GitHub Actions runner, and as "Insecure test mode ON" under Super admin → Monitoring.
 
 ## Single-host staging
 

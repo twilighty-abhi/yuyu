@@ -73,8 +73,11 @@ docker build \
 ```
 
 Export `NEXT_PUBLIC_BASE_URL` with the production HTTPS origin before building.
-It is compiled into the image and must match the runtime canonical URL. It is
-the only build-visible setting: SMTP, Google SSO, backup posture, and alerts
+It is compiled into the image and must match the runtime canonical URL. Two
+settings are build-visible: this one, and `ALLOWED_ACTION_ORIGINS`, which the
+Dockerfile does not pass into the build (see
+[Configuration](CONFIGURATION.md#deployment-example-eventsexamplecom); setting
+it only at runtime has no effect). SMTP, Google SSO, backup posture, and alerts
 saved in Super admin → Settings are read from the database at runtime and never
 require a rebuild or restart.
 

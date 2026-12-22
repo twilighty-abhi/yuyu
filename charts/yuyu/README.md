@@ -33,7 +33,7 @@ The Secret is loaded with `envFrom` into every application pod, so all of them r
 
 The migration Job does not get the whole Secret. It receives only the keys listed in `migration.secretKeys` (default: `DATABASE_URL`), plus `MFA_ENCRYPTION_KEY` when `migration.checkInstanceSecrets=true`; see [Migration Job settings](#migration-job-settings).
 
-`EMAIL_FROM`, `SMTP_*`, and `AUTH_GOOGLE_*` are optional fallbacks. Settings saved in Super admin → Settings are stored in PostgreSQL and read on every send/sign-in, so they apply to all replicas immediately with no rollout; once SMTP is saved there, the environment SMTP values are ignored entirely. `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` must be the same HTTPS origin as the ingress host, and `NEXT_PUBLIC_BASE_URL` is also baked into the image at build time.
+`EMAIL_FROM`, `SMTP_*`, and `AUTH_GOOGLE_*` are optional fallbacks. Settings saved in Super admin → Settings are stored in PostgreSQL and read on every send/sign-in, so they apply to all replicas immediately with no rollout; once SMTP is saved there, the environment SMTP values are ignored entirely. `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` must be the same HTTPS origin as the ingress host, and `NEXT_PUBLIC_BASE_URL` is also baked into the image at build time. `ALLOWED_ACTION_ORIGINS` is read only at build time: putting it in this Secret has no effect on an image that is already built (see `docs/CONFIGURATION.md`).
 
 ## Install
 

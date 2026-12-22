@@ -24,7 +24,7 @@ export type GroupEventItem = {
   registrations: number;
 };
 
-export type GroupCandidateItem = { id: string; title: string; when: string; reason: string | null };
+export type GroupCandidateItem = { id: string; title: string; when: string; reason: string | null; isPublished?: boolean };
 
 const ROLES: EventGroupRole[] = ["MAIN_ENTRY", "ACTIVITY"];
 
@@ -139,6 +139,9 @@ export function GroupEventsManager(props: { organisationSlug: string; groupId: s
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-ink">{item.title}</p>
                       <p className="text-caption text-ink-muted">{item.when}</p>
+                      {item.isPublished ? (
+                        <p className="text-caption text-warning-fg">Published: adding it closes sign-ups on its own page. People will register through the group.</p>
+                      ) : null}
                     </div>
                     <div className="flex items-center gap-2">
                       <RoleSelect label={`Role for ${item.title}`} value={role} disabled={pending} onChange={(next) => setNewRoles((current) => ({ ...current, [item.id]: next }))} />

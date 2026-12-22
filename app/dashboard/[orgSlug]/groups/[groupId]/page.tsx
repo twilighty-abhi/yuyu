@@ -76,6 +76,7 @@ export default async function EventGroupPage({ params }: Props) {
           title: candidate.title,
           when: formatDayTime(candidate.startDateTime, candidate.timezone),
           reason: candidate.reason,
+          isPublished: candidate.isPublished,
         }))}
       />
 

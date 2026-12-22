@@ -315,6 +315,8 @@ export type GroupCandidateRow = {
   title: string;
   startDateTime: string;
   timezone: string;
+  /** Published events take sign-ups on their own page until they join a group. */
+  isPublished: boolean;
   /** Null when the event can join; otherwise why it can't. */
   reason: string | null;
 };
@@ -344,6 +346,7 @@ export async function listGroupCandidates(organisationId: string, now: Date = ne
     title: event.title,
     startDateTime: event.startDateTime.toISOString(),
     timezone: event.timezone,
+    isPublished: event.status === "PUBLISHED",
     reason: groupIneligibility({
       privacyType: event.privacyType,
       registrationMode: event.registrationMode,
@@ -528,10 +531,17 @@ export async function upsertGroupField(ctx: OrganiserGroupContext, groupId: stri
 }
 
 export async function deleteGroupField(ctx: OrganiserGroupContext, groupId: string, fieldId: string): Promise<GroupResult> {
-  const group = await prisma.eventGroup.findFirst({ where: { id: groupId, organisationId: ctx.organisationId }, select: { id: true } });
-  if (!group) return fail(NOT_FOUND);
-  const deleted = await prisma.eventGroupField.deleteMany({ where: { id: fieldId, groupId } });
-  if (deleted.count !== 1) return fail("Question not found.");
+  try {
+    // Same group lock as saving, so a "show only if" rule never points at a question deleted mid-save.
+    await prisma.$transaction(async (tx) => {
+      await lockGroup(tx, ctx, groupId);
+      const deleted = await tx.eventGroupField.deleteMany({ where: { id: fieldId, groupId } });
+      if (deleted.count !== 1) throw new GroupRefusal("Question not found.");
+    });
+  } catch (error) {
+    if (error instanceof GroupRefusal) return fail(error.message);
+    throw error;
+  }
   await audit(ctx, "EVENT_GROUP_FIELD_DELETED", "EventGroupField", fieldId, { groupId });
   return { ok: true, data: undefined };
 }

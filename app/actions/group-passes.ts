@@ -62,7 +62,7 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
 export async function lostPassAction(input: unknown): Promise<PassResult<{ message: string }>> {
   const email = typeof (input as { email?: unknown })?.email === "string" ? (input as { email: string }).email : undefined;
   // A limited request gets "try again" (not the usual reply), so the form never claims a link was sent.
-  if (await isPassManageLinkRateLimited(email)) return { ok: false, error: TOO_MANY };
+  if (await isPassManageLinkRateLimited(email)) return { ok: false, error: "Too many requests for a new link. Please try again later." };
   return requestLostPass(input);
 }
 

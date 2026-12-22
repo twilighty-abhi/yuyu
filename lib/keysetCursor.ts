@@ -9,6 +9,13 @@
 /** Ids as Prisma generates them (cuid) plus test-friendly ids. */
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
+/**
+ * The latest instant PostgreSQL `timestamp(3)` and every list query handle
+ * (9999-12-31T23:59:59.999Z). A later epoch made the keyset query fail with a
+ * server error instead of being refused as a bad cursor.
+ */
+const MAX_CURSOR_EPOCH_MS = 253_402_300_799_999;
+
 /** `<epoch ms>.<id>`, the same shape as the Teams view cursor. */
 export function encodeTimeCursor(row: { at: Date; id: string }): string {
   return `${row.at.getTime()}.${row.id}`;
@@ -18,8 +25,9 @@ export function decodeTimeCursor(cursor: string | null | undefined): { at: Date;
   if (!cursor) return null;
   const match = /^(\d{1,15})\.([A-Za-z0-9_-]{1,128})$/.exec(cursor);
   if (!match) return null;
-  const at = new Date(Number(match[1]));
-  return Number.isNaN(at.getTime()) ? null : { at, id: match[2]! };
+  const epochMs = Number(match[1]);
+  if (!Number.isSafeInteger(epochMs) || epochMs < 0 || epochMs > MAX_CURSOR_EPOCH_MS) return null;
+  return { at: new Date(epochMs), id: match[2]! };
 }
 
 function toBase64Url(value: string): string {

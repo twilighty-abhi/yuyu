@@ -20,7 +20,7 @@ Yuyu must not be released until every item below is complete and recorded in the
 1. Configure the canonical production hostname. Set both `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` to it (for example `https://events.example.com`); they must match exactly. Configure DNS, a valid TLS certificate, CDN/WAF origin routing, and the trusted proxy-IP header.
 2. If Google OAuth is enabled, register `https://events.example.com/api/auth/callback/google` (your hostname) as an authorized callback URL.
 3. Review and approve the pending Prisma migrations (see [Recent schema migrations](production-operations.md#recent-schema-migrations) and the [changelog](../CHANGELOG.md) upgrade notes); take a backup before applying them. For the first deploy over production `bf7a04d`, follow [Upgrading from production `bf7a04d`](#upgrading-from-production-bf7a04d).
-4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings.
+4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings. The same run warns, without failing, when the `SUPER_ADMIN_EMAIL` account has no authenticator; enrol one in Account → Security before go-live.
 5. Run `npm ci`, `npm run production:check`, `npm run db:deploy`, `npm run db:verify`, `npm run storage:migrate`, `npm run lint`, `npx tsc --noEmit`, `npm run test:coverage`, and `npm run build` in staging.
 6. Exercise auth, organisation permissions, RSVP capacity, duplicate RSVP, upload rejection, email delivery, and offline-check-in sync in staging. Publish a draft event from the Overview checklist and confirm its public page, RSVP, and short link work at once, and that an open ticket tears on check-in through the production proxy without waiting for its 15-second status check.
 7. Build an immutable image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` supplied as a BuildKit secret, inject that same value at runtime, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
@@ -251,6 +251,21 @@ and mobile responses unchanged on the migrated schema. It ignores crew,
 team, judging and attendance-confirmation data (it counts crew against
 capacity and treats team events as individual events), and its outbox worker
 marks any queued email of the new kinds `FAILED`.
+
+A release that includes the MFA key-derivation change writes new authenticator
+seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
+image cannot read either, so an account that turned two-step verification on
+after that upgrade cannot pass the code step on the older image (and the
+super-admin step-up fails for it). Seeds stored earlier are left unchanged
+and keep working on both. Before an image-only rollback past that change,
+count the affected accounts:
+
+```sql
+SELECT count(*) FROM "User" WHERE "mfaSecretEncrypted" LIKE 'v2.%';
+```
+
+When it is not 0, roll forward instead, or accept that those users must set
+two-step verification up again after an operator clears it for them.
 
 **Restore the backup** once new-feature data exists. This discards
 everything written since the backup.

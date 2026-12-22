@@ -63,4 +63,22 @@ describe("account profile actions", () => {
       fieldErrors: { profileImageUrl: ["Choose an uploaded profile image"] },
     });
   });
+
+  it.each([
+    ["a line break", "Owner\r\nBcc: someone@example.test"],
+    ["a NUL character", "Owner\u0000"],
+    ["angle brackets", "<b>Owner</b>"],
+  ])("refuses a name with %s, as for attendee names", async (_label, name) => {
+    await expect(updateAccountProfile({ name, profileImageUrl: "" })).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { name: ["Enter a valid name"] },
+    });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps accepting ordinary names in any script", async () => {
+    for (const name of ["Anaïs O'Brien-Núñez", "李小龍", "Priya K."]) {
+      await expect(updateAccountProfile({ name, profileImageUrl: "" })).resolves.toMatchObject({ ok: true });
+    }
+  });
 });

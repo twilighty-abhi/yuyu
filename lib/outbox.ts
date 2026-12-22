@@ -15,6 +15,7 @@ import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
+import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
@@ -232,6 +233,11 @@ export async function enqueueEmailVerification(
   return client.outboxMessage.create({
     data: { kind: "email-verification", payload: payload as Prisma.InputJsonValue },
   });
+}
+
+/** Tells an account owner that second-factor code entry was paused (lib/mfaLockout.ts). No link or code. */
+export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string; surface: MfaLockoutSurface }) {
+  return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
 }
 
 function isBoundedString(value: unknown, max: number): value is string {
@@ -563,7 +569,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -893,6 +899,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           continue;
         }
         await sendEmailVerificationEmail({ ...payload, messageId: stableMessageId });
+      } else if (message.kind === "mfa-lockout-notice") {
+        const payload = message.payload as Record<string, unknown> | null;
+        if (!payload || typeof payload !== "object" || Array.isArray(payload) || !isEmail(payload.to)) throw new PermanentOutboxError();
+        // A row without a surface (none exist yet) reads as a sign-in.
+        await sendMfaLockoutNoticeEmail({ to: payload.to, surface: isMfaLockoutSurface(payload.surface) ? payload.surface : "sign_in", messageId: stableMessageId });
       } else if (message.kind === "event-invite") {
         const payload = asEventInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

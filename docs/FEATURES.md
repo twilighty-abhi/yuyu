@@ -138,6 +138,7 @@ Organisers can put several one-off events into an event group, such as the days 
 - **The booking's manage page** at `/pass/manage/:token`: add events or cancel them (the waitlist moves up as for any cancellation). One confirmation email per booking links the pass and the manage page.
 - **Same email twice, or a lost pass:** nothing about the booking is shown; a fresh manage link is emailed to that address, and the reply is the same whether or not a booking exists. Rate limited per IP address and per email.
 - Registrations that bypass the group (`POST /api/rsvp`, the mobile app, the embed, manual add) are refused with code `PASS_REQUIRED`.
+- **Walk-ins:** an event in a group can be **Registration only** (default), **Walk-in only** or **Registration and walk-in**, with optional places held back from online registration. Scanning a pass with no registration there adds the person and checks them in while there is room, under the event row lock; when full the desk shows **Full** with the count, and check-in staff (or a door station allowed to) can override, recorded in the audit log. Undoing a walk-in frees the place. Walk-ins need a connection.
 
 ## Hackathon submissions, judging, and results
 

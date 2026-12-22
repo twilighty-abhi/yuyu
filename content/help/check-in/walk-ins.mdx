@@ -1,0 +1,48 @@
+Some events need no sign-up: an open workshop, a drop-in demo, a talk with a door count. In an event group, everyone already carries one pass with one QR code, so you can let people in by scanning that pass at the door. Each scan adds the person to the event and checks them in, until the event is full.
+
+It's off unless you turn it on. Events outside an event group, and grouped events left on **Registration only**, never add anyone by a scan.
+
+## Choosing how people get in
+
+<Steps>
+
+1. Open an event that is in an event group and choose the **Check-in** tab.
+2. In **Check-in settings**, pick an option under **Entry**.
+3. For **Registration and walk-in**, optionally enter **Places held for walk-ins** and select **Save places**.
+
+</Steps>
+
+| Entry | Online registration | Scanning a pass at the door |
+| --- | --- | --- |
+| **Registration only** (default) | Yes | Checks in people who registered. Anyone else is "Not registered for this event". |
+| **Walk-in only** | No. The group page shows "No registration needed". | Adds the person and checks them in while there is room. |
+| **Registration and walk-in** | Yes, up to the capacity minus the places held for walk-ins | Adds the person and checks them in while there is room. |
+
+Walk-ins can use any free place up to the event's capacity, including places that online registration left empty. With no capacity, everyone with a pass for the group can walk in.
+
+<Callout kind="permission">Owners and admins, and co-organisers with **Edit details**, choose the entry. Only owners and admins decide what the door station may do.</Callout>
+
+## At the door
+
+Scan the pass, or type its code, as for any ticket. When the person isn't registered for this event, the desk shows **Add walk-in** with their name and how many places are taken. Select **Add and check in**.
+
+- **Someone on the waitlist** who is scanned while there is room gets **Confirm from the waitlist**: confirming gives them a place and checks them in.
+- **When the event is full**, the desk shows **Full** with the count, and nobody is added. Check-in staff can still select **Add over capacity** when you decide to let someone in; every override is recorded in the audit log.
+- **Scanning the same pass twice**, or on two phones at once, adds the person only once and checks them in once. The second scan says "Already checked in".
+- **Passes from another group** are refused as unknown tickets.
+
+Places are counted on the server at the moment of each scan, so several doors can scan at once without letting in more people than there are places.
+
+## The door station
+
+Volunteers on the [door station](/help/check-in/door-station) can only add walk-ins when an owner or admin turns on **Door station can add walk-ins**. **Door station can add walk-ins when full** also lets them add people over capacity; leave it off to keep the limit firm.
+
+## Undo
+
+Undoing a walk-in's check-in also removes the walk-in registration, so the place is free again for the next person. Undoing the check-in of someone who registered online keeps their registration, as before. On events with [separate check-in for each day](/help/check-in/daily-check-in), the walk-in registration goes only when no day's check-in is left.
+
+## Good to know
+
+- Walk-ins need a connection. When the desk is [offline](/help/check-in/offline), scanning a pass that isn't registered says so and nothing is queued. People who registered still check in offline as usual.
+- People without a pass can scan a poster with the group page's QR code and register there first.
+- A walk-in appears in the guest list and exports like any other registration for the event.

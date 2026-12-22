@@ -174,6 +174,11 @@ field, constraint, or cascade from a component alone.
   link shared by hand) only by an owner/admin; never add an automatic send
   for either. Crew registrations
   (`RSVP.isCrew`) never count against capacity or receive attendance checks.
+- Per-day check-in (`lib/checkInDays.ts`, `docs/DAILY_CHECK_IN.md`) is opt-in per
+  event: pass a `day` to `commitCheckInProjection`/`commitUndoCheckInProjection`
+  only for `Event.dailyCheckIn` events (resolve it with `resolveCheckInDay`),
+  keep `RSVP.checkedInAt` as the earliest remaining day, and never accept a
+  day from the public venue station.
 - Event groups (`lib/core/eventGroups.ts`, `docs/EVENT_GROUPS.md`) are
   owner/admin only and organisation-scoped. A grouped event registers only
   through its group: keep the `eventGroupId` checks in `reserveRsvp`,

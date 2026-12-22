@@ -46,7 +46,8 @@ function passCells(pass: PassDetails | null | undefined, name: string, groupFiel
     name,
     pass.booking.contactName,
     pass.booking.contactEmail,
-    pass.isMinor ? "Yes" : "No",
+    // "Removed" after the organiser removed personal details, not a false "No".
+    pass.booking.dataRemovedAt ? "Removed" : pass.isMinor ? "Yes" : "No",
     pass.guardianName ?? "",
     pass.guardianPhone ?? "",
     ...groupFields.map((field) => answers.get(field.id) ?? ""),

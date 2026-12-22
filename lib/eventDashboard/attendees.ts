@@ -48,7 +48,7 @@ export const passDetailsSelect = {
   guardianName: true,
   guardianPhone: true,
   answers: { select: groupAnswerSelect },
-  booking: { select: { contactName: true, contactEmail: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
+  booking: { select: { contactName: true, contactEmail: true, dataRemovedAt: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
 } satisfies Prisma.PassSelect;
 
 export type PassDetails = Prisma.PassGetPayload<{ select: typeof passDetailsSelect }>;
@@ -82,6 +82,12 @@ export function passGroupAnswers(pass: PassDetails): Array<{ fieldId: string; la
 /** Booking and guardian details shown with a pass registration (no group answers). */
 export function passBookingDetails(pass: PassDetails): Array<{ label: string; value: string }> {
   const details = [{ label: "Booked by", value: `${pass.booking.contactName} (${pass.booking.contactEmail})` }];
+  // After "Remove personal details" (docs/EVENT_GROUPS.md) say so, rather than
+  // showing blanks that read as "not a minor" or "no answers".
+  if (pass.booking.dataRemovedAt) {
+    details.push({ label: "Personal details", value: `Removed on ${pass.booking.dataRemovedAt.toISOString().slice(0, 10)}` });
+    return details;
+  }
   if (pass.isMinor) {
     details.push({ label: "Minor", value: "Yes" });
     if (pass.guardianName) details.push({ label: "Parent or guardian", value: pass.guardianName });

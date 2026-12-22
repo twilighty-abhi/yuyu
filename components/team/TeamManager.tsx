@@ -345,7 +345,7 @@ export function TeamManager(props: TeamManagerProps) {
       ) : null}
       {rejected ? (
         <Callout tone="danger">
-          The organisers declined this team, so it can&apos;t take new members or be changed. You can still remove members or disband the team.
+          The organisers declined this team, so it can&apos;t take new members or be changed. Ask the organisers if something needs to change.
         </Callout>
       ) : null}
 
@@ -390,7 +390,7 @@ export function TeamManager(props: TeamManagerProps) {
                   {member.checkedIn ? <Chip tone="success" size="sm" icon={<Check />}>Checked in</Chip> : null}
                 </div>
               </div>
-              {member.isLeader ? null : (
+              {member.isLeader || rejected ? null : (
                 <Menu>
                   <MenuTrigger asChild>
                     <IconButton label={`Actions for ${member.name}`} size="sm">
@@ -591,11 +591,11 @@ export function TeamManager(props: TeamManagerProps) {
         </Card>
       ) : null}
 
-      <DangerZone
+      {rejected ? null : <DangerZone
         title="Disband team"
         description="Cancels everyone's registration and deletes the team."
         action={<Button variant="danger" onClick={() => setConfirm({ kind: "disband" })}>Disband team…</Button>}
-      />
+      />}
 
       <ConfirmDialog
         open={confirm !== null}

@@ -105,7 +105,7 @@ export type JoinRequestActor =
 const TEAM_NOT_FOUND = "Team not found.";
 const NOT_A_TEAM_EVENT = "This event does not use team registration.";
 /** Leader management that only matters for a team that can still take part (rename, links, leadership, matching). */
-const TEAM_DECLINED = "The organisers declined this team, so it can't be changed. You can still remove members or disband it.";
+const TEAM_DECLINED = "The organisers declined this team, so it can't be changed.";
 export const INVITE_ONLY_ADD_REFUSED =
   "This event is invite-only. Share your team's join link instead; each person signs in with their invited account to join.";
 
@@ -367,6 +367,9 @@ export async function removeTeamMember(auth: TeamLeaderAuth, rsvpId: string): Pr
     if (!event) return fail(TEAM_NOT_FOUND);
     const team = await lockedLeaderTeam(tx, auth);
     if (!team) return fail(TEAM_NOT_FOUND);
+    // Removing or disbanding would delete the declined rows and free the
+    // members' keys to register again (Y-25): only organisers remove them.
+    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
     if (team.leaderRsvpId === rsvpId) return fail("You can't remove yourself. Transfer leadership or disband the team instead.");
     const member = await tx.rSVP.findFirst({
       where: { id: rsvpId, eventId: event.id, teamId: team.id },
@@ -497,6 +500,7 @@ export async function disbandTeam(auth: TeamLeaderAuth): Promise<TeamResult<{ ca
     if (!event) return fail(TEAM_NOT_FOUND);
     const team = await lockedLeaderTeam(tx, auth);
     if (!team) return fail(TEAM_NOT_FOUND);
+    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
     const checkedIn = await tx.rSVP.count({ where: { teamId: team.id, checkedInAt: { not: null } } });
     if (checkedIn > 0) return fail("Someone in this team has already checked in, so it can't be disbanded.");
     const members = await tx.rSVP.findMany({

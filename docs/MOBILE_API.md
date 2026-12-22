@@ -39,6 +39,16 @@ limits, emails and audit behaviour are identical.
   `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
   that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
   `INTERNAL_ERROR` (500).
+- Authentication failures come in two kinds. A bad access token or refresh
+  token always gets the same `UNAUTHENTICATED` (401) with no reason, whatever
+  is wrong with it. The sign-in endpoints answer with specific codes instead:
+  `POST /auth/login` uses `INVALID_REQUEST` (400, any wrong email, password or
+  second factor), `MFA_REQUIRED` (401) and `EMAIL_VERIFICATION_REQUIRED` (403)
+  only after a correct password, and `RATE_LIMITED` (429); `POST /auth/google`
+  uses `UNAUTHENTICATED` (401) for an ID token that fails verification and
+  `FORBIDDEN` (403) when Google sign-in is unavailable, account creation is
+  disabled or linking is refused. Do not refresh or sign out in response to a
+  sign-in error; show its message.
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
   - `TEAM_MEMBER` (409): an individual approve, reject, promote or re-accept

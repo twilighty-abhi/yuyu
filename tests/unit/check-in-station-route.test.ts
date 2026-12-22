@@ -41,6 +41,8 @@ vi.mock("@/lib/checkInStation", () => ({
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// "Check in all" (lib/core/checkin.ts) is covered by tests/integration/booking-checkin-anywhere.db.test.ts.
+vi.mock("@/lib/core/checkin", () => ({ checkInBookingInContext: vi.fn(), loadBookingCompanions: async () => [] }));
 
 import { POST } from "@/app/api/check-in/station/route";
 

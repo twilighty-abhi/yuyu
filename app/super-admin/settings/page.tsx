@@ -5,6 +5,7 @@ import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
+import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
 import { instanceLogoFromKey } from "@/lib/instanceBranding";
 import { PageHeader } from "@/components/ui/display";
@@ -77,7 +78,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, operational alerts, and the public hosting credit for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, operational alerts, the public hosting credit and the privacy page for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
       <InstanceBrandingSettingsForm
         initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
@@ -111,6 +112,15 @@ export default async function SuperAdminSettingsPage() {
           url: settings?.hostingCreditUrl ?? "",
           description: settings?.hostingCreditDescription ?? "",
           showLogo: settings?.hostingCreditShowLogo ?? true,
+        }}
+      />
+      {/* Saved values only; blank fields keep the built-in policy (lib/privacyPolicy.ts). */}
+      <PrivacySettingsForm
+        initial={{
+          operatorName: settings?.privacyOperatorName ?? "",
+          contactEmail: settings?.privacyContactEmail ?? "",
+          childrenEnabled: settings?.privacyChildrenEnabled ?? false,
+          childrenText: settings?.privacyChildrenText ?? "",
         }}
       />
     </div>

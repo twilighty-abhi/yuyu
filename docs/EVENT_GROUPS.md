@@ -361,6 +361,7 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `EventGroup.accentColor` | Optional `#rrggbb` accent for the public group page and pass pages; null uses Yuyu's default. |
 | `PassBooking` | One contact in one group: name, normalised email (unique per group), optional signed-in `userId`, `manageTokenHash` (unique), guardian consent time and wording version. Cascades from the group. |
 | `Pass` | One person: booking, group, name, `isMinor`, guardian name and phone (only when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
+| `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
 
@@ -488,7 +489,48 @@ the number of detached events), `EVENT_GROUP_EVENT_ADDED` and
 `EVENT_GROUP_ROLE_CHANGED` (event id and role), `EVENT_GROUP_EVENT_REMOVED`,
 `EVENT_GROUP_FIELD_CREATED`, `EVENT_GROUP_FIELD_UPDATED`,
 `EVENT_GROUP_FIELD_DELETED`, `EVENT_GROUP_FIELDS_REORDERED`,
-`EVENT_GROUP_PUBLISHED` and `EVENT_GROUP_UNPUBLISHED`.
+`EVENT_GROUP_PUBLISHED`, `EVENT_GROUP_UNPUBLISHED` and
+`EVENT_GROUP_PERSONAL_DATA_REMOVED` (counts only).
+
+## Removing personal details
+
+Once a group is over, its owners and admins can delete the personal details
+collected through it that are not needed for attendance records
+(`removeGroupPersonalData` in `lib/core/groupPersonalData.ts`; **Remove
+personal details** at the foot of the group's page, behind a confirmation).
+
+| Removed | Kept |
+| --- | --- |
+| Each pass's minor flag (`isMinor` becomes false), guardian name and guardian phone | Bookings with the contact's name and email, passes and their names and QR codes |
+| Each booking's guardian consent time and wording version | Every registration, its status and check-in time |
+| Every answer to the group's questions (`PassAnswer`), per person and per booking | Check-in history, per-day check-ins and check-in list records, so attendance counts and reports don't change |
+
+Rules:
+
+- **Only after the end.** It is refused until both the group's end and the
+  end of its last event have passed ("You can remove personal details once
+  the group and all its events have ended.").
+- **Owners and admins, one organisation.** The same gate as every group
+  action; a group of another organisation is "Event group not found."
+- **One transaction under the group row lock** (`FOR UPDATE`), which also
+  waits for any booking in flight.
+- **Idempotent.** Running it again removes nothing more, says so, and keeps
+  the first removal time.
+- **Says what it removed**: how many people's minor and guardian details,
+  consent records and answers.
+- **Marks the data as removed.** `EventGroup.personalDataRemovedAt` records
+  when (shown on the group page) and each booking gets
+  `PassBooking.dataRemovedAt`, so the personal data export reports
+  `personalDetailsRemovedAt` and `isMinor: null` ("no longer known") rather
+  than blanks that look as if nothing was ever asked. Any future guest list
+  column or CSV that shows these fields must do the same.
+- **Audited without personal data**: `EVENT_GROUP_PERSONAL_DATA_REMOVED`
+  with the three counts.
+
+It is an organiser's action, never automatic, and no migration removes
+anything. The privacy page's optional children's section (super-admin
+settings, see [Configuration](CONFIGURATION.md#privacy-page)) describes this
+step to the people registering.
 
 ## Planned
 
@@ -515,6 +557,9 @@ only promise.
   emails, lost passes, the pass and manage pages) and
   `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
   slugs, guest edits, Undo, feedback, attendance confirmation).
+- PostgreSQL: `tests/integration/group-personal-data.db.test.ts` (removing
+  personal details: roles, tenant isolation, refused before the end, what is
+  removed and kept, idempotence, audit, the personal data export).
 - PostgreSQL: `tests/integration/pass-scan.db.test.ts` (one pass at three
   events, already checked in, `NOT_REGISTERED`, other groups and
   organisations, old tickets, PIN station, lists, offline roster, badges,

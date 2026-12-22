@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import { decode } from "next-auth/jwt";
+import { isSessionCookieName, sessionCookieName } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE, readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 
 /*
@@ -14,25 +15,22 @@ import { CHECK_IN_STATION_COOKIE, readSignedStationProof, stationRateLimitKey } 
  * strict per-IP limits. This never authorises anything.
  */
 
-const SESSION_COOKIE = /^((?:__Host-|__Secure-)?yuyu\.session-token\.v2)(?:\.(\d+))?$/;
-
-/** The Auth.js session token, reassembling a chunked cookie (`name.0`, `name.1`, ...). */
+/**
+ * The Auth.js session token, reassembling a chunked cookie (`name.0`, `name.1`, ...).
+ * Only the configured name counts (lib/sessionCookieName.ts): on HTTPS a
+ * leftover unprefixed cookie is not a per-user identity.
+ */
 function sessionToken(request: NextRequest): { salt: string; token: string } | null {
-  const groups = new Map<string, Array<{ index: number; value: string }>>();
+  const salt = sessionCookieName();
+  const parts: Array<{ index: number; value: string }> = [];
   for (const { name, value } of request.cookies.getAll()) {
-    const match = SESSION_COOKIE.exec(name);
-    if (!match) continue;
-    const list = groups.get(match[1]!) ?? [];
-    list.push({ index: match[2] === undefined ? -1 : Number(match[2]), value });
-    groups.set(match[1]!, list);
+    if (!isSessionCookieName(name)) continue;
+    parts.push({ index: name === salt ? -1 : Number(name.slice(salt.length + 1)), value });
   }
-  for (const [salt, parts] of groups) {
-    const whole = parts.find((part) => part.index === -1);
-    if (whole) return { salt, token: whole.value };
-    const token = parts.sort((a, b) => a.index - b.index).map((part) => part.value).join("");
-    if (token) return { salt, token };
-  }
-  return null;
+  const whole = parts.find((part) => part.index === -1);
+  if (whole) return { salt, token: whole.value };
+  const token = parts.sort((a, b) => a.index - b.index).map((part) => part.value).join("");
+  return token ? { salt, token } : null;
 }
 
 async function verifiedUserKey(request: NextRequest): Promise<string | null> {

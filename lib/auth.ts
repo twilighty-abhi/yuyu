@@ -12,6 +12,9 @@ import { logAuthError } from "@/lib/authLogger";
 import { cookies } from "next/headers";
 import { SUPER_ADMIN_MFA_COOKIE } from "@/lib/superAdminMfa";
 import { endWebSession, isWebSessionLive, startWebSession, WEB_SESSION_IDLE_SECONDS, webSessionCookie } from "@/lib/webSession";
+import { knownDeviceCookieName, knownDeviceCookieOptions, knownDeviceCookieValue } from "@/lib/knownDevice";
+import { logOpsError } from "@/lib/opsAlerts";
+import { isHttpsAuthUrl, LEGACY_SESSION_COOKIE } from "@/lib/sessionCookieName";
 
 /**
  * This code is returned only after the supplied password is valid. It lets the
@@ -157,6 +160,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         // Auth.js creates or links the adapter user after callbacks.signIn.
         await prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
       }
+      // Remember that this browser has signed in to the account, so the
+      // account-wide password limit never refuses it (lib/knownDevice.ts).
+      if (user.id && user.email) {
+        try {
+          const jar = await cookies();
+          const name = knownDeviceCookieName();
+          jar.set(name, knownDeviceCookieValue(jar.get(name)?.value, user.id, user.email), knownDeviceCookieOptions());
+          // On HTTPS, drop a session cookie left from before the __Host- prefix.
+          if (isHttpsAuthUrl()) {
+            for (const { name: stale } of jar.getAll()) {
+              if (stale === LEGACY_SESSION_COOKIE || stale.startsWith(`${LEGACY_SESSION_COOKIE}.`)) jar.delete(stale);
+            }
+          }
+        } catch { /* not inside a request */ }
+      }
     },
     async signOut(message) {
       // The super-admin step-up proof is bound to the sign-in and dies with
@@ -168,7 +186,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
       // JWT sessions: Auth.js passes the decoded token of the cookie it is
       // about to clear. End that sign-in for every copy of the cookie.
       const token = "token" in message ? (message.token as { sessionId?: unknown } | null) : null;
-      await endWebSession(token?.sessionId);
+      // Auth.js clears the cookie even if this throws, so a failure must not
+      // pass silently: copies of the cookie would stay valid. Retry once.
+      try {
+        await endWebSession(token?.sessionId);
+      } catch {
+        try {
+          await endWebSession(token?.sessionId);
+        } catch (error) {
+          logOpsError("[auth] Could not end a web session at sign-out", { level: "error", source: "auth", title: "Sign-out could not end the web session", error });
+        }
+      }
     },
   },
   };

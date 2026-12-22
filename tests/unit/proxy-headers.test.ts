@@ -71,10 +71,15 @@ describe("capability page caching", () => {
   });
 
   it("marks any page no-store for a signed-in request", async () => {
-    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc", "__Host-yuyu.session-token.v2=abc", "__Host-yuyu.session-token.v2.1=abc"]) {
-      const response = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie } }));
-      expect(response.headers.get("cache-control"), cookie).toContain("no-store");
-    }
+    const noStore = async (cookie: string) =>
+      (await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie } }))).headers.get("cache-control")?.includes("no-store");
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    for (const cookie of ["yuyu.session-token.v2=abc", "yuyu.session-token.v2.0=abc"]) expect(await noStore(cookie), cookie).toBe(true);
+    // HTTPS deployments use only the __Host- name; a leftover unprefixed cookie is not a session.
+    vi.stubEnv("AUTH_URL", "https://events.example.test");
+    for (const cookie of ["__Host-yuyu.session-token.v2=abc", "__Host-yuyu.session-token.v2.1=abc"]) expect(await noStore(cookie), cookie).toBe(true);
+    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc", "__Host-yuyu.session-token.v2.x=abc"]) expect(await noStore(cookie), cookie).toBe(false);
+    vi.unstubAllEnvs();
     const other = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie: "theme=dark" } }));
     expect(other.headers.get("cache-control")).toBe("no-transform");
   });

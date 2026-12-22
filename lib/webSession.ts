@@ -2,6 +2,7 @@ import "server-only";
 
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
+import { isHttpsAuthUrl, sessionCookieName } from "@/lib/sessionCookieName";
 
 /*
  * Server-side record of every web sign-in.
@@ -23,8 +24,6 @@ export const WEB_SESSION_IDLE_SECONDS = 14 * 24 * 60 * 60;
 /** A web session ends this long after sign-in, however active it is. */
 export const WEB_SESSION_ABSOLUTE_SECONDS = 30 * 24 * 60 * 60;
 
-const SESSION_COOKIE = "yuyu.session-token.v2";
-
 /**
  * Session cookie name and attributes. On an HTTPS deployment (always the case
  * in production, lib/env.ts) the name carries the `__Host-` prefix, so the
@@ -35,9 +34,9 @@ const SESSION_COOKIE = "yuyu.session-token.v2";
  * and CI servers keep the unprefixed name.
  */
 export function webSessionCookie(authUrl = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL) {
-  if (!authUrl?.trim().toLowerCase().startsWith("https://")) return { name: SESSION_COOKIE };
+  if (!isHttpsAuthUrl(authUrl)) return { name: sessionCookieName(authUrl) };
   return {
-    name: `__Host-${SESSION_COOKIE}`,
+    name: sessionCookieName(authUrl),
     options: { httpOnly: true, sameSite: "lax" as const, path: "/", secure: true },
   };
 }

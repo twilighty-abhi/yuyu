@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import crypto from "crypto";
 import { checkRateLimit, checkRateLimitById, getClientIp } from "@/lib/rateLimit";
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
+import { isSessionCookieName } from "@/lib/sessionCookieName";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -63,7 +64,7 @@ function isNoStorePage(pathname: string): boolean {
  * stored either.
  */
 function hasSessionCookie(request: NextRequest): boolean {
-  return request.cookies.getAll().some(({ name }) => /^(?:__Host-|__Secure-)?yuyu\.session-token\.v2(?:\.\d+)?$/.test(name));
+  return request.cookies.getAll().some(({ name }) => isSessionCookieName(name));
 }
 
 /**

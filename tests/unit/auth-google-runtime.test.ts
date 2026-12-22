@@ -63,9 +63,28 @@ describe("runtime Google SSO settings", () => {
     await expect(loadGoogleSsoSettings()).resolves.toBeNull();
   });
 
-  it("enables mobile Google sign-in only while web Google SSO is configured", async () => {
-    mocks.google.mockResolvedValueOnce({ clientId: "web.apps.googleusercontent.com", clientSecret: "s" }).mockResolvedValueOnce(null);
-    await expect(getMobileGoogleConfig()).resolves.toMatchObject({ webClientId: "web.apps.googleusercontent.com" });
-    await expect(getMobileGoogleConfig()).resolves.toBeNull();
+  it("enables mobile Google sign-in only while web Google SSO and the mobile client ids are both configured", async () => {
+    const before = process.env.GOOGLE_MOBILE_CLIENT_IDS;
+    const web = { clientId: "web.apps.googleusercontent.com", clientSecret: "s" };
+    try {
+      process.env.GOOGLE_MOBILE_CLIENT_IDS = "android.apps.googleusercontent.com, ios.apps.googleusercontent.com";
+      mocks.google.mockResolvedValueOnce(web).mockResolvedValueOnce(null);
+      await expect(getMobileGoogleConfig()).resolves.toEqual({
+        webClientId: "web.apps.googleusercontent.com",
+        mobileClientIds: ["android.apps.googleusercontent.com", "ios.apps.googleusercontent.com"],
+      });
+      await expect(getMobileGoogleConfig()).resolves.toBeNull();
+
+      // Fail closed: web Google SSO alone no longer turns the mobile exchange on.
+      for (const unset of [undefined, "", " , "]) {
+        if (unset === undefined) delete process.env.GOOGLE_MOBILE_CLIENT_IDS;
+        else process.env.GOOGLE_MOBILE_CLIENT_IDS = unset;
+        mocks.google.mockResolvedValueOnce(web);
+        await expect(getMobileGoogleConfig()).resolves.toBeNull();
+      }
+    } finally {
+      if (before === undefined) delete process.env.GOOGLE_MOBILE_CLIENT_IDS;
+      else process.env.GOOGLE_MOBILE_CLIENT_IDS = before;
+    }
   });
 });

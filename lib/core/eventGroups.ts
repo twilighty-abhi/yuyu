@@ -66,6 +66,8 @@ function toGroupData(input: z.infer<typeof eventGroupInputSchema>) {
     collectMinorDetails: input.collectMinorDetails,
     minorAgeLimit: input.minorAgeLimit,
     activitiesNeedMainEntry: input.activitiesNeedMainEntry,
+    // Undefined (an older form without the field) leaves the stored colour alone.
+    accentColor: input.accentColor === undefined ? undefined : input.accentColor || null,
   };
 }
 
@@ -222,6 +224,7 @@ export type EventGroupDetail = {
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
+  accentColor: string | null;
   events: GroupEventRow[];
   fields: GroupFieldRow[];
 };
@@ -305,6 +308,7 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
     collectMinorDetails: group.collectMinorDetails,
     minorAgeLimit: group.minorAgeLimit,
     activitiesNeedMainEntry: group.activitiesNeedMainEntry,
+    accentColor: group.accentColor,
     events,
     fields: group.fields.map(toGroupFieldRow),
   };

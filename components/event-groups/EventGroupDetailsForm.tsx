@@ -10,6 +10,9 @@ import { useToast } from "@/components/feedback/ToastProvider";
 import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuard";
 import { updateEventGroupAction } from "@/app/actions/event-groups";
 import { GROUP_MAX_PEOPLE_LIMIT, GROUP_MINOR_AGE_MAX, GROUP_MINOR_AGE_MIN } from "@/lib/eventGroupRules";
+import { ColorPicker } from "@/components/ui/color-picker";
+import { ACCENT_PRESETS, DEFAULT_EVENT_ACCENT } from "@/lib/theme/accent";
+import { cn } from "@/lib/cn";
 import { timezoneOptions } from "./timezones";
 
 export type EventGroupFormValues = {
@@ -27,6 +30,8 @@ export type EventGroupFormValues = {
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
+  /** "#rrggbb" or "" for Yuyu's default accent. */
+  accentColor: string;
 };
 
 const same = (a: EventGroupFormValues, b: EventGroupFormValues) => (Object.keys(a) as Array<keyof EventGroupFormValues>).every((key) => a[key] === b[key]);
@@ -43,6 +48,7 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
   const dirty = !same(values, saved);
   useUnsavedChangesGuard(dirty);
   const set = <K extends keyof EventGroupFormValues>(key: K, value: EventGroupFormValues[K]) => setValues((current) => ({ ...current, [key]: value }));
+  const customAccent = values.accentColor !== "" && !ACCENT_PRESETS.some((preset) => preset.hex.toLowerCase() === values.accentColor);
   const numberValue = (raw: string, fallback: number) => (raw.trim() === "" ? fallback : Number(raw));
 
   return (
@@ -101,6 +107,68 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
         <Field label="Map link" optional helperText="A link to the venue on a map." error={fieldErrors.mapLinkUrl}>
           <Input type="url" inputMode="url" value={values.mapLinkUrl} placeholder="https://" onChange={(e) => set("mapLinkUrl", e.target.value)} />
         </Field>
+      </Card>
+
+      <Card as="section" padding="lg" aria-labelledby="group-colour-title" className="flex flex-col gap-3">
+        <div>
+          <h2 id="group-colour-title" className="text-h4 text-ink">Colour</h2>
+          <p className="mt-0.5 text-body-ui text-ink-muted">The accent for the public group page and passes.</p>
+        </div>
+        <div role="group" aria-label="Accent presets" className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={values.accentColor === ""}
+            onClick={() => set("accentColor", "")}
+            className={cn(
+              "inline-flex min-h-10 items-center gap-2 rounded-full bg-canvas pl-2 pr-3.5 text-sm font-semibold text-ink transition-colors hover:bg-subtle",
+              values.accentColor === "" ? "border-2 border-ink" : "border border-line-strong",
+            )}
+          >
+            <span aria-hidden className="size-6 rounded-full" style={{ backgroundColor: DEFAULT_EVENT_ACCENT }} />
+            Default
+          </button>
+          {ACCENT_PRESETS.filter((preset) => preset.hex.toLowerCase() !== DEFAULT_EVENT_ACCENT.toLowerCase()).map((preset) => {
+            const selected = values.accentColor === preset.hex.toLowerCase();
+            return (
+              <button
+                key={preset.hex}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => set("accentColor", preset.hex.toLowerCase())}
+                className={cn(
+                  "inline-flex min-h-10 items-center gap-2 rounded-full bg-canvas pl-2 pr-3.5 text-sm font-semibold text-ink transition-colors hover:bg-subtle",
+                  selected ? "border-2 border-ink" : "border border-line-strong",
+                )}
+              >
+                <span aria-hidden className="size-6 rounded-full" style={{ backgroundColor: preset.hex }} />
+                {preset.name}
+              </button>
+            );
+          })}
+          <ColorPicker
+            value={values.accentColor}
+            defaultColor={DEFAULT_EVENT_ACCENT}
+            onChange={(hex) => set("accentColor", hex.toLowerCase())}
+            trigger={
+              <button
+                type="button"
+                aria-label={customAccent ? `Custom colour ${values.accentColor}, change` : "Choose a custom colour"}
+                className={cn(
+                  "inline-flex min-h-10 items-center gap-2 rounded-full bg-canvas pl-2 pr-3.5 text-sm font-semibold text-ink transition-colors hover:bg-subtle",
+                  customAccent ? "border-2 border-ink" : "border border-line-strong",
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="size-6 rounded-full"
+                  style={{ background: customAccent ? values.accentColor : "conic-gradient(#f43f5e, #f59e0b, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e)" }}
+                />
+                {customAccent ? <span className="font-mono">{values.accentColor}</span> : "Custom"}
+              </button>
+            }
+          />
+        </div>
+        {fieldErrors.accentColor ? <p className="text-caption text-danger-fg">{fieldErrors.accentColor}</p> : null}
       </Card>
 
       <Card as="section" padding="lg" aria-labelledby="group-settings-title" className="flex flex-col gap-4">

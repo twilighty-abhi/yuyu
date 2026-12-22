@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { groupPagePath } from "@/lib/passTokens";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
@@ -36,7 +37,11 @@ export default async function EventGroupPage({ params }: Props) {
         </Link>
         <PageHeader title={group.title} description="One registration for several events. Each event keeps its own places, waitlist, guest list and check-in." />
         <Callout tone="info" role="status">
-          Registration opens once the group is published. Publishing is not available yet.
+          Registration opens once the group is published. Publishing is not available yet. You can{" "}
+          <Link href={groupPagePath(organisation.slug, group.slug)} className="font-semibold underline underline-offset-4">
+            preview the group page
+          </Link>
+          , which only owners and admins can see for now.
         </Callout>
       </div>
 
@@ -56,6 +61,7 @@ export default async function EventGroupPage({ params }: Props) {
           collectMinorDetails: group.collectMinorDetails,
           minorAgeLimit: group.minorAgeLimit,
           activitiesNeedMainEntry: group.activitiesNeedMainEntry,
+          accentColor: group.accentColor ?? "",
         }}
       />
 

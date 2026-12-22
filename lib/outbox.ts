@@ -10,7 +10,7 @@ import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
 import { broadcastHtmlToText, formatBroadcastEventDate, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
-import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
+import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
 import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
@@ -884,7 +884,7 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
-            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, user: { select: { name: true } } },
+            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, user: { select: { name: true } }, pass: { select: { viewToken: true, booking: { select: { contactName: true } } } } },
           }),
         ]);
         // The broadcast or registration was removed, or the registration no
@@ -894,10 +894,18 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
-        const variables = broadcastVariablesFor(broadcast.event, {
-          name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
-          ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
-        });
+        // A pass registration (docs/EVENT_GROUPS.md) shares its address with
+        // the rest of its booking, and recipients are one per address: greet
+        // the booking's contact and link the pass page, not one person's ticket.
+        const variables = broadcastVariablesFor(broadcast.event, rsvp.pass
+          ? {
+              name: rsvp.pass.booking.contactName.trim() || null,
+              ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastPassUrl(rsvp.pass.viewToken) : null,
+            }
+          : {
+              name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
+              ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
+            });
         const bodyHtml = renderBroadcastHtml(broadcast.body, variables);
         await sendEventBroadcast({
           to: payload.to,

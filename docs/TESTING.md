@@ -130,6 +130,7 @@ disposable database in CI.
 | --- | --- |
 | `public-smoke.spec.ts` | Liveness, Auth.js polling limits, mobile navigation, login and crawler controls, confirmed tickets, waitlisted ticket rejection, feedback, and JPEG certificates |
 | `auth.spec.ts` | Bad credentials and return paths, unverified accounts, CSRF on the credential callback, MFA sign-in, single-use reset links, and email verification |
+| `daily-check-in.spec.ts` | Separate check-in for each day: a pass holder of an event group is checked in at the desk on Day 1 with the day picker, gets "Already checked in" for a second Day 1 scan, is checked in again on Day 2, and undoing Day 2 leaves Day 1 and the first entry time intact |
 | `event-visibility.spec.ts` | An unreleased website is absent from every anonymous surface (real 404s); release makes the page and programme reachable |
 | `collaborator-permissions.spec.ts` | A `CHECK_IN`-only co-organiser and one with every grant open the event dashboard: neither sees Delete event, clone, embed, the event address, publishing or short-link creation; the full-grant co-organiser sees the guest list, invites, page content editor, schedule and check-in desk |
 | `check-in-lists.spec.ts` | An admin creates a "Swag" list from Manage lists, checks a confirmed guest in by search (count goes to 1), gets "Already checked in to Swag at …" for the typed ticket, undoes it, filters the list's guest view, and then checks the same guest in at Entry independently; a `CHECK_IN`-only co-organiser scans a ticket into the list but sees no Manage lists |

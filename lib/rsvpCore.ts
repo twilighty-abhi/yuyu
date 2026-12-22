@@ -24,6 +24,7 @@ import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
+import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
 import {
   isValidInternationalPhone,
@@ -226,6 +227,11 @@ async function reserveRsvp(params: {
     await params.afterCreate?.(tx, rsvp.id);
     const count = await tx.rSVP.count({ where: params.target });
     return { ...rsvp, status, count, teamId: team?.id ?? null };
+  }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
+    // A burst of sign-ups queues on the event row lock; one that cannot get a
+    // connection or finish in time gets a "try again", never a server error.
+    if (isTransactionBusyError(error)) throw new RegistrationRuleError(REGISTRATION_BUSY_MESSAGE);
+    throw error;
   });
   emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
   return reservation;
@@ -956,6 +962,7 @@ async function submitInstanceRsvp(params: {
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
+    if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
     if (
       typeof e === "object" &&
       e !== null &&

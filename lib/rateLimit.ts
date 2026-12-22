@@ -17,6 +17,7 @@ export type Bucket =
   | "rsvp"
   | "rsvpIp"
   | "rsvpEmail"
+  | "groupBookingPlacesIp"
   | "passManageLinkIp"
   | "passManageLinkEmail"
   | "feedback"
@@ -28,11 +29,14 @@ export type Bucket =
   | "checkin"
   | "checkinUser"
   | "checkinStation"
+  | "checkinSync"
   | "globalVerified"
   | "actionVerified"
   | "verifiedIp"
   | "checkinStationPin"
   | "checkinStationPinFailures"
+  | "checkinStationPinIpFailures"
+  | "checkinStationUnlockIp"
   | "search"
   | "page"
   | "pageVerified"
@@ -77,6 +81,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // email, which is what actually stops one person flooding an event.
   rsvpIp: { max: 100, windowMs: 60_000 },
   rsvpEmail: { max: 10, windowMs: 60_000 },
+  // Event-group bookings, weighted by the registrations each one creates
+  // (people x events, at most 40 a booking): about fifteen full-size family
+  // bookings a minute from one network, so one client can't book an event's
+  // places away faster than door staff can react.
+  groupBookingPlacesIp: { max: 600, windowMs: 60_000 },
   // Event-group manage-link emails (lost pass, repeat registration): strict
   // per email, because each one goes to that inbox and rotates its link, and
   // generous per address, because a whole venue's families share one network.
@@ -100,6 +109,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // venue IP that every gate device shares.
   checkinUser: { max: 300, windowMs: 60_000 },
   checkinStation: { max: 300, windowMs: 60_000 },
+  // Offline sync writes per user, charged per item that needs a write; kept
+  // apart from `checkinUser` so syncing a backlog never refuses live scans.
+  checkinSync: { max: 300, windowMs: 60_000 },
   // proxy.ts: requests that carry a verified session or station proof are
   // limited per user/device instead of the per-IP `global`/`action` buckets,
   // under a per-IP ceiling ten times the anonymous one.
@@ -107,10 +119,20 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   actionVerified: { max: 360, windowMs: 60_000 },
   verifiedIp: { max: 3000, windowMs: 60_000 },
   checkinStationPin: { max: 5, windowMs: 60_000 },
-  // Wrong station PINs per event from every address together (docs/SECURITY.md):
-  // a PIN guess spread over many addresses still runs out. Only failures count,
-  // and already-unlocked devices are not affected.
+  // Wrong station PINs per event and PIN version from every address together
+  // (docs/SECURITY.md): a PIN guess spread over many addresses still runs
+  // out. Each attempt is reserved before the PIN is compared and given back
+  // when it is right, so only failures count and parallel guesses can't
+  // overshoot. Already-unlocked devices are not affected, and a new PIN
+  // starts a new count.
   checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
+  // The same, per client address: below the event ceiling, so one address
+  // alone can never lock a station for everyone.
+  checkinStationPinIpFailures: { max: 20, windowMs: 60 * 60_000 },
+  // Station unlock attempts per client address across every event, existing
+  // or not: bounds the bcrypt work one address can cause by inventing event
+  // addresses, the same way whether or not a station exists.
+  checkinStationUnlockIp: { max: 30, windowMs: 60_000 },
   search: { max: 60, windowMs: 60_000 },
   // proxy.ts: anonymous page and share-image renders per client address
   // (verified sessions and stations are exempt), and the router's own
@@ -211,7 +233,7 @@ export function getClientIpFromHeaders(headers: Headers): string {
 
 export { rateLimitAddress };
 
-function incrementMemory(bucket: Bucket, id: string): number {
+function incrementMemory(bucket: Bucket, id: string, amount = 1): number {
   const k = keyFor(bucket, id);
   const { windowMs } = limits[bucket];
   const now = Date.now();
@@ -220,7 +242,7 @@ function incrementMemory(bucket: Bucket, id: string): number {
     entry = { count: 0, resetAt: now + windowMs };
     memoryStore.set(k, entry);
   }
-  entry.count += 1;
+  entry.count += amount;
   return entry.count;
 }
 
@@ -332,26 +354,50 @@ export async function hasRateLimitRoom(bucket: Bucket, id: string): Promise<bool
 }
 
 /**
- * Record one hit (a failure) against a bucket checked with `hasRateLimitRoom`.
- * Returns the new count and the bucket's limit, or null when nothing could be
- * recorded (production without Redis, which `hasRateLimitRoom` already refuses).
+ * Record `weight` hits (default one) against a bucket, atomically, and return
+ * the new count and the bucket's limit, or null when nothing could be
+ * recorded (production without Redis; callers treat that as refused). Used
+ * for count-only-failures limits checked with `hasRateLimitRoom`, for limits
+ * that reserve an attempt before doing the work (the station PIN, released
+ * with `releaseRateLimitHit` when it was right), and for limits weighted by
+ * the work a request does (group bookings, offline sync items).
  */
-export async function recordRateLimitHit(bucket: Bucket, id: string): Promise<{ count: number; max: number } | null> {
+export async function recordRateLimitHit(bucket: Bucket, id: string, weight = 1): Promise<{ count: number; max: number } | null> {
   const { max, windowMs } = limits[bucket];
+  const amount = Math.max(1, Math.floor(weight));
   const redis = getRedisClient();
-  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? null : { count: incrementMemory(bucket, id), max });
+  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? null : { count: incrementMemory(bucket, id, amount), max });
   if (!redis || UNAVAILABLE_STATES.has(redis.status)) return fallback();
   try {
     const count = await redis.eval(
-      "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
+      "local c = redis.call('INCRBY', KEYS[1], ARGV[2]); if c == tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
       1,
       keyFor(bucket, id),
       String(windowMs),
+      String(amount),
     );
     return { count: Number(count), max };
   } catch {
     console.warn("[rateLimit] Redis check failed");
     return fallback();
+  }
+}
+
+/**
+ * Give back one hit reserved with `recordRateLimitHit` (never below zero, and
+ * never creating a key). Best effort: a failure only leaves the hit counted.
+ */
+export async function releaseRateLimitHit(bucket: Bucket, id: string): Promise<void> {
+  const redis = getRedisClient();
+  const releaseMemory = () => {
+    const entry = memoryStore.get(keyFor(bucket, id));
+    if (entry && entry.count > 0) entry.count -= 1;
+  };
+  if (!redis || UNAVAILABLE_STATES.has(redis.status)) return releaseMemory();
+  try {
+    await redis.eval("local c = tonumber(redis.call('GET', KEYS[1]) or '0'); if c > 0 then return redis.call('DECR', KEYS[1]); end; return 0", 1, keyFor(bucket, id));
+  } catch {
+    console.warn("[rateLimit] Redis release failed");
   }
 }
 

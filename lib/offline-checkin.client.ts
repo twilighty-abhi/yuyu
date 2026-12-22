@@ -6,7 +6,15 @@ import { operatingDayOf, type CheckInDay } from "@/lib/checkInDays";
 
 export type OfflineAttendee = {
   rsvpId: string;
-  ticketToken: string;
+  /**
+   * Roster version 5: SHA-256 (hex) of the ticket token and of the pass QR.
+   * Scans are hashed (`hashOfflineCode`) and matched against these, so the
+   * device never stores the bearer tokens themselves (docs/SECURITY.md).
+   */
+  ticketTokenHash?: string;
+  passScanCodeHash?: string | null;
+  /** Rosters saved before version 5 only (they expire within 24 hours). Bearer value. */
+  ticketToken?: string;
   displayName: string;
   email: string | null;
   status: string;
@@ -18,7 +26,7 @@ export type OfflineAttendee = {
   teamName?: string | null;
   /** Attendance confirmation reply badge; null when never asked. */
   attendance?: AttendanceState | null;
-  /** Event-group pass QR (docs/EVENT_GROUPS.md). Bearer value: keep only in this offline store. */
+  /** Event-group pass QR (docs/EVENT_GROUPS.md), on rosters saved before version 5 only. Bearer value. */
   passScanCode?: string | null;
   /**
    * Per-day check-in (docs/DAILY_CHECK_IN.md): check-in time per event day
@@ -36,8 +44,9 @@ export type OfflineAttendee = {
  * 2: rows carry `passScanCode` for pass registrations.
  * 3: rosters of events with per-day check-in carry their days and per-day check-ins.
  * 4: pass registrations carry `bookingKey`, for "Check in all" offline.
+ * 5: rows carry SHA-256 hashes of the ticket token and pass QR, never the codes.
  */
-export const OFFLINE_ROSTER_VERSION = 4;
+export const OFFLINE_ROSTER_VERSION = 5;
 /** The first roster version whose rows carry pass scan codes. */
 const PASS_CODE_ROSTER_VERSION = 2;
 
@@ -80,14 +89,38 @@ export type OfflineMatch =
   | { kind: "not-found" };
 
 /**
- * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
- * token first, then an event-group pass scan code. Pure, so it is unit tested.
+ * SHA-256 of a scanned code (UTF-8), as lowercase hex: what roster version 5
+ * stores instead of ticket tokens and pass QR codes. Web Crypto only exists
+ * in secure contexts (HTTPS or localhost); elsewhere this answers null and
+ * only rosters saved before version 5 can match.
  */
-export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version" | "isGrouped">, token: string): OfflineMatch {
-  const byTicket = roster.rows.find((row) => row.ticketToken === token);
+export async function hashOfflineCode(code: string): Promise<string | null> {
+  if (!code || typeof crypto === "undefined" || !crypto.subtle) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The badge QR for an offline result: the code this scan carried (the roster
+ * holds no codes since version 5), or a pre-version-5 roster's own value.
+ * Null for a person picked from search, so no badge QR is printed.
+ */
+export function offlineBadgeQr(attendee: Pick<OfflineAttendee, "passScanCode" | "ticketToken">, scanned: string | null): string | null {
+  return attendee.passScanCode ?? attendee.ticketToken ?? (scanned || null);
+}
+
+/**
+ * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
+ * token first, then an event-group pass scan code. `tokenHash` is
+ * `hashOfflineCode(token)`; rows saved before version 5 match the raw code.
+ * Pure, so it is unit tested.
+ */
+export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version" | "isGrouped">, token: string, tokenHash: string | null = null): OfflineMatch {
+  if (!token) return { kind: "not-found" };
+  const byTicket = roster.rows.find((row) => (tokenHash != null && row.ticketTokenHash === tokenHash) || (row.ticketToken != null && row.ticketToken === token));
   if (byTicket) return { kind: "found", attendee: byTicket };
   if (!isScanCodeShape(token)) return { kind: "not-found" };
-  const byPass = roster.rows.find((row) => row.passScanCode != null && row.passScanCode === token);
+  const byPass = roster.rows.find((row) => (tokenHash != null && row.passScanCodeHash != null && row.passScanCodeHash === tokenHash) || (row.passScanCode != null && row.passScanCode === token));
   if (byPass) return { kind: "found", attendee: byPass };
   // Events outside any group never accept pass codes: the same answer as an unknown ticket.
   if (roster.isGrouped === false) return { kind: "not-found" };
@@ -319,4 +352,30 @@ export async function removeQueuedOfflineCheckIns(ids: string[]) {
 
 export function removeOfflineRoster(eventId: string) {
   return runTransaction(ROSTER_STORE, "readwrite", (store) => store.delete(eventId));
+}
+
+/**
+ * Deletes every saved roster whose 24-hour lifetime has passed, not only the
+ * one being opened. Runs when a check-in desk loads.
+ */
+export async function purgeExpiredOfflineRosters(now: number = Date.now()): Promise<void> {
+  const rosters = await runTransaction<OfflineRoster[]>(ROSTER_STORE, "readonly", (store) => store.getAll() as IDBRequest<OfflineRoster[]>);
+  const expired = rosters.filter((roster) => !(new Date(roster.expiresAt).getTime() > now)).map((roster) => roster.eventId);
+  for (const eventId of expired) await removeOfflineRoster(eventId);
+}
+
+/**
+ * Sign-out: removes every saved roster (attendee names, emails, answers) from
+ * this browser, so the next person on a shared device can't read them.
+ * Queued check-ins hold only registration ids and times; they stay and sync
+ * when someone with check-in access for that event signs in. Never throws:
+ * signing out must not depend on IndexedDB.
+ */
+export async function clearOfflineCheckInRosters(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  try {
+    await runTransaction(ROSTER_STORE, "readwrite", (store) => store.clear());
+  } catch {
+    // Private browsing or storage disabled: nothing was saved.
+  }
 }

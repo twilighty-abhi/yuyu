@@ -53,9 +53,12 @@ offline client uses the same rules.
   after an evening session counts for the evening before. Days come from
   wall-clock parts, never from adding 24 hours, so clock changes can't shift
   them (`operatingDayOf`).
-- **The event's days** run from the operating day of the start to the
-  operating day just before the end (`eventCheckInDays`), each labelled like
-  "Day 2 · Sun 7 Mar". At most 31 (`MAX_CHECK_IN_DAYS`).
+- **The event's days** run from Day 1, the local calendar date the event
+  starts on, to the operating day just before the end (`eventCheckInDays`),
+  each labelled like "Day 2 · Sun 7 Mar". At most 31 (`MAX_CHECK_IN_DAYS`).
+  An event that starts before the day-start time (02:00 with the default
+  04:00, or 09:00 with days starting at 10:00) gets no phantom Day 1 on the
+  previous date: early scans that day clamp to Day 1.
 - **Eligibility.** The setting can be turned on only when the event has 2 to
   31 days (`dailyCheckInIneligibility`): "The event runs on one day." or "The
   event runs on more than 31 days." An event that crosses midnight once, such
@@ -67,6 +70,10 @@ offline client uses the same rules.
   for events without the setting (whole-event check-in), today when no day is
   requested, and refuses a day the event doesn't have ("Pick a day of this
   event.").
+- **No future days.** A check-in for a day after today's operating day is
+  refused ("You can't check in for a future day."): on the desk and mobile
+  against the current time, and in offline sync against the item's scan
+  time. Viewing, searching and undoing a day are not limited.
 
 ## Check-in and undo
 
@@ -89,6 +96,18 @@ exactly as before.
 - **Inside another transaction.** `commitCheckInProjectionTx` and
   `commitUndoCheckInProjectionTx` run inside a caller's transaction and return
   an `afterCommit()` callback to call once it has committed.
+- **Settings re-checked in the commit.** The day is resolved before the
+  transaction, so both commits first read the event's per-day setting, dates,
+  time zone and day start under `FOR SHARE`. Turning the setting on or off and
+  editing the event take the same Event row `FOR UPDATE`, so a scan that
+  raced them either commits first (and the change then sees its row) or
+  waits and finds the mode or day no longer fits. It then writes nothing and
+  returns `settings-changed`, shown as "Check-in settings changed. Try
+  again." on the desk, the station, the mobile API (409 `CONFLICT`) and as a
+  failed offline sync item that stays queued.
+- **Webhook day.** The `day` on `checkin.created` / `checkin.undone` is fixed
+  at commit time from the locked event, so a later setting or date change
+  can't drop or renumber it.
 
 ## The setting
 
@@ -110,9 +129,11 @@ exactly as before.
 - **Editing the event.** In `updateEvent`, under the same lock
   (`eventDayCheckInGuard`): a change of dates or time zone that would leave a
   day check-in outside the event's days is refused ("People have already
-  checked in on days this change would remove. …"). If an edit makes the
-  event a single day and nobody has a day check-in, the setting is switched
-  off with the edit.
+  checked in on days this change would remove. …"). So is one that would
+  remove a day an active (not archived) check-in list is tied to ("A
+  check-in list is tied to a day this change would remove. …"). If an edit
+  makes the event a single day and nobody has a day check-in, the setting is
+  switched off with the edit.
 
 ## Surfaces
 
@@ -121,8 +142,9 @@ exactly as before.
 The desk and organiser lookup take an optional `day` (a `YYYY-MM-DD` in the
 desk URL as `?day=`). **Checking in for** with an **Event day** picker sits
 above the scanner: it defaults to today, each device remembers its last
-choice for the event, and a warning stays up while the desk is on a day that
-isn't today. Results name the day ("Checked in · Day 2 · Sun 7 Mar"),
+choice for the event only until the operating day changes (a choice of today
+isn't stored, and a `?day=` link doesn't stick past its day), and a warning
+stays up while the desk is on a day that isn't today. Results name the day ("Checked in · Day 2 · Sun 7 Mar"),
 "Already checked in" refers to that day only, and the counts show the chosen
 day plus **Any day**. **Recent check-ins** and **Undo** work per day; undoing
 a day with no check-in says "This attendee is not checked in on {day}."
@@ -190,7 +212,12 @@ per-day events only; other events' payloads are unchanged
 ### Undo snapshots
 
 Deleting a registration or a team keeps its day check-ins in the undo
-snapshot, and restoring brings them back.
+snapshot. Restoring checks them against the event as it is now: only days
+the per-day event still has come back; a check-in left with no day (the
+dates moved, or the event switched to per-day after the delete) gets one row
+for the day its time falls on (`enable-backfill`); `RSVP.checkedInAt` becomes
+the earliest kept day. An event without per-day check-in gets no day rows and
+keeps the whole-event check-in.
 
 ## Status
 

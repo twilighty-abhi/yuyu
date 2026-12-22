@@ -41,6 +41,7 @@ let organisationId = "";
 let organiserId = "";
 const accountEmail = `integrity-account-${suffix}@example.test`;
 let accountUserId = "";
+const startedAt = new Date();
 
 async function createEvent(input: { capacity?: number | null; privacyType?: EventPrivacyType; team?: boolean; showRegistrationCount?: boolean } = {}): Promise<Event> {
   return prisma.event.create({
@@ -97,6 +98,9 @@ describe.sequential("registration integrity", () => {
 
   afterAll(async () => {
     await flushWebhookEmits();
+    // Integration files run one at a time: every outbox row since the start is this file's.
+    // A queued sign-in notice does not depend on the event, so it would otherwise stay sendable.
+    await prisma.outboxMessage.deleteMany({ where: { createdAt: { gte: startedAt } } });
     if (organisationId) await prisma.organisation.delete({ where: { id: organisationId } });
     await prisma.user.deleteMany({ where: { email: { endsWith: `-${suffix}@example.test` } } });
     await prisma.$disconnect();

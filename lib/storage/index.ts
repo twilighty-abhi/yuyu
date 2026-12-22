@@ -1,7 +1,10 @@
 import "server-only";
 
 import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -143,6 +146,43 @@ export async function downloadFile(key: string) {
         contentType: asset.contentType || "application/octet-stream",
       }
     : null;
+}
+
+/**
+ * Delete one stored upload: the S3 object and its `Asset` row. Callers check
+ * first that nothing references it (lib/uploadCleanup.ts). A missing object
+ * or row is not an error.
+ */
+export async function deleteFile(key: string): Promise<void> {
+  if (!isPublicDerivativeKey(key)) return;
+  const asset = await prisma.asset.findUnique({ where: { key }, select: { provider: true } });
+  if (asset?.provider === "s3" && storageConfigured()) {
+    await client().send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET!, Key: key }));
+  }
+  await prisma.asset.deleteMany({ where: { key } });
+}
+
+/**
+ * Delete every S3 object under `organisations/<id>/` after the organisation
+ * is gone (its `Asset` rows cascade with it). Returns the number of objects
+ * deleted; 0 without object storage.
+ */
+export async function deleteOrganisationObjects(organisationId: string): Promise<number> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(organisationId) || !storageConfigured()) return 0;
+  const s3 = client();
+  const Prefix = `organisations/${organisationId}/`;
+  let deleted = 0;
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({ Bucket: process.env.S3_BUCKET!, Prefix, ContinuationToken, MaxKeys: 1000 }));
+    const keys = (page.Contents ?? []).map((object) => object.Key).filter((key): key is string => Boolean(key?.startsWith(Prefix)));
+    if (keys.length > 0) {
+      await s3.send(new DeleteObjectsCommand({ Bucket: process.env.S3_BUCKET!, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }));
+      deleted += keys.length;
+    }
+    ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  return deleted;
 }
 
 export function getPublicUrl(key: string): string {

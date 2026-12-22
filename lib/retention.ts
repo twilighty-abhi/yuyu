@@ -2,6 +2,7 @@ import "server-only";
 
 import { OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { sweepOrphanUploads } from "@/lib/uploadCleanup";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -36,6 +37,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
       where: { createdAt: { lt: webhookBefore }, status: { not: WebhookDeliveryStatus.PROCESSING } },
     }),
   ]);
+  // Uploads nothing uses, more than a day old (hourly; never fails the pass).
+  const orphanUploads = await sweepOrphanUploads(now).catch(() => 0);
   return {
     verificationTokens: tokens.count,
     expiredSessions: sessions.count,
@@ -46,5 +49,6 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     failedOutboxMessages: failedMessages.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
+    orphanUploads,
   };
 }

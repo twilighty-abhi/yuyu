@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { enqueueRsvpConfirmation } from "@/lib/outbox";
 import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { rsvpWebhookSnapshot, rsvpWebhookSnapshotSelect } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 
@@ -288,10 +289,12 @@ export async function updateCrewMemberAsOrganiser(ctx: OrganiserCrewContext, mem
     const current = await prisma.eventCrewMember.findFirst({ where: { id: memberId, eventId: event.id }, select: { photoUrl: true } });
     if (current?.photoUrl !== data.photoUrl) return fail("Choose an uploaded crew photo.");
   }
+  let previousPhotoUrl: string | null = null;
   try {
-    return await prisma.$transaction(async (tx) => {
-      const member = await tx.eventCrewMember.findFirst({ where: { id: memberId, eventId: event.id }, select: { id: true, email: true, rsvpId: true, rsvp: { select: { userId: true, checkInToken: true } } } });
+    const result = await prisma.$transaction(async (tx) => {
+      const member = await tx.eventCrewMember.findFirst({ where: { id: memberId, eventId: event.id }, select: { id: true, email: true, rsvpId: true, photoUrl: true, rsvp: { select: { userId: true, checkInToken: true } } } });
       if (!member) return fail("Crew member not found.");
+      previousPhotoUrl = member.photoUrl;
       await tx.eventCrewMember.update({ where: { id: member.id }, data: { ...data, showOnPage } });
       // A new address gets the ticket too; the old one keeps working (same QR).
       if (data.email !== member.email) {
@@ -304,6 +307,9 @@ export async function updateCrewMemberAsOrganiser(ctx: OrganiserCrewContext, mem
       }
       return { ok: true as const, data: undefined };
     });
+    // A replaced or removed photo stops being served (lib/uploadCleanup.ts).
+    if (result.ok) await releaseUploads([previousPhotoUrl], [data.photoUrl]);
+    return result;
   } catch (error) {
     if (isUniqueViolation(error)) return fail(uniqueViolationModel(error) === "EventCrewMember" ? ALREADY_ON_CREW : "This email is already registered for this event.");
     throw error;
@@ -323,11 +329,12 @@ export async function setCrewMemberVisibility(ctx: OrganiserCrewContext, memberI
 export async function removeCrewMember(ctx: OrganiserCrewContext, memberId: string): Promise<CrewResult<{ name: string }>> {
   const member = await prisma.eventCrewMember.findFirst({
     where: { id: memberId, eventId: ctx.eventId, event: { organisationId: ctx.organisationId } },
-    select: { name: true, rsvp: { select: rsvpWebhookSnapshotSelect } },
+    select: { name: true, photoUrl: true, rsvp: { select: rsvpWebhookSnapshotSelect } },
   });
   if (!member) return fail("Crew member not found.");
   // The crew row cascades from the RSVP.
   const removed = await prisma.rSVP.deleteMany({ where: { id: member.rsvp.id, eventId: ctx.eventId, isCrew: true } });
+  if (removed.count > 0) await releaseUploads([member.photoUrl]);
   // Lost a race with another removal: nothing was deleted here.
   if (removed.count !== 1) return fail("Crew member not found.");
   emitWebhookEvent({ type: "registration.status_changed", rsvpId: member.rsvp.id, status: "CANCELLED", previousStatus: RsvpStatus.CONFIRMED, snapshot: rsvpWebhookSnapshot(member.rsvp) });

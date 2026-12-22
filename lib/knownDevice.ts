@@ -1,0 +1,84 @@
+import "server-only";
+
+import crypto from "crypto";
+
+/*
+ * Browsers that have signed in to an account before (docs/SECURITY.md,
+ * "Abuse protection").
+ *
+ * Password sign-in has an account-wide limit (`signInAccount`) that bounds a
+ * guesser spread over many client addresses. Reaching it would also refuse the
+ * owner's correct password, so a browser that has already completed a sign-in
+ * to the account is exempt from that one key. It stays subject to the per-
+ * address and per-(account, address) keys like everyone else.
+ *
+ * The proof is a signed HttpOnly cookie set after a successful web sign-in. It
+ * lists up to five accounts as (account fingerprint, user id) pairs; the
+ * fingerprint is a hash of the normalised email, never the email itself. It
+ * grants nothing on its own: it only chooses which rate-limit keys apply, and
+ * the caller confirms the user id still owns the email before using it.
+ */
+
+const COOKIE = "yuyu.known-device.v1";
+export const KNOWN_DEVICE_MAX_AGE_SECONDS = 180 * 24 * 60 * 60;
+const MAX_ACCOUNTS = 5;
+const MAX_COOKIE_LENGTH = 2048;
+
+type Entry = { a: string; u: string };
+type Payload = { d: Entry[]; e: number };
+
+/** Same name rule as the session cookie: `__Host-` on HTTPS (lib/webSession.ts). */
+export function knownDeviceCookieName(authUrl = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL) {
+  return authUrl?.trim().toLowerCase().startsWith("https://") ? `__Host-${COOKIE}` : COOKIE;
+}
+
+/** The account key also used by the sign-in limiter (lib/actionRateLimit.ts). */
+export function accountFingerprint(email: string) {
+  return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex").slice(0, 32);
+}
+
+function signingKey() {
+  const secret = process.env.AUTH_SECRET ?? "";
+  if (secret.length < 32) throw new Error("AUTH_SECRET must be configured before signing known-device proofs.");
+  return secret;
+}
+
+function signature(payload: string) {
+  return crypto.createHmac("sha256", signingKey()).update(`known-device:${payload}`).digest("base64url");
+}
+
+function read(value: string | undefined, now: number): Entry[] {
+  if (!value || value.length > MAX_COOKIE_LENGTH) return [];
+  const [payload, provided, ...extra] = value.split(".");
+  if (!payload || !provided || extra.length > 0) return [];
+  try {
+    const expected = Buffer.from(signature(payload));
+    const actual = Buffer.from(provided);
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return [];
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Payload;
+    if (!Number.isSafeInteger(decoded.e) || decoded.e <= now || !Array.isArray(decoded.d)) return [];
+    return decoded.d.filter((entry) => typeof entry?.a === "string" && typeof entry?.u === "string").slice(0, MAX_ACCOUNTS);
+  } catch {
+    return [];
+  }
+}
+
+/** The user id this browser has signed in as for `email`, or null. Signature and expiry are checked; ownership is not. */
+export function knownDeviceUserId(cookieValue: string | undefined, email: string, now = Date.now()): string | null {
+  const account = accountFingerprint(email);
+  return read(cookieValue, now).find((entry) => entry.a === account)?.u ?? null;
+}
+
+/** The cookie value after a successful sign-in: this account first, then up to four others already listed. */
+export function knownDeviceCookieValue(previous: string | undefined, userId: string, email: string, now = Date.now()) {
+  const account = accountFingerprint(email);
+  const entries = [{ a: account, u: userId }, ...read(previous, now).filter((entry) => entry.a !== account && entry.u !== userId)].slice(0, MAX_ACCOUNTS);
+  const payload = Buffer.from(JSON.stringify({ d: entries, e: now + KNOWN_DEVICE_MAX_AGE_SECONDS * 1000 } satisfies Payload)).toString("base64url");
+  return `${payload}.${signature(payload)}`;
+}
+
+/** Cookie attributes; `Secure` and the `__Host-` prefix are decided together. */
+export function knownDeviceCookieOptions(authUrl = process.env.AUTH_URL ?? process.env.NEXTAUTH_URL) {
+  const secure = Boolean(authUrl?.trim().toLowerCase().startsWith("https://"));
+  return { httpOnly: true, sameSite: "lax" as const, secure, path: "/", maxAge: KNOWN_DEVICE_MAX_AGE_SECONDS };
+}

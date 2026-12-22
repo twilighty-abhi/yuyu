@@ -328,6 +328,8 @@ export const checkInStatsDtoSchema = z.object({
 
 export const rosterDtoSchema = z.object({
   generatedAt: iso,
+  /** True when the event is in an event group (pass QR codes can match); omitted otherwise. */
+  isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
     ticketToken: z.string(),
     /** Event-group pass QR for a pass registration; omitted otherwise. */

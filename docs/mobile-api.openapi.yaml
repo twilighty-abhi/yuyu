@@ -1635,6 +1635,7 @@ components:
       required: [generatedAt, rows]
       properties:
         generatedAt: { $ref: "#/components/schemas/DateTime" }
+        isGrouped: { type: boolean, enum: [true], description: "Present (true) only when the event is in an event group, so pass QR codes can match rows; omitted otherwise. A pass-shaped code that matches no row at a grouped event should be checked online." }
         rows: { type: array, items: { $ref: "#/components/schemas/RosterRow" } }
 
     SyncResult:

@@ -24,11 +24,17 @@ describe("offline roster matching", () => {
     expect(matchOfflineAttendee(roster, pass)).toEqual({ kind: "found", attendee: passRow });
   });
 
-  it("says a pass isn't registered on a current roster, and asks to refresh an old one", () => {
+  it("sends an unknown pass online on a grouped event, and asks to refresh an old roster", () => {
     const stranger = generateScanCode();
-    expect(matchOfflineAttendee({ version: OFFLINE_ROSTER_VERSION, rows: [passRow] }, stranger)).toEqual({ kind: "pass-not-registered" });
+    expect(matchOfflineAttendee({ version: OFFLINE_ROSTER_VERSION, isGrouped: true, rows: [passRow] }, stranger)).toEqual({ kind: "pass-not-in-roster" });
     // Rosters saved before pass scanning have no version and no passScanCode.
     expect(matchOfflineAttendee({ rows: [ticketRow] }, pass)).toEqual({ kind: "stale-roster" });
+    // Saved before `isGrouped` existed: only a refresh can tell.
+    expect(matchOfflineAttendee({ version: OFFLINE_ROSTER_VERSION, rows: [passRow] }, stranger)).toEqual({ kind: "stale-roster" });
+  });
+
+  it("answers not found for a pass code at an event outside any group, like an unknown ticket", () => {
+    expect(matchOfflineAttendee({ version: OFFLINE_ROSTER_VERSION, isGrouped: false, rows: [ticketRow] }, pass)).toEqual({ kind: "not-found" });
   });
 
   it("treats other unknown codes as not found, and never matches a missing pass code", () => {

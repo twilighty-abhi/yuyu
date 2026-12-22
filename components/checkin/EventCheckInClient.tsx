@@ -379,8 +379,8 @@ export function EventCheckInClient(props: {
             showToast(
               match.kind === "stale-roster"
                 ? "This pass QR isn't in the roster saved on this device. Connect and select Refresh roster."
-                : match.kind === "pass-not-registered"
-                  ? "Not registered for this event."
+                : match.kind === "pass-not-in-roster"
+                  ? "This pass isn't in the offline roster. Check it in online when you're connected."
                   : "This ticket is not in the offline roster.",
               "error",
             );

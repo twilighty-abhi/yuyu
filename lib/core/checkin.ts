@@ -410,7 +410,7 @@ export type OfflineCheckInRosterRow = LookupRow & {
 export async function downloadOfflineCheckInRosterForUser(
   actorUserId: string | null,
   input: unknown,
-): Promise<ActionResult<{ generatedAt: string; rows: OfflineCheckInRosterRow[] }>> {
+): Promise<ActionResult<{ generatedAt: string; isGrouped: boolean; rows: OfflineCheckInRosterRow[] }>> {
   const parsed = offlineCheckInRosterSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: "Invalid offline roster request." };
@@ -455,6 +455,9 @@ export async function downloadOfflineCheckInRosterForUser(
     ok: true,
     data: {
       generatedAt: new Date().toISOString(),
+      // Lets the offline matcher answer "not found" for pass codes at events
+      // outside any group, as the online desk does (lib/core/passScan.ts).
+      isGrouped: ctx.event.eventGroupId != null,
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];

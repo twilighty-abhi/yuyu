@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
+import { Callout } from "@/components/ui/display";
 import { toEventClientDto } from "@/lib/eventDto";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { loadRegistrationFields } from "@/lib/eventDashboard/data";
@@ -73,7 +75,18 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
         {
           value: "registration",
           label: "Registration form",
-          content: permissions.canEditRegistrationForm ? (
+          content: event.eventGroupId ? (
+            // Grouped events have no questions of their own (docs/EVENT_GROUPS.md).
+            <Callout tone="info" title="Questions for this event are set on its event group">
+              {permissions.canEditRegistrationForm ? (
+                <Link href={`/dashboard/${organisation.slug}/groups/${event.eventGroupId}`} className="font-semibold underline underline-offset-4">
+                  Edit the group&apos;s questions
+                </Link>
+              ) : (
+                "People answer them once when they register through the group."
+              )}
+            </Callout>
+          ) : permissions.canEditRegistrationForm ? (
             <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} />
           ) : (
             <NoPermission>Only organisation owners and admins can change the registration form.</NoPermission>

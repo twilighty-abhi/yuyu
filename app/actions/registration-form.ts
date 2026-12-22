@@ -8,10 +8,12 @@ import { prisma } from "@/lib/db";
 import { requireOrgRole } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, settingsForType } from "@/lib/registrationFields";
+import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, resolveShowIfRule, settingsForType } from "@/lib/registrationFields";
 
-/** A user-facing problem with a question's "show only if" rule. */
+/** A user-facing refusal (a "show only if" rule, or a grouped event). */
 class ConditionError extends Error {}
+
+const GROUPED_EVENT_QUESTIONS = "This event is part of an event group. Edit the questions on the group instead.";
 
 const upsertFieldSchema = z.object({
   organisationSlug: z.string().trim().min(1),
@@ -81,6 +83,11 @@ export async function upsertEventRegistrationField(
 
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // Serialises with adding the event to a group (lib/core/eventGroups.ts),
+      // whose questions replace the event's own.
+      await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
+      const grouped = await tx.event.findUnique({ where: { id: event.id }, select: { eventGroupId: true } });
+      if (grouped?.eventGroupId) throw new ConditionError(GROUPED_EVENT_QUESTIONS);
       const form = await tx.eventRegistrationForm.upsert({
         where: { eventId: event.id },
         create: { eventId: event.id },
@@ -97,15 +104,9 @@ export async function upsertEventRegistrationField(
 
       // "Show only if" must point at an earlier choice or yes/no question on this form.
       if (settings.showIf) {
-        const trigger = siblings.find((field) => field.key === settings.showIf!.fieldKey);
-        const ownOrder = self?.sortOrder ?? Number.POSITIVE_INFINITY;
-        if (!trigger || trigger.id === fieldId || trigger.sortOrder >= ownOrder || !fieldTypeMeta(trigger.type).canTrigger) {
-          throw new ConditionError("Choose an earlier multiple-choice, dropdown, checkbox or yes/no question.");
-        }
-        const allowed = trigger.type === "CHECKBOX" ? ["Yes", "No"] : Array.isArray(trigger.options) ? trigger.options.filter((value): value is string => typeof value === "string") : [];
-        const values = settings.showIf.values.filter((value) => allowed.includes(value));
-        if (values.length === 0) throw new ConditionError("Pick at least one answer that shows this question.");
-        settings.showIf = { fieldKey: trigger.key, values };
+        const rule = resolveShowIfRule(settings.showIf, siblings, fieldId);
+        if (!rule.ok) throw new ConditionError(rule.error);
+        settings.showIf = rule.showIf;
       }
 
       const data = {

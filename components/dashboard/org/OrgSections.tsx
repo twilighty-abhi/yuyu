@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Repeat, ScanLine, Search, Settings } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Layers, Repeat, ScanLine, Search, Settings } from "lucide-react";
 import type { ReactNode } from "react";
 import { DotFace } from "@/components/brand/DotFace";
 import { CopyOrganisationUrl } from "@/components/org/CopyOrganisationUrl";
@@ -279,6 +279,22 @@ export function OrgSeriesPanel({ base, series, now, action }: { base: string; se
       )}
       {series.total > series.cards.length ? <p className="text-caption text-ink-muted">Showing {series.cards.length} of {series.total} series.</p> : null}
     </section>
+  );
+}
+
+/** A quiet link to event groups (docs/EVENT_GROUPS.md); an organisation without groups sees one line, not a panel. */
+export function OrgGroupsLink({ href, count }: { href: string; count: number }) {
+  return (
+    <Link href={href} className="flex items-center gap-3 rounded-xl border border-line bg-canvas px-4 py-3 text-ink transition-colors hover:bg-subtle">
+      <Layers aria-hidden className="size-4 shrink-0 text-ink-muted" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-label">Event groups</span>
+        <span className="block text-caption text-ink-muted">
+          {count === 0 ? "Put several events under one registration." : `${count} ${count === 1 ? "group" : "groups"}`}
+        </span>
+      </span>
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-ink-muted" />
+    </Link>
   );
 }
 

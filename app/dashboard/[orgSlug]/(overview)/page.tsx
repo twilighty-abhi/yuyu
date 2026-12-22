@@ -7,7 +7,7 @@ import { CreateEventDialog } from "@/components/event/CreateEventDialog";
 import { CreateSeriesDialog } from "@/components/series/CreateSeriesDialog";
 import { PageHeader } from "@/components/ui/display";
 import { LiveEventPanel, NextUpCard, StatRow } from "@/components/dashboard/home/HomeSections";
-import { OrgBanner, OrgEventList, OrgMiniCalendar, OrgSeriesPanel, OrgSettingsLink, OrgSetup, OrgTeamPanel, orgHref, type OrgQuery } from "@/components/dashboard/org/OrgSections";
+import { OrgBanner, OrgEventList, OrgGroupsLink, OrgMiniCalendar, OrgSeriesPanel, OrgSettingsLink, OrgSetup, OrgTeamPanel, orgHref, type OrgQuery } from "@/components/dashboard/org/OrgSections";
 
 import type { Metadata } from "next";
 
@@ -92,6 +92,8 @@ export default async function OrgDashboardPage({
   const now = new Date();
 
   const profile = await prisma.organisation.findUniqueOrThrow({ where: { id: organisation.id }, select: { description: true, logoUrl: true } });
+  // Event groups are managed by owners and admins only (app/actions/event-groups.ts).
+  const groupCount = manage ? await prisma.eventGroup.count({ where: { organisationId: organisation.id } }) : 0;
   const data = await getOrgDashboard({
     organisation: { id: organisation.id, slug: organisation.slug, logoUrl: profile.logoUrl, description: profile.description },
     canManage: manage,
@@ -187,6 +189,7 @@ export default async function OrgDashboardPage({
             now={now}
             action={null}
           />
+          {manage ? <OrgGroupsLink href={`${base}/groups`} count={groupCount} /> : null}
           <OrgTeamPanel members={data.members} membersHref={`${base}/members`} canInvite={canManageMembers(membership)} />
         </aside>
       </div>

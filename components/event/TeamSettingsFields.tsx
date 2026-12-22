@@ -58,12 +58,15 @@ export function TeamSettingsFields({
   value,
   onChange,
   locked = false,
+  lockedReason,
   largestTeam = 0,
   offDescription = "Off: everyone signs up on their own. You can change this until the first person signs up.",
 }: {
   value: TeamSettingsDraft;
   onChange: (next: TeamSettingsDraft) => void;
   locked?: boolean;
+  /** Why the mode is locked, when it isn't because of registrations. */
+  lockedReason?: string;
   largestTeam?: number;
   offDescription?: string;
 }) {
@@ -79,7 +82,7 @@ export function TeamSettingsFields({
         label="Team registration"
         description={
           locked
-            ? "People have already signed up, so this can't be changed now."
+            ? lockedReason ?? "People have already signed up, so this can't be changed now."
             : value.teamMode
               ? "People sign up as teams: one person creates the team and shares a link with the others."
               : offDescription
@@ -91,7 +94,7 @@ export function TeamSettingsFields({
       {locked ? (
         <p className="flex items-center gap-1.5 text-caption text-ink-muted">
           <Lock aria-hidden className="size-3.5 shrink-0" />
-          Locked because this event has registrations.
+          {lockedReason ?? "Locked because this event has registrations."}
         </p>
       ) : null}
       {value.teamMode ? (

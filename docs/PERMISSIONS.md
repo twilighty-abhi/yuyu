@@ -157,7 +157,7 @@ series grant never reaches a standalone event.
 
 ## Organisation-level screens
 
-Creating events and series, organisation settings, members and invitations,
+Creating events, series and event groups, organisation settings, members and invitations,
 API access (`app/actions/api-clients.ts`, owner only), outgoing webhooks, and
 deleting the organisation are owner/admin (or owner) operations that no
 collaborator grant reaches.
@@ -167,6 +167,7 @@ collaborator grant reaches.
 | Settings → Webhooks section and pages | `requireOrgRole(ADMIN)`; others are redirected to the organisation | Yes | Yes | — | — |
 | Add, edit, delete endpoint; rotate secret; enable/disable | `app/actions/webhooks.ts`: `canManageWebhooks` (`lib/permissions.ts`), `webhookManage` rate limit, audited | Yes | Yes | — | — |
 | Send test, Redeliver, delivery log | `app/actions/webhooks.ts`: `canManageWebhooks`, `webhookTest` rate limit | Yes | Yes | — | — |
+| Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id
 from another organisation is "not found" (a 404 page, or the action error

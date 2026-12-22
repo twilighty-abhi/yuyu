@@ -1,6 +1,7 @@
 "use server";
 
 import { EventPrivacyType, EventStatus, RegistrationMode } from "@prisma/client";
+import { isGroupCompatible } from "@/lib/eventGroupRules";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -315,8 +316,12 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
   try {
     const saved = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true } });
       if (!locked) return "missing" as const;
+      // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
+      if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
+        return "grouped" as const;
+      }
       if (data.capacity != null) {
         // TEAM events count units (docs/TEAMS.md); INDIVIDUAL events keep the
         // confirmed-RSVP count.
@@ -406,6 +411,11 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       return {
         ok: false,
         error: "Team registration can't be turned on or off once people have registered.",
+      };
+    if (saved === "grouped")
+      return {
+        ok: false,
+        error: "This event is part of an event group, so it must stay an individual, public or link-only event. Remove it from the group first.",
       };
     if (saved === "teamSize")
       return {

@@ -352,6 +352,16 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
     const restored = await prisma.$transaction(async (tx) => {
       let status = snapshot.data.status;
       let teamId: string | null = null;
+      if (snapshot.data.eventId) {
+        // An event that joined an event group since the delete registers only
+        // through the group (docs/EVENT_GROUPS.md); same lock as joining.
+        await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${snapshot.data.eventId} FOR UPDATE`;
+        const grouped = await tx.event.findUnique({ where: { id: snapshot.data.eventId }, select: { eventGroupId: true } });
+        if (grouped?.eventGroupId) {
+          refusal = "This RSVP cannot be restored because the event is now part of an event group.";
+          return null;
+        }
+      }
       if (snapshot.data.teamId && snapshot.data.eventId) {
         // A team member goes back into their team (taking its current status)
         // only if it still exists with room; joining never uses a unit.

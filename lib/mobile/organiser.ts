@@ -155,6 +155,7 @@ export async function loadOrgEventDetail(ctx: MobileEventContext, baseUrl: strin
       registrationClosesAt: true,
       registrationLeadMinutes: true,
       registrationManuallyClosedAt: true,
+      eventGroupId: true,
       feedbackForm: { select: { isOpen: true } },
     },
   });

@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are not yet tagged in git, so there are no compare links.
 
+## [Unreleased] — after the 2026-10-27 release
+
+### Changed
+
+- **Configurable email sending rate.** Super admin → Settings → SMTP has a **Sending rate** (emails per minute, 1 to 600), else `EMAIL_SEND_RATE_PER_MINUTE`, else the existing 20. The rate is the total across every replica and scheduler (one per-minute allowance in Redis; a process falls back to at most 20 a minute if Redis fails mid-pass). Each outbox pass logs in to SMTP once and sends over one pooled connection, spaced evenly, and a login or connection failure pauses the pass and returns the email to the queue without using a retry, with one "Email delivery paused" alert. The super-admin **Deliver now** action follows the same rate. At 240 a minute, 3,000 emails drain in under 25 minutes. Decision record in `docs/DECISIONS.md` (2026-12-22). Migration `20261224000000_outbox_rate` adds the nullable `InstanceSetting.emailSendRatePerMinute` with a 1–600 CHECK. Tests: `tests/unit/outbox-worker.test.ts`, `tests/unit/email-send-rate.test.ts`, `tests/integration/outbox-send-rate.db.test.ts`.
+
 ## [Unreleased] — production release 2026-10-27
 
 The first production deploy since the 1.0.0 release (production `bf7a04d`, 2026-10-21): the latest `main` (after the release-gate fixes in #27 and #29), about 125 commits and 13 migrations. Releases are named by date; `package.json` stays at version 0.1.0. Read the [upgrade notes](#upgrade-notes) at the end of this section and the [runbook for upgrading from `bf7a04d`](docs/PRODUCTION_RELEASE.md#upgrading-from-production-bf7a04d) before deploying.

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const stationCookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// The station route reaches lib/core/checkin, which imports the session helper; the station never uses a session.
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => (stationCookie.value ? { value: stationCookie.value } : undefined) }),
   headers: async () => new Headers({ "x-real-ip": "203.0.113.9" }),

@@ -42,6 +42,22 @@ type RsvpStatusPayload = {
  * or the token rotated before delivery. Team name and join link are read at
  * send time.
  */
+/**
+ * An event-group booking email (docs/EVENT_GROUPS.md): every pass with its
+ * own link and the booking's manage link. The raw manage token is a
+ * capability; delivery re-reads the booking and drops the message if the
+ * token has been replaced since (a later "lost pass" request).
+ * - "booked": the confirmation after registering.
+ * - "existing": someone registered again with this email; send the manage link.
+ * - "lost": a lost-pass request.
+ */
+export type GroupBookingPayload = {
+  to: string;
+  bookingId: string;
+  manageToken: string;
+  reason: "booked" | "existing" | "lost";
+};
+
 export type TeamCreatedPayload = {
   to: string;
   teamId: string;
@@ -147,6 +163,10 @@ export async function enqueueRsvpStatusNotification(
   });
 }
 
+export async function enqueueGroupBooking(client: OutboxClient, payload: GroupBookingPayload) {
+  return client.outboxMessage.create({ data: { kind: "group-booking", payload: payload as Prisma.InputJsonValue } });
+}
+
 export async function enqueueTeamCreated(client: OutboxClient, payload: TeamCreatedPayload) {
   return client.outboxMessage.create({ data: { kind: "team-created", payload: payload as Prisma.InputJsonValue } });
 }
@@ -237,7 +257,7 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
-  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check"].includes(kind)) return true;
+  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking"].includes(kind)) return true;
   return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
 }
 
@@ -510,7 +530,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {

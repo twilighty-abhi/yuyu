@@ -4,6 +4,47 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-22: Outbox send rate is a setting; one pooled SMTP login per pass
+
+**Decision.** The outbox sends at most a configured number of emails per clock
+minute, counted across every replica and scheduler: Super admin → Settings →
+SMTP → **Sending rate**, else `EMAIL_SEND_RATE_PER_MINUTE`, else **20** (the
+rate from the 2026-11-03 decision below, which stays the default). The range is
+1 to 600. Each pass (`drainOutbox` in `lib/outboxWorker.ts`):
+
+- reuses one pooled SMTP connection, so one login per pass instead of one per
+  email (`withPooledEmailTransport` in `lib/email/transporter.ts`); SMTP
+  settings are still read fresh at the start of every pass;
+- spaces sends evenly over the minute, but never slower than one a second
+  (`sendSpacingMs`), so low rates still send their allowance in a short pass;
+- draws each send from one per-minute allowance counted in Redis
+  (`yuyu:outbox:sent:<minute>`), shared by all replicas, the in-process worker,
+  `POST /api/internal/outbox` and the super-admin **Deliver now** action. If
+  Redis can't be reached mid-pass, that process falls back to at most 20 a
+  minute for the rest of the pass, so a Redis outage never stops password
+  resets and never sends faster than the old rate per process. Without
+  `REDIS_URL` (development, one process) the allowance is local;
+- stops at the first SMTP login or connection failure (`EAUTH`,
+  `ECONNECTION`, timeouts, TLS, DNS, or a 421/454 reply), returns that message
+  to the queue without using an attempt, and leaves the rest of the queue for
+  the next pass, with one "Email delivery paused" warning alert;
+- still ends after 40 seconds, and still claims transactional email before
+  `BULK_OUTBOX_KINDS`.
+
+At 240 a minute (4 a second), 3,000 emails drain in about 19 one-minute passes
+(160 a pass, limited by the 40-second budget), under 25 minutes
+(`tests/unit/outbox-worker.test.ts`).
+
+**Why.** The 2026-11-03 lockout came from one SMTP login per email. With one
+login per pass and a hard per-minute cap shared by replicas, an operator on a
+provider that allows more can safely raise the rate, and Gmail/Workspace
+instances keep the default. Nothing in the code is specific to a provider.
+
+**Revisit if** a provider limits connections per hour rather than messages
+per minute, or if one pass needs to send more than about 400 emails (40
+seconds at the top of the range), which would need a longer pass or a
+dedicated sender process.
+
 ## 2026-11-03: Outbox sends one batch of 20 emails per minute
 
 **Decision.** Each outbox scheduler pass sends a single batch of up to 20

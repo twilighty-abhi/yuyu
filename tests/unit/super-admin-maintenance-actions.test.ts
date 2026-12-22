@@ -17,7 +17,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   outboxMessage: { updateMany: mocks.outboxUpdate },
 } }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
-vi.mock("@/lib/outbox", () => ({ deliverOutboxBatch: mocks.deliver }));
+vi.mock("@/lib/outboxWorker", () => ({ drainOutbox: mocks.deliver }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
 
 import {
@@ -54,9 +54,9 @@ describe("super-admin maintenance actions", () => {
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "FAILED_OUTBOX_MESSAGES_REQUEUED", actorUserId: "admin_1", metadata: { retried: 3 } }));
   });
 
-  it("delivers a bounded batch, audits counts, and refreshes the super-admin pages", async () => {
+  it("delivers at the configured rate within a short budget, audits counts, and refreshes the super-admin pages", async () => {
     await expect(deliverInstanceOutbox()).resolves.toEqual({ ok: true, data: { sent: 2, failed: 1 } });
-    expect(mocks.deliver).toHaveBeenCalledWith(50);
+    expect(mocks.deliver).toHaveBeenCalledWith({ budgetMs: 20_000 });
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "INSTANCE_OUTBOX_DELIVERED", metadata: { sent: 2, failed: 1 } }));
     expect(mocks.revalidate).toHaveBeenCalledWith("/super-admin", "layout");
   });

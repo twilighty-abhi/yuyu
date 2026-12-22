@@ -17,9 +17,10 @@ type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 export default async function VenueCheckInStationPage({ params }: Props) {
   const { orgSlug, eventSlug } = await params;
   const event = await prisma.event.findFirst({ where: { slug: eventSlug, organisation: { slug: orgSlug } }, include: { organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  // A disabled/missing station, or one switched off automatically 7 days
-  // after the event ended, deliberately looks identical to an unknown URL.
-  if (!event?.checkInStationPinHash || isStationExpired(event)) notFound();
+  // A disabled/missing station, one switched off automatically 7 days after
+  // the event ended, or one on an event that isn't published (draft, offline,
+  // cancelled) deliberately looks identical to an unknown URL.
+  if (!event?.checkInStationPinHash || event.status !== "PUBLISHED" || isStationExpired(event)) notFound();
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
   if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
   // Per-day check-in: the station always works on today (docs/DAILY_CHECK_IN.md).
@@ -29,7 +30,7 @@ export default async function VenueCheckInStationPage({ params }: Props) {
     listRecentCheckIns(event.id, null, day?.date ?? null),
     prisma.eventRegistrationForm.findUnique({ where: { eventId: event.id }, select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } } }),
   ]);
-  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={maskRecentRowsForStation(recent.rows)} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} /></StationFrame>;
+  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={maskRecentRowsForStation(recent.rows)} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} stationCanOverride={event.stationCanOverrideCapacity} /></StationFrame>;
 }
 
 /** The kiosk has no site chrome (components/chrome/OrganiserChrome.tsx), so the page brings its own gutter. */

@@ -48,6 +48,7 @@ const event = {
   organisationId: "org_1",
   startDateTime: new Date(Date.now() - 60 * 60_000),
   endDateTime: new Date(Date.now() + 60 * 60_000),
+  status: "PUBLISHED",
   checkInStationPinHash: "hash",
   checkInStationSecretVersion: 2,
   organisation: { slug: "org", name: "Org", logoUrl: null },

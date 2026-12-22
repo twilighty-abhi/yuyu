@@ -106,6 +106,12 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
             Volunteers without an account open the station link on a phone or tablet and enter the PIN. It permits online check-in only; roster and CSV exports stay in this dashboard.
           </p>
           {autoOffNotice ? <Callout tone="info">{autoOffNotice}</Callout> : null}
+          {desk.stationLocked ? (
+            <Callout tone="warning">
+              Too many wrong PINs locked the station for new devices for up to an hour. Devices already open keep working.{" "}
+              {desk.canManageStation ? "Change the PIN to reopen it now." : "An organisation admin can change the PIN to reopen it now."}
+            </Callout>
+          ) : null}
           {desk.canManageStation ? (
             <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} expired={desk.stationExpired} pinSet={desk.stationPinSet} />
           ) : (

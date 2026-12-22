@@ -6,6 +6,8 @@ import "@fontsource/jetbrains-mono/500.css";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 import { ChromeSwitch } from "@/components/chrome/ChromeSwitch";
+import { HostingCreditProvider } from "@/components/chrome/HostingCredit";
+import { getHostingCredit } from "@/lib/hostingCreditSettings";
 import { connection } from "next/server";
 import { cookies } from "next/headers";
 import { COLOR_MODE_COOKIE, isColorMode } from "@/lib/colorMode";
@@ -36,12 +38,16 @@ export default async function RootLayout({
   const savedColorMode = (await cookies()).get(COLOR_MODE_COOKIE)?.value;
   // No saved choice: omit the attribute so the tokens follow the operating system.
   const initialColorMode = isColorMode(savedColorMode) ? savedColorMode : null;
+  // The footers' "Hosted on" credit (Super admin → Settings); cached and never throws.
+  const hostingCredit = await getHostingCredit();
 
   return (
     <html lang="en" data-color-mode={initialColorMode ?? undefined} suppressHydrationWarning>
       <body className="flex min-h-dvh flex-col">
           <Providers initialColorMode={initialColorMode}>
-            <ChromeSwitch>{children}</ChromeSwitch>
+            <HostingCreditProvider value={hostingCredit}>
+              <ChromeSwitch>{children}</ChromeSwitch>
+            </HostingCreditProvider>
           </Providers>
       </body>
     </html>

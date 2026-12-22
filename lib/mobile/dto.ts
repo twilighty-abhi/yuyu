@@ -1,8 +1,10 @@
-import type { RegistrationFieldType, RegistrationMode, RsvpStatus } from "@prisma/client";
+import type { EventEntryMode, EventStatus, RegistrationFieldType, RegistrationMode, RsvpStatus } from "@prisma/client";
+import { groupPagePath } from "@/lib/passPaths";
 import { parseFieldSettings, settingsForType } from "@/lib/registrationFields";
 import { personDisplayName, type JudgeSubmissionDto } from "@/lib/judgingDto";
 import type { OrganiserTeamDto } from "@/lib/core/teams";
 import type {
+  EventGroupLinkDto,
   EventSummaryDto,
   GuestDto,
   JudgeSubmissionMobileDto,
@@ -113,6 +115,34 @@ export function toEventSummary(event: EventSummaryRecord, baseUrl: string): Even
       name: event.organisation.name,
       logoUrl: absoluteUrl(event.organisation.logoUrl, baseUrl),
     },
+  };
+}
+
+const ENTRY_BY_MODE: Record<EventEntryMode, EventGroupLinkDto["entry"]> = {
+  REGISTRATION_ONLY: "registration",
+  WALK_IN: "walk_in",
+  BOTH: "both",
+};
+
+/**
+ * Where to register for an event in an event group (contract 1.3.0), with the
+ * public event page's rule: only for a published event that has not ended, in
+ * a group whose page is published and that belongs to the event's own
+ * organisation. Anything else (no group, a hidden group) returns undefined so
+ * the field is left out and nothing about the group is revealed.
+ */
+export function toEventGroupLink(
+  event: { status: EventStatus; endDateTime: Date; entryMode: EventEntryMode; organisationId: string; organisation: { slug: string } },
+  group: { title: string; slug: string; isPublished: boolean; organisationId: string } | null | undefined,
+  baseUrl: string,
+  now = new Date(),
+): EventGroupLinkDto | undefined {
+  if (!group?.isPublished || group.organisationId !== event.organisationId) return undefined;
+  if (event.status !== "PUBLISHED" || event.endDateTime <= now) return undefined;
+  return {
+    title: group.title,
+    url: `${baseUrl.replace(/\/$/, "")}${groupPagePath(event.organisation.slug, group.slug)}`,
+    entry: ENTRY_BY_MODE[event.entryMode],
   };
 }
 

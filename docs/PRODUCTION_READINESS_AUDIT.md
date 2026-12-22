@@ -600,9 +600,11 @@ findings.
 #### Accepted residual risk
 
 - Offline operation intentionally stores an administrator/`CHECK_IN`-authorized
-  event-day roster, contact data, selected registration answers, and bearer QR
-  values in that browser's IndexedDB. Data expires on the next application
-  access after 24 hours and can be explicitly purged, but browsers cannot
+  event-day roster, contact data and selected registration answers in that
+  browser's IndexedDB. Since roster version 5 it holds SHA-256 hashes of the
+  ticket and pass QR values, never the bearer values. Data expires on the next
+  application access after 24 hours (every expired roster is purged when a desk
+  loads), is removed at sign-out, and can be explicitly purged, but browsers cannot
   guarantee timer-based deletion while the application is closed. This is
   retained because offline identity lookup, QR matching, and configured ID-card
   printing require local data; operators must treat venue devices as sensitive

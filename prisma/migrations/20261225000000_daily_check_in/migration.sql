@@ -54,7 +54,10 @@ ALTER TABLE "RsvpDayCheckIn" ADD CONSTRAINT "RsvpDayCheckIn_rsvpId_fkey" FOREIGN
 ALTER TABLE "RsvpDayCheckIn" ADD CONSTRAINT "RsvpDayCheckIn_actorUserId_fkey" FOREIGN KEY ("actorUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 
--- "New day starts at" runs from 00:00 to 12:00 local time.
+-- "New day starts at" runs from 00:00 to 12:00 local time. NOT VALID then
+-- VALIDATE only mirrors earlier migrations: in this one transaction, after
+-- ADD COLUMN already holds ACCESS EXCLUSIVE on "Event", it gives no lock
+-- benefit (the column is new, so the scan is trivial either way).
 ALTER TABLE "Event" ADD CONSTRAINT "Event_check_in_day_start_range" CHECK ("checkInDayStartMinute" BETWEEN 0 AND 720) NOT VALID;
 ALTER TABLE "Event" VALIDATE CONSTRAINT "Event_check_in_day_start_range";
 

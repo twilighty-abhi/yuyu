@@ -150,7 +150,6 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         title: event.title,
         slug: event.slug,
         role: event.groupRole!,
-        groupRole: event.groupRole!,
         startDateTime: event.startDateTime.toISOString(),
         endDateTime: event.endDateTime.toISOString(),
         timezone: event.timezone,
@@ -159,8 +158,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         full: placesLeft === 0,
       };
     })
-    .sort(compareGroupEvents)
-    .map(({ groupRole: _role, ...event }) => event);
+    .sort(byGroupOrder);
   return {
     id: group.id,
     organisationId: group.organisation.id,
@@ -195,6 +193,11 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
       askPer: field.askPer,
     })),
   };
+}
+
+/** Main entry first, then activities, each by start time (compareGroupEvents). */
+function byGroupOrder(a: { role: EventGroupRole; startDateTime: string; title: string }, b: { role: EventGroupRole; startDateTime: string; title: string }) {
+  return compareGroupEvents({ ...a, groupRole: a.role }, { ...b, groupRole: b.role });
 }
 
 /** The group date (in the group's time zone) an event starts on, as YYYY-MM-DD. */
@@ -518,7 +521,6 @@ function toPassEvents(rows: Prisma.RSVPGetPayload<{ select: (typeof passEventsSe
       eventId: row.event!.id,
       title: row.event!.title,
       role: row.event!.groupRole!,
-      groupRole: row.event!.groupRole!,
       startDateTime: row.event!.startDateTime.toISOString(),
       endDateTime: row.event!.endDateTime.toISOString(),
       timezone: row.event!.timezone,
@@ -526,8 +528,7 @@ function toPassEvents(rows: Prisma.RSVPGetPayload<{ select: (typeof passEventsSe
       status: row.status,
       checkedInAt: row.checkedInAt?.toISOString() ?? null,
     }))
-    .sort(compareGroupEvents)
-    .map(({ groupRole: _role, ...event }) => event);
+    .sort(byGroupOrder);
 }
 
 /** One pass, read-only, by its view token. Never includes the manage link or the contact's email. */

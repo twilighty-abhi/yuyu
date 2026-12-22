@@ -100,11 +100,13 @@ The `registration` object (`displayName` falls back to `Participant`):
 | --- | --- |
 | `registration.created` | `{ event, registration }` |
 | `registration.status_changed` | `{ event, registration, previousStatus }` (`registration.status` is the new status; `previousStatus` may be `null` when unknown) |
-| `checkin.created` | `{ event, registration, checkedInAt }` |
-| `checkin.undone` | `{ event, registration, undoneAt }` |
+| `checkin.created` | `{ event, registration, checkedInAt, day? }` |
+| `checkin.undone` | `{ event, registration, undoneAt, day? }` |
 | `event.published`, `event.cancelled` | `{ event: { …event, status }, previousStatus }` (`status` and `previousStatus` are `DRAFT`, `PUBLISHED`, `HIDDEN` or `CANCELLED`; `previousStatus` is `null` for an event created in that state) |
 | `feedback.submitted` | `{ event, feedback: { id, submittedAt } }`; no answers and no link to a registration, even for certificate-enabled feedback |
 | `ping` | `{ endpointId, message }` |
+
+For events with **Separate check-in for each day** ([Daily check-in](DAILY_CHECK_IN.md)), `checkin.created` and `checkin.undone` also carry `day: { date, number }`: the event day the check-in counts for (`date` is `YYYY-MM-DD` in the event's operating day, `number` is 1 for the first day). Other events' payloads have no `day` key at all, exactly as before. For a per-day event, `registration.checkedInAt` is the person's earliest check-in on any day.
 
 Example `registration.status_changed`:
 

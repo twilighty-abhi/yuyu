@@ -131,8 +131,8 @@ export async function commitCheckInProjectionTx(tx: Prisma.TransactionClient, pa
     result,
     afterCommit: () => {
       if (result.state !== "checked-in") return;
-      publishTicketCheckedIn({ rsvpId: params.rsvpId, checkedInAt: result.checkedInAt });
-      emitWebhookEvent({ type: "checkin.created", rsvpId: params.rsvpId, checkedInAt: result.checkedInAt });
+      publishTicketCheckedIn({ rsvpId: params.rsvpId, checkedInAt: result.checkedInAt, ...(result.day ? { day: result.day } : {}) });
+      emitWebhookEvent({ type: "checkin.created", rsvpId: params.rsvpId, checkedInAt: result.checkedInAt, ...(result.day ? { day: result.day } : {}) });
     },
   };
 }
@@ -201,7 +201,7 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
   return {
     result: undone,
     afterCommit: () => {
-      if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date() });
+      if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(day ? { day } : {}) });
     },
   };
 }

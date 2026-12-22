@@ -3,6 +3,7 @@ import "server-only";
 import crypto from "node:crypto";
 import type { EventStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { eventCheckInDays } from "@/lib/checkInDays";
 import {
   buildWebhookEnvelope,
   webhookEventRef,
@@ -44,8 +45,9 @@ export type WebhookEmission =
       /** Required when the RSVP row has been deleted (cancelled or removed). */
       snapshot?: RsvpWebhookSnapshot;
     }
-  | { type: "checkin.created"; rsvpId: string; checkedInAt: Date }
-  | { type: "checkin.undone"; rsvpId: string; undoneAt: Date }
+  /** `day` (YYYY-MM-DD) only for events with per-day check-in. */
+  | { type: "checkin.created"; rsvpId: string; checkedInAt: Date; day?: string | null }
+  | { type: "checkin.undone"; rsvpId: string; undoneAt: Date; day?: string | null }
   | { type: "event.published" | "event.cancelled"; eventId: string; previousStatus: EventStatus | null }
   | { type: "feedback.submitted"; feedbackResponseId: string };
 
@@ -99,6 +101,18 @@ const instanceRefSelect = {
 } as const;
 
 type Built = { organisation: { id: string; slug: string }; data: unknown };
+
+/** `{ date, number }` for a per-day check-in; null when the day is not one of the event's days. */
+async function webhookCheckInDay(eventId: string | null, date: string): Promise<{ date: string; number: number } | null> {
+  if (!eventId) return null;
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true, dailyCheckIn: true },
+  });
+  if (!event?.dailyCheckIn) return null;
+  const day = eventCheckInDays(event).find((candidate) => candidate.date === date);
+  return day ? { date: day.date, number: day.number } : null;
+}
 
 async function loadTarget(target: { eventId: string | null; eventInstanceId: string | null }) {
   if (target.eventId) {
@@ -168,11 +182,12 @@ async function buildData(emission: WebhookEmission): Promise<Built | null> {
       const loaded = await loadRegistration(emission.rsvpId);
       if (!loaded?.currentStatus) return null;
       const registration = webhookRegistration(loaded.rsvp, loaded.currentStatus);
+      const day = emission.day ? await webhookCheckInDay(loaded.rsvp.eventId, emission.day) : null;
       return {
         organisation: loaded.target.organisation,
         data: emission.type === "checkin.created"
-          ? { event: loaded.target.ref, registration, checkedInAt: emission.checkedInAt.toISOString() }
-          : { event: loaded.target.ref, registration, undoneAt: emission.undoneAt.toISOString() },
+          ? { event: loaded.target.ref, registration, checkedInAt: emission.checkedInAt.toISOString(), ...(day ? { day } : {}) }
+          : { event: loaded.target.ref, registration, undoneAt: emission.undoneAt.toISOString(), ...(day ? { day } : {}) },
       };
     }
     case "event.published":

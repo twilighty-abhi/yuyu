@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireOrgRole } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
-import { createStationPin, decryptStationPin, encryptStationPin, hashStationPin } from "@/lib/checkInStation";
+import { createStationPin, decryptStationPin, encryptStationPin, hashStationPin, isStationExpired, STATION_EXPIRED_MESSAGE } from "@/lib/checkInStation";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "./org";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
@@ -21,7 +21,7 @@ async function resolve(input: unknown) {
   const { organisation, userId } = await requireOrgRole(parsed.data.organisationSlug, "ADMIN");
   if (!(await hasRecentAuthentication())) return { ok: false as const, error: "For security, sign in again before managing the venue station PIN.", reauthRequired: true };
   if (await isActionRateLimited("action", userId)) return { ok: false as const, error: "Too many requests. Please try again shortly." };
-  const event = await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: organisation.id }, select: { id: true, slug: true, checkInStationPinEncrypted: true } });
+  const event = await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: organisation.id }, select: { id: true, slug: true, endDateTime: true, checkInStationPinEncrypted: true } });
   if (!event) return { ok: false as const, error: "Event not found." };
   return { ok: true as const, organisation, userId, event };
 }
@@ -29,6 +29,9 @@ async function resolve(input: unknown) {
 export async function createOrRotateCheckInStation(input: unknown): Promise<ActionResult<{ pin: string }>> {
   const ctx = await resolve(input);
   if (!ctx.ok) return ctx;
+  // The station is off for good 7 days after the event ends (derived from the
+  // end date, lib/checkInStation.ts): a new PIN would not open it, so refuse.
+  if (isStationExpired(ctx.event)) return { ok: false, error: STATION_EXPIRED_MESSAGE };
   const pin = createStationPin();
   const hash = await hashStationPin(pin);
   await prisma.$transaction(async (tx) => {

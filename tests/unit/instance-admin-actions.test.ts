@@ -30,7 +30,7 @@ vi.mock("@/lib/instanceConfigSecrets", async (importOriginal) => ({
   encryptInstanceConfigSecret: mocks.encrypt, decryptInstanceConfigSecret: mocks.decrypt,
 }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
-vi.mock("@/lib/outbox", () => ({ deliverOutboxBatch: mocks.deliver }));
+vi.mock("@/lib/outboxWorker", () => ({ drainOutbox: mocks.deliver }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
 vi.mock("@/lib/email/transporter", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/email/transporter")>()),
@@ -96,8 +96,24 @@ describe("super-admin instance mutations", () => {
     expect(call.create.smtpPasswordEncrypted).toBe("encrypted:smtp-plaintext");
     expect(call.create.googleClientSecretEncrypted).toBe("encrypted:google-plaintext");
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
-      metadata: { smtpConfigured: true, smtpPasswordChanged: true, googleSsoConfigured: true, googleSecretChanged: true, backupConfigured: false },
+      metadata: { smtpConfigured: true, smtpPasswordChanged: true, googleSsoConfigured: true, googleSecretChanged: true, backupConfigured: false, emailSendRatePerMinute: null },
     }));
+    expect(call.update.emailSendRatePerMinute).toBeNull();
+  });
+
+  it("saves the outbox sending rate within 1 to 600 emails a minute", async () => {
+    const base = { smtpSecure: false, smtpAllowUnauthenticated: false };
+    await expect(saveInstanceServiceSettings({ ...base, emailSendRatePerMinute: "240" })).resolves.toEqual({ ok: true });
+    const saved = mocks.upsertSetting.mock.calls.at(-1)?.[0];
+    expect(saved.update.emailSendRatePerMinute).toBe(240);
+    expect(saved.create.emailSendRatePerMinute).toBe(240);
+    expect(mocks.audit).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ emailSendRatePerMinute: 240 }) }));
+    const calls = mocks.upsertSetting.mock.calls.length;
+    for (const bad of ["0", "601", "2.5", "lots"]) {
+      const result = await saveInstanceServiceSettings({ ...base, emailSendRatePerMinute: bad });
+      expect(result.ok).toBe(false);
+    }
+    expect(mocks.upsertSetting.mock.calls.length).toBe(calls);
   });
 
   it("rate limits before invoking an operational mutation", async () => {

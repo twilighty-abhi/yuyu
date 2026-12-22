@@ -103,7 +103,7 @@ describe("outbox delivery", () => {
   });
 
   it("deletes a terminal capability failure instead of retaining its payload", async () => {
-    const error = Object.assign(new Error("recipient@example.test https://events.test/join/secret"), { code: "ECONNRESET" });
+    const error = Object.assign(new Error("recipient@example.test https://events.test/join/secret"), { code: "EMESSAGE" });
     mocks.collaborator.mockRejectedValue(error);
     mocks.findMany.mockResolvedValue([message({
       kind: "collaborator-invite",
@@ -147,7 +147,7 @@ describe("outbox delivery", () => {
     try {
       const now = new Date("2030-01-01T00:00:00.000Z");
       vi.setSystemTime(now);
-      mocks.verification.mockRejectedValue(Object.assign(new Error("temporary SMTP failure"), { code: "ETIMEDOUT" }));
+      mocks.verification.mockRejectedValue(Object.assign(new Error("temporary SMTP failure"), { code: "EMESSAGE" }));
       mocks.findMany.mockResolvedValue([message({
         kind: "email-verification",
         attempts: 4,

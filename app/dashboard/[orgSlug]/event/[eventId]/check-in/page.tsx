@@ -12,17 +12,19 @@ import { CheckInListDesk } from "@/components/checkin/CheckInListDesk";
 import { CheckInListSwitcher } from "@/components/checkin/CheckInListSwitcher";
 import { loadCheckInListRosterPage, loadCheckInLists } from "@/lib/eventDashboard/checkInLists";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
+import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
+import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
-  searchParams: Promise<{ list?: string | string[] }>;
+  searchParams: Promise<{ list?: string | string[]; day?: string | string[] }>;
 };
 
 export const metadata = { title: "Event check-in", robots: { index: false, follow: false } };
 
 export default async function EventCheckInPage({ params, searchParams }: Props) {
   const { orgSlug, eventId } = await params;
-  const { list: listParam } = await searchParams;
+  const { list: listParam, day: dayParam } = await searchParams;
   const access = await requireOrgDashboardAccess(orgSlug);
   const { organisation } = access;
 
@@ -63,7 +65,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
       deskPath={deskPath}
       lists={openLists}
       selectedId={selectedList?.id ?? null}
-      manage={capabilities.canManageCheckInLists ? { organisationSlug: organisation.slug, eventId: event.id, lists } : null}
+      manage={capabilities.canManageCheckInLists ? { organisationSlug: organisation.slug, eventId: event.id, lists, perDayAvailable: event.dailyCheckIn } : null}
     />
   ) : null;
 
@@ -85,15 +87,15 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
     );
   }
 
-  const [confirmed, checkedInCount, recentPage, registrationForm] = await Promise.all([
-    prisma.rSVP.count({
-      where: { eventId: event.id, status: "CONFIRMED" },
-    }),
-    prisma.rSVP.count({
-      where: { eventId: event.id, checkedInAt: { not: null } },
-    }),
+  // Per-day check-in (docs/DAILY_CHECK_IN.md): the desk works on `?day=` (one
+  // of the event's days) or today; an unknown day falls back to today.
+  const requestedDay = typeof dayParam === "string" ? dayParam : null;
+  const resolvedDay = deskCheckInDay(event, requestedDay);
+  const dailyDay = !event.dailyCheckIn ? null : resolvedDay.ok ? resolvedDay.day : currentCheckInDay(event);
+  const [stats, recentPage, registrationForm] = await Promise.all([
+    loadCheckInStats(event, dailyDay),
     // The first page of Recent check-ins; "Load more" pages through loadRecentCheckIns.
-    listRecentCheckIns(event.id),
+    listRecentCheckIns(event.id, null, dailyDay?.date ?? null),
     prisma.eventRegistrationForm.findUnique({
       where: { eventId: event.id },
       select: {
@@ -119,7 +121,11 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         eventTitle={event.title}
         registrationFields={registrationForm?.fields ?? []}
         teamEvent={event.registrationMode === "TEAM"}
-        stats={{ confirmed, checkedIn: checkedInCount }}
+        stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(dailyDay ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }}
+        checkInDay={dailyDay}
+        checkInDays={dailyDay ? eventCheckInDays(event) : []}
+        todayCheckInDate={dailyDay ? currentCheckInDay(event).date : undefined}
+        dayFromUrl={Boolean(dailyDay && resolvedDay.ok && requestedDay)}
         recent={recentPage.rows}
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}

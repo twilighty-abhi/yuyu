@@ -8,6 +8,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import type { Bucket } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { parseCheckInPayload } from "@/lib/checkIn";
+import { NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import {
   MAX_CHECK_IN_LISTS,
   alreadyInListMessage,
@@ -77,7 +78,7 @@ export type ListLookupRow = {
 
 type Need = "manage" | "checkIn";
 
-const fail = (error: string, extra: { needsForce?: boolean; fieldErrors?: Record<string, string[]> } = {}) => ({ ok: false as const, error, ...extra });
+const fail = (error: string, extra: { needsForce?: boolean; fieldErrors?: Record<string, string[]>; code?: "NOT_REGISTERED" } = {}) => ({ ok: false as const, error, ...extra });
 
 function attendeeLabel(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }) {
   return r.user?.name?.trim() || r.guestName?.trim() || r.user?.email || r.guestEmail || "Guest";
@@ -90,7 +91,7 @@ async function resolveEvent(actorUserId: string | null, organisationSlug: string
   }
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return fail("Event not found.");
-  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, organisationId: true, timezone: true } });
+  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, organisationId: true, timezone: true, eventGroupId: true } });
   if (!event) return fail("Event not found.");
   const permission = need === "manage" ? EventPermission.EDIT_DETAILS : EventPermission.CHECK_IN;
   if (!(await canAccessEvent({ userId: actorUserId, organisationId: org.id, eventId: event.id, permission }))) {
@@ -258,6 +259,12 @@ export async function checkInToListForUser(actorUserId: string | null, input: un
     const token = parseCheckInPayload(rawInput);
     if (!token) return fail("Could not read a ticket code from that input.");
     rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: token }, include: rsvpInclude });
+    if (!rsvp) {
+      // An event-group pass QR resolves to this event's registration for that pass.
+      const scanned = await resolvePassScanCode(ctx.event, token);
+      if (scanned.kind === "not-registered") return fail(NOT_REGISTERED_MESSAGE, { code: "NOT_REGISTERED" });
+      if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: rsvpInclude });
+    }
     if (!rsvp) return fail("No matching ticket found.");
     if (rsvp.eventId !== ctx.event.id) return fail("This ticket is not for this event.");
   } else {

@@ -11,6 +11,7 @@ import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
+import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
@@ -30,20 +31,20 @@ function failure(error = "Station access is unavailable.", status = 400) { retur
 function attendeeLabel(r: { user: { name: string | null; email: string | null } | null; guestName: string | null; guestEmail: string | null }) {
   return r.user?.name?.trim() || r.guestName?.trim() || r.user?.email || r.guestEmail || "Guest";
 }
-const rsvpInclude = { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } }, answers: { include: { field: { select: { key: true, label: true } } } } } as const;
+const rsvpInclude = { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } }, answers: { include: { field: { select: { key: true, label: true } } } }, pass: { select: { scanCode: true } } } as const;
 /** The attendance confirmation badge, only for guests who were asked (never the note). */
 function stationAttendance(check: { response: AttendanceResponseValue | null } | null) {
   return check ? attendanceStateOf(check) : null;
 }
 type StationRsvp = Prisma.RSVPGetPayload<{ include: typeof rsvpInclude }>;
 function toData(rsvp: StationRsvp, force = false) {
-  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp), email: rsvp.user?.email ?? rsvp.guestEmail, status: rsvp.status, alreadyCheckedIn: Boolean(rsvp.checkedInAt), checkedInAt: rsvp.checkedInAt?.toISOString() ?? null, checkInQrToken: rsvp.checkInToken, checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: getRegistrationDetails(rsvp.answers), teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), gate: gateCheckInForStatus(rsvp.status, force) };
+  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp), email: rsvp.user?.email ?? rsvp.guestEmail, status: rsvp.status, alreadyCheckedIn: Boolean(rsvp.checkedInAt), checkedInAt: rsvp.checkedInAt?.toISOString() ?? null, checkInQrToken: badgeQrValue(rsvp), checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: getRegistrationDetails(rsvp.answers), teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), gate: gateCheckInForStatus(rsvp.status, force) };
 }
 
 export async function POST(request: Request) {
   let input: z.infer<typeof bodySchema>;
   try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
-  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, startDateTime: true, endDateTime: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
+  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, startDateTime: true, endDateTime: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
   if (!event || !event.checkInStationPinHash) return failure();
   if (input.action === "unlock") {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
@@ -85,6 +86,12 @@ export async function POST(request: Request) {
     const token = input.rawInput ? parseCheckInPayload(input.rawInput) : null;
     if (!token) return failure("Could not read a ticket code from that input.");
     rsvp = await prisma.rSVP.findFirst({ where: { eventId: event.id, checkInToken: token }, include: rsvpInclude });
+    if (!rsvp) {
+      // An event-group pass QR (lib/core/passScan.ts): this event's registration for that pass.
+      const scanned = await resolvePassScanCode(event, token);
+      if (scanned.kind === "not-registered") return NextResponse.json({ ok: false, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" }, { status: 409 });
+      if (scanned.kind === "registered") rsvp = await prisma.rSVP.findFirst({ where: { id: scanned.rsvpId, eventId: event.id }, include: rsvpInclude });
+    }
   } else if (["previewRsvp", "checkInRsvp", "undo"].includes(input.action)) {
     rsvp = await prisma.rSVP.findFirst({ where: { id: input.rsvpId, eventId: event.id }, include: rsvpInclude });
   }

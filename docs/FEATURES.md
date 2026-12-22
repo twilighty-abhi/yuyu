@@ -126,13 +126,18 @@ One-off events can list their organising team. The design contract is [Event cre
 
 ## Event groups
 
-Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). This first part is organiser-side only: groups can't be published yet, and passes, the public group page and scanning are still to come.
+Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). Groups can't be published until pass scanning ships, so for now the public group page and registration are visible only to the organisation's owners and admins, as a preview.
 
 - Owners and admins create, edit and delete groups from **Event groups** in the dashboard sidebar (`/dashboard/:orgSlug/groups`): title, description, dates, time zone, location and map link.
 - Each event in a group is **Main entry** (a day or gate) or **Activity** (a workshop, talk or contest), and keeps its own places, waitlist, guest list and check-in.
 - Group settings, all off by default: people per booking (1–20, default 1), collect minor details, minor age limit (1–25, default 18), and activities need a main entry on the same date.
 - Group questions use the registration question builder, with **Who answers**: each person, or once per booking.
 - Only upcoming, individual, public or link-only events with no registrations (crew aside) and no questions of their own can join; the dashboard shows why an event can't. Once grouped, an event can't take registrations outside the group, gain its own questions, or switch to team, invite-only or approval registration. Removing an event, or deleting the group, is refused once people have registered.
+- **Registering through a group** at `/:orgSlug/g/:groupSlug`: the group's details in its accent colour, its open events (main entry first, then activities, with places left or **Full**), then the contact's name and email, the group's questions, guardian details and consent for a minor when the group asks, and the events to register for. Everything saves in one transaction; an event that has just filled waitlists only that event. A booking holds one person for now.
+- **One pass per person** with one QR code for every event in the group, at `/pass/:viewToken` (read-only: name, QR, each event's status and check-in). The QR opens and changes nothing by itself; scanning it at the door comes with the next part.
+- **The booking's manage page** at `/pass/manage/:token`: add events or cancel them (the waitlist moves up as for any cancellation). One confirmation email per booking links the pass and the manage page.
+- **Same email twice, or a lost pass:** nothing about the booking is shown; a fresh manage link is emailed to that address, and the reply is the same whether or not a booking exists. Rate limited per IP address and per email.
+- Registrations that bypass the group (`POST /api/rsvp`, the mobile app, the embed, manual add) are refused with code `PASS_REQUIRED`.
 
 ## Hackathon submissions, judging, and results
 

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventGroupRole, EventPrivacyType, EventStatus, MembershipRole, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -292,18 +292,31 @@ describe("pass scanning on check-in lists and offline", () => {
       .toMatchObject({ ok: false, code: "NOT_REGISTERED" });
   });
 
-  it("includes pass scan codes in the offline roster", async () => {
+  it("includes pass scan code hashes, never raw codes, in the web offline roster", async () => {
     const pass = await makePass(groupId, "Mo Offline");
     const rsvp = await register(events.talk, pass);
     const email = `talk-ticket-${suffix}@example.test`;
     const ticket = await prisma.rSVP.create({ data: { eventId: events.outside, attendeeKey: `guest:${email}`, guestEmail: email, status: RsvpStatus.CONFIRMED } });
+    const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
     const roster = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.talk });
     const row = roster.ok ? roster.data!.rows.find((item) => item.rsvpId === rsvp.id) : undefined;
-    expect(row).toMatchObject({ passScanCode: pass.scanCode, ticketToken: rsvp.checkInToken });
+    expect(row).toMatchObject({ passScanCodeHash: sha256(pass.scanCode), ticketTokenHash: sha256(rsvp.checkInToken) });
+    // A roster saved on a shared desk holds no bearer tokens (Y-54).
+    const serialised = JSON.stringify(roster);
+    expect(serialised).not.toContain(rsvp.checkInToken);
+    expect(serialised).not.toContain(pass.scanCode);
+    expect(row).not.toHaveProperty("ticketToken");
+    expect(row).not.toHaveProperty("passScanCode");
     expect(roster.ok && roster.data!.isGrouped).toBe(true);
     const outside = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.outside });
-    expect(outside.ok && outside.data!.rows.find((item) => item.rsvpId === ticket.id)?.passScanCode).toBeNull();
+    const outsideRow = outside.ok ? outside.data!.rows.find((item) => item.rsvpId === ticket.id) : undefined;
+    expect(outsideRow?.passScanCodeHash).toBeNull();
+    expect(JSON.stringify(outside)).not.toContain(ticket.checkInToken);
     expect(outside.ok && outside.data!.isGrouped).toBe(false);
+    // The mobile roster keeps the raw values for now, next to the hashes.
+    const mobile = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.talk }, { includeRawTokens: true });
+    const mobileRow = mobile.ok ? mobile.data!.rows.find((item) => item.rsvpId === rsvp.id) : undefined;
+    expect(mobileRow).toMatchObject({ passScanCode: pass.scanCode, ticketToken: rsvp.checkInToken, passScanCodeHash: sha256(pass.scanCode), ticketTokenHash: sha256(rsvp.checkInToken) });
   });
 });
 

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import { revalidatePath } from "next/cache";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { prisma } from "@/lib/db";
@@ -16,11 +18,11 @@ import {
 } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
-import { isUserRateLimited } from "@/lib/actionRateLimit";
+import { chargeUserRateLimit, isUserRateLimited } from "@/lib/actionRateLimit";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "@/lib/core/walkInEntry";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
-import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
+import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, checkInDayToDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { isScanCodeShape } from "@/lib/passPaths";
 import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
@@ -616,9 +618,21 @@ export type OfflineCheckInRosterRow = LookupRow & {
    * only reads `checkedInAt` blocks only same-day repeats. Absent otherwise.
    */
   dayCheckIns?: Record<string, string>;
-  ticketToken: string;
+  /**
+   * SHA-256 (hex) of the ticket token and of the pass QR: the offline desk
+   * hashes what it scans and matches these, so a roster saved on a shared
+   * device holds no bearer tokens (docs/SECURITY.md).
+   */
+  ticketTokenHash: string;
+  passScanCodeHash: string | null;
+  /**
+   * Raw bearer values, only with `includeRawTokens` (the mobile roster, until
+   * the Android release that matches hashes; docs/MOBILE_API.md). The web
+   * offline desk never receives them.
+   */
+  ticketToken?: string;
   /** Event-group pass QR for a pass registration (lib/core/passScan.ts); null otherwise. Bearer value. */
-  passScanCode: string | null;
+  passScanCode?: string | null;
   /**
    * Pass registrations only: the same opaque value for everyone in one
    * booking (lib/offlineBookingKey.ts), never the booking id, so the offline
@@ -649,9 +663,16 @@ export type OfflineCheckInRoster = {
   checkInDayStartMinute?: number;
 };
 
+/** SHA-256 hex of an offline-matchable code, exactly as the desk hashes a scan (lib/offline-checkin.client.ts). */
+export function offlineCodeHash(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
 export async function downloadOfflineCheckInRosterForUser(
   actorUserId: string | null,
   input: unknown,
+  /** The mobile roster keeps the raw ticket token and pass QR for now (contract 1.4.0 deprecates them). */
+  options: { includeRawTokens?: boolean } = {},
 ): Promise<ActionResult<OfflineCheckInRoster>> {
   const parsed = offlineCheckInRosterSchema.safeParse(input);
   if (!parsed.success) {
@@ -722,8 +743,9 @@ export async function downloadOfflineCheckInRosterForUser(
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];
         return {
           rsvpId: r.id,
-          ticketToken: r.checkInToken,
-          passScanCode: r.passScanCode,
+          ticketTokenHash: offlineCodeHash(r.checkInToken),
+          passScanCodeHash: r.passScanCode ? offlineCodeHash(r.passScanCode) : null,
+          ...(options.includeRawTokens ? { ticketToken: r.checkInToken, passScanCode: r.passScanCode } : {}),
           ...(r.bookingId ? { bookingKey: offlineBookingKey(ctx.event.id, r.bookingId) } : {}),
           displayName: attendeeLabel({ user, guestName: r.guestName, guestEmail: r.guestEmail }),
           email: user?.email ?? r.guestEmail,
@@ -741,6 +763,9 @@ export async function downloadOfflineCheckInRosterForUser(
     },
   };
 }
+
+/** An offline item over the operator's per-minute check-in allowance: it stays queued for the next sync. */
+export const OFFLINE_SYNC_RATE_LIMITED = "Too many check-ins to sync at once. The rest will sync in a minute.";
 
 export type OfflineSyncResult = {
   syncedIds: string[];
@@ -780,6 +805,8 @@ export async function syncOfflineCheckInsForUser(
   const seenKeys = new Set<string>();
   const daily = ctx.event.dailyCheckIn;
   const eventDays = daily ? new Set(eventCheckInDays(ctx.event).map((day) => day.date)) : null;
+  type Pending = { checkIn: (typeof checkIns)[number]; rsvpId: string; day: string | null; checkedInAt: Date; fail: (error: string) => void };
+  const pending: Pending[] = [];
 
   for (const checkIn of checkIns) {
     // A queued item without a day (an older client, or an item queued before
@@ -825,26 +852,57 @@ export async function syncOfflineCheckInsForUser(
       fail("Offline check-in time is outside the event operating window.");
       continue;
     }
-    // Whole-event check-in: an existing check-in settles it. A day check-in
-    // is settled by the (rsvpId, day) row inside the commit instead.
+    // Whole-event check-in: an existing check-in settles it.
     if (!day && rsvp.checkedInAt) {
       alreadyCheckedInIds.push(rsvp.id);
       completedMutationIds.push(checkIn.clientMutationId);
       continue;
     }
+    pending.push({ checkIn, rsvpId: rsvp.id, day, checkedInAt, fail });
+  }
+
+  // Day check-ins already on record (a queue re-sent after a lost reply, or
+  // another desk was first) are settled by one set-based read, not a
+  // transaction each.
+  const dayPending = pending.filter((item) => item.day);
+  const existingDays = dayPending.length
+    ? await prisma.rsvpDayCheckIn.findMany({
+        where: { eventId: ctx.event.id, rsvpId: { in: [...new Set(dayPending.map((item) => item.rsvpId))] }, day: { in: [...new Set(dayPending.map((item) => item.day!))].map(checkInDayToDbDate) } },
+        select: { rsvpId: true, day: true },
+      })
+    : [];
+  const doneDays = new Set(existingDays.map((row) => `${row.rsvpId}:${checkInDayFromDbDate(row.day)}`));
+  const toCommit = pending.filter((item) => {
+    if (!item.day || !doneDays.has(`${item.rsvpId}:${item.day}`)) return true;
+    alreadyCheckedInIds.push(item.rsvpId);
+    completedMutationIds.push(item.checkIn.clientMutationId);
+    return false;
+  });
+
+  // Each write counts against the operator's check-in limit (the request
+  // itself already used one unit), so one call can't run hundreds of
+  // transactions on a single unit. Items over the allowance stay queued.
+  const allowed = toCommit.length > 1 ? 1 + (await chargeUserRateLimit("checkinUser", ctx.actorUserId, toCommit.length - 1)) : toCommit.length;
+
+  for (const [index, item] of toCommit.entries()) {
+    if (index >= allowed) {
+      item.fail(OFFLINE_SYNC_RATE_LIMITED);
+      continue;
+    }
+    const { checkIn, fail } = item;
     const committed = await commitCheckInProjection({
-      rsvpId: rsvp.id,
+      rsvpId: item.rsvpId,
       actorUserId: ctx.actorUserId,
       source: "offline-sync",
-      checkedInAt,
+      checkedInAt: item.checkedInAt,
       force: checkIn.force,
-      day,
+      day: item.day,
     });
     if (committed.state === "checked-in") {
-      syncedIds.push(rsvp.id);
+      syncedIds.push(item.rsvpId);
       completedMutationIds.push(checkIn.clientMutationId);
     } else if (committed.state === "already-checked-in") {
-      alreadyCheckedInIds.push(rsvp.id);
+      alreadyCheckedInIds.push(item.rsvpId);
       completedMutationIds.push(checkIn.clientMutationId);
     } else if (committed.state === "settings-changed") {
       fail(CHECK_IN_SETTINGS_CHANGED);

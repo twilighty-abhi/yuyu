@@ -386,9 +386,14 @@ export const rosterDtoSchema = z.object({
   /** True when the event is in an event group (pass QR codes can match); omitted otherwise. */
   isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
+    /** Deprecated (1.4.0): removed after the Android release that matches `ticketTokenHash`. */
     ticketToken: z.string(),
-    /** Event-group pass QR for a pass registration; omitted otherwise. */
+    /** 1.4.0: SHA-256 (lowercase hex) of the exact `ticketToken`; match scans by hashing them. */
+    ticketTokenHash: z.string().regex(/^[0-9a-f]{64}$/),
+    /** Event-group pass QR for a pass registration; omitted otherwise. Deprecated (1.4.0) like `ticketToken`. */
     passScanCode: z.string().optional(),
+    /** 1.4.0: SHA-256 (lowercase hex) of `passScanCode`; omitted with it. */
+    passScanCodeHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     checkInDetails: z.array(detailSchema),
     registrationDetails: z.array(detailSchema),
   }).strict()),

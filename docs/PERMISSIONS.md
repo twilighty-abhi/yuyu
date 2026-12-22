@@ -75,7 +75,8 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 | Emails: Attendance confirmation card (preview, ask guests, ask newly confirmed guests, remind people who haven't replied, release-on-decline switch)⁴ | `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, exactly as broadcasts) | Yes | — | — | — | — | — | — | — | — |
 | Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, the same rule as sending) | Yes | — | — | — | — | — | — | — | — |
 | Check-in: desk, counts, ID cards | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
-| Check-in desk (events in a group that take walk-ins): **Add walk-in**, **Add over capacity**, confirm a waitlisted pass; fast scan's walk-in admission | `admitWalkIn` in `lib/core/walkInEntry.ts` via `lib/core/checkin.ts`: `CHECK_IN` (the PIN station only with the switches below) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk (events in a group that take walk-ins): **Add walk-in**, confirm a waitlisted pass while there is room; fast scan's walk-in admission | `admitWalkIn` in `lib/core/walkInEntry.ts` via `lib/core/checkin.ts`: `CHECK_IN` (the PIN station only with the switches below) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk (events in a group that take walk-ins): **Add over capacity** when the event is full (audited) | `admitWalkIn` in `lib/core/walkInEntry.ts`, re-checked under the Event row lock: `CHECK_IN` to reach the desk **and** admin or `MANAGE_REGISTRATIONS`⁵ (the PIN station only with **…when full**) | Yes | — | — | —⁵ | — | —⁵ | — | — | Yes |
 | Check-in desk (events in a group): **Check in all** for one booking | `checkInBookingForUser` in `lib/core/checkin.ts`: `CHECK_IN` (signed-in desk only) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk: attendance confirmation badge on a looked-up guest (no note) | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: check-in lists card, list switcher, scan/search into a list, undo, list guest view | `lib/core/checkinLists.ts` (`checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`): `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
@@ -132,6 +133,16 @@ collaborator grant, `JUDGE` and "All grants" are refused with "You do not have
 permission to email attendees.", and the card is not shown to them. The
 guest's own answer page (`/attend/:token`) needs no account: the emailed link
 is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
+
+⁵ Adding someone past capacity decides who gets a place, like approving or
+giving a waitlist place, so at the signed-in desk it needs organisation
+owner/admin or `MANAGE_REGISTRATIONS` on the event; reaching the desk still
+needs `CHECK_IN`, so a collaborator needs both grants. Door staff with only
+`CHECK_IN` add walk-ins while there is room and see **Full** without the
+override button. `admitWalkIn` re-reads the role and the grant under the
+Event row lock, so an override sent anyway is answered **Full** and nothing
+is created; an allowed override writes `EVENT_WALK_IN_CAPACITY_OVERRIDE` to
+the audit log. The PIN door station keeps its own **…when full** switch.
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to

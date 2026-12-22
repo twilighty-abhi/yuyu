@@ -2,6 +2,7 @@ import { requireSuperAdminMfa } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { getEmailSettingsStatus, getGoogleSsoStatus, INSTANCE_SETTINGS_ID, resolveBackupPosture } from "@/lib/instanceSettings";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
+import { mobileGoogleClientIds } from "@/lib/googleSignIn";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
@@ -39,6 +40,10 @@ export default async function SuperAdminSettingsPage() {
   ]);
   const backup = resolveBackupPosture(settings);
   const sendRate = resolveEmailSendRate(settings?.emailSendRatePerMinute);
+  // The mobile exchange fails closed without the apps' OAuth client ids, which only the environment can supply.
+  const mobileGoogleNote = google.source !== "none" && mobileGoogleClientIds().length === 0
+    ? " Google sign-in in the Yuyu mobile apps is off until GOOGLE_MOBILE_CLIENT_IDS is set in the environment."
+    : "";
 
   // The form holds saved values only; environment fallbacks are shown as
   // placeholders and notes so saving never copies them into the database.
@@ -52,12 +57,12 @@ export default async function SuperAdminSettingsPage() {
       : email.fromSource === "environment" ? `Not saved here; using EMAIL_FROM from the environment: ${email.from}`
         : `Not saved here; using the default: ${email.from}`,
     sendRateNote: `${sendRate.source === "database" ? "Saved here." : sendRate.source === "environment" ? `Not saved here; using EMAIL_SEND_RATE_PER_MINUTE from the environment: ${sendRate.perMinute} a minute.` : `Not saved here; using the default: ${DEFAULT_EMAIL_SEND_RATE_PER_MINUTE} a minute.`} The total for all replicas, 1 to ${MAX_EMAIL_SEND_RATE_PER_MINUTE}. Raise it only as far as your email provider allows; each pass logs in to SMTP once.`,
-    googleNote: google.source === "database"
+    googleNote: (google.source === "database"
       ? google.hasSecret ? "Using the Google client saved here; environment values are ignored. Clear the client ID to turn Google sign-in off or fall back to the environment."
         : "The saved client ID has no secret, so Google sign-in is off until you enter one."
       : google.source === "environment"
         ? `Not saved here. Google sign-in uses the environment client ${google.clientId}${google.hasSecret ? "" : " (secret missing, so sign-in is off)"}. Saving a client ID here replaces it.`
-        : "Google sign-in is off.",
+        : "Google sign-in is off.") + mobileGoogleNote,
     backupNote: backup.source === "environment"
       ? "Not saved here; Operations shows the BACKUP_* environment values (shown as placeholders). Saving any backup value here replaces them."
       : undefined,

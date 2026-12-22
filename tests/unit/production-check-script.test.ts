@@ -51,6 +51,26 @@ describe("npm run production:check", () => {
     expect(short.stderr).toMatch(/MFA_ENCRYPTION_KEY/);
   });
 
+  it("notes a missing GOOGLE_MOBILE_CLIENT_IDS when a Google client is set in the environment, and checks its format", () => {
+    const google = { ...base, AUTH_GOOGLE_ID: "web.apps.googleusercontent.com", AUTH_GOOGLE_SECRET: "s".repeat(24) };
+    const unset = run(google);
+    expect(unset.status).toBe(0);
+    expect(unset.stderr).toMatch(/GOOGLE_MOBILE_CLIENT_IDS is not set/);
+    expect(run({ ...google, GOOGLE_MOBILE_CLIENT_IDS: " , " }).stderr).toMatch(/GOOGLE_MOBILE_CLIENT_IDS is not set/);
+
+    const set = run({ ...google, GOOGLE_MOBILE_CLIENT_IDS: "1-android.apps.googleusercontent.com, 1-ios.apps.googleusercontent.com" });
+    expect(set.status).toBe(0);
+    expect(set.stderr).not.toMatch(/GOOGLE_MOBILE_CLIENT_IDS/);
+    // Without an environment Google client the preflight cannot tell whether Google is in use.
+    expect(run(base).stderr).not.toMatch(/GOOGLE_MOBILE_CLIENT_IDS/);
+
+    for (const malformed of ["android-client", "1-android.apps.googleusercontent.com;1-ios.apps.googleusercontent.com", "https://1-android.apps.googleusercontent.com"]) {
+      const refused = run({ ...base, GOOGLE_MOBILE_CLIENT_IDS: malformed });
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toMatch(/GOOGLE_MOBILE_CLIENT_IDS must be/);
+    }
+  });
+
   it("refuses the development-only webhook private-target flag outside CI test mode", () => {
     const refused = run({ ...base, WEBHOOKS_ALLOW_PRIVATE_TARGETS: "1" });
     expect(refused.status).toBe(1);

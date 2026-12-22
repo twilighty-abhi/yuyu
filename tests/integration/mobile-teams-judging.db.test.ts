@@ -13,7 +13,13 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 // The per-action buckets (rsvp: 10/min) are covered elsewhere; this suite makes many calls as one organiser.
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
+// Password sign-in has its own limiter entry point (checkSignInRateLimit); it is switched off the same way.
+vi.mock("@/lib/actionRateLimit", () => ({
+  isActionRateLimited: async () => false,
+  isUserRateLimited: async () => false,
+  isRegistrationRateLimited: async () => false,
+  checkSignInRateLimit: async () => ({ limited: false, accountLimitTripped: false }),
+}));
 
 import { prisma } from "@/lib/db";
 import { POST as login } from "@/app/api/mobile/v1/auth/login/route";

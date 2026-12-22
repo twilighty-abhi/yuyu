@@ -1825,6 +1825,16 @@ model InstanceSetting {
   privacyChildrenText         String?
   /// When the privacy settings were last saved; shown as the page's date.
   privacyUpdatedAt            DateTime?
+  /// Editable legal pages (Super admin -> Settings -> Legal pages,
+  /// lib/legalMarkup.ts). A small Markdown subset, never HTML; null keeps the
+  /// built-in text. A saved privacy body replaces the whole built-in policy,
+  /// so the privacy settings above do not apply while it is saved.
+  privacyPolicyBody           String?
+  /// When the privacy body was last saved as a change; shown as its date.
+  privacyPolicyBodyUpdatedAt  DateTime?
+  termsBody                   String?
+  /// When the terms body was last saved as a change; shown as its date.
+  termsUpdatedAt              DateTime?
   updatedAt                   DateTime  @updatedAt
 }
 

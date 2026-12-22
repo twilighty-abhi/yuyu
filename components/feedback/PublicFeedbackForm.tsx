@@ -82,7 +82,15 @@ function FeedbackQuestion({ field, value, onChange }: { field: RegistrationField
   }
 }
 
-export function PublicFeedbackForm(props: { orgSlug: string; eventSlug: string; fields: RegistrationFieldDefinition[]; thankYouMessage: string; certificateEnabled: boolean }) {
+/**
+ * How a certificate form knows the guest: their personal link (ticket token),
+ * their signed-in account, or (for everyone else) a typed e-mail address that
+ * is answered the same way whether or not it is registered.
+ */
+export type FeedbackCertificateIdentity = "ticket" | "account" | "email";
+
+export function PublicFeedbackForm(props: { orgSlug: string; eventSlug: string; fields: RegistrationFieldDefinition[]; thankYouMessage: string; certificateEnabled: boolean; certificateIdentity?: FeedbackCertificateIdentity | null; ticketToken?: string | null }) {
+  const asksForEmail = props.certificateEnabled && (props.certificateIdentity ?? "email") === "email";
   const [email, setEmail] = useState("");
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +103,9 @@ export function PublicFeedbackForm(props: { orgSlug: string; eventSlug: string; 
     return (
       <div role="status" className="flex flex-col items-start gap-4">
         <p className="text-body-l text-ink">{props.thankYouMessage}</p>
+        {asksForEmail ? (
+          <p className="text-body text-ink-secondary">If that email address has a registration that qualifies for a certificate, we&apos;ve emailed it a link to get your certificate.</p>
+        ) : null}
         {certificateToken ? (
           <Button asChild variant="accent" size="lg">
             <a href={`/api/feedback/certificate/${certificateToken}`}>
@@ -114,7 +125,7 @@ export function PublicFeedbackForm(props: { orgSlug: string; eventSlug: string; 
         event.preventDefault();
         setError(null);
         startTransition(async () => {
-          const response = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orgSlug: props.orgSlug, eventSlug: props.eventSlug, ...(props.certificateEnabled ? { email } : {}), answers }) });
+          const response = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orgSlug: props.orgSlug, eventSlug: props.eventSlug, ...(asksForEmail ? { email } : {}), ...(props.ticketToken ? { ticketToken: props.ticketToken } : {}), answers }) });
           const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; data?: { certificateToken?: string | null } };
           if (!response.ok || !result.ok) {
             setError(result.error ?? "Could not submit feedback.");
@@ -129,10 +140,14 @@ export function PublicFeedbackForm(props: { orgSlug: string; eventSlug: string; 
       {props.fields.map((field) => (
         <FeedbackQuestion key={field.key} field={field} value={answers[field.key]} onChange={(value) => setAnswer(field.key, value)} />
       ))}
-      {props.certificateEnabled ? (
-        <Field label="Email you registered with" required helperText="Used only to match your registration and put your name on the certificate.">
+      {asksForEmail ? (
+        <Field label="Email you registered with" required helperText="We email the certificate link to this address if it has a registration for this event. Your answers are not linked to it.">
           <Input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
         </Field>
+      ) : props.certificateEnabled ? (
+        <p className="text-caption text-ink-muted">
+          {props.certificateIdentity === "ticket" ? "You opened your personal feedback link, so" : "You're signed in, so"} your certificate is ready as soon as you send this form. Your answers are linked to your registration.
+        </p>
       ) : (
         <p className="text-caption text-ink-muted">This response is not linked to your account or registration. Avoid including identifying information if you want it to remain anonymous.</p>
       )}

@@ -453,6 +453,37 @@ export async function sendSubmissionLinkEmail(params: {
   await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
 }
 
+/**
+ * Certificate link after feedback sent with only an e-mail address
+ * (lib/feedbackCertificateMail.ts). The link is a bearer capability for this
+ * inbox; the page it opens asks before attaching the registration, so a
+ * message nobody asked for can simply be ignored.
+ */
+export async function sendFeedbackCertificateEmail(params: {
+  to: string;
+  eventTitle: string;
+  claimPath: string;
+  recipientName?: string;
+  messageId?: string;
+}): Promise<void> {
+  const { transporter, from } = await getEmailTransport();
+  const claimUrl = `${getBaseUrl()}${params.claimPath}`;
+  const salutation = greeting(params.recipientName);
+  const subject = `Your certificate · ${headerText(params.eventTitle)}`;
+  const intro = "Thanks for sending feedback. Use this link to get your certificate of participation. If you did not send feedback for this event, ignore this email: nothing is attached to your registration unless you open the link and confirm.";
+  const html = teamEmailShell(subject, `
+          <h2 style="margin-top:0; color:#18181B; font-size:20px;">Get your certificate</h2>
+          <p>${salutation.html}<br><br>${escapeHtml(intro)}</p>
+          <p><strong>${escapeHtml(params.eventTitle)}</strong></p>
+          ${teamButton(claimUrl, "Get your certificate")}`);
+  const text = `${subject}\n\n${salutation.text}\n\n${intro}\n\n"${params.eventTitle}"\n\n${claimUrl}\n\nBest regards,\n${emailSenderName()}`;
+  if (!transporter) {
+    console.log("[EMAIL MOCK] feedback certificate link queued");
+    return;
+  }
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+}
+
 /** Results are published: link to the public results page. Never includes scores. */
 export async function sendResultsPublishedEmail(params: {
   to: string;

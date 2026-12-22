@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolvePublicEventAccessForUser } from "@/lib/publicEventAccess";
+import { canReachFeedbackForm, feedbackAccessSelect } from "@/lib/feedback";
 import { registrationClosedReason } from "@/lib/core/registrationWindow";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { absoluteUrl, eventSummarySelect, toEventGroupLink, toEventSummary, toRegistrationField } from "@/lib/mobile/dto";
@@ -198,11 +199,16 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
   });
 }
 
-/** The public feedback form, exactly as /:orgSlug/:eventSlug/feedback decides it is open. */
-export async function loadPublicFeedbackForm(orgSlug: string, eventSlug: string) {
+/**
+ * The public feedback form, exactly as /:orgSlug/:eventSlug/feedback decides
+ * it is open and visible to this viewer (`canReachFeedbackForm`: the event
+ * page's audience rule). `viewerUserId` is the bearer user, or null.
+ */
+export async function loadPublicFeedbackForm(orgSlug: string, eventSlug: string, viewerUserId: string | null = null) {
   const event = await prisma.event.findFirst({
     where: { organisation: { slug: orgSlug }, slug: eventSlug, status: EventStatus.PUBLISHED },
     select: {
+      ...feedbackAccessSelect,
       feedbackForm: {
         select: {
           isOpen: true, title: true, thankYouMessage: true, certificateEnabled: true,
@@ -212,7 +218,8 @@ export async function loadPublicFeedbackForm(orgSlug: string, eventSlug: string)
     },
   });
   const form = event?.feedbackForm;
-  if (!form?.isOpen) return null;
+  if (!event || !form?.isOpen) return null;
+  if (!(await canReachFeedbackForm(viewerUserId, event))) return null;
   return feedbackFormDtoSchema.parse({
     title: form.title,
     intro: null,

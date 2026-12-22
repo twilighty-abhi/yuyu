@@ -507,3 +507,22 @@ and its rollback note.
   The new enum values are only in the new columns, which the previous
   release never reads. The columns can stay; rolling forward picks the
   settings up again.
+
+### `20270103000800_feedback_certificate_rules`
+
+- **What it adds.** `EventFeedbackForm.certificateRequiresCheckIn` (default
+  `false`): the organiser switch "Certificates only for guests who checked
+  in". No enum changes, no constraints, and no existing row changes: every
+  form keeps issuing certificates to confirmed guests until an organiser
+  turns the switch on. The Prisma-side default of
+  `EventFeedbackResponse.certificateToken` is also dropped; it never existed
+  in the database, so it needs no SQL.
+- **Locks.** `ALTER TABLE "EventFeedbackForm"` takes a brief ACCESS EXCLUSIVE
+  lock on that table only (not a registration or check-in table). The
+  constant default is stored without a rewrite; the migration is effectively
+  instant.
+- **Rollback.** The previous release's Prisma client never selects the new
+  column, so an image-only rollback keeps working; it ignores the switch and
+  issues certificates to every confirmed guest again. The previous release
+  also shows certificate links on screen for an e-mail typed on the form
+  again (the behaviour this release removes). The column can stay.

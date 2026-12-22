@@ -1532,6 +1532,8 @@ model EventFeedbackForm {
   title               String   @default("Event feedback")
   thankYouMessage     String   @default("Thanks for sharing your feedback.")
   certificateEnabled  Boolean  @default(false)
+  /// Certificates only for guests who checked in (off: any confirmed guest).
+  certificateRequiresCheckIn Boolean @default(false)
   certificateTemplate Json?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
@@ -1564,7 +1566,9 @@ model EventFeedbackResponse {
   id                  String   @id @default(cuid())
   formId              String
   rsvpId              String?
-  certificateToken    String?  @unique @default(cuid(2))
+  /// Always set explicitly with a random 32-byte value (lib/feedback.ts):
+  /// no default, so an insert that forgets it cannot mint a working token.
+  certificateToken    String?  @unique
   certificateTemplate Json?
   submittedAt         DateTime @default(now())
 

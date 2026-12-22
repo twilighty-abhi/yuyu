@@ -20,19 +20,17 @@ spec:
       labels:
         {{- include "yuyu.selectorLabels" . | nindent 8 }}
     spec:
+      serviceAccountName: {{ include "yuyu.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1001
-        runAsGroup: 1001
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: yuyu
-          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          image: {{ include "yuyu.image" (dict "image" .Values.image "appVersion" .Chart.AppVersion) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
@@ -49,9 +47,15 @@ spec:
             - secretRef:
                 name: {{ required "existingSecret is required" .Values.existingSecret }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- $readOnly := dict "readOnlyRootFilesystem" .Values.readOnlyRootFilesystem.enabled }}
+            {{- toYaml (mustMergeOverwrite (deepCopy .Values.securityContext) $readOnly) | nindent 12 }}
+          {{- if .Values.readOnlyRootFilesystem.enabled }}
+          volumeMounts:
+            {{- range .Values.readOnlyRootFilesystem.writablePaths }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+            {{- end }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:
@@ -77,6 +81,18 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 3
+      {{- if .Values.readOnlyRootFilesystem.enabled }}
+      volumes:
+        {{- range .Values.readOnlyRootFilesystem.writablePaths }}
+        - name: {{ .name }}
+          {{- if .sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .sizeLimit }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

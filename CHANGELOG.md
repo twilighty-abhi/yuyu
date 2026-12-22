@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are not yet tagged in git, so there are no compare links.
 
+## [Unreleased] — after the 2026-10-27 release
+
+Changes on `main` after the 2026-10-27 production release. Read [Migrations after the 2026-10-27 release](docs/PRODUCTION_RELEASE.md#migrations-after-the-2026-10-27-release) before deploying.
+
+### Added
+
+- **Event groups (organiser side)**, specified in `docs/EVENT_GROUPS.md`. Owners and admins can put one-off events into an event group, such as the days and workshops of a conference, from **Event groups** in the dashboard sidebar (`/dashboard/:orgSlug/groups`). Each event is **Main entry** (a day or gate) or **Activity** (a workshop, talk or contest) and keeps its own places, waitlist, guest list and check-in. Group settings default to off: people per booking (1–20, default 1), collect minor details, minor age limit (1–25, default 18), and activities need a main entry on the same date. Group questions reuse the registration question builder and its "show only if" rules, and say who answers: each person or once per booking. Only upcoming, individual, public or link-only events with no registrations (crew aside) and no questions of their own can join. Under the `Event` row lock, a grouped event refuses registrations outside the group (public form, `POST /api/rsvp`, embed, mobile API, manual add, Undo restore), its own questions, and a switch to team, invite-only or approval registration. Removing an event or deleting a group is refused once people have registered; deleting detaches the events. Groups cannot be published yet: passes with one QR per person, the public group page, registration and scanning come next. New audit actions `EVENT_GROUP_*`. Core in `lib/core/eventGroups.ts`, rules in `lib/eventGroupRules.ts`, actions in `app/actions/event-groups.ts`.
+- Migration `20261222000000_event_groups` (additive: the `EventGroupRole` and `GroupQuestionScope` enum types, the `EventGroup` and `EventGroupField` tables, nullable `Event.eventGroupId` and `Event.groupRole`, and the `EventGroup_max_people_range`, `EventGroup_minor_age_range`, `EventGroup_valid_time_range` and `Event_group_role_pair` CHECK constraints). `npm run db:verify` checks the new objects.
+
+### Changed
+
+- The "show only if" rule check for registration questions is shared by event forms and event-group forms (`resolveShowIfRule` in `lib/registrationFields.ts`); behaviour is unchanged.
+
 ## [Unreleased] — production release 2026-10-27
 
 The first production deploy since the 1.0.0 release (production `bf7a04d`, 2026-10-21): the latest `main` (after the release-gate fixes in #27 and #29), about 125 commits and 13 migrations. Releases are named by date; `package.json` stays at version 0.1.0. Read the [upgrade notes](#upgrade-notes) at the end of this section and the [runbook for upgrading from `bf7a04d`](docs/PRODUCTION_RELEASE.md#upgrading-from-production-bf7a04d) before deploying.

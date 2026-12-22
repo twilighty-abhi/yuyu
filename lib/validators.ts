@@ -1082,3 +1082,32 @@ export const attendanceReplySchema = z.object({
     // Control characters never reach a stored note or the CSV.
     .transform((note) => note.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, " ").trim()),
 }).strict();
+
+/* ---------- Event groups (docs/EVENT_GROUPS.md) ---------- */
+
+const boolInput = z.preprocess((v) => v === true || v === "true" || v === "on", z.boolean());
+const intInput = (min: number, max: number) =>
+  z.preprocess((v) => (v === "" || v === null || v === undefined ? undefined : Number(v)), z.number().int().min(min).max(max));
+
+/** Details and settings an organiser sets on an event group. Wall-clock times are read in `timezone`. */
+export const eventGroupInputSchema = withZonedDateTimes(
+  ["startDateTime", "endDateTime"],
+  z
+    .object({
+      title: z.string().trim().min(1, "Title is required").max(200),
+      description: z.string().trim().max(10_000).optional().default(""),
+      coverImageUrl: coverImageUrlSchema,
+      startDateTime: z.coerce.date(),
+      endDateTime: z.coerce.date(),
+      timezone: timeZoneSchema,
+      location: z.string().trim().max(500).optional().default(""),
+      mapLinkUrl: optionalHttpUrlSchema,
+      maxPeoplePerBooking: intInput(1, 20).optional().default(1),
+      collectMinorDetails: boolInput.optional().default(false),
+      minorAgeLimit: intInput(1, 25).optional().default(18),
+      activitiesNeedMainEntry: boolInput.optional().default(false),
+    })
+    .strict()
+    .refine((data) => data.endDateTime > data.startDateTime, { message: "End must be after start.", path: ["endDateTime"] }),
+);
+export type EventGroupInput = z.infer<typeof eventGroupInputSchema>;

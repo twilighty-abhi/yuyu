@@ -40,14 +40,16 @@ function isRsvpTargetClosedError(error: unknown): error is RsvpTargetClosedError
   return error instanceof RsvpTargetClosedError;
 }
 
-/** A team rule refused the registration; the message is safe to show. */
-export class TeamRegistrationError extends Error {
+/** A team or event-group rule refused the registration; the message is safe to show. */
+export class RegistrationRuleError extends Error {
   constructor(message: string, readonly code?: "TEAM_REQUIRED") {
     super(message);
   }
 }
 
-function teamRegistrationFailure(error: TeamRegistrationError): { ok: false; error: string; code?: "TEAM_REQUIRED" } {
+export const GROUPED_EVENT_REGISTRATION = "This event is part of an event group. Register through the group instead.";
+
+function registrationRuleFailure(error: RegistrationRuleError): { ok: false; error: string; code?: "TEAM_REQUIRED" } {
   return error.code ? { ok: false, error: error.message, code: error.code } : { ok: false, error: error.message };
 }
 
@@ -102,9 +104,12 @@ async function reserveRsvp(params: {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${params.target.eventId} FOR UPDATE`;
       const current = await tx.event.findUnique({
         where: { id: params.target.eventId },
-        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, page: { select: { isPublished: true } } },
+        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, page: { select: { isPublished: true } } },
       });
       if (!current) throw new RsvpTargetClosedError();
+      // Events in an event group register only through the group (docs/EVENT_GROUPS.md),
+      // checked under the same lock that adding an event to a group takes.
+      if (current.eventGroupId) throw new RegistrationRuleError(GROUPED_EVENT_REGISTRATION);
       if (params.enforceOpen !== false && (current.status !== EventStatus.PUBLISHED || current.page?.isPublished !== true || current.endDateTime <= new Date() || isRegistrationClosed(current))) throw new RsvpTargetClosedError();
       capacity = current.capacity;
       privacyType = current.privacyType;
@@ -125,7 +130,7 @@ async function reserveRsvp(params: {
 
     const intent = params.team;
     if (!teamEvent) {
-      if (intent && intent.mode !== "solo") throw new TeamRegistrationError("This event does not use team registration.");
+      if (intent && intent.mode !== "solo") throw new RegistrationRuleError("This event does not use team registration.");
       const confirmedCount = await tx.rSVP.count({
         where: {
           ...params.target,
@@ -161,13 +166,13 @@ async function reserveRsvp(params: {
     let newTeamManageToken: string | null = null;
     if (!intent || intent.mode === "solo") {
       if (teamEvent.soloPolicy === SoloPolicy.TEAMS_ONLY && !params.allowSoloWithoutTeam) {
-        throw new TeamRegistrationError("This event registers teams only. Create a team or join one with a team link.", "TEAM_REQUIRED");
+        throw new RegistrationRuleError("This event registers teams only. Create a team or join one with a team link.", "TEAM_REQUIRED");
       }
       status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType });
     } else if (intent.mode === "create") {
       const nameKey = teamNameKey(intent.name);
       const taken = await tx.team.findUnique({ where: { eventId_nameKey: { eventId, nameKey } }, select: { id: true } });
-      if (taken) throw new TeamRegistrationError("That team name is already taken for this event.");
+      if (taken) throw new RegistrationRuleError("That team name is already taken for this event.");
       status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType });
       const manage = generateTeamManageToken();
       team = await tx.team.create({
@@ -180,10 +185,10 @@ async function reserveRsvp(params: {
         where: { joinToken: intent.joinToken, eventId },
         select: { id: true, name: true, status: true },
       });
-      if (!joined) throw new TeamRegistrationError("This team link is no longer valid. Ask your team leader for a new one.");
-      if (joined.status === RsvpStatus.REJECTED) throw new TeamRegistrationError("This team can no longer be joined.");
+      if (!joined) throw new RegistrationRuleError("This team link is no longer valid. Ask your team leader for a new one.");
+      if (joined.status === RsvpStatus.REJECTED) throw new RegistrationRuleError("This team can no longer be joined.");
       const size = await tx.rSVP.count({ where: { teamId: joined.id } });
-      if (teamEvent.teamMaxSize == null || size >= teamEvent.teamMaxSize) throw new TeamRegistrationError("This team is already full.");
+      if (teamEvent.teamMaxSize == null || size >= teamEvent.teamMaxSize) throw new RegistrationRuleError("This team is already full.");
       // Joining never changes capacity: the member takes the team's status.
       status = joined.status;
       team = { id: joined.id, name: joined.name };
@@ -578,7 +583,7 @@ export async function submitRsvpCore(
       };
     } catch (e: unknown) {
       if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
-      if (e instanceof TeamRegistrationError) return teamRegistrationFailure(e);
+      if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
       if (isUniqueViolationOn(e, "nameKey")) return { ok: false, error: "That team name is already taken for this event." };
       if (
         typeof e === "object" &&
@@ -706,7 +711,7 @@ export async function submitRsvpCore(
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
-    if (e instanceof TeamRegistrationError) return teamRegistrationFailure(e);
+    if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
     if (isUniqueViolationOn(e, "nameKey")) return { ok: false, error: "That team name is already taken for this event." };
     if (
       typeof e === "object" &&
@@ -806,7 +811,7 @@ export async function submitManualGuestRsvpCore(
       },
     };
   } catch (error: unknown) {
-    if (error instanceof TeamRegistrationError) return teamRegistrationFailure(error);
+    if (error instanceof RegistrationRuleError) return registrationRuleFailure(error);
     if (
       typeof error === "object" &&
       error !== null &&

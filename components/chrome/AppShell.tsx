@@ -11,6 +11,7 @@ import {
   ChevronsUpDown,
   CircleHelp,
   Home,
+  Layers,
   LogOut,
   Menu as MenuIcon,
   Moon,
@@ -255,6 +256,9 @@ function SidebarContents({
             <NavItem href={base} icon={<CalendarDays />} active={onEventsPage} collapsed={collapsed} onNavigate={onNavigate}>Events</NavItem>
             {isMember ? (
               <NavItem href={`${base}#series`} icon={<Repeat />} active={pathname.startsWith(`${base}/series/`)} collapsed={collapsed} onNavigate={onNavigate}>Series</NavItem>
+            ) : null}
+            {isAdmin ? (
+              <NavItem href={`${base}/groups`} icon={<Layers />} active={pathname.startsWith(`${base}/groups`)} collapsed={collapsed} onNavigate={onNavigate}>Event groups</NavItem>
             ) : null}
             {isMember ? (
               <NavItem href={`${base}/members`} icon={<Users />} active={pathname.startsWith(`${base}/members`)} collapsed={collapsed} onNavigate={onNavigate}>Members</NavItem>

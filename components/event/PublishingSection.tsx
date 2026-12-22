@@ -58,6 +58,7 @@ export function PublishingSection({
   initialTeam,
   teamModeLocked = false,
   largestTeam = 0,
+  inEventGroup = false,
 }: {
   status: EventStatus;
   onStatusChange: (status: EventStatus) => void;
@@ -79,6 +80,11 @@ export function PublishingSection({
   teamModeLocked?: boolean;
   /** Size of the largest current team; the maximum can't go below it. */
   largestTeam?: number;
+  /**
+   * The event is in an event group (docs/EVENT_GROUPS.md), so it stays an
+   * individual, public or link-only event. The server enforces this too.
+   */
+  inEventGroup?: boolean;
 }) {
   const [limitSpots, setLimitSpots] = useState(initialCapacity != null);
   const [capacity, setCapacity] = useState(initialCapacity != null ? String(initialCapacity) : "");
@@ -141,19 +147,27 @@ export function PublishingSection({
         >
           <OptionCard value="listed" icon={<Globe />} title="Everyone" description="Listed on your organisation page, Discover and search." />
           <OptionCard value="link" icon={<Link2 />} title="People with the link" description="Not listed anywhere. Share the link with who you want." />
-          <OptionCard value="invite" icon={<Mail />} title="Invited people only" description="Only people you invite by email can open the page." />
+          <OptionCard
+            value="invite"
+            icon={<Mail />}
+            title="Invited people only"
+            description={inEventGroup ? "Not available for an event in an event group." : "Only people you invite by email can open the page."}
+            disabled={inEventGroup}
+          />
         </RadioGroupPrimitive.Root>
         <SwitchRow
           label="Approve each sign-up"
           description={
-            audience.reach === "invite"
+            inEventGroup
+              ? "Not available for an event in an event group: people register through the group."
+              : audience.reach === "invite"
               ? "Not needed: invited people are confirmed when they sign up."
               : audience.approve
                 ? "People ask to join and wait until you accept them in Guests."
                 : "Off: people get their place straight away."
           }
           checked={audience.approve}
-          disabled={audience.reach === "invite"}
+          disabled={audience.reach === "invite" || (inEventGroup && !audience.approve)}
           onCheckedChange={(approve) => setAudience({ approve })}
           className="rounded-xl border border-line p-4"
         />
@@ -248,7 +262,8 @@ export function PublishingSection({
             <TeamSettingsFields
               value={team}
               onChange={touch(setTeam)}
-              locked={teamModeLocked}
+              locked={teamModeLocked || (inEventGroup && !teamMode)}
+              lockedReason={inEventGroup && !teamMode ? "Events in an event group register people individually." : undefined}
               largestTeam={largestTeam}
               offDescription="Off: everyone signs up on their own."
             />
@@ -296,11 +311,12 @@ function Question({ title, note, help, children }: { title: string; note?: strin
   );
 }
 
-function OptionCard({ value, icon, title, description }: { value: string; icon: ReactNode; title: string; description: string }) {
+function OptionCard({ value, icon, title, description, disabled }: { value: string; icon: ReactNode; title: string; description: string; disabled?: boolean }) {
   return (
     <RadioGroupPrimitive.Item
       value={value}
-      className="group flex min-w-0 items-start gap-3 rounded-xl border border-line bg-canvas p-3.5 text-left transition-colors duration-[180ms] ease-yy hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[state=checked]:border-ink data-[state=checked]:shadow-[inset_0_0_0_0.5px_var(--color-ink)]"
+      disabled={disabled}
+      className="group disabled:cursor-not-allowed disabled:opacity-55 flex min-w-0 items-start gap-3 rounded-xl border border-line bg-canvas p-3.5 text-left transition-colors duration-[180ms] ease-yy hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary data-[state=checked]:border-ink data-[state=checked]:shadow-[inset_0_0_0_0.5px_var(--color-ink)]"
     >
       <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-ink-secondary group-data-[state=checked]:bg-ink group-data-[state=checked]:text-canvas [&_svg]:size-4">
         {icon}

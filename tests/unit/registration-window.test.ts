@@ -6,7 +6,7 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { manualCloseCutoff, registrationWindowState } from "@/lib/core/registrationWindow";
+import { GROUPED_EVENT_CLOSED_REASON, manualCloseCutoff, registrationWindowState } from "@/lib/core/registrationWindow";
 
 const now = new Date("2030-05-10T18:00:00Z");
 const base = {
@@ -32,5 +32,11 @@ describe("mobile registration window", () => {
     // A restored lead time that has already passed stays closed, with the reason.
     expect(registrationWindowState({ ...base, registrationLeadMinutes: 120 }, now)).toMatchObject({ registrationOpen: false, registrationClosedReason: "Registration has closed." });
     expect(registrationWindowState({ ...base, endDateTime: now }, now).registrationClosedReason).toBe("This event has ended.");
+  });
+
+  it("reports an event in an event group as closed, with its own reason", () => {
+    const early = new Date("2030-05-01T12:00:00Z");
+    expect(registrationWindowState({ ...base, eventGroupId: "group_1" }, early)).toMatchObject({ registrationOpen: false, registrationClosedReason: GROUPED_EVENT_CLOSED_REASON });
+    expect(registrationWindowState({ ...base, eventGroupId: null }, early)).toMatchObject({ registrationOpen: true, registrationClosedReason: null });
   });
 });

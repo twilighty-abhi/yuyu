@@ -180,6 +180,20 @@ enum SavedViewSurface {
   JUDGING_PROGRESS
 }
 
+/// How an event in an event group is used (docs/EVENT_GROUPS.md): a day or
+/// gate everyone enters through, or a workshop, talk or contest inside it.
+enum EventGroupRole {
+  MAIN_ENTRY
+  ACTIVITY
+}
+
+/// Whether an event-group question is answered once for the whole booking
+/// (by the contact) or once for every person in it.
+enum GroupQuestionScope {
+  BOOKING
+  PERSON
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String?
@@ -198,27 +212,27 @@ model User {
   recoveryCodeHashes String[]  @default([])
   createdAt          DateTime  @default(now())
 
-  accounts          Account[]
-  sessions          Session[]
-  memberships       Membership[]
-  rsvps             RSVP[]
-  orgInvitesCreated OrganisationInvite[] @relation("OrgInviteCreatedBy")
-  orgInvitesUsed    OrganisationInvite[] @relation("OrgInviteUsedBy")
-  auditEvents       AuditEvent[]
-  checkInEvents     CheckInEvent[]
-  rsvpDeletionUndos RsvpDeletionUndo[]
-  eventCollaborations EventCollaborator[]
+  accounts                     Account[]
+  sessions                     Session[]
+  memberships                  Membership[]
+  rsvps                        RSVP[]
+  orgInvitesCreated            OrganisationInvite[]      @relation("OrgInviteCreatedBy")
+  orgInvitesUsed               OrganisationInvite[]      @relation("OrgInviteUsedBy")
+  auditEvents                  AuditEvent[]
+  checkInEvents                CheckInEvent[]
+  rsvpDeletionUndos            RsvpDeletionUndo[]
+  eventCollaborations          EventCollaborator[]
   eventCollaboratorInvitesUsed EventCollaboratorInvite[] @relation("EventCollaboratorInviteUsedBy")
-  eventBroadcasts   EventBroadcast[]
-  broadcastDrafts   EventBroadcastDraft[]
-  checkInListRecords CheckInListRecord[]
-  checkInListEvents  CheckInListEvent[]
-  mobileSessions    MobileSession[]
+  eventBroadcasts              EventBroadcast[]
+  broadcastDrafts              EventBroadcastDraft[]
+  checkInListRecords           CheckInListRecord[]
+  checkInListEvents            CheckInListEvent[]
+  mobileSessions               MobileSession[]
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
-  webhookEndpointsCreated WebhookEndpoint[] @relation("WebhookEndpointCreatedBy")
-  savedViews              SavedView[]
+  webhookEndpointsCreated      WebhookEndpoint[]         @relation("WebhookEndpointCreatedBy")
+  savedViews                   SavedView[]
 }
 
 model Account {
@@ -307,6 +321,7 @@ model Organisation {
   apiClients        ApiClient[]
   webhookEndpoints  WebhookEndpoint[]
   savedViews        SavedView[]
+  eventGroups       EventGroup[]
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -390,65 +405,65 @@ model Membership {
 }
 
 model Event {
-  id                    String           @id @default(cuid())
-  organisationId        String
-  title                 String
-  slug                  String
-  description           String           @default("")
+  id                                  String             @id @default(cuid())
+  organisationId                      String
+  title                               String
+  slug                                String
+  description                         String             @default("")
   /// Freeform labels used for discovery/search (stored lowercase).
-  tags                  String[]         @default([])
+  tags                                String[]           @default([])
   /// Whether public page shows registration counts (confirmed/total).
-  showRegistrationCount Boolean          @default(true)
-  coverImageUrl         String?
-  startDateTime         DateTime
-  endDateTime           DateTime
-  timezone              String
-  location              String           @default("")
-  mapLinkUrl            String?
-  isOnline              Boolean          @default(false)
-  capacity              Int?
-  status                EventStatus      @default(DRAFT)
-  privacyType           EventPrivacyType @default(PUBLIC)
+  showRegistrationCount               Boolean            @default(true)
+  coverImageUrl                       String?
+  startDateTime                       DateTime
+  endDateTime                         DateTime
+  timezone                            String
+  location                            String             @default("")
+  mapLinkUrl                          String?
+  isOnline                            Boolean            @default(false)
+  capacity                            Int?
+  status                              EventStatus        @default(DRAFT)
+  privacyType                         EventPrivacyType   @default(PUBLIC)
   /// APPROVAL_REQUIRED only: also list it on the organisation page, Discover and search.
-  listedPublicly        Boolean          @default(false)
-  registrationClosesAt  DateTime?
-  registrationLeadMinutes Int?
+  listedPublicly                      Boolean            @default(false)
+  registrationClosesAt                DateTime?
+  registrationLeadMinutes             Int?
   /// Set while sign-ups are closed from the mobile app. The organiser's
   /// previous cutoff is kept below so reopening restores it exactly; saving
   /// the dashboard event form clears all three.
-  registrationManuallyClosedAt DateTime?
+  registrationManuallyClosedAt        DateTime?
   registrationCutoffBeforeManualClose DateTime?
-  registrationLeadBeforeManualClose Int?
+  registrationLeadBeforeManualClose   Int?
   /// bcrypt hash for the public venue check-in station PIN. Incrementing the
   /// version invalidates all existing station proofs.
-  checkInStationPinHash String?
+  checkInStationPinHash               String?
   /// Encrypted solely so organisation admins can retrieve the current venue PIN.
-  checkInStationPinEncrypted String?
-  checkInStationSecretVersion Int @default(0)
+  checkInStationPinEncrypted          String?
+  checkInStationSecretVersion         Int                @default(0)
   /// Optional 7-character share code served at /{shortCode}. Always contains
   /// an uppercase letter so it can never equal a (lowercase) organisation slug.
-  shortCode             String?          @unique
+  shortCode                           String?            @unique
   /// TEAM turns on team registration (one-off events only; series stay
   /// individual). Cannot change while the event has registrations.
-  registrationMode      RegistrationMode @default(INDIVIDUAL)
+  registrationMode                    RegistrationMode   @default(INDIVIDUAL)
   /// Teams below this size are flagged Incomplete and cannot be approved.
   /// CHECK constraints keep 1 <= teamMinSize <= teamMaxSize, teamMaxSize >= 2,
   /// and require teamMaxSize in TEAM mode.
-  teamMinSize           Int?
+  teamMinSize                         Int?
   /// Enforced under the Event row lock; cannot drop below the largest team.
-  teamMaxSize           Int?
-  soloPolicy            SoloPolicy       @default(SOLO_ALLOWED)
+  teamMaxSize                         Int?
+  soloPolicy                          SoloPolicy         @default(SOLO_ALLOWED)
   /// Hackathon submissions and judging (docs/HACKATHON.md, one-off events).
-  submissionsEnabled                  Boolean          @default(false)
+  submissionsEnabled                  Boolean            @default(false)
   /// Submission window, checked against server time in the write transaction.
   /// A CHECK constraint keeps submissionsCloseAt after submissionsOpenAt.
   submissionsOpenAt                   DateTime?
   submissionsCloseAt                  DateTime?
-  judgingStatus                       JudgingStatus    @default(NOT_STARTED)
+  judgingStatus                       JudgingStatus      @default(NOT_STARTED)
   /// true: every judge sees every submitted project; false: only assigned ones.
-  judgesSeeAll                        Boolean          @default(true)
+  judgesSeeAll                        Boolean            @default(true)
   /// After the window closes, list submitted projects at /{org}/{event}/projects.
-  projectGalleryPublic                Boolean          @default(false)
+  projectGalleryPublic                Boolean            @default(false)
   /// Set when results are published (/{org}/{event}/results); null hides them.
   resultsPublishedAt                  DateTime?
   /// First delivery of the results-published announcement; kept across
@@ -463,47 +478,116 @@ model Event {
   /// publishing results queues no `results-published` email (an organiser can
   /// send it later with sendResultsAnnouncement) and submitting queues no
   /// `submission-received` receipt. Registration emails are never gated.
-  emailEntrantsOnResults              Boolean          @default(false)
-  emailSubmissionReceipts             Boolean          @default(false)
+  emailEntrantsOnResults              Boolean            @default(false)
+  emailSubmissionReceipts             Boolean            @default(false)
   /// Attendance confirmation (docs/FEATURES.md): when a confirmed guest
   /// answers "No", cancel their registration so the place is released.
   /// Sending the question is always a manual organiser action.
   attendanceCheckReleaseOnDecline     Boolean            @default(false)
-  createdAt             DateTime         @default(now())
+  /// Event group this one-off event belongs to (docs/EVENT_GROUPS.md). Null
+  /// for every event outside a group, which then behaves exactly as before.
+  /// A CHECK constraint keeps groupRole set exactly when this is set.
+  eventGroupId                        String?
+  groupRole                           EventGroupRole?
+  createdAt                           DateTime           @default(now())
 
-  organisation     Organisation           @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  rsvps            RSVP[]
-  invites          EventInvite[]
-  registrationForm EventRegistrationForm?
-  feedbackForm     EventFeedbackForm?
-  collaborators    EventCollaborator[]
+  organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  rsvps               RSVP[]
+  invites             EventInvite[]
+  registrationForm    EventRegistrationForm?
+  feedbackForm        EventFeedbackForm?
+  collaborators       EventCollaborator[]
   collaboratorInvites EventCollaboratorInvite[]
-  page             EventPage?
-  highlights       EventHighlight[]
-  scheduleTracks   EventScheduleTrack[]
-  sessions         EventSession[]
-  speakers         EventSpeaker[]
-  sponsors         EventSponsor[]
-  venue            EventVenue?
-  faqs             EventFaq[]
-  resources        EventResource[]
-  broadcasts       EventBroadcast[]
-  teams            Team[]
+  page                EventPage?
+  highlights          EventHighlight[]
+  scheduleTracks      EventScheduleTrack[]
+  sessions            EventSession[]
+  speakers            EventSpeaker[]
+  sponsors            EventSponsor[]
+  venue               EventVenue?
+  faqs                EventFaq[]
+  resources           EventResource[]
+  broadcasts          EventBroadcast[]
+  teams               Team[]
   submissions         Submission[]
   judgingCriteria     JudgingCriterion[]
   judgeAssignments    JudgeAssignment[]
   awards              EventAward[]
-  broadcastDrafts  EventBroadcastDraft[]
-  checkInLists     CheckInList[]
-  savedViews       SavedView[]
-  attendanceChecks AttendanceCheck[]
-  crewMembers      EventCrewMember[]
-  crewJoinLink     EventCrewJoinLink?
+  broadcastDrafts     EventBroadcastDraft[]
+  checkInLists        CheckInList[]
+  savedViews          SavedView[]
+  attendanceChecks    AttendanceCheck[]
+  crewMembers         EventCrewMember[]
+  crewJoinLink        EventCrewJoinLink?
+  /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
+  eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
   @@unique([organisationId, slug])
+  @@index([eventGroupId])
   @@index([organisationId])
   @@index([organisationId, status])
   @@index([organisationId, status, privacyType])
+}
+
+/// A set of one-off events that share one registration and, from the pass
+/// work onwards, one QR pass per person (docs/EVENT_GROUPS.md). Each member
+/// event keeps its own places, waitlist, guest list and check-in.
+model EventGroup {
+  id                      String   @id @default(cuid())
+  organisationId          String
+  title                   String
+  slug                    String
+  description             String   @default("")
+  coverImageUrl           String?
+  startDateTime           DateTime
+  endDateTime             DateTime
+  timezone                String
+  location                String   @default("")
+  mapLinkUrl              String?
+  /// Public group page switch. It stays false until pass scanning exists.
+  isPublished             Boolean  @default(false)
+  /// People one contact may register in one booking; 1 turns off registering
+  /// others. A CHECK constraint keeps it in 1..20.
+  maxPeoplePerBooking     Int      @default(1)
+  /// Ask whether each person is a minor and require guardian details and consent.
+  collectMinorDetails     Boolean  @default(false)
+  /// People under this age count as minors. A CHECK constraint keeps it in 1..25.
+  minorAgeLimit           Int      @default(18)
+  /// Registering for an activity also needs a main-entry event on the same date.
+  activitiesNeedMainEntry Boolean  @default(false)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events       Event[]
+  fields       EventGroupField[]
+
+  @@unique([organisationId, slug])
+  @@index([organisationId, startDateTime])
+}
+
+/// A registration question owned by an event group. Same shape and rules as
+/// EventRegistrationField (lib/registrationFields.ts), plus who answers it.
+model EventGroupField {
+  id          String                @id @default(cuid())
+  groupId     String
+  key         String
+  label       String
+  type        RegistrationFieldType
+  required    Boolean               @default(false)
+  sortOrder   Int                   @default(0)
+  options     Json?
+  helpText    String                @default("")
+  placeholder String                @default("")
+  settings    Json?
+  askPer      GroupQuestionScope    @default(PERSON)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, key])
+  @@index([groupId, sortOrder])
 }
 
 /// An organiser email sent to a selected set of existing registrations.
@@ -587,12 +671,12 @@ model EventSeries {
   status             EventStatus      @default(DRAFT)
   createdAt          DateTime         @default(now())
 
-  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  instances    EventInstance[]
-  invites      SeriesInvite[]
-  collaborators EventCollaborator[]
+  organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  instances           EventInstance[]
+  invites             SeriesInvite[]
+  collaborators       EventCollaborator[]
   collaboratorInvites EventCollaboratorInvite[]
-  scheduleItems EventScheduleItem[]
+  scheduleItems       EventScheduleItem[]
 
   @@unique([organisationId, slug])
   @@index([organisationId])
@@ -620,17 +704,17 @@ model EventCollaborator {
 
 /// A single-use bearer invite. The raw token is never stored.
 model EventCollaboratorInvite {
-  id            String            @id @default(cuid())
-  eventId       String?
-  eventSeriesId String?
-  email         String
-  tokenHash     String            @unique
-  permissions   EventPermission[]
+  id              String            @id @default(cuid())
+  eventId         String?
+  eventSeriesId   String?
+  email           String
+  tokenHash       String            @unique
+  permissions     EventPermission[]
   createdByUserId String
-  usedByUserId  String?
-  createdAt     DateTime          @default(now())
-  expiresAt     DateTime
-  usedAt        DateTime?
+  usedByUserId    String?
+  createdAt       DateTime          @default(now())
+  expiresAt       DateTime
+  usedAt          DateTime?
 
   event  Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
   series EventSeries? @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
@@ -660,14 +744,14 @@ model EventScheduleItem {
 }
 
 model EventPage {
-  id          String @id @default(cuid())
-  eventId     String @unique
+  id          String   @id @default(cuid())
+  eventId     String   @unique
   /// Website visibility follows the owning event's published status.
-  isPublished Boolean @default(false)
-  tagline     String @default("")
+  isPublished Boolean  @default(false)
+  tagline     String   @default("")
   logoUrl     String?
   accentColor String?
-  aboutHtml   String @default("")
+  aboutHtml   String   @default("")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -689,13 +773,13 @@ model EventPageSection {
 }
 
 model EventHighlight {
-  id         String            @id @default(cuid())
-  eventId    String
-  title      String
-  description String           @default("")
-  icon       String?
-  visibility ContentVisibility @default(DRAFT)
-  sortOrder  Int               @default(0)
+  id          String            @id @default(cuid())
+  eventId     String
+  title       String
+  description String            @default("")
+  icon        String?
+  visibility  ContentVisibility @default(DRAFT)
+  sortOrder   Int               @default(0)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
@@ -703,30 +787,30 @@ model EventHighlight {
 }
 
 model EventVenue {
-  id              String            @id @default(cuid())
-  eventId         String            @unique
-  name            String
-  address         String             @default("")
-  city            String             @default("")
-  country         String             @default("")
-  latitude        Decimal?           @db.Decimal(9, 6)
-  longitude       Decimal?           @db.Decimal(9, 6)
-  mapLinkUrl      String?
-  directions      String             @default("")
-  parkingInfo     String             @default("")
-  publicTransport String             @default("")
-  accessibilityInfo String           @default("")
-  visibility      ContentVisibility  @default(DRAFT)
+  id                String            @id @default(cuid())
+  eventId           String            @unique
+  name              String
+  address           String            @default("")
+  city              String            @default("")
+  country           String            @default("")
+  latitude          Decimal?          @db.Decimal(9, 6)
+  longitude         Decimal?          @db.Decimal(9, 6)
+  mapLinkUrl        String?
+  directions        String            @default("")
+  parkingInfo       String            @default("")
+  publicTransport   String            @default("")
+  accessibilityInfo String            @default("")
+  visibility        ContentVisibility @default(DRAFT)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
   rooms EventVenueRoom[]
 }
 
 model EventVenueRoom {
-  id       String @id @default(cuid())
-  venueId  String
-  name     String
-  sortOrder Int @default(0)
+  id        String @id @default(cuid())
+  venueId   String
+  name      String
+  sortOrder Int    @default(0)
 
   venue EventVenue @relation(fields: [venueId], references: [id], onDelete: Cascade)
 
@@ -751,24 +835,24 @@ model EventScheduleTrack {
 }
 
 model EventSession {
-  id            String            @id @default(cuid())
-  eventId       String
-  title         String
-  slug          String
-  descriptionHtml String           @default("")
-  startDateTime DateTime
-  endDateTime   DateTime
-  type          String            @default("Talk")
-  trackId       String
-  visibility    ContentVisibility @default(DRAFT)
-  sortOrder     Int               @default(0)
+  id              String            @id @default(cuid())
+  eventId         String
+  title           String
+  slug            String
+  descriptionHtml String            @default("")
+  startDateTime   DateTime
+  endDateTime     DateTime
+  type            String            @default("Talk")
+  trackId         String
+  visibility      ContentVisibility @default(DRAFT)
+  sortOrder       Int               @default(0)
   /// Live delay applied to this session and later sessions in the same track.
-  delayMinutes  Int               @default(0)
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  delayMinutes    Int               @default(0)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
-  event     Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  track     EventScheduleTrack @relation(fields: [trackId], references: [id], onDelete: Restrict)
+  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
   speakers  EventSessionSpeaker[]
   resources EventResource[]
 
@@ -783,16 +867,16 @@ model EventSpeaker {
   name         String
   slug         String
   photoUrl     String?
-  headline     String             @default("")
-  organisation String             @default("")
-  bioHtml      String             @default("")
+  headline     String            @default("")
+  organisation String            @default("")
+  bioHtml      String            @default("")
   websiteUrl   String?
   linkedinUrl  String?
   xUrl         String?
-  visibility   ContentVisibility  @default(DRAFT)
-  sortOrder    Int                @default(0)
+  visibility   ContentVisibility @default(DRAFT)
+  sortOrder    Int               @default(0)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event    Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sessions EventSessionSpeaker[]
 
   @@unique([eventId, slug])
@@ -802,7 +886,7 @@ model EventSpeaker {
 model EventSessionSpeaker {
   eventSessionId String
   speakerId      String
-  sortOrder      Int @default(0)
+  sortOrder      Int    @default(0)
 
   session EventSession @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
   speaker EventSpeaker @relation(fields: [speakerId], references: [id], onDelete: Cascade)
@@ -860,11 +944,11 @@ model EventSponsor {
   eventId     String
   name        String
   logoUrl     String?
-  description String             @default("")
+  description String            @default("")
   websiteUrl  String?
-  tier        SponsorTier        @default(PARTNER)
-  visibility  ContentVisibility  @default(DRAFT)
-  sortOrder   Int                @default(0)
+  tier        SponsorTier       @default(PARTNER)
+  visibility  ContentVisibility @default(DRAFT)
+  sortOrder   Int               @default(0)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
@@ -875,9 +959,9 @@ model EventFaq {
   id         String            @id @default(cuid())
   eventId    String
   question   String
-  answerHtml String             @default("")
-  visibility ContentVisibility  @default(DRAFT)
-  sortOrder  Int                @default(0)
+  answerHtml String            @default("")
+  visibility ContentVisibility @default(DRAFT)
+  sortOrder  Int               @default(0)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
@@ -889,11 +973,11 @@ model EventResource {
   eventId        String?
   eventSessionId String?
   title          String
-  description    String             @default("")
+  description    String            @default("")
   externalUrl    String?
   assetKey       String?
-  visibility     ContentVisibility  @default(DRAFT)
-  sortOrder      Int                @default(0)
+  visibility     ContentVisibility @default(DRAFT)
+  sortOrder      Int               @default(0)
 
   event   Event?        @relation(fields: [eventId], references: [id], onDelete: Cascade)
   session EventSession? @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
@@ -948,18 +1032,18 @@ model RSVP {
   isCrew          Boolean    @default(false)
   createdAt       DateTime   @default(now())
 
-  event             Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  eventInstance     EventInstance?          @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
-  user              User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
-  team              Team?                   @relation("TeamMembers", fields: [teamId], references: [id], onDelete: SetNull)
-  ledTeam           Team?                   @relation("TeamLeader")
-  seekerProfile     TeamSeekerProfile?
-  teamJoinRequests  TeamJoinRequest[]
-  answers           RsvpAnswer[]
-  feedbackResponses EventFeedbackResponse[]
-  checkInEvents     CheckInEvent[]
-  submission        Submission?
-  submissionLink    SubmissionLink?
+  event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventInstance      EventInstance?          @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
+  user               User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  team               Team?                   @relation("TeamMembers", fields: [teamId], references: [id], onDelete: SetNull)
+  ledTeam            Team?                   @relation("TeamLeader")
+  seekerProfile      TeamSeekerProfile?
+  teamJoinRequests   TeamJoinRequest[]
+  answers            RsvpAnswer[]
+  feedbackResponses  EventFeedbackResponse[]
+  checkInEvents      CheckInEvent[]
+  submission         Submission?
+  submissionLink     SubmissionLink?
   checkInListRecords CheckInListRecord[]
   checkInListEvents  CheckInListEvent[]
   attendanceCheck    AttendanceCheck?
@@ -1268,24 +1352,24 @@ model EventRegistrationForm {
 }
 
 model EventRegistrationField {
-  id        String                @id @default(cuid())
-  formId    String
-  key       String
-  label     String
-  type      RegistrationFieldType
-  required  Boolean               @default(false)
-  sortOrder Int                   @default(0)
+  id          String                @id @default(cuid())
+  formId      String
+  key         String
+  label       String
+  type        RegistrationFieldType
+  required    Boolean               @default(false)
+  sortOrder   Int                   @default(0)
   /// For SELECT / MULTI_SELECT / RADIO (array of strings)
-  options   Json?
+  options     Json?
   /// Short guidance shown under the question.
-  helpText    String @default("")
+  helpText    String                @default("")
   /// Example shown inside empty text inputs.
-  placeholder String @default("")
+  placeholder String                @default("")
   /// Validation and logic, shape in lib/registrationFields.ts (FieldSettings):
   /// length/range/date limits, max selections, "Other" option, show-only-if.
   settings    Json?
-  createdAt DateTime              @default(now())
-  updatedAt DateTime              @updatedAt
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
 
   form    EventRegistrationForm @relation(fields: [formId], references: [id], onDelete: Cascade)
   answers RsvpAnswer[]
@@ -1316,15 +1400,15 @@ model RsvpAnswer {
 /// A public, opt-in feedback form. It is deliberately separate from the
 /// registration form so changing questions never alters RSVP data.
 model EventFeedbackForm {
-  id                 String   @id @default(cuid())
-  eventId            String   @unique
-  isOpen             Boolean  @default(false)
-  title              String   @default("Event feedback")
-  thankYouMessage    String   @default("Thanks for sharing your feedback.")
-  certificateEnabled Boolean  @default(false)
+  id                  String   @id @default(cuid())
+  eventId             String   @unique
+  isOpen              Boolean  @default(false)
+  title               String   @default("Event feedback")
+  thankYouMessage     String   @default("Thanks for sharing your feedback.")
+  certificateEnabled  Boolean  @default(false)
   certificateTemplate Json?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   event     Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   fields    EventFeedbackField[]
@@ -1351,12 +1435,12 @@ model EventFeedbackField {
 }
 
 model EventFeedbackResponse {
-  id               String   @id @default(cuid())
-  formId           String
-  rsvpId           String?
-  certificateToken String?  @unique @default(cuid(2))
+  id                  String   @id @default(cuid())
+  formId              String
+  rsvpId              String?
+  certificateToken    String?  @unique @default(cuid(2))
   certificateTemplate Json?
-  submittedAt      DateTime @default(now())
+  submittedAt         DateTime @default(now())
 
   form    EventFeedbackForm     @relation(fields: [formId], references: [id], onDelete: Cascade)
   rsvp    RSVP?                 @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
@@ -1366,7 +1450,7 @@ model EventFeedbackResponse {
 }
 
 model EventFeedbackAnswer {
-  id          String    @id @default(cuid())
+  id          String                @id @default(cuid())
   responseId  String
   fieldId     String?
   /// Immutable field semantics retained even when organisers later edit or
@@ -1378,7 +1462,7 @@ model EventFeedbackAnswer {
   valueBool   Boolean?
   valueNumber Float?
   valueDate   DateTime?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime              @default(now())
 
   response EventFeedbackResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
   field    EventFeedbackField?   @relation(fields: [fieldId], references: [id], onDelete: SetNull)
@@ -1528,35 +1612,35 @@ model OperationalHeartbeat {
 /// Instance-wide, super-admin-managed controls. The singleton row is created
 /// on first change; absence deliberately preserves the secure default below.
 model InstanceSetting {
-  id                    String   @id
-  allowNewUserSignups   Boolean  @default(true)
-  emailFrom             String?
-  smtpService           String?
-  smtpHost              String?
-  smtpPort              Int?
-  smtpSecure            Boolean  @default(false)
-  smtpUser              String?
-  smtpPasswordEncrypted String?
-  smtpAllowUnauthenticated Boolean @default(false)
-  googleClientId        String?
+  id                          String    @id
+  allowNewUserSignups         Boolean   @default(true)
+  emailFrom                   String?
+  smtpService                 String?
+  smtpHost                    String?
+  smtpPort                    Int?
+  smtpSecure                  Boolean   @default(false)
+  smtpUser                    String?
+  smtpPasswordEncrypted       String?
+  smtpAllowUnauthenticated    Boolean   @default(false)
+  googleClientId              String?
   googleClientSecretEncrypted String?
-  backupProvider        String?
-  backupLastSuccessAt   DateTime?
-  backupRetentionDays   Int?
+  backupProvider              String?
+  backupLastSuccessAt         DateTime?
+  backupRetentionDays         Int?
   /// Incoming-webhook URL (e.g. Mattermost) for operational alerts. The URL
   /// embeds its own credential, so it is encrypted and write-only.
-  opsWebhookUrlEncrypted String?
-  opsWebhookEnabled      Boolean  @default(false)
-  opsWebhookIncludeWarnings Boolean @default(true)
+  opsWebhookUrlEncrypted      String?
+  opsWebhookEnabled           Boolean   @default(false)
+  opsWebhookIncludeWarnings   Boolean   @default(true)
   /// The public "Hosted on" credit (About page and footers, lib/hostingCredit.ts).
   /// Null text columns mean the built-in default provider; not secrets.
-  hostingCreditEnabled     Boolean  @default(true)
-  hostingCreditName        String?
-  hostingCreditUrl         String?
-  hostingCreditDescription String?
+  hostingCreditEnabled        Boolean   @default(true)
+  hostingCreditName           String?
+  hostingCreditUrl            String?
+  hostingCreditDescription    String?
   /// Show the built-in logo; only the default provider has one.
-  hostingCreditShowLogo    Boolean  @default(true)
-  updatedAt             DateTime @updatedAt
+  hostingCreditShowLogo       Boolean   @default(true)
+  updatedAt                   DateTime  @updatedAt
 }
 
 /// Tracks stored files (S3/R2/MinIO/etc.) for per-org storage accounting.

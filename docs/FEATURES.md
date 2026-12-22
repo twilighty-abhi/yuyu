@@ -17,7 +17,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 ## Help centre
 
-- An in-app guide at `/help` for guests, organisers, door staff, developers and the instance administrator: 68 articles in 14 sections, from getting started and registering to judging, check-in and troubleshooting, with screenshots and an "On this page" outline. It replaces the PDF user manual.
+- An in-app guide at `/help` for guests, organisers, door staff, developers and the instance administrator: 69 articles in 14 sections, from getting started and registering to judging, check-in and troubleshooting, with screenshots and an "On this page" outline. It replaces the PDF user manual.
 - Search across every article the viewer may read, jumping to the matching section.
 - Dashboard screens have **Help** links to the matching article.
 - Most sections are public. *Connecting other tools* (machine API and webhooks) is shown only to owners and admins of any organisation, and *Instance administration* only to the super-admin; for anyone else those pages are a real 404, and the search index leaves them out.
@@ -123,6 +123,16 @@ One-off events can list their organising team. The design contract is [Event cre
 - An optional **Crew** section on the event page (off by default, in **Event page → Sections**) shows visible members' cards, never emails or food preferences.
 - Crew tickets cannot be cancelled by their holder or edited and removed from Guests · People, and crew never join teams.
 - Crew are never asked to confirm attendance and never enter hackathon projects. The mobile and machine APIs show crew tickets as ordinary confirmed registrations (the mobile `capacityUsed` still leaves them out); crew management is web-only.
+
+## Event groups
+
+Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). This first part is organiser-side only: groups can't be published yet, and passes, the public group page and scanning are still to come.
+
+- Owners and admins create, edit and delete groups from **Event groups** in the dashboard sidebar (`/dashboard/:orgSlug/groups`): title, description, dates, time zone, location and map link.
+- Each event in a group is **Main entry** (a day or gate) or **Activity** (a workshop, talk or contest), and keeps its own places, waitlist, guest list and check-in.
+- Group settings, all off by default: people per booking (1–20, default 1), collect minor details, minor age limit (1–25, default 18), and activities need a main entry on the same date.
+- Group questions use the registration question builder, with **Who answers**: each person, or once per booking.
+- Only upcoming, individual, public or link-only events with no registrations (crew aside) and no questions of their own can join; the dashboard shows why an event can't. Once grouped, an event can't take registrations outside the group, gain its own questions, or switch to team, invite-only or approval registration. Removing an event, or deleting the group, is refused once people have registered.
 
 ## Hackathon submissions, judging, and results
 

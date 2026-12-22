@@ -1,0 +1,98 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ChevronLeft } from "lucide-react";
+import type { Metadata } from "next";
+import { requireOrgRole } from "@/lib/permissions";
+import { getEventGroupForOrganiser, listGroupCandidates } from "@/lib/core/eventGroups";
+import { formatDayTime } from "@/lib/format/datetime";
+import { zonedDatetimeLocalValue } from "@/lib/timeZone";
+import { Callout, DangerZone, PageHeader } from "@/components/ui/display";
+import { EventGroupDetailsForm } from "@/components/event-groups/EventGroupDetailsForm";
+import { GroupEventsManager } from "@/components/event-groups/GroupEventsManager";
+import { DeleteEventGroupButton } from "@/components/event-groups/DeleteEventGroupButton";
+import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
+
+export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
+
+type Props = { params: Promise<{ orgSlug: string; groupId: string }> };
+
+const STATUS_LABELS: Record<string, string> = { DRAFT: "Draft", PUBLISHED: "Published", HIDDEN: "Hidden", CANCELLED: "Cancelled" };
+
+/** One event group (docs/EVENT_GROUPS.md). Owners and admins only; another organisation's group is a 404. */
+export default async function EventGroupPage({ params }: Props) {
+  const { orgSlug, groupId } = await params;
+  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const group = await getEventGroupForOrganiser(organisation.id, groupId);
+  if (!group) notFound();
+  const candidates = await listGroupCandidates(organisation.id);
+  const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
+
+  return (
+    <div className="flex flex-col gap-7">
+      <div className="flex flex-col gap-3">
+        <Link href={`/dashboard/${organisation.slug}/groups`} className="inline-flex items-center gap-1 self-start text-sm font-semibold text-ink-muted hover:text-ink">
+          <ChevronLeft aria-hidden className="size-4" />
+          Event groups
+        </Link>
+        <PageHeader title={group.title} description="One registration for several events. Each event keeps its own places, waitlist, guest list and check-in." />
+        <Callout tone="info" role="status">
+          Registration opens once the group is published. Publishing is not available yet.
+        </Callout>
+      </div>
+
+      <EventGroupDetailsForm
+        organisationSlug={organisation.slug}
+        groupId={group.id}
+        initial={{
+          title: group.title,
+          description: group.description,
+          coverImageUrl: group.coverImageUrl ?? "",
+          startDateTime: zonedDatetimeLocalValue(new Date(group.startDateTime), group.timezone),
+          endDateTime: zonedDatetimeLocalValue(new Date(group.endDateTime), group.timezone),
+          timezone: group.timezone,
+          location: group.location,
+          mapLinkUrl: group.mapLinkUrl ?? "",
+          maxPeoplePerBooking: group.maxPeoplePerBooking,
+          collectMinorDetails: group.collectMinorDetails,
+          minorAgeLimit: group.minorAgeLimit,
+          activitiesNeedMainEntry: group.activitiesNeedMainEntry,
+        }}
+      />
+
+      <GroupEventsManager
+        organisationSlug={organisation.slug}
+        groupId={group.id}
+        events={group.events.map((event) => ({
+          id: event.id,
+          title: event.title,
+          when: formatDayTime(event.startDateTime, event.timezone),
+          statusLabel: STATUS_LABELS[event.status] ?? event.status,
+          isDraft: event.status === "DRAFT",
+          groupRole: event.groupRole,
+          registrations: event.registrations,
+        }))}
+        candidates={candidates.map((candidate) => ({
+          id: candidate.id,
+          title: candidate.title,
+          when: formatDayTime(candidate.startDateTime, candidate.timezone),
+          reason: candidate.reason,
+          isPublished: candidate.isPublished,
+        }))}
+      />
+
+      <section aria-labelledby="group-questions-title" className="flex flex-col gap-3">
+        <div>
+          <h2 id="group-questions-title" className="text-h3 text-ink">Registration questions</h2>
+          <p className="mt-0.5 text-body-ui text-ink-muted">Asked once when people register through this group, for all its events.</p>
+        </div>
+        <EventRegistrationFormEditor organisationSlug={organisation.slug} groupId={group.id} fields={group.fields} />
+      </section>
+
+      <DangerZone
+        title="Delete this group"
+        description={registered > 0 ? "People have registered for events in this group, so it can't be deleted." : "Its events stay and become ordinary events again."}
+        action={<DeleteEventGroupButton organisationSlug={organisation.slug} groupId={group.id} title={group.title} disabled={registered > 0} />}
+      />
+    </div>
+  );
+}

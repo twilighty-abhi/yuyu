@@ -84,7 +84,7 @@ export const helpSections = [
   {
     id: "events",
     title: "Creating events",
-    description: "Create, set up, publish and share events and recurring series.",
+    description: "Create, set up, publish and share events, recurring series and event groups.",
     access: "public",
     articles: [
       { slug: "events/create", title: "Creating an event", summary: "The three-step Create event dialog and what to do next." },
@@ -95,6 +95,7 @@ export const helpSections = [
       { slug: "events/sharing", title: "Sharing your event", summary: "Event links, short links, social cards and the embeddable event card." },
       { slug: "events/clone-cancel-delete", title: "Cloning, cancelling and deleting", summary: "Reuse an event as a template, call one off, or remove it." },
       { slug: "events/recurring-series", title: "Recurring series", summary: "Weekly meetups and other repeating events, each date with its own guest list." },
+      { slug: "events/event-groups", title: "Event groups", summary: "Bring the days, workshops and talks of a bigger event together under one registration." },
     ],
   },
   {

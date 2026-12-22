@@ -165,6 +165,47 @@ HTML. Changes are audited (`PRIVACY_SETTINGS_UPDATED` with booleans only,
 reach other replicas within a minute. **Reset to built-in policy** clears
 them all.
 
+These settings change only the built-in policy. If a super-admin saves the
+privacy policy's own text under **Legal pages** (below), that text replaces
+the whole built-in policy and these settings stop changing the page until
+the text is reset.
+
+### Legal pages
+
+Under **Super admin → Settings → Legal pages** (`/super-admin/settings/legal`)
+a super-admin can replace the whole text of the privacy policy (`/privacy`)
+and of the terms of use (`/terms`). There is no environment variable.
+
+- **Starting point.** Each editor opens with the page's current built-in
+  text, converted to the editing format; for the privacy policy, the saved
+  operator name, contact email and children's section are already applied.
+  The page titles stay fixed.
+- **Format.** A small Markdown subset (`lib/legalMarkup.ts`): `## Heading`
+  starts a section (listed under "On this page"), `### Subheading`, a blank
+  line between paragraphs, `- ` bullets, `1. ` numbered items, `**bold**`,
+  and `[text](target)` links. A link target must be an absolute `http(s)://`
+  address without credentials, a same-site path such as `/help`, a
+  `#fragment`, or `mailto:` with one plain address; anything else (such as
+  `javascript:`, `data:` or `//host`) is refused on save and shown as plain
+  text if it is ever stored. HTML is never rendered: it shows exactly as
+  typed. Up to 60,000 characters; control characters are refused.
+  **Preview** renders the text with the same renderer as the public page.
+- **Which text wins.** With nothing saved each page reads exactly as before,
+  with its built-in date and its "starting point" notice. A saved text
+  replaces the whole built-in text and the notice. For the privacy policy,
+  the saved text wins over the privacy page settings above.
+- **Last updated.** Saving sets the page's date to the day of the save
+  (UTC). For a typo fix in text that is already saved, tick **Minor
+  correction: keep the "Last updated" date**. **Reset to built-in text**
+  deletes the saved text and restores the built-in text and date.
+- **Audit and caching.** Changes are audited as `LEGAL_PAGE_UPDATED` (page,
+  length, number of sections and whether the date changed, never the text)
+  and `LEGAL_PAGE_RESET`. They apply at once on the server that saved them
+  and reach other replicas within a minute.
+
+A person who knows the law that applies to the operator must review the
+wording; neither the built-in text nor this editor is legal advice.
+
 ## Object storage
 
 | Variable | Production | Purpose |

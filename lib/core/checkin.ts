@@ -451,6 +451,8 @@ export type OfflineCheckInRosterRow = LookupRow & {
  */
 export type OfflineCheckInRoster = {
   generatedAt: string;
+  /** Whether the event is in an event group, so pass QR codes can match. */
+  isGrouped: boolean;
   rows: OfflineCheckInRosterRow[];
   dailyCheckIn?: true;
   checkInDays?: CheckInDay[];
@@ -523,6 +525,9 @@ export async function downloadOfflineCheckInRosterForUser(
       ...(daily
         ? { dailyCheckIn: true as const, checkInDays: daily.days, rosterDay: daily.today.date, timezone: ctx.event.timezone, checkInDayStartMinute: ctx.event.checkInDayStartMinute }
         : {}),
+      // Lets the offline matcher answer "not found" for pass codes at events
+      // outside any group, as the online desk does (lib/core/passScan.ts).
+      isGrouped: ctx.event.eventGroupId != null,
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];

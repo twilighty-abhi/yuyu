@@ -1,10 +1,10 @@
 An event group brings several events together under one registration. Use it when one bigger occasion is made of smaller parts: the two days and the workshops of a tech conference, the many competitions of a college fest, or the entry gate and hands-on sessions of a family science day.
 
-Every event in a group is still a normal event, with its own places, waitlist, guest list and check-in. The group gives them a shared set of registration questions, and later a single pass per person.
+Every event in a group is still a normal event, with its own places, waitlist, guest list and check-in. The group gives them one registration page with one set of questions, and each person gets a single pass with one QR code for every event they choose.
 
 <Callout kind="note">
 
-Event groups are being built in stages. Today you can set a group up: its details, settings, events and questions. Publishing a group, registering through it, and one pass with one QR code per person are coming next. Until then a group can't be published, and **an event in a group takes no new registrations**, so add events to a group only while you're preparing it. If you add a published event, its page stops showing the sign-up form straight away.
+Set a group up, try registering on its page as a preview, then choose **Publish** on the group's dashboard page to open it to everyone. You need at least one published, upcoming event in the group with sign-ups open first (a main-entry event too, if activities need one). If you unpublish a group, existing passes keep working at the door, but nobody new can register and the lost-pass form stops sending links until you publish it again. **An event in a group takes no registrations except through the group**, so add events to a group while you're preparing it. If you add a published event, its page stops showing the sign-up form straight away.
 
 </Callout>
 
@@ -61,7 +61,9 @@ All settings start off, so a new group works like a simple sign-up for one perso
 | **Minors are people under** | The age below which someone counts as a minor, 18 unless you change it. |
 | **Activities need a main-entry event** | Someone registering for an activity must also register for a main-entry event on the same day. |
 
-These settings take effect when registration through groups opens.
+For now each booking holds one person, whatever **People per booking** says; registering others comes later.
+
+Under **Colour**, pick the accent for the group's public page and passes, or leave Yuyu's default.
 
 ## Group questions
 
@@ -74,15 +76,30 @@ Each group question also has **Who answers**:
 
 Add questions like school, company or age group yourself if your event needs them; Yuyu adds none for you.
 
+## Preview the group page
+
+The group's public page lists its open events, main entry first and then activities by date and time, each with the places left or **Full**. Below the events, people fill in their name and email, your group questions and, if you ask about minors, a parent or guardian's details and consent. Then they choose their events and select **Register**.
+
+To see it, open the group in your dashboard and select **preview the group page** in the note at the top. Only owners and admins can open it until you publish the group, and you can register on it yourself to try the whole flow: you'll get a real pass and email. See [Registering through an event group](/help/attending/event-groups) for what people see.
+
+### What people get
+
+- **A pass.** One pass per person, with one QR code for every event they registered for. It shows each event's status: confirmed or waitlisted.
+- **One email per booking**, with a link to each pass and a link to manage the booking.
+- **A manage page** to add events or cancel places later. A cancelled place goes to the next person on that event's waitlist, as usual.
+
+If an event fills up while someone is registering, they join that event's waitlist; their other events aren't affected.
+
 ## What changes for an event in a group
 
 While an event is in a group:
 
-- It takes no registrations of its own. People will register through the group.
+- It takes no registrations of its own: people register through the group page. You can't add guests to it by hand.
 - You can't add registration questions to it; edit the group's questions instead.
 - It can't be switched to team registration, invite-only or approval required. These options are greyed out in its settings.
+- "Are you still coming?" emails aren't available for it yet, because several people in one booking can share an email.
 
-Everything else works as usual: details, places, the event page, crew, emails, check-in and reports. The event dashboard shows which group the event is in.
+Everything else works as usual: details, places, the event page, crew, custom emails, check-in and reports. People who registered through the group appear in the event's guest list like anyone else. In custom emails, `{{name}}` is the name of the person who made the booking and the ticket link opens their pass. The event dashboard shows which group the event is in.
 
 ## Remove an event or delete a group
 

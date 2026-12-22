@@ -24,7 +24,7 @@ export const judgingStatusSchema = z.enum(["NOT_STARTED", "OPEN", "CLOSED"]);
 /** Every error code a mobile response can carry (lib/mobile/http.ts). */
 export const mobileErrorCodeSchema = z.enum([
   "INVALID_REQUEST", "UNAUTHENTICATED", "MFA_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "FORBIDDEN", "NOT_FOUND", "CONFLICT",
-  "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
+  "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
   "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "INTERNAL_ERROR",
 ]);
 
@@ -363,6 +363,8 @@ export const rosterDtoSchema = z.object({
   rosterDay: checkInDayDate.optional(),
   timezone: z.string().optional(),
   checkInDayStartMinute: z.number().int().min(0).max(720).optional(),
+  /** True when the event is in an event group (pass QR codes can match); omitted otherwise. */
+  isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
     ticketToken: z.string(),
     /** Event-group pass QR for a pass registration; omitted otherwise. */

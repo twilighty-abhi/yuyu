@@ -2,13 +2,15 @@ import "server-only";
 
 import { EventStatus, OutboxStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
+import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
+import { hashPassManageToken, isPassTokenShape, passManagePath, passViewPath } from "@/lib/passTokens";
+import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
 import { broadcastHtmlToText, formatBroadcastEventDate, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
-import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
+import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
 import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
@@ -293,6 +295,18 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     return null;
   }
   return payload as RsvpConfirmationPayload;
+}
+
+export function asGroupBookingPayload(value: Prisma.JsonValue): GroupBookingPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (
+    !isEmail(payload.to) ||
+    !isBoundedString(payload.bookingId, 64) ||
+    !isPassTokenShape(payload.manageToken) ||
+    (payload.reason !== "booked" && payload.reason !== "existing" && payload.reason !== "lost")
+  ) return null;
+  return payload as GroupBookingPayload;
 }
 
 export function asTeamCreatedPayload(value: Prisma.JsonValue): TeamCreatedPayload | null {
@@ -617,6 +631,47 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
         } else {
           await sendApprovalNotification({ ...payload, messageId: stableMessageId });
         }
+      } else if (message.kind === "group-booking") {
+        const payload = asGroupBookingPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const booking = await prisma.passBooking.findUnique({
+          where: { id: payload.bookingId },
+          select: {
+            contactName: true,
+            manageTokenHash: true,
+            eventGroup: { select: { title: true, timezone: true } },
+            passes: {
+              orderBy: { sortOrder: "asc" },
+              select: {
+                name: true,
+                viewToken: true,
+                rsvps: { where: { eventId: { not: null } }, select: { status: true, event: { select: { title: true, startDateTime: true, timezone: true, groupRole: true } } } },
+              },
+            },
+          },
+        });
+        // The booking is gone, or a later lost-pass request replaced the
+        // manage link: never send a link that no longer works.
+        if (!booking || booking.manageTokenHash !== hashPassManageToken(payload.manageToken)) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendGroupBookingEmail({
+          to: payload.to,
+          groupTitle: booking.eventGroup.title,
+          contactName: booking.contactName,
+          reason: payload.reason,
+          managePath: passManagePath(payload.manageToken),
+          passes: booking.passes.map((pass) => ({
+            name: pass.name,
+            passPath: passViewPath(pass.viewToken),
+            events: pass.rsvps
+              .filter((rsvp) => rsvp.event)
+              .sort((a, b) => (a.event!.groupRole === b.event!.groupRole ? a.event!.startDateTime.getTime() - b.event!.startDateTime.getTime() : a.event!.groupRole === "MAIN_ENTRY" ? -1 : 1))
+              .map((rsvp) => ({ title: rsvp.event!.title, when: formatDayTime(rsvp.event!.startDateTime, rsvp.event!.timezone), status: rsvp.status })),
+          })),
+          messageId: stableMessageId,
+        });
       } else if (message.kind === "team-created") {
         const payload = asTeamCreatedPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -829,7 +884,7 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
-            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, user: { select: { name: true } } },
+            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, user: { select: { name: true } }, pass: { select: { viewToken: true, booking: { select: { contactName: true } } } } },
           }),
         ]);
         // The broadcast or registration was removed, or the registration no
@@ -839,10 +894,18 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
-        const variables = broadcastVariablesFor(broadcast.event, {
-          name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
-          ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
-        });
+        // A pass registration (docs/EVENT_GROUPS.md) shares its address with
+        // the rest of its booking, and recipients are one per address: greet
+        // the booking's contact and link the pass page, not one person's ticket.
+        const variables = broadcastVariablesFor(broadcast.event, rsvp.pass
+          ? {
+              name: rsvp.pass.booking.contactName.trim() || null,
+              ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastPassUrl(rsvp.pass.viewToken) : null,
+            }
+          : {
+              name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
+              ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
+            });
         const bodyHtml = renderBroadcastHtml(broadcast.body, variables);
         await sendEventBroadcast({
           to: payload.to,

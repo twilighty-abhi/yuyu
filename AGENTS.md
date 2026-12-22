@@ -185,6 +185,12 @@ field, constraint, or cascade from a component alone.
   `updateEvent`, the question builder and Undo restore, each under the
   `Event` row lock. Lock the `EventGroup` row before member `Event` rows,
   and those in id order.
+- Event-group passes (`lib/core/groupPasses.ts`): a pass registration is an
+  ordinary `RSVP` with `passId` and `attendeeKey = "pass:<passId>"` (a CHECK
+  enforces it); never rebuild it from the email. The scan code (QR), view
+  token and manage token (stored only as a SHA-256 digest) are secrets: never
+  log, audit, webhook or show them in errors. A booking locks every chosen
+  `Event` row in one id-ordered statement before counting places.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

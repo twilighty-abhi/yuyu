@@ -8,7 +8,10 @@ vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: id
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: () => {} }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => (stationCookie.value ? { value: stationCookie.value } : undefined) }) }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: () => (stationCookie.value ? { value: stationCookie.value } : undefined) }),
+  headers: async () => new Headers({ "x-real-ip": "203.0.113.7" }),
+}));
 vi.mock("@/lib/rateLimit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/rateLimit")>()),
   checkRateLimitById: async () => true,
@@ -23,6 +26,12 @@ import { badgeQrValue, resolvePassScanCode } from "@/lib/core/passScan";
 import { PUBLISH_NEEDS_OPEN_EVENT, setEventGroupPublished } from "@/lib/core/eventGroups";
 import { createCheckInStationProof } from "@/lib/checkInStation";
 import { POST as stationPost } from "@/app/api/check-in/station/route";
+import bcrypt from "bcryptjs";
+import { POST as mobileLogin } from "@/app/api/mobile/v1/auth/login/route";
+import { POST as mobileCheckIn } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/check-in/route";
+import { POST as mobilePreview } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/check-in/preview/route";
+import { GET as mobileRoster } from "@/app/api/mobile/v1/orgs/[orgSlug]/events/[eventId]/check-in/roster/route";
+import { PUBLISH_NEEDS_OPEN_MAIN_ENTRY } from "@/lib/core/eventGroups";
 
 /*
  * Event-group pass scanning (docs/EVENT_GROUPS.md, "Scanning"): one pass QR
@@ -36,6 +45,9 @@ let otherOrganisationId = "";
 let orgSlug = "";
 let ownerId = "";
 let groupId = "";
+let sameOrgGroupId = "";
+let previousAuthSecret: string | undefined;
+const MOBILE_PASSWORD = "correct horse battery staple";
 let otherGroupId = "";
 let sequence = 0;
 const events: { main: string; workshop: string; talk: string; outside: string; otherGroupEvent: string } = { main: "", workshop: "", talk: "", outside: "", otherGroupEvent: "" };
@@ -77,8 +89,11 @@ async function register(eventId: string, pass: { id: string; name: string }, sta
 const desk = (eventId: string, rawInput: string) => ({ organisationSlug: orgSlug, eventId, rawInput });
 
 beforeAll(async () => {
+  // Station proofs are signed with AUTH_SECRET (at least 32 characters).
+  previousAuthSecret = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "pass-scan-test-secret-0123456789abcdef";
   orgSlug = `scan-${suffix}`;
-  const owner = await prisma.user.create({ data: { email: `scan-owner-${suffix}@example.test`, name: "Scan Owner", emailVerified: new Date() } });
+  const owner = await prisma.user.create({ data: { email: `scan-owner-${suffix}@example.test`, name: "Scan Owner", emailVerified: new Date(), passwordHash: await bcrypt.hash(MOBILE_PASSWORD, 4) } });
   ownerId = owner.id;
   const org = await prisma.organisation.create({ data: { name: `Scan ${suffix}`, slug: orgSlug, memberships: { create: { userId: ownerId, role: MembershipRole.OWNER } } } });
   organisationId = org.id;
@@ -92,6 +107,10 @@ beforeAll(async () => {
     data: { organisationId: otherOrganisationId, title: "Other fest", slug: `fest-${suffix}`, startDateTime: new Date("2035-03-01T00:00:00Z"), endDateTime: new Date("2035-03-03T00:00:00Z"), timezone: "UTC" },
   });
   otherGroupId = otherGroup.id;
+  const sameOrgGroup = await prisma.eventGroup.create({
+    data: { organisationId, title: "Second weekend", slug: `second-${suffix}`, startDateTime: new Date("2035-03-01T00:00:00Z"), endDateTime: new Date("2035-03-03T00:00:00Z"), timezone: "UTC" },
+  });
+  sameOrgGroupId = sameOrgGroup.id;
   events.main = await makeEvent("main", { groupId, role: EventGroupRole.MAIN_ENTRY });
   events.workshop = await makeEvent("workshop", { groupId });
   events.talk = await makeEvent("talk", { groupId });
@@ -101,6 +120,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (previousAuthSecret === undefined) delete process.env.AUTH_SECRET;
+  else process.env.AUTH_SECRET = previousAuthSecret;
   for (const id of [organisationId, otherOrganisationId]) {
     if (!id) continue;
     await prisma.rSVP.deleteMany({ where: { event: { organisationId: id } } });
@@ -162,6 +183,13 @@ describe("pass scanning at the desk", () => {
     expect(await checkInByTokenForUser(ownerId, desk(events.outside, local.scanCode))).toEqual(unknown);
   });
 
+  it("gives a pass from another group of the same organisation the unknown-ticket answer", async () => {
+    const sibling = await makePass(sameOrgGroupId, "Flo Sibling");
+    const unknown = await checkInByTokenForUser(ownerId, desk(events.main, generateScanCode()));
+    expect(await checkInByTokenForUser(ownerId, desk(events.main, sibling.scanCode))).toEqual(unknown);
+    expect(await previewCheckInByTokenForUser(ownerId, desk(events.main, sibling.scanCode))).toEqual(await previewCheckInByTokenForUser(ownerId, desk(events.main, generateScanCode())));
+  });
+
   it("keeps ordinary tickets scanning exactly as before", async () => {
     const email = `ticket-${suffix}@example.test`;
     const ticket = await prisma.rSVP.create({ data: { eventId: events.outside, attendeeKey: `guest:${email}`, guestEmail: email, guestName: "Fay Ticket", status: RsvpStatus.CONFIRMED } });
@@ -204,8 +232,13 @@ describe("pass scanning at the PIN station", () => {
     const previewBody = await preview.json();
     expect(previewBody).toMatchObject({ ok: true, data: { rsvpId: rsvp.id, checkInQrToken: pass.scanCode } });
     const checkIn = await call({ action: "checkInRsvp", rsvpId: rsvp.id });
-    expect((await checkIn.json()).ok).toBe(true);
-    expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: rsvp.id } })).checkedInAt).not.toBeNull();
+    expect(await checkIn.json()).toMatchObject({ ok: true, data: { alreadyCheckedIn: false } });
+    const first = (await prisma.rSVP.findUniqueOrThrow({ where: { id: rsvp.id } })).checkedInAt;
+    expect(first).not.toBeNull();
+    // A second scan at the door says "already checked in" and keeps the first time.
+    const again = await call({ action: "checkInRsvp", rsvpId: rsvp.id });
+    expect(await again.json()).toMatchObject({ ok: true, data: { alreadyCheckedIn: true, checkedInAt: first!.toISOString() } });
+    expect(await prisma.checkInEvent.count({ where: { rsvpId: rsvp.id, action: "CHECKED_IN" } })).toBe(1);
 
     const stranger = await makePass(groupId, "Ivy Stranger");
     const refused = await call({ action: "previewToken", rawInput: stranger.scanCode });
@@ -239,8 +272,10 @@ describe("pass scanning on check-in lists and offline", () => {
     const roster = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.talk });
     const row = roster.ok ? roster.data!.rows.find((item) => item.rsvpId === rsvp.id) : undefined;
     expect(row).toMatchObject({ passScanCode: pass.scanCode, ticketToken: rsvp.checkInToken });
+    expect(roster.ok && roster.data!.isGrouped).toBe(true);
     const outside = await downloadOfflineCheckInRosterForUser(ownerId, { organisationSlug: orgSlug, eventId: events.outside });
     expect(outside.ok && outside.data!.rows.find((item) => item.rsvpId === ticket.id)?.passScanCode).toBeNull();
+    expect(outside.ok && outside.data!.isGrouped).toBe(false);
   });
 });
 
@@ -262,5 +297,61 @@ describe("publishing groups", () => {
     expect(await setEventGroupPublished(ctx, groupId, false)).toEqual({ ok: true, data: { isPublished: false } });
     expect(await setEventGroupPublished({ organisationId: otherOrganisationId, actorUserId: ownerId }, groupId, true)).toEqual({ ok: false, error: "Event group not found." });
     expect(await setEventGroupPublished(ctx, groupId, "yes")).toEqual({ ok: false, error: "Invalid input." });
+  });
+
+  it("refuses a group whose only events have ended or closed sign-ups", async () => {
+    const ctx = { organisationId, actorUserId: ownerId };
+    const past = await prisma.eventGroup.create({
+      data: { organisationId, title: "Past", slug: `past-${suffix}`, startDateTime: new Date("2020-04-01T00:00:00Z"), endDateTime: new Date("2020-04-02T00:00:00Z"), timezone: "UTC" },
+    });
+    const ended = await makeEvent("ended", { groupId: past.id, start: new Date("2020-04-01T09:00:00Z") });
+    expect(await setEventGroupPublished(ctx, past.id, true)).toEqual({ ok: false, error: PUBLISH_NEEDS_OPEN_EVENT });
+    const closed = await makeEvent("closed", { groupId: past.id });
+    await prisma.event.update({ where: { id: closed }, data: { registrationClosesAt: new Date("2020-01-01T00:00:00Z") } });
+    expect(await setEventGroupPublished(ctx, past.id, true)).toEqual({ ok: false, error: PUBLISH_NEEDS_OPEN_EVENT });
+    expect(ended).toBeTruthy();
+  });
+
+  it("needs an open main entry when activities need one", async () => {
+    const ctx = { organisationId, actorUserId: ownerId };
+    const strict = await prisma.eventGroup.create({
+      data: { organisationId, title: "Strict", slug: `strict-${suffix}`, startDateTime: new Date("2035-05-01T00:00:00Z"), endDateTime: new Date("2035-05-02T00:00:00Z"), timezone: "UTC", activitiesNeedMainEntry: true },
+    });
+    await makeEvent("strict-activity", { groupId: strict.id, role: EventGroupRole.ACTIVITY });
+    expect(await setEventGroupPublished(ctx, strict.id, true)).toEqual({ ok: false, error: PUBLISH_NEEDS_OPEN_MAIN_ENTRY });
+    await makeEvent("strict-main", { groupId: strict.id, role: EventGroupRole.MAIN_ENTRY });
+    expect(await setEventGroupPublished(ctx, strict.id, true)).toEqual({ ok: true, data: { isPublished: true } });
+  });
+});
+
+describe("pass scanning through the mobile API", () => {
+  const body = (value: unknown, token: string) =>
+    new Request("https://yuyu.test/x", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(value) });
+  const params = (eventId: string) => ({ params: Promise.resolve({ orgSlug, eventId }) });
+
+  async function accessToken() {
+    const response = await mobileLogin(
+      new Request("https://yuyu.test/api/mobile/v1/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: `scan-owner-${suffix}@example.test`, password: MOBILE_PASSWORD, deviceName: "Gate phone", platform: "android" }) }),
+      { params: Promise.resolve({}) },
+    );
+    expect(response.status).toBe(200);
+    return ((await response.json()).data as { accessToken: string }).accessToken;
+  }
+
+  it("answers 409 NOT_REGISTERED on preview and check-in, and marks grouped rosters", async () => {
+    const token = await accessToken();
+    const pass = await makePass(groupId, "Nia Mobile");
+    await register(events.main, pass);
+    for (const route of [mobilePreview, mobileCheckIn]) {
+      const response = await route(body({ rawInput: pass.scanCode }, token), params(events.talk));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ ok: false, error: { code: "NOT_REGISTERED" } });
+    }
+    const unknown = await mobileCheckIn(body({ rawInput: generateScanCode() }, token), params(events.talk));
+    expect(unknown.status).toBe(404);
+    const grouped = await (await mobileRoster(new Request("https://yuyu.test/x", { headers: { authorization: `Bearer ${token}` } }), params(events.talk))).json();
+    expect(grouped.data.isGrouped).toBe(true);
+    const plain = await (await mobileRoster(new Request("https://yuyu.test/x", { headers: { authorization: `Bearer ${token}` } }), params(events.outside))).json();
+    expect(plain.data).not.toHaveProperty("isGrouped");
   });
 });

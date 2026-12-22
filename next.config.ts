@@ -99,6 +99,12 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their
+      // view or manage token in the path.
+      {
+        source: "/pass/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Invitation, password-reset and email-verification links carry their
       // token in the URL as well.
       {

@@ -367,10 +367,10 @@ Phone-first. Heading "You're in, {firstName}!" (display, 34px). Stub card `r-2xl
 
 ### 4.14 Public chrome
 
-- **Yuyu site header** (home, about, features, discover, legal): `DotLockup` · Discover · Features · About (active = muted pill) · right: Sign in (secondary) + Start organising (primary). Footer: `DotLockup` + "Free events, run by communities." · links (incl. GitHub) · "Built by Abhiram · Hosted on Idlistack".
+- **Yuyu site header** (home, about, features, discover, legal): `DotLockup` · Discover · Features · About (active = muted pill) · right: Sign in (secondary) + Start organising (primary). Footer: `DotLockup` + "Free events, run by communities." · links (incl. GitHub) · "Built by Abhiram · Hosted on {provider}", where the hosting credit is an instance setting (Super admin → Settings; default IdliStack) and can be hidden, which also drops its separator.
 - **Open source:** the homepage hero links to the GitHub repo, the Self-host band ends with a "Built in the open" row (star, report a bug, suggest an idea, contribute), and About's "Open and yours" section links issues, discussions and `CONTRIBUTING.md`. All repo URLs come from `lib/openSource.ts`.
 - **Event-context header** (event, programme, session, speaker, series, feedback, org page): **organiser** logo + name on the left (not Yuyu); right: Discover events + Sign in, or an accent "Register — free" on sub-pages. Footer: 18px `DotMark` + "Free event, powered by Yuyu" · Privacy · Terms. Embedded events (`/embed/…`) end with the same credit, opening Yuyu in a new tab.
-- "Powered by Idlistack" lives in the footer only — never in the top nav.
+- The hosting credit ("Hosted on IdliStack" by default, configurable per instance) lives in the footer and on the About page only — never in the top nav.
 - **Auth pages:** minimal header (logo only), centered card `r-2xl` max 440–480px, or split layout on sign-in (form left, peach-tint brand panel right).
 
 ### 4.15 Dialogs, toasts, menus
@@ -472,7 +472,7 @@ Eight tabs: Overview, Guests (People · Invites), Event page (Details · Page & 
 - **Building note** (`components/landing/about/BuildingNote.tsx`): the hero holds a sealed envelope (hover lifts it 6px, tilts −1° and lifts the flap 16°). Opening it: the envelope travels to the centre (shared `layoutId`, spring 140/22) over a `rgba(17,17,19,.6)` blurred backdrop → the dot-sign wax seal is pressed and cracks, its halves falling under gravity → the flap swings back (spring 85/12) showing a lining of marigold dots → the folded letter slides out as the envelope gives a little → the envelope drops away → the letter unfolds its top then bottom third (spring 100/13, overlapping) and settles into the full note. About four seconds; "Skip to the letter" is always there. Closing (button, Escape or outside click) reverses it: the letter shrinks into the sheet, folds bottom then top, flies onto the envelope, which is already back on the page, and tucks in with a gentle settle. Focus returns to the envelope.
 - **Materials stay paper in both themes:** letter `#FBF7EF` with ink `#2B2620`, paper back `#F1EADB`, kraft envelope gradients (`#F1E4CA → #E2CDA6`), a red wax seal. The letter is serif (17–18px / 1.7, italic title 30–36px), max 640px, with a 34px `DotMark` and an Ember (`#C2410C`) rule beside the list. Never re-tint these for dark mode.
 - **Reduced motion** skips straight to the letter (120ms fades) and closes instantly.
-- **Who makes Yuyu** (`MakerSection.tsx`): two equal cards in a 2-column grid: the maker (peach tint, `rounded-[24px]`, a 64px Happy `DotFace`, "The maker", name, role, a short first-person note, link) and "Hosted on" IdliStack (`bg-subtle` + border, its logo at 48px tall, never stretched). Names in the heading link out with an sr-only "(opens in a new tab)".
+- **Who makes Yuyu** (`MakerSection.tsx`): two equal cards in a 2-column grid: the maker (peach tint, `rounded-[24px]`, a 64px Happy `DotFace`, "The maker", name, role, a short first-person note, link) and the "Hosted on" hosting credit (`bg-subtle` + border; the default provider, IdliStack, shows its built-in logo at 48px tall, never stretched; another provider shows its name as an `h4`). The credit is an instance setting: when it is hidden the card and the heading's "hosted on" clause are left out and the maker card stands alone. Names in the heading link out with an sr-only "(opens in a new tab)".
 
 ---
 
@@ -557,7 +557,7 @@ Most of these now exist in `components/ui`, `components/chrome` and `components/
 
 **Do:** use tokens; one primary action per view; label fields above; show the timezone once; keep event accents on event surfaces; keep content visible without JS animations; test light + dark + 360px.
 
-**Don't:** gradient text or gradient buttons (including the retired mint→lavender logo tile); hard-coded blues; floating labels or filled inputs; marigold text; restyling organiser logos, covers, certificates or accents with Yuyu's brand; cards in cards in cards; left-border accent cards; emoji; countdown timers; raw RRULE/URLs/seconds; Idlistack in the top nav; colour-only status; white text on a light accent.
+**Don't:** gradient text or gradient buttons (including the retired mint→lavender logo tile); hard-coded blues; floating labels or filled inputs; marigold text; restyling organiser logos, covers, certificates or accents with Yuyu's brand; cards in cards in cards; left-border accent cards; emoji; countdown timers; raw RRULE/URLs/seconds; the hosting credit in the top nav; colour-only status; white text on a light accent.
 
 ---
 

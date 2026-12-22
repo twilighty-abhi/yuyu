@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/db";
-import { isScanCodeShape } from "@/lib/passTokens";
+import { isScanCodeShape } from "@/lib/passPaths";
 
 /**
  * The one resolver for event-group pass QR codes (docs/EVENT_GROUPS.md,
@@ -31,10 +31,6 @@ export type PassScanResult =
   | { kind: "unknown" };
 
 export const NOT_REGISTERED_MESSAGE = "Not registered for this event.";
-
-export function looksLikePassScanCode(value: string): boolean {
-  return isScanCodeShape(value);
-}
 
 export async function resolvePassScanCode(event: PassScanEvent, code: string): Promise<PassScanResult> {
   if (!event.eventGroupId || !isScanCodeShape(code)) return { kind: "unknown" };

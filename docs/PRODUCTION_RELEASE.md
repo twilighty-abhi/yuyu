@@ -320,6 +320,50 @@ and its rollback note.
   tables and types can stay; a later migration of the same feature will
   build on them.
 
+### `20261223000000_group_passes`
+
+- **What it adds.** [Event-group passes](EVENT_GROUPS.md#bookings-and-passes):
+  the `PassBooking`, `Pass` and `PassAnswer` tables (cascading from
+  `EventGroup` and `PassBooking`); nullable `RSVP.passId` (foreign key
+  `ON DELETE NO ACTION`, unique with `eventId`, indexed); nullable
+  `EventGroup.accentColor`; and the CHECKs `RSVP_pass_attendee_key`,
+  `RSVP_crew_without_pass` and `EventGroup_accent_color_hex`. No enum
+  changes, and no existing row changes. It also adds the outbox kind
+  `group-booking`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`, so messages the
+  previous release's worker failed while both releases ran are requeued once.
+- **Locks.** `ALTER TABLE "RSVP" ADD COLUMN` (nullable, no default, no
+  rewrite) takes ACCESS EXCLUSIVE on `RSVP`, held for the whole migration
+  transaction: the two new `RSVP` indexes build on an all-NULL column, and
+  the two `RSVP` CHECKs each scan the table. Reads and writes on `RSVP`
+  (registrations, check-ins, guest lists) wait until it commits, typically a
+  few seconds on a large instance. Run it outside a live event's check-in.
+  Follow the lock checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns or tables, so an image-only rollback keeps working, with these
+  effects: pass registrations show in guest lists as ordinary guests under
+  the contact's email; their attendee keys (`pass:<id>`) don't collide with
+  anything the old release writes; the `/pass/` pages and the group page
+  404; and `group-booking` emails still queued fail permanently on the old
+  worker (they are requeued once by the next release). Groups can't be
+  published yet, so on a real instance only organiser previews have created
+  bookings. Detach grouped events first, as for `20261222000000_event_groups`
+  above, so they stop refusing ordinary registrations under the old code.
+  On the old release, editing a pass registration in Guests rebuilds its
+  attendee key as `guest:<email>`, which the `RSVP_pass_attendee_key` CHECK
+  refuses (an error, nothing saved); delete pass registrations instead of
+  editing them while rolled back.
+- **Before deploying.** The new routes take over two paths: an event whose
+  slug is exactly `g` loses its sub-pages under `/{org}/g/…` to the group
+  page, and an organisation whose slug is `pass` loses its pages to
+  `/pass/…`. New slugs can't be either any more, but check existing data and
+  rename any match first:
+
+  ```sql
+  SELECT "id", "organisationId", "slug" FROM "Event" WHERE "slug" IN ('g', 'i');
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'pass';
+  ```
+
 ### `20261225000000_daily_check_in`
 
 - **What it adds.** [Separate check-in for each day](DAILY_CHECK_IN.md):

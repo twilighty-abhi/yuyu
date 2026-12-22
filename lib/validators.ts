@@ -2,6 +2,7 @@ import { BroadcastAttendanceFilter, EventPrivacyType, EventStatus, RegistrationM
 import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
 import { z } from "zod";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
+import { isReservedEventSlug } from "@/lib/slug";
 import { isUploadedImageUrl } from "@/lib/uploadUrl";
 import { BROADCAST_DESIGN_IDS, DEFAULT_BROADCAST_DESIGN } from "@/lib/email/broadcastDesigns";
 import { BROADCAST_BODY_MAX, BROADCAST_STARTER_TEMPLATES, BROADCAST_SUBJECT_MAX } from "@/lib/broadcastTemplate";
@@ -552,7 +553,8 @@ export const updateEventSlugSchema = z.object({
     .trim()
     .min(2, "Slug must be at least 2 characters")
     .max(64)
-    .regex(slugRegex, "Use lowercase letters, numbers, and single hyphens"),
+    .regex(slugRegex, "Use lowercase letters, numbers, and single hyphens")
+    .refine((value) => !isReservedEventSlug(value), "That address is reserved. Choose another."),
 });
 
 export const cloneEventSchema = z.object({
@@ -1124,6 +1126,10 @@ export const eventGroupInputSchema = withZonedDateTimes(
       collectMinorDetails: boolInput.optional().default(false),
       minorAgeLimit: intInput(1, 25).optional().default(18),
       activitiesNeedMainEntry: boolInput.optional().default(false),
+      /** Public group page accent, "#rrggbb"; "" clears it. Omitted keeps the stored value. */
+      accentColor: z
+        .union([z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Choose a valid colour.").transform((value) => value.toLowerCase()), z.literal("")])
+        .optional(),
     })
     .strict()
     .refine((data) => data.endDateTime > data.startDateTime, { message: "End must be after start.", path: ["endDateTime"] }),

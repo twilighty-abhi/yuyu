@@ -37,6 +37,12 @@ async function hydrated(locator: Locator) {
   await expect.poll(() => locator.first().evaluate((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber"))), { timeout: 60_000 }).toBe(true);
 }
 
+/** Picks a role in the Radix select labelled `label`. */
+async function pickRole(page: Page, scope: Locator, label: string, role: "Main entry" | "Activity") {
+  await scope.getByRole("combobox", { name: label }).click();
+  await page.getByRole("option", { name: role, exact: true }).click();
+}
+
 async function signIn(page: Page) {
   await page.request.get("/api/auth/csrf");
   await page.request.get("/api/auth/session");
@@ -137,18 +143,19 @@ test("1. an organiser creates an event group", async ({ browser }) => {
 test("2. eligible events join with a role; a team event shows why it can't", async ({ browser }) => {
   const { context, page, errors } = await ownerPage(browser);
   await page.goto(`/dashboard/${orgSlug}/groups/${groupId}`);
-  const addEvents = page.getByRole("button", { name: "Add events" });
-  await hydrated(addEvents);
-  await addEvents.click();
+  // The picker starts open while the group has no events; open it otherwise.
+  const toggle = page.locator('button[aria-controls="group-add-events"]');
+  await hydrated(toggle);
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
   await page.getByText("1 event can't be added").click();
   await expect(page.getByText("It uses team registration.")).toBeVisible();
 
   const candidates = page.getByRole("list", { name: "Events you can add" });
-  await candidates.getByLabel(`Role for ${dayOne.title}`).selectOption("MAIN_ENTRY");
+  await pickRole(page, candidates, `Role for ${dayOne.title}`, "Main entry");
   await candidates.getByRole("button", { name: `Add ${dayOne.title} as main entry` }).click();
   await expect(page.getByRole("list", { name: "Events in this group" }).getByRole("link", { name: dayOne.title })).toBeVisible();
 
-  if (!(await page.getByRole("list", { name: "Events you can add" }).isVisible())) await page.getByRole("button", { name: "Add events" }).click();
+  if (!(await page.getByRole("list", { name: "Events you can add" }).isVisible())) await page.getByRole("button", { name: "Add events", exact: true }).click();
   await page.getByRole("list", { name: "Events you can add" }).getByRole("button", { name: `Add ${workshop.title} as activity` }).click();
   const members = page.getByRole("list", { name: "Events in this group" });
   await expect(members.getByRole("link", { name: workshop.title })).toBeVisible();
@@ -158,7 +165,7 @@ test("2. eligible events join with a role; a team event shows why it can't", asy
     { slug: workshop.slug, groupRole: "ACTIVITY" },
   ]);
 
-  await members.getByLabel(`Role of ${workshop.title}`).selectOption("MAIN_ENTRY");
+  await pickRole(page, members, `Role of ${workshop.title}`, "Main entry");
   await expect.poll(async () => (await prisma.event.findUniqueOrThrow({ where: { id: eventIds[workshop.slug] } })).groupRole).toBe("MAIN_ENTRY");
   expect(errors).toEqual([]);
   await context.close();
@@ -187,11 +194,11 @@ test("4. removing an event and deleting the group leave ordinary events", async 
   const remove = page.getByRole("button", { name: `Remove ${workshop.title} from the group` });
   await hydrated(remove);
   await remove.click();
-  await page.getByRole("dialog", { name: "Remove from group?" }).getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
   await expect.poll(async () => (await prisma.event.findUniqueOrThrow({ where: { id: eventIds[workshop.slug] } })).eventGroupId).toBeNull();
 
   await page.getByRole("button", { name: "Delete group" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete group" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete group" }).click();
   await page.waitForURL(new RegExp(`/dashboard/${orgSlug}/groups$`), { timeout: 60_000 });
   expect(await prisma.eventGroup.count({ where: { id: groupId } })).toBe(0);
   const dayOneAfter = await prisma.event.findUniqueOrThrow({ where: { id: eventIds[dayOne.slug] } });

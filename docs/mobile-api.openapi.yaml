@@ -273,7 +273,7 @@ paths:
     post:
       tags: [Public]
       summary: Register for an event (same body and rules as POST /api/rsvp)
-      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`.
+      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`.
       security: [{}, { bearerAuth: [] }]
       requestBody:
         required: true
@@ -293,7 +293,7 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RsvpResultResponse" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "409": { description: "`TEAM_REQUIRED` (a team event that registers teams only; register on the website) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`TEAM_REQUIRED` (a team event that registers teams only; register on the website), `PASS_REQUIRED` (an event in an event group; register on the group's page on the website) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -1115,7 +1115,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
+            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
             message: { type: string, description: UI-safe text. }
             fieldErrors: { type: object, additionalProperties: { type: array, items: { type: string } } }
 
@@ -1689,6 +1689,7 @@ components:
         rosterDay: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
         timezone: { type: string, description: "IANA time zone used to work out the day offline." }
         checkInDayStartMinute: { type: integer, minimum: 0, maximum: 720, description: "Local minute when a new check-in day starts (240 = 04:00)." }
+        isGrouped: { type: boolean, enum: [true], description: "Present (true) only when the event is in an event group, so pass QR codes can match rows; omitted otherwise. A pass-shaped code that matches no row at a grouped event should be checked online." }
         rows: { type: array, items: { $ref: "#/components/schemas/RosterRow" } }
 
     SyncResult:

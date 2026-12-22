@@ -20,6 +20,8 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
     ...(data.dailyCheckIn
       ? { dailyCheckIn: true, checkInDays: data.checkInDays, rosterDay: data.rosterDay, timezone: data.timezone, checkInDayStartMinute: data.checkInDayStartMinute }
       : {}),
+    // Only for events in a group, so other rosters are unchanged.
+    ...(data.isGrouped ? { isGrouped: true } : {}),
     rows: data.rows.map((row) => ({
       rsvpId: row.rsvpId,
       displayName: row.displayName,

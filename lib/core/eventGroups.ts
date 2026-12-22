@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
@@ -27,6 +28,7 @@ export type GroupResult<T = undefined> = { ok: true; data: T } | { ok: false; er
 
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 const NOT_FOUND = "Event group not found.";
+const CROSS_SCOPE_RULE = "A question can only show for answers to a question asked of the same people: each person, or once per booking.";
 const EVENT_NOT_FOUND = "Event not found.";
 
 /** Thrown inside a transaction to abort with a message that is safe to show. */
@@ -66,6 +68,8 @@ function toGroupData(input: z.infer<typeof eventGroupInputSchema>) {
     collectMinorDetails: input.collectMinorDetails,
     minorAgeLimit: input.minorAgeLimit,
     activitiesNeedMainEntry: input.activitiesNeedMainEntry,
+    // Undefined (an older form without the field) leaves the stored colour alone.
+    accentColor: input.accentColor === undefined ? undefined : input.accentColor || null,
   };
 }
 
@@ -222,6 +226,7 @@ export type EventGroupDetail = {
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
+  accentColor: string | null;
   events: GroupEventRow[];
   fields: GroupFieldRow[];
 };
@@ -305,6 +310,7 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
     collectMinorDetails: group.collectMinorDetails,
     minorAgeLimit: group.minorAgeLimit,
     activitiesNeedMainEntry: group.activitiesNeedMainEntry,
+    accentColor: group.accentColor,
     events,
     fields: group.fields.map(toGroupFieldRow),
   };
@@ -490,14 +496,23 @@ export async function upsertGroupField(ctx: OrganiserGroupContext, groupId: stri
       await lockGroup(tx, ctx, groupId);
       const siblings = await tx.eventGroupField.findMany({
         where: { groupId },
-        select: { id: true, key: true, type: true, options: true, sortOrder: true },
+        select: { id: true, key: true, label: true, type: true, options: true, sortOrder: true, askPer: true, settings: true },
       });
-      if (fieldId && !siblings.some((field) => field.id === fieldId)) throw new GroupRefusal("Question not found.");
+      const self = fieldId ? siblings.find((field) => field.id === fieldId) : undefined;
+      if (fieldId && !self) throw new GroupRefusal("Question not found.");
       if (!fieldId && siblings.length >= MAX_GROUP_QUESTIONS) throw new GroupRefusal(`A group can have up to ${MAX_GROUP_QUESTIONS} questions.`);
       if (settings.showIf) {
         const rule = resolveShowIfRule(settings.showIf, siblings, fieldId);
         if (!rule.ok) throw new GroupRefusal(rule.error);
+        // A rule may only depend on a question answered by the same people:
+        // per-person questions on per-person answers, booking ones on booking ones.
+        const trigger = siblings.find((field) => field.key === rule.showIf.fieldKey);
+        if (trigger && trigger.askPer !== askPer) throw new GroupRefusal(CROSS_SCOPE_RULE);
         settings.showIf = rule.showIf;
+      }
+      if (self && self.askPer !== askPer) {
+        const dependent = siblings.find((field) => field.id !== self.id && parseFieldSettings(field.settings).showIf?.fieldKey === self.key && field.askPer !== askPer);
+        if (dependent) throw new GroupRefusal(`Other questions show only for some answers to this one, so it must keep asking the same people. Change “${dependent.label}” first or remove its rule.`);
       }
       const data = {
         label,
@@ -570,7 +585,8 @@ export async function reorderGroupFields(ctx: OrganiserGroupContext, groupId: st
 
 /* ---------- Publishing ---------- */
 
-export const PUBLISH_NEEDS_OPEN_EVENT = "Publish at least one event in the group, with its website released, before publishing the group.";
+export const PUBLISH_NEEDS_OPEN_EVENT = "Publish at least one upcoming event in the group, with its website released and sign-ups open, before publishing the group.";
+export const PUBLISH_NEEDS_OPEN_MAIN_ENTRY = "Activities in this group need a main-entry event, so publish at least one upcoming main-entry event with sign-ups open first.";
 
 /**
  * Publishes or unpublishes the public group page (docs/EVENT_GROUPS.md).
@@ -585,10 +601,19 @@ export async function setEventGroupPublished(ctx: OrganiserGroupContext, groupId
     await prisma.$transaction(async (tx) => {
       await lockGroup(tx, ctx, groupId);
       if (published) {
-        const open = await tx.event.count({
-          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } } },
+        // Same "open" rule as the public group page (lib/core/groupPasses.ts):
+        // published, website released, not ended, sign-ups not closed.
+        const now = new Date();
+        const candidates = await tx.event.findMany({
+          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } }, endDateTime: { gt: now } },
+          select: { groupRole: true, startDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true },
         });
-        if (open === 0) throw new GroupRefusal(PUBLISH_NEEDS_OPEN_EVENT);
+        const open = candidates.filter((event) => !isRegistrationClosed(event, now));
+        if (open.length === 0) throw new GroupRefusal(PUBLISH_NEEDS_OPEN_EVENT);
+        const group = await tx.eventGroup.findUniqueOrThrow({ where: { id: groupId }, select: { activitiesNeedMainEntry: true } });
+        if (group.activitiesNeedMainEntry && !open.some((event) => event.groupRole === EventGroupRole.MAIN_ENTRY)) {
+          throw new GroupRefusal(PUBLISH_NEEDS_OPEN_MAIN_ENTRY);
+        }
       }
       await tx.eventGroup.update({ where: { id: groupId }, data: { isPublished: published } });
     });

@@ -109,7 +109,7 @@ describe("offline per-day check-in", () => {
 
   it("keeps matching pass codes on version 2 rosters (saved before per-day check-in)", () => {
     const pass = generateScanCode();
-    expect(matchOfflineAttendee({ version: 2, rows: [row()] }, pass)).toEqual({ kind: "pass-not-registered" });
+    expect(matchOfflineAttendee({ version: 2, isGrouped: true, rows: [row()] }, pass)).toEqual({ kind: "pass-not-in-roster" });
     expect(matchOfflineAttendee({ rows: [row()] }, pass)).toEqual({ kind: "stale-roster" });
   });
 });

@@ -1755,6 +1755,14 @@ model InstanceSetting {
   opsWebhookUrlEncrypted      String?
   opsWebhookEnabled           Boolean   @default(false)
   opsWebhookIncludeWarnings   Boolean   @default(true)
+  /// The public "Hosted on" credit (About page and footers, lib/hostingCredit.ts).
+  /// Null text columns mean the built-in default provider; not secrets.
+  hostingCreditEnabled        Boolean   @default(true)
+  hostingCreditName           String?
+  hostingCreditUrl            String?
+  hostingCreditDescription    String?
+  /// Show the built-in logo; only the default provider has one.
+  hostingCreditShowLogo       Boolean   @default(true)
   updatedAt                   DateTime  @updatedAt
 }
 

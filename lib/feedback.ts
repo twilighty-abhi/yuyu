@@ -123,19 +123,27 @@ export async function submitFeedback(input: unknown): Promise<ActionResult<{ cer
       if (form.certificateEnabled) {
         const email = parsed.data.email?.trim().toLowerCase();
         if (!email) return { ok: false, error: "Enter the email used for your confirmed registration." };
-        const rsvp = await tx.rSVP.findFirst({
-          where: {
-            eventId: event.id,
-            status: RsvpStatus.CONFIRMED,
-            OR: [
-              { guestEmail: { equals: email, mode: "insensitive" } },
-              { user: { is: { email: { equals: email, mode: "insensitive" } } } },
-            ],
-          },
-          select: { id: true },
-        });
-        if (!rsvp) return { ok: false, error: "We couldn't find a confirmed registration for that email. Use the email you registered with to send feedback and get your certificate." };
-        rsvpId = rsvp.id;
+        const byEmail = {
+          eventId: event.id,
+          status: RsvpStatus.CONFIRMED,
+          OR: [
+            { guestEmail: { equals: email, mode: "insensitive" as const } },
+            { user: { is: { email: { equals: email, mode: "insensitive" as const } } } },
+          ],
+        };
+        // Event-group passes (docs/EVENT_GROUPS.md): one contact's email can
+        // belong to several people, each with their own certificate. An own
+        // registration wins; a single pass registration is unambiguous; with
+        // several, the email can't say whose certificate this is.
+        const rsvp = await tx.rSVP.findFirst({ where: { ...byEmail, passId: null }, select: { id: true } });
+        if (rsvp) {
+          rsvpId = rsvp.id;
+        } else {
+          const passRsvps = await tx.rSVP.findMany({ where: { ...byEmail, passId: { not: null } }, select: { id: true }, take: 2 });
+          if (passRsvps.length > 1) return { ok: false, error: "Several people registered for this event with that email, so we can't tell whose certificate this is. Ask the organiser for help." };
+          if (passRsvps.length === 0) return { ok: false, error: "We couldn't find a confirmed registration for that email. Use the email you registered with to send feedback and get your certificate." };
+          rsvpId = passRsvps[0]!.id;
+        }
       }
       const certificateToken = form.certificateEnabled ? crypto.randomBytes(32).toString("hex") : null;
       const created = await tx.eventFeedbackResponse.create({

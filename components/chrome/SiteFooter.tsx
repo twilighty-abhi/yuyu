@@ -6,6 +6,8 @@ import { useAuthSession } from "@/components/auth/useAuthSession";
 import { DotLockup } from "@/components/brand/DotLockup";
 import { DotMark } from "@/components/brand/DotMark";
 import { GITHUB_URL } from "@/lib/openSource";
+import type { HostingCredit } from "@/lib/hostingCredit";
+import { HostingCreditName, useHostingCredit } from "./HostingCredit";
 
 
 const publicLinks = [
@@ -20,10 +22,29 @@ const publicLinks = [
 
 const linkClasses = "text-body-ui text-ink-secondary underline-offset-4 transition-colors hover:text-ink hover:underline";
 
-/** Yuyu site footer (Figma 121:1333). "Hosted on Idlistack" lives here, never in the top nav. */
+const creditLinkClasses = "underline-offset-4 hover:text-ink hover:underline";
+
+/** "Built by … · Hosted on …": the hosting credit is an instance setting and can be hidden. */
+export function SiteFooterCredit({ credit }: { credit: HostingCredit }) {
+  return (
+    <p className="border-t border-line pt-5 text-caption text-ink-muted">
+      Built by{" "}
+      <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer" className={creditLinkClasses}>Abhiram</a>
+      {credit.enabled ? (
+        <>
+          {" · Hosted on "}
+          <HostingCreditName credit={credit} className={creditLinkClasses} />
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+/** Yuyu site footer (Figma 121:1333). The "Hosted on" credit lives here, never in the top nav. */
 export function SiteFooter() {
   const pathname = usePathname();
   const { status } = useAuthSession();
+  const credit = useHostingCredit();
   const links = status === "authenticated" ? [{ label: "Dashboard", href: "/dashboard" }, { label: "Account", href: "/account" }, ...publicLinks] : publicLinks;
 
   return (
@@ -51,19 +72,35 @@ export function SiteFooter() {
             </ul>
           </nav>
         </div>
-        <p className="border-t border-line pt-5 text-caption text-ink-muted">
-          Built by{" "}
-          <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:text-ink hover:underline">Abhiram</a>
-          {" · Hosted on "}
-          <a href="https://idlistack.com" target="_blank" rel="noopener noreferrer" className="underline-offset-4 hover:text-ink hover:underline">Idlistack</a>
-        </p>
+        <SiteFooterCredit credit={credit} />
       </div>
     </footer>
   );
 }
 
+/** Privacy · Terms · Hosted on …, for the compact event footer. */
+export function EventFooterLinks({ credit }: { credit: HostingCredit }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <Link href="/privacy" className="underline underline-offset-4 hover:text-ink">Privacy</Link>
+      <span aria-hidden>·</span>
+      <Link href="/terms" className="underline underline-offset-4 hover:text-ink">Terms</Link>
+      {credit.enabled ? (
+        <>
+          <span aria-hidden>·</span>
+          <span>
+            Hosted on{" "}
+            <HostingCreditName credit={credit} className="underline underline-offset-4 hover:text-ink" />
+          </span>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 /** Compact footer for event-facing pages: the organiser leads, Yuyu steps back. */
 export function EventFooter() {
+  const credit = useHostingCredit();
   return (
     <footer className="mt-auto border-t border-line bg-canvas">
       <div className="mx-auto flex max-w-[1160px] flex-col gap-3 px-4 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -71,16 +108,7 @@ export function EventFooter() {
           <DotMark size={18} label={null} />
           <span>Free event, powered by Yuyu</span>
         </Link>
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <Link href="/privacy" className="underline underline-offset-4 hover:text-ink">Privacy</Link>
-          <span aria-hidden>·</span>
-          <Link href="/terms" className="underline underline-offset-4 hover:text-ink">Terms</Link>
-          <span aria-hidden>·</span>
-          <span>
-            Hosted on{" "}
-            <a href="https://idlistack.com" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-ink">Idlistack</a>
-          </span>
-        </p>
+        <EventFooterLinks credit={credit} />
       </div>
     </footer>
   );

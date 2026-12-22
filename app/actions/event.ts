@@ -1,6 +1,7 @@
 "use server";
 
-import { EventPrivacyType, EventStatus, RegistrationMode } from "@prisma/client";
+import { EventEntryMode, EventPrivacyType, EventStatus, RegistrationMode } from "@prisma/client";
+import { effectiveEntryMode } from "@/lib/walkInRules";
 import { isGroupCompatible } from "@/lib/eventGroupRules";
 import { eventDayCheckInGuard } from "@/lib/core/checkInDays";
 import { revalidatePath } from "next/cache";
@@ -318,7 +319,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
   try {
     const saved = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
       if (!locked) return "missing" as const;
       // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
       if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
@@ -328,11 +329,22 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       // existing day check-in inside the event's days.
       const dayCheckIns = await eventDayCheckInGuard(tx, event.id, { startDateTime, endDateTime, timezone: data.timezone });
       if (!dayCheckIns.ok) return "checkInDays" as const;
-      if (data.capacity != null) {
+      const newCapacity = data.capacity ?? null;
+      // "Registration and walk-in" events (docs/EVENT_GROUPS.md, "Walk-in
+      // entry"): the places held for walk-ins must stay below the capacity, or
+      // every online registration would silently go to the waitlist.
+      if (effectiveEntryMode(locked) === EventEntryMode.BOTH && locked.walkInPlaces != null && (newCapacity == null || newCapacity <= locked.walkInPlaces)) {
+        return { heldForWalkIns: locked.walkInPlaces };
+      }
+      // Only lowering the capacity is checked against the places taken: an
+      // audited capacity override at the door can leave more people confirmed
+      // than the capacity, and that must not block editing anything else.
+      const lowered = newCapacity != null && (locked.capacity == null || newCapacity < locked.capacity);
+      if (lowered) {
         // TEAM events count units (docs/TEAMS.md); INDIVIDUAL events keep the
         // confirmed-RSVP count.
         const confirmed = await countConfirmedForCapacity(tx, event.id, locked.registrationMode);
-        if (confirmed > data.capacity) return locked.registrationMode === RegistrationMode.TEAM ? ("capacityUnits" as const) : ("capacity" as const);
+        if (confirmed > newCapacity) return locked.registrationMode === RegistrationMode.TEAM ? ("capacityUnits" as const) : ("capacity" as const);
       }
       if (teamSettings) {
         if (teamSettings.registrationMode !== locked.registrationMode && (await tx.rSVP.count({ where: { eventId: event.id } })) > 0) {
@@ -409,6 +421,11 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
         ok: false,
         error:
           "Capacity cannot be lower than the current confirmed attendance.",
+      };
+    if (typeof saved === "object" && "heldForWalkIns" in saved)
+      return {
+        ok: false,
+        error: `This event holds ${saved.heldForWalkIns} ${saved.heldForWalkIns === 1 ? "place" : "places"} for walk-ins, so its capacity must be more than ${saved.heldForWalkIns}. Lower the places held for walk-ins in Check-in settings first.`,
       };
     if (saved === "capacityUnits")
       return {

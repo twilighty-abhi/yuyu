@@ -2,12 +2,12 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
-import { enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "@/app/actions/org";
 import { z } from "zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { EventPrivacyType, RegistrationMode, RsvpStatus } from "@prisma/client";
+import { RegistrationMode, RsvpStatus } from "@prisma/client";
+import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
 
@@ -19,7 +19,8 @@ const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(2
  *  – supply the correct `checkInToken` (for guest cancellation).
  *
  * When a CONFIRMED RSVP is cancelled and there are WAITLISTED RSVPs,
- * the oldest waitlisted RSVP is auto-promoted to CONFIRMED.
+ * the oldest waitlisted RSVP is auto-promoted to CONFIRMED, if a place (and,
+ * for "registration and walk-in" events, an online place) is free.
  *
  * On a TEAM event (docs/TEAMS.md) the freed thing is a unit: cancelling a
  * team member frees nothing unless they were the last member (the empty team
@@ -121,30 +122,12 @@ export async function cancelRsvpForUser(
         return { error: null, snapshot, previousStatus: current.status, promotedId, promotedWebhooks: promotedUnit?.webhooks ?? [] };
       }
     }
-    const privacyType = rsvp.event?.privacyType ?? rsvp.eventInstance?.series.privacyType;
-    if (current.status === "CONFIRMED" && privacyType !== EventPrivacyType.APPROVAL_REQUIRED) {
+    if (current.status === RsvpStatus.CONFIRMED) {
+      // Only when a place is really free: a capacity override at the door can
+      // leave the event over capacity, and in "registration and walk-in"
+      // events the online share may be used up (lib/eventPlaces.ts).
       const target = current.eventId ? { eventId: current.eventId } : { eventInstanceId: current.eventInstanceId! };
-      const nextWaitlisted = await tx.rSVP.findFirst({
-        where: { ...target, status: "WAITLISTED" },
-        orderBy: { createdAt: "asc" },
-        include: { user: { select: { email: true } } },
-      });
-      if (nextWaitlisted) {
-        const promoted = await tx.rSVP.updateMany({
-          where: { id: nextWaitlisted.id, status: "WAITLISTED" },
-          data: { status: "CONFIRMED" },
-        });
-        if (promoted.count === 1) promotedId = nextWaitlisted.id;
-        const to = nextWaitlisted.user?.email?.trim() || nextWaitlisted.guestEmail;
-        if (promoted.count === 1 && to) {
-          await enqueueRsvpStatusNotification(tx, {
-            to,
-            eventTitle: rsvp.event?.title ?? rsvp.eventInstance!.series.title,
-            approved: true,
-            checkInToken: nextWaitlisted.checkInToken,
-          });
-        }
-      }
+      promotedId = await promoteOldestWaitlistedTx(tx, target, rsvp.event?.title ?? rsvp.eventInstance!.series.title);
     }
     return { error: null, snapshot, previousStatus: current.status, promotedId, promotedWebhooks: [] };
   });

@@ -22,6 +22,7 @@ import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
 import { dayCheckInTime, dayCheckInTimes, deskCheckInDay } from "@/lib/checkInDayState";
@@ -58,7 +59,23 @@ export type CheckInResultData = {
   checkInDay?: CheckInDay | null;
   /** Per-day events only: the first entry on any day (`RSVP.checkedInAt`), or null. */
   firstCheckedInAt?: string | null;
+  /**
+   * Event-group activities only (docs/EVENT_GROUPS.md, "Main-entry note"):
+   * present and true when a main entry of the group runs today and this pass
+   * has no check-in there today. Informational; it never blocks entry.
+   */
+  notAtMainEntryToday?: true;
 };
+
+/** Adds the main-entry note to a successful desk result. */
+async function withMainEntryNote<T extends CheckInResultData>(
+  result: ActionResult<T>,
+  event: Parameters<typeof mainEntryNoteFields>[0],
+  passId: string | null,
+): Promise<ActionResult<T>> {
+  if (!result.ok || !result.data) return result;
+  return { ...result, data: { ...result.data, ...(await mainEntryNoteFields(event, passId)) } };
+}
 
 /** Day fields for a per-day event's desk result; nothing for other events. */
 function dayFields(day: CheckInDay | null, firstCheckedInAt: Date | null): Pick<CheckInResultData, "checkInDay" | "firstCheckedInAt"> {
@@ -251,6 +268,7 @@ export async function previewCheckInByTokenForUser(
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
+      ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate,
       ...(walkInPromotion ? { walkInPromotion } : {}),
     },
@@ -364,7 +382,7 @@ export async function checkInByTokenForUser(
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
+  return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
 }
 
 export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult<{ walkInRemoved: boolean }>> {
@@ -522,6 +540,7 @@ export async function admitWalkInForUser(actorUserId: string | null, input: unkn
       walkIn,
       placesTaken: walkIn ? (outcome as { placesTaken: number }).placesTaken : null,
       capacity: ctx.event.capacity,
+      ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
     },
   };
 }
@@ -905,6 +924,7 @@ export async function previewCheckInByRsvpIdForUser(
       isCrew: rsvp.isCrew,
       attendance: deskAttendanceState(rsvp.attendanceCheck),
       ...dayFields(day, rsvp.checkedInAt),
+      ...(await mainEntryNoteFields(ctx.event, rsvp.passId)),
       gate: gateCheckInForStatus(rsvp.status, Boolean(force)),
     },
   };
@@ -959,7 +979,7 @@ export async function checkInByRsvpIdForUser(
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
+  return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
 }
 
 const recentCheckInsSchema = z

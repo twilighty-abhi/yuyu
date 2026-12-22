@@ -11,6 +11,8 @@ import { cn } from "@/lib/cn";
 import { Button, IconButton } from "@/components/ui/button";
 import { DotLockup } from "@/components/brand/DotLockup";
 import { ColorModeToggle } from "./ColorModeToggle";
+import { useInstanceBranding } from "./InstanceBranding";
+import type { InstanceBranding } from "@/lib/instanceBranding";
 
 const primaryLinks = [
   { href: "/discover", label: "Discover", guestOnly: false },
@@ -20,13 +22,29 @@ const primaryLinks = [
   { href: "/help", label: "Help", guestOnly: false },
 ];
 
-/** The Yuyu horizontal lockup as a home link (site header, auth pages, app shell). */
+/**
+ * The instance's home link (site header, auth pages, app shell): Yuyu's
+ * horizontal lockup, or the instance logo or name when a super-admin set one.
+ */
 export function YuyuWordmark({ href = "/", size = "sm" }: { href?: string; size?: "sm" | "md" }) {
+  const branding = useInstanceBranding();
   return (
-    <Link href={href} aria-label="Yuyu home" className="inline-flex items-center rounded-md">
-      <DotLockup size={size} label={null} />
+    <Link href={href} aria-label={`${branding.name} home`} className="inline-flex min-w-0 items-center rounded-md">
+      <InstanceMark branding={branding} size={size} />
     </Link>
   );
+}
+
+/** The instance logo, else a custom name as text, else Yuyu's lockup. Decorative inside a labelled link. */
+export function InstanceMark({ branding, size = "sm" }: { branding: InstanceBranding; size?: "sm" | "md" }) {
+  if (branding.logo) {
+    // eslint-disable-next-line @next/next/no-img-element -- application-served upload derivative of unknown aspect ratio
+    return <img src={branding.logo.src} alt="" className="h-9 w-auto max-w-[200px] object-contain" />;
+  }
+  if (branding.customName) {
+    return <span className="truncate font-display text-[22px] font-extrabold leading-none tracking-[-0.02em] text-ink">{branding.name}</span>;
+  }
+  return <DotLockup size={size} label={null} />;
 }
 
 /** Yuyu's own site header (docs/DESIGN.md §4.14): home, about, features, discover, legal. */

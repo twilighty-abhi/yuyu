@@ -41,4 +41,4 @@ export function generatePassManageToken(): { raw: string; hash: string } {
 
 // Shape checks and paths are pure and safe for client code; they live in
 // lib/passPaths.ts so importing them never pulls node:crypto into a bundle.
-export { SCAN_CODE_PREFIX, groupPagePath, isPassTokenShape, isScanCodeShape, passManagePath, passViewPath } from "@/lib/passPaths";
+export { SCAN_CODE_PREFIX, groupPagePath, isPassTokenShape, isScanCodeShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passPaths";

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
-import { hashPassManageToken, isPassTokenShape, passManagePath, passViewPath } from "@/lib/passTokens";
+import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
@@ -13,6 +13,7 @@ import { broadcastHtmlToText, formatBroadcastEventDate, renderBroadcastHtml, ren
 import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
 import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
+import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
@@ -595,6 +596,9 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   await requeueKindsRejectedByOlderRelease();
 
   const messages = await dueMessages(Math.min(Math.max(limit, 1), 100));
+  // Email templates read the instance name and logo synchronously; load them
+  // (cached for a minute, never throws) before rendering this batch.
+  if (messages.length > 0) await getInstanceBranding();
 
   let sent = 0;
   let failed = 0;
@@ -677,6 +681,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           contactName: booking.contactName,
           reason: payload.reason,
           managePath: passManagePath(payload.manageToken),
+          printPath: booking.passes.length > 1 ? passPrintPath(booking.passes.map((pass) => pass.viewToken)) : undefined,
           passes: booking.passes.map((pass) => ({
             name: pass.name,
             passPath: passViewPath(pass.viewToken),

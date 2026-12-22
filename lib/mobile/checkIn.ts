@@ -20,6 +20,8 @@ export function toCheckInResult(data: CheckInResultData) {
     registrationDetails: data.registrationDetails.map(({ label, value }) => ({ label, value })),
     ...(data.teamName ? { teamName: data.teamName } : {}),
     ...(day.checkInDay ? { checkInDay: { date: day.checkInDay.date, number: day.checkInDay.number, label: day.checkInDay.label }, firstCheckedInAt: day.firstCheckedInAt ?? null } : {}),
+    // Contract 1.2.0: event-group activities only, never blocks entry.
+    ...(data.notAtMainEntryToday ? { notAtMainEntryToday: true } : {}),
   });
 }
 

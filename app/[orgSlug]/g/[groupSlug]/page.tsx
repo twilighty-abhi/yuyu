@@ -60,6 +60,8 @@ export default async function EventGroupPage({ params }: Props) {
     title: event.title,
     role: event.role,
     when: formatDayTime(event.startDateTime, event.timezone),
+    startDateTime: event.startDateTime,
+    endDateTime: event.endDateTime,
     placesLeft: event.placesLeft,
     full: event.full,
   }));
@@ -149,6 +151,7 @@ export default async function EventGroupPage({ params }: Props) {
                 askPer: field.askPer,
               }))}
               collectMinorDetails={group.collectMinorDetails}
+              maxPeoplePerBooking={group.maxPeoplePerBooking}
               minorAgeLimit={group.minorAgeLimit}
               activitiesNeedMainEntry={group.activitiesNeedMainEntry}
             />

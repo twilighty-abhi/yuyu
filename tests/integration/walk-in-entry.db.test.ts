@@ -302,6 +302,29 @@ describe("registration and walk-in (BOTH)", () => {
     expect(await admitWalkInForUser(ownerId, desk(event.id, walkers[2]!.scanCode))).toMatchObject({ ok: false, code: "CAPACITY_FULL" });
   });
 
+  it("needs a place for every person in a booking within the online share, never splitting it", async () => {
+    const span = { startDateTime: new Date(Date.now() - 24 * 60 * 60 * 1000), endDateTime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), timezone: "UTC" };
+    const family = await prisma.eventGroup.create({ data: { organisationId, title: "Family day", slug: `family-${suffix}`, maxPeoplePerBooking: 4, isPublished: true, ...span } });
+    const event = await makeEvent("both-family", { groupId: family.id, capacity: 5, entryMode: EventEntryMode.BOTH, walkInPlaces: 2 });
+    const book = (label: string, names: string[]) =>
+      bookGroupPasses(
+        { orgSlug, groupSlug: `family-${suffix}`, contactName: names[0], contactEmail: `${label}-${suffix}@example.test`, people: names.map((name) => ({ name, eventIds: [event.id] })) },
+        { userId: null },
+      );
+    // Online share is 5 - 2 = 3. Two people fit; then one place is left online,
+    // so a family of two is refused as a whole, even though the event has 3 free places.
+    expect(await book("first", ["Ann One", "Ben One"])).toMatchObject({ ok: true, data: { kind: "created", waitlisted: [] } });
+    expect(await book("second", ["Cat Two", "Dan Two"])).toMatchObject({ ok: false });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(2);
+    expect(await book("third", ["Eve Three"])).toMatchObject({ ok: true, data: { kind: "created", waitlisted: [] } });
+    // Online share used up: the next family is waitlisted together.
+    expect(await book("fourth", ["Fay Four", "Gus Four"])).toMatchObject({ ok: true, data: { kind: "created", waitlisted: [event.title] } });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.WAITLISTED } })).toBe(2);
+    // The two held places still take walk-ins.
+    const walkers = await Promise.all([1, 2].map((index) => makePass(family.id, `Family walker ${index}`)));
+    for (const walker of walkers) expect(await admitWalkInForUser(ownerId, desk(event.id, walker.scanCode))).toMatchObject({ ok: true, data: { walkIn: "added" } });
+  });
+
   it("lets walk-ins use places online registration left empty, and refuses online registration for walk-in-only events", async () => {
     const both = await makeEvent("both-free", { capacity: 3, entryMode: EventEntryMode.BOTH, walkInPlaces: 1 });
     const walkers = await Promise.all([1, 2, 3].map((index) => makePass(groupId, `Early ${index}`)));

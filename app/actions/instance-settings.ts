@@ -11,6 +11,15 @@ import { recordAuditEvent } from "@/lib/audit";
 import { decryptInstanceConfigSecret, encryptInstanceConfigSecret, InstanceSecretUnreadableError } from "@/lib/instanceConfigSecrets";
 import { invalidateOpsAlertSettings, parseOpsWebhookUrl, reportOpsAlert, sendOpsWebhookTestMessage } from "@/lib/opsAlerts";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import {
+  HOSTING_CREDIT_DESCRIPTION_MAX,
+  HOSTING_CREDIT_NAME_MAX,
+  HOSTING_CREDIT_URL_MAX,
+  isCustomHostingProviderName,
+  isPlainHostingCreditText,
+  parseHostingCreditUrl,
+} from "@/lib/hostingCredit";
+import { invalidateHostingCredit } from "@/lib/hostingCreditSettings";
 import type { ActionResult } from "./org";
 
 const signupSettingSchema = z.object({ allowNewUserSignups: z.boolean() });
@@ -260,4 +269,74 @@ export async function sendOpsWebhookTest(input: unknown): Promise<ActionResult> 
     metadata: { delivered: result.ok, savedUrl: !parsed.data.url },
   });
   return result.ok ? { ok: true } : { ok: false, error: result.error };
+}
+
+const hostingCreditSchema = z.object({
+  enabled: z.boolean(),
+  name: optionalText(HOSTING_CREDIT_NAME_MAX).refine((value) => !value || isPlainHostingCreditText(value), "Enter the provider name as plain text on one line."),
+  url: optionalText(HOSTING_CREDIT_URL_MAX).refine((value) => !value || parseHostingCreditUrl(value) !== null, "Enter the link as a full https:// address."),
+  description: optionalText(HOSTING_CREDIT_DESCRIPTION_MAX).refine((value) => !value || isPlainHostingCreditText(value), "Enter the description as plain text on one line."),
+  showLogo: z.boolean(),
+});
+
+const HOSTING_CREDIT_DEFAULTS = {
+  hostingCreditEnabled: true,
+  hostingCreditName: null,
+  hostingCreditUrl: null,
+  hostingCreditDescription: null,
+  hostingCreditShowLogo: true,
+};
+
+function afterHostingCreditChange() {
+  invalidateHostingCredit();
+  // The credit is in the root layout (footers) and on the About page; this
+  // also refreshes the super-admin settings page.
+  revalidatePath("/", "layout");
+}
+
+/**
+ * Save the public "Hosted on" credit. Not a secret, but public text: plain
+ * text only, an absolute https link, and no image URL (only the default
+ * provider's built-in logo can be shown). A blank name means the default.
+ */
+export async function saveHostingCreditSettings(input: unknown): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
+  const parsed = hostingCreditSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid hosting credit." };
+  const value = parsed.data;
+  const customName = isCustomHostingProviderName(value.name);
+  const data = {
+    hostingCreditEnabled: value.enabled,
+    // The default name is stored as "not set", so a later change of default applies.
+    hostingCreditName: customName ? value.name! : null,
+    hostingCreditUrl: value.url ? parseHostingCreditUrl(value.url) : null,
+    hostingCreditDescription: value.description ?? null,
+    hostingCreditShowLogo: value.showLogo,
+  };
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, ...data },
+    update: data,
+  });
+  await recordAuditEvent({
+    action: "HOSTING_CREDIT_UPDATED", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
+    metadata: { enabled: value.enabled, customName, customUrl: Boolean(data.hostingCreditUrl), customDescription: Boolean(data.hostingCreditDescription), showLogo: value.showLogo },
+  });
+  afterHostingCreditChange();
+  return { ok: true };
+}
+
+/** Put the built-in hosting credit back (shown, default provider, link, logo and text). */
+export async function resetHostingCreditSettings(): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, ...HOSTING_CREDIT_DEFAULTS },
+    update: HOSTING_CREDIT_DEFAULTS,
+  });
+  await recordAuditEvent({ action: "HOSTING_CREDIT_RESET", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID });
+  afterHostingCreditChange();
+  return { ok: true };
 }

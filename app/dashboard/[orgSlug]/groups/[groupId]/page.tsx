@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { groupPagePath } from "@/lib/passTokens";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
@@ -40,7 +41,10 @@ export default async function EventGroupPage({ params }: Props) {
           <p className="text-body-ui text-ink" role="status">
             {group.isPublished
               ? "Published: people can register on the group page. Each person's pass QR checks them in at each event they registered for."
-              : "Not published: registration opens once you publish the group. Publish at least one of its events first."}
+              : "Not published: registration opens once you publish the group. Publish at least one of its events first."}{" "}
+            <Link href={groupPagePath(organisation.slug, group.slug)} className="font-semibold underline underline-offset-4">
+              {group.isPublished ? "Open the group page" : "Preview the group page"}
+            </Link>
           </p>
           <PublishEventGroupButton organisationSlug={organisation.slug} groupId={group.id} isPublished={group.isPublished} />
         </div>
@@ -62,6 +66,7 @@ export default async function EventGroupPage({ params }: Props) {
           collectMinorDetails: group.collectMinorDetails,
           minorAgeLimit: group.minorAgeLimit,
           activitiesNeedMainEntry: group.activitiesNeedMainEntry,
+          accentColor: group.accentColor ?? "",
         }}
       />
 

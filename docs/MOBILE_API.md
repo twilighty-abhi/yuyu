@@ -34,9 +34,11 @@ limits, emails and audit behaviour are identical.
   what the caller can see, including other organisations'), `CONFLICT` (409),
   `NEEDS_FORCE` (409, check-in status override available), `RATE_LIMITED`
   (429, with `Retry-After`), `TEAM_REQUIRED` (409, `POST /rsvp` on an event
-  that registers teams only), `NOT_REGISTERED` (409, check-in scan or preview
-  of a valid event-group pass that isn't registered for this event; see
-  `docs/EVENT_GROUPS.md`), `INTERNAL_ERROR` (500).
+  that registers teams only), `PASS_REQUIRED` (409, `POST /rsvp` on an event
+  in an event group, which registers only through the group's web page),
+  `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
+  that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
+  `INTERNAL_ERROR` (500).
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
   - `TEAM_MEMBER` (409): an individual approve, reject, promote or re-accept
@@ -283,6 +285,12 @@ allows solo registrants (the registration counts as one unit against
 capacity); an event that registers teams only answers `TEAM_REQUIRED` (409).
 Send people to the event website to create a team or open a team join link.
 Any `team` field in the body is ignored.
+
+Events in an event group ([Event groups](EVENT_GROUPS.md)) take
+registrations only through the group, so this endpoint answers
+`PASS_REQUIRED` (409) for them, and the event's public DTO already reports
+`registrationOpen: false` with the reason "Registration for this event is
+through its event group." Send people to the group page on the web.
 
 ### `GET /public/events/:orgSlug/:eventSlug/feedback`
 

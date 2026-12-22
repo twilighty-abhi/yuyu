@@ -13,6 +13,7 @@ import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/ph
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
 import { compareGroupEvents } from "@/lib/core/eventGroups";
 import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
+import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
 
 /**
@@ -32,8 +33,7 @@ import { generatePassManageToken, generateScanCode, generateViewToken, hashPassM
  * only in the outbox payload that emails it.
  */
 
-/** Bumped whenever the guardian consent wording on the registration form changes. */
-export const GUARDIAN_CONSENT_VERSION = "2026-12-1";
+export { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 /** One person per booking until registering others is built (docs/EVENT_GROUPS.md, "Planned"). */
 export const MAX_PEOPLE_PER_BOOKING_NOW = 1;
 
@@ -150,7 +150,6 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         title: event.title,
         slug: event.slug,
         role: event.groupRole!,
-        groupRole: event.groupRole!,
         startDateTime: event.startDateTime.toISOString(),
         endDateTime: event.endDateTime.toISOString(),
         timezone: event.timezone,
@@ -159,8 +158,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         full: placesLeft === 0,
       };
     })
-    .sort(compareGroupEvents)
-    .map(({ groupRole: _role, ...event }) => event);
+    .sort(byGroupOrder);
   return {
     id: group.id,
     organisationId: group.organisation.id,
@@ -195,6 +193,11 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
       askPer: field.askPer,
     })),
   };
+}
+
+/** Main entry first, then activities, each by start time (compareGroupEvents). */
+function byGroupOrder(a: { role: EventGroupRole; startDateTime: string; title: string }, b: { role: EventGroupRole; startDateTime: string; title: string }) {
+  return compareGroupEvents({ ...a, groupRole: a.role }, { ...b, groupRole: b.role });
 }
 
 /** The group date (in the group's time zone) an event starts on, as YYYY-MM-DD. */
@@ -245,8 +248,23 @@ export const groupBookingSchema = z
 
 type StoredField = { id: string; key: string; label: string; type: RegistrationFieldType; required: boolean; options: Prisma.JsonValue; settings: Prisma.JsonValue; askPer: GroupQuestionScope };
 
-function validateScope(fields: StoredField[], scope: GroupQuestionScope, answers: Record<string, unknown>) {
-  return validateAndNormalizeAnswers({ fields: fields.filter((field) => field.askPer === scope), answers });
+/**
+ * Validates one person's answers together with the booking's, so a "show
+ * only if" rule is judged over every group question whatever its scope
+ * (saving now refuses cross-scope rules, but older questions may have one).
+ * Returns the person-scope and booking-scope rows separately.
+ */
+function validateGroupAnswers(fields: StoredField[], bookingAnswers: Record<string, unknown>, personAnswers: Record<string, unknown>) {
+  const scopeOf = new Map(fields.map((field) => [field.id, field.askPer]));
+  const pick = (answers: Record<string, unknown>, scope: GroupQuestionScope) =>
+    Object.fromEntries(fields.filter((field) => field.askPer === scope && field.key in answers).map((field) => [field.key, answers[field.key]]));
+  const merged = { ...pick(personAnswers, GroupQuestionScope.PERSON), ...pick(bookingAnswers, GroupQuestionScope.BOOKING) };
+  const result = validateAndNormalizeAnswers({ fields, answers: merged });
+  if ("error" in result) return result;
+  return {
+    person: result.rows.filter((row) => scopeOf.get(row.fieldId) === GroupQuestionScope.PERSON),
+    booking: result.rows.filter((row) => scopeOf.get(row.fieldId) === GroupQuestionScope.BOOKING),
+  };
 }
 
 type LockedEvent = {
@@ -268,6 +286,17 @@ type LockedEvent = {
  * Lock the chosen events in id order and check they are still open members
  * of the group. Throws a PassRefusal naming the first event that closed.
  */
+/**
+ * Takes a share lock on the group row first, so a booking locks group then
+ * events in the same order as the organiser's group actions (which lock the
+ * group FOR UPDATE, then events). Without it the booking's foreign-key share
+ * lock on the group, taken after its event locks, can deadlock with them.
+ */
+async function lockGroupShared(tx: Prisma.TransactionClient, groupId: string): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "EventGroup" WHERE "id" = ${groupId} FOR SHARE`;
+  if (rows.length === 0) throw new PassRefusal(GROUP_NOT_FOUND);
+}
+
 async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string, eventIds: readonly string[], now: Date): Promise<LockedEvent[]> {
   const ids = [...new Set(eventIds)].sort();
   if (ids.length === 0) return [];
@@ -316,7 +345,16 @@ export type BookingOutcome =
  * organiser who passed the OWNER/ADMIN check register on an unpublished group.
  * Callers rate limit first (per IP and per email).
  */
-export async function bookGroupPasses(input: unknown, opts: { userId: string | null; preview?: boolean; now?: Date }): Promise<PassResult<BookingOutcome>> {
+export async function bookGroupPasses(
+  input: unknown,
+  opts: {
+    userId: string | null;
+    preview?: boolean;
+    now?: Date;
+    /** Rate check for re-sending the manage link to an existing booking's email; false skips the email. */
+    allowManageLinkEmail?: (contactEmail: string) => Promise<boolean>;
+  },
+): Promise<PassResult<BookingOutcome>> {
   const parsed = groupBookingSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid registration.");
   const data = parsed.data;
@@ -339,8 +377,7 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
   if (!group || (!group.isPublished && !opts.preview)) return fail(GROUP_NOT_FOUND);
   if (data.people.length > Math.min(group.maxPeoplePerBooking, MAX_PEOPLE_PER_BOOKING_NOW)) return fail("Register one person at a time.");
 
-  const booking = validateScope(group.fields, GroupQuestionScope.BOOKING, data.bookingAnswers);
-  if ("error" in booking) return fail(booking.error);
+  let bookingRows: Array<Record<string, unknown> & { fieldId: string }> = [];
 
   const groupEvents = new Map(group.events.filter((event) => event.groupRole).map((event) => [event.id, event]));
   const people: Array<{ name: string; eventIds: string[]; rows: Array<Record<string, unknown> & { fieldId: string }>; isMinor: boolean; guardianName: string | null; guardianPhone: string | null }> = [];
@@ -353,8 +390,10 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
       const missing = activitiesWithoutMainEntry(chosen, [], group.timezone);
       if (missing.length) return fail(`Also choose a main-entry event on the same day as “${missing[0]}”.`);
     }
-    const answers = validateScope(group.fields, GroupQuestionScope.PERSON, person.answers);
+    const answers = validateGroupAnswers(group.fields, data.bookingAnswers, person.answers);
     if ("error" in answers) return fail(answers.error);
+    // Booking-scope answers are the contact's; the first person is the contact.
+    if (people.length === 0) bookingRows = answers.booking;
     let isMinor = false;
     let guardianName: string | null = null;
     let guardianPhone: string | null = null;
@@ -370,7 +409,7 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
         anyMinor = true;
       }
     }
-    people.push({ name: person.name, eventIds, rows: answers.rows, isMinor, guardianName, guardianPhone });
+    people.push({ name: person.name, eventIds, rows: answers.person, isMinor, guardianName, guardianPhone });
   }
   if (anyMinor && !data.guardianConsent) return fail("A parent or guardian must agree before a minor can be registered.");
 
@@ -378,6 +417,7 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
   let outcome: { viewToken: string; created: Array<{ rsvpId: string; title: string; status: RsvpStatus }> };
   try {
     outcome = await prisma.$transaction(async (tx) => {
+      await lockGroupShared(tx, group.id);
       const existing = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: group.id, contactEmail: data.contactEmail } }, select: { id: true } });
       if (existing) throw new ExistingBooking();
       const events = await lockOpenGroupEvents(tx, group.id, people.flatMap((person) => person.eventIds), now);
@@ -391,7 +431,7 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
           manageTokenHash: manage.hash,
           guardianConsentAt: anyMinor ? now : null,
           consentTextVersion: anyMinor ? GUARDIAN_CONSENT_VERSION : null,
-          answers: { create: booking.rows.map((row) => ({ ...row })) },
+          answers: { create: bookingRows.map((row) => ({ ...row })) },
         },
         select: { id: true },
       });
@@ -422,7 +462,7 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
     if (error instanceof ExistingBooking || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && String(error.meta?.target ?? "").includes("contactEmail"))) {
-      await sendManageLink(group.id, data.contactEmail, "existing");
+      if (!opts.allowManageLinkEmail || (await opts.allowManageLinkEmail(data.contactEmail))) await sendManageLink(group.id, data.contactEmail, "existing");
       return { ok: true, data: { kind: "existing" } };
     }
     throw error;
@@ -436,6 +476,9 @@ export async function bookGroupPasses(input: unknown, opts: { userId: string | n
 
 class ExistingBooking extends Error {}
 
+/** A booking's manage link is reissued at most this often (its updatedAt moves on each reissue). */
+export const MANAGE_LINK_RESEND_MS = 60 * 60_000;
+
 /**
  * Replaces the booking's manage token and emails the new link. Used for
  * lost passes and for a second registration with the same email. Silently
@@ -444,8 +487,13 @@ class ExistingBooking extends Error {}
 async function sendManageLink(groupId: string, contactEmail: string, reason: "existing" | "lost"): Promise<void> {
   const manage = generatePassManageToken();
   await prisma.$transaction(async (tx) => {
-    const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true } });
+    const booking = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: groupId, contactEmail } }, select: { id: true, updatedAt: true } });
     if (!booking) return;
+    // At most one manage-link email per booking an hour (plus per-email rate
+    // limits in the actions), so repeated requests with someone else's
+    // address send them few emails and rotate their link rarely. The reply
+    // to the requester is the same either way.
+    if (Date.now() - booking.updatedAt.getTime() < MANAGE_LINK_RESEND_MS) return;
     await tx.passBooking.update({ where: { id: booking.id }, data: { manageTokenHash: manage.hash } });
     await enqueueGroupBooking(tx, { to: contactEmail, bookingId: booking.id, manageToken: manage.raw, reason });
   });
@@ -511,7 +559,6 @@ function toPassEvents(rows: Prisma.RSVPGetPayload<{ select: (typeof passEventsSe
       eventId: row.event!.id,
       title: row.event!.title,
       role: row.event!.groupRole!,
-      groupRole: row.event!.groupRole!,
       startDateTime: row.event!.startDateTime.toISOString(),
       endDateTime: row.event!.endDateTime.toISOString(),
       timezone: row.event!.timezone,
@@ -519,8 +566,7 @@ function toPassEvents(rows: Prisma.RSVPGetPayload<{ select: (typeof passEventsSe
       status: row.status,
       checkedInAt: row.checkedInAt?.toISOString() ?? null,
     }))
-    .sort(compareGroupEvents)
-    .map(({ groupRole: _role, ...event }) => event);
+    .sort(byGroupOrder);
 }
 
 /** One pass, read-only, by its view token. Never includes the manage link or the contact's email. */
@@ -608,6 +654,7 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
   let created: Array<{ rsvpId: string; title: string; status: RsvpStatus }>;
   try {
     created = await prisma.$transaction(async (tx) => {
+      await lockGroupShared(tx, booking.eventGroupId);
       const events = await lockOpenGroupEvents(tx, booking.eventGroupId, parsed.data.eventIds, now);
       if (booking.eventGroup.activitiesNeedMainEntry) {
         const held = await tx.rSVP.findMany({
@@ -621,7 +668,9 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
         );
         if (missing.length) throw new PassRefusal(`Also choose a main-entry event on the same day as “${missing[0]}”.`);
       }
-      return reservePassPlaces(tx, pass, booking.contactEmail, events);
+      const added = await reservePassPlaces(tx, pass, booking.contactEmail, events);
+      if (added.length === 0) throw new PassRefusal(`${pass.name} is already registered for ${events.length === 1 ? "that event" : "those events"}.`);
+      return added;
     });
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
@@ -629,6 +678,21 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
   }
   for (const row of created) emitWebhookEvent({ type: "registration.created", rsvpId: row.rsvpId });
   return { ok: true, data: { waitlisted: created.filter((row) => row.status === RsvpStatus.WAITLISTED).map((row) => row.title) } };
+}
+
+/**
+ * The title of an activity this pass would hold on the cancelled main entry's
+ * day with no other main entry left that day, or null.
+ */
+async function activitiesLeftWithoutMainEntry(passId: string, cancelledEventId: string, mainEntryStart: Date, groupTimeZone: string): Promise<string | null> {
+  const day = groupDateOf(mainEntryStart, groupTimeZone);
+  const held = await prisma.rSVP.findMany({
+    where: { passId, eventId: { not: cancelledEventId }, status: { not: RsvpStatus.REJECTED } },
+    select: { event: { select: { title: true, groupRole: true, startDateTime: true } } },
+  });
+  const sameDay = held.flatMap((row) => (row.event && groupDateOf(row.event.startDateTime, groupTimeZone) === day ? [row.event] : []));
+  if (sameDay.some((event) => event.groupRole === EventGroupRole.MAIN_ENTRY)) return null;
+  return sameDay.find((event) => event.groupRole === EventGroupRole.ACTIVITY)?.title ?? null;
 }
 
 const manageCancelSchema = z.object({ passId: z.string().trim().min(1).max(64), eventId: z.string().trim().min(1).max(64) }).strict();
@@ -644,8 +708,17 @@ export async function cancelEventWithManageToken(rawToken: unknown, input: unkno
   const parsed = manageCancelSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid request.");
   if (!booking.passes.some((pass) => pass.id === parsed.data.passId)) return fail("Pass not found.");
-  const rsvp = await prisma.rSVP.findUnique({ where: { eventId_passId: { eventId: parsed.data.eventId, passId: parsed.data.passId } }, select: { checkInToken: true } });
+  const rsvp = await prisma.rSVP.findUnique({
+    where: { eventId_passId: { eventId: parsed.data.eventId, passId: parsed.data.passId } },
+    select: { checkInToken: true, event: { select: { groupRole: true, startDateTime: true } } },
+  });
   if (!rsvp) return fail("This pass isn't registered for that event.");
+  if (booking.eventGroup.activitiesNeedMainEntry && rsvp.event?.groupRole === EventGroupRole.MAIN_ENTRY) {
+    // Activities need a main entry on the same day; any held registration
+    // (confirmed or waitlisted) counts. Cancel the activities first.
+    const blocking = await activitiesLeftWithoutMainEntry(parsed.data.passId, parsed.data.eventId, rsvp.event.startDateTime, booking.eventGroup.timezone);
+    if (blocking) return fail(`Cancel “${blocking}” first: activities need a main-entry event on the same day.`);
+  }
   const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken });
   return result.ok ? { ok: true, data: undefined } : fail(result.error);
 }

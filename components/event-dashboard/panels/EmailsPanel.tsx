@@ -24,8 +24,10 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
     prisma.event.findUnique({ where: { id: event.id }, select: { coverImageUrl: true, page: { select: { accentColor: true } } } }),
     // Only the signed-in organiser's own draft, through the composer's own access check.
     loadEventBroadcastDraftForUser(userId, { organisationSlug: organisation.slug, eventId: event.id }),
-    // Same audience rule as broadcasts (`canSendEmails`, checked above).
-    loadAttendanceCheckCard(event, now),
+    // Same audience rule as broadcasts (`canSendEmails`, checked above). Not
+    // offered for events in an event group, where people share the contact's
+    // email (docs/EVENT_GROUPS.md).
+    event.eventGroupId ? Promise.resolve(null) : loadAttendanceCheckCard(event, now),
   ]);
   const brand = { accentColor: branding?.page?.accentColor ?? null, coverImageUrl: branding?.coverImageUrl ?? null };
   const statusCounts: Record<RsvpStatus, number> = {
@@ -36,7 +38,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   };
   return (
     <div className="flex flex-col gap-8">
-      <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} />
+      {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} /> : null}
       <EventBroadcastPanel
         organisationSlug={organisation.slug}
         eventId={event.id}

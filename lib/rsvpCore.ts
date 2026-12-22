@@ -24,6 +24,7 @@ import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
+import { groupPagePath } from "@/lib/passTokens";
 import {
   isValidInternationalPhone,
   normalizeInternationalPhone,
@@ -42,14 +43,22 @@ function isRsvpTargetClosedError(error: unknown): error is RsvpTargetClosedError
 
 /** A team or event-group rule refused the registration; the message is safe to show. */
 export class RegistrationRuleError extends Error {
-  constructor(message: string, readonly code?: "TEAM_REQUIRED") {
+  constructor(message: string, readonly code?: "TEAM_REQUIRED" | "PASS_REQUIRED") {
     super(message);
   }
 }
 
 export const GROUPED_EVENT_REGISTRATION = "This event is part of an event group. Register through the group instead.";
 
-function registrationRuleFailure(error: RegistrationRuleError): { ok: false; error: string; code?: "TEAM_REQUIRED" } {
+/** The PASS_REQUIRED message, pointing at the group page when the group is published. */
+function groupedEventMessage(group: { slug: string; isPublished: boolean; organisation: { slug: string } } | null): string {
+  if (!group?.isPublished) return GROUPED_EVENT_REGISTRATION;
+  // Absolute when the public address is configured, so app clients get a usable link.
+  const base = process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/$/, "") ?? "";
+  return `This event is part of an event group. Register on the group page: ${base}${groupPagePath(group.organisation.slug, group.slug)}`;
+}
+
+function registrationRuleFailure(error: RegistrationRuleError): { ok: false; error: string; code?: "TEAM_REQUIRED" | "PASS_REQUIRED" } {
   return error.code ? { ok: false, error: error.message, code: error.code } : { ok: false, error: error.message };
 }
 
@@ -104,12 +113,13 @@ async function reserveRsvp(params: {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${params.target.eventId} FOR UPDATE`;
       const current = await tx.event.findUnique({
         where: { id: params.target.eventId },
-        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, page: { select: { isPublished: true } } },
+        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, eventGroup: { select: { slug: true, isPublished: true, organisation: { select: { slug: true } } } }, page: { select: { isPublished: true } } },
       });
       if (!current) throw new RsvpTargetClosedError();
-      // Events in an event group register only through the group (docs/EVENT_GROUPS.md),
-      // checked under the same lock that adding an event to a group takes.
-      if (current.eventGroupId) throw new RegistrationRuleError(GROUPED_EVENT_REGISTRATION);
+      // Events in an event group register only through the group with a pass
+      // (docs/EVENT_GROUPS.md), checked under the same lock that adding an
+      // event to a group takes.
+      if (current.eventGroupId) throw new RegistrationRuleError(groupedEventMessage(current.eventGroup), "PASS_REQUIRED");
       if (params.enforceOpen !== false && (current.status !== EventStatus.PUBLISHED || current.page?.isPublished !== true || current.endDateTime <= new Date() || isRegistrationClosed(current))) throw new RsvpTargetClosedError();
       capacity = current.capacity;
       privacyType = current.privacyType;

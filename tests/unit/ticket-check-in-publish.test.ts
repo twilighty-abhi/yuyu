@@ -81,6 +81,8 @@ beforeEach(() => {
   mocks.rsvpFindMany.mockResolvedValue([{ id: rsvp.id, status: "CONFIRMED", checkedInAt: null }]);
   mocks.checkInEventCreate.mockResolvedValue({ id: "history_1" });
   mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+    // The commit re-reads the event's check-in mode under FOR SHARE: a whole-event event here.
+    $queryRaw: async () => [{ dailyCheckIn: false, startDateTime: new Date(0), endDateTime: new Date(1), timezone: "UTC", checkInDayStartMinute: 240 }],
     rSVP: { updateMany: mocks.updateMany, findUnique: mocks.rsvpFindUnique },
     checkInEvent: { create: mocks.checkInEventCreate },
   }));

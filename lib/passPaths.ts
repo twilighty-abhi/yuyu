@@ -27,3 +27,16 @@ export function passManagePath(rawManageToken: string): string {
 export function groupPagePath(orgSlug: string, groupSlug: string): string {
   return `/${encodeURIComponent(orgSlug)}/g/${encodeURIComponent(groupSlug)}`;
 }
+
+/**
+ * The page that prints several passes of one booking together. Built from the
+ * passes' read-only view tokens (joined by "."), never the manage token, so a
+ * printed sheet or its link can't change the booking.
+ */
+export function passPrintPath(viewTokens: readonly string[]): string {
+  return `/pass/print/${viewTokens.map(encodeURIComponent).join(".")}`;
+}
+
+export function parsePassPrintTokens(segment: string): string[] {
+  return decodeURIComponent(segment).split(".").filter(Boolean);
+}

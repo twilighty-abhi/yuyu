@@ -148,6 +148,7 @@ export default async function EventGroupPage({ params }: Props) {
                 askPer: field.askPer,
               }))}
               collectMinorDetails={group.collectMinorDetails}
+              maxPeoplePerBooking={group.maxPeoplePerBooking}
               minorAgeLimit={group.minorAgeLimit}
               activitiesNeedMainEntry={group.activitiesNeedMainEntry}
             />

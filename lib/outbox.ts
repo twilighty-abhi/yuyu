@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db";
 import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
-import { hashPassManageToken, isPassTokenShape, passManagePath, passViewPath } from "@/lib/passTokens";
+import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
@@ -662,6 +662,7 @@ export async function deliverOutboxBatchWithCount(limit = 20) {
           contactName: booking.contactName,
           reason: payload.reason,
           managePath: passManagePath(payload.manageToken),
+          printPath: booking.passes.length > 1 ? passPrintPath(booking.passes.map((pass) => pass.viewToken)) : undefined,
           passes: booking.passes.map((pass) => ({
             name: pass.name,
             passPath: passViewPath(pass.viewToken),

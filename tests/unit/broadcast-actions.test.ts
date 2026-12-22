@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 const tx = {
   rSVP: { findMany: mocks.rsvpFindMany },
-  eventBroadcast: { create: mocks.broadcastCreate },
+  eventBroadcast: { create: mocks.broadcastCreate, findUnique: async () => ({ event: { organisationId: "org_1" } }) },
   eventBroadcastDraft: { deleteMany: mocks.draftDeleteMany },
   outboxMessage: { createMany: mocks.outboxCreateMany, create: mocks.outboxCreate },
 };
@@ -36,7 +36,7 @@ vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: mocks.startWorker }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: {
   organisation: { findUnique: mocks.orgFind },
-  event: { findFirst: mocks.eventFind },
+  event: { findFirst: mocks.eventFind, findUnique: async () => ({ organisationId: "org_1" }) },
   user: { findUnique: mocks.userFind },
   rSVP: { findMany: mocks.rsvpFindMany },
   outboxMessage: { createMany: mocks.outboxCreateMany, create: mocks.outboxCreate },
@@ -110,8 +110,8 @@ describe("event broadcast actions", () => {
       body: cleanedBody,
     }) }));
     expect(mocks.outboxCreateMany).toHaveBeenCalledWith({ data: [
-      { kind: "event-broadcast", payload: { to: "a@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } },
-      { kind: "event-broadcast", payload: { to: "b@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_2" } },
+      { kind: "event-broadcast", payload: { to: "a@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" }, organisationId: "org_1" },
+      { kind: "event-broadcast", payload: { to: "b@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_2" }, organisationId: "org_1" },
     ] });
     expect(mocks.startWorker).toHaveBeenCalled();
   });
@@ -178,7 +178,7 @@ describe("event broadcast actions", () => {
 
   it("sends a test only to the organiser's own verified address", async () => {
     await expect(sendEventBroadcastTest(baseInput)).resolves.toEqual({ ok: true, data: { to: "admin@example.test" } });
-    expect(mocks.outboxCreate).toHaveBeenCalledWith({ data: { kind: "event-broadcast-test", payload: {
+    expect(mocks.outboxCreate).toHaveBeenCalledWith({ data: { kind: "event-broadcast-test", organisationId: "org_1", payload: {
       to: "admin@example.test",
       eventId: "event_1",
       subject: "Doors open at 6",

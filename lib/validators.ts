@@ -68,11 +68,22 @@ const eventPageLogoUrlSchema = z
   ])
   .optional();
 
+/** A scheme or a `www.` host: never part of a name, and the start of a link in an email or a chat. */
+const NAME_LINK_MARKER = /:\/\/|www\./i;
+
+/**
+ * An attendee name as typed on a form (guest and signed-in registration, a
+ * teammate, a group booking's people and contact, an organiser's manual add).
+ * Names are printed in emails sent to addresses nobody verified, so a web
+ * address is refused (compatibility forms such as full-width letters fold
+ * first); lib/email/personName.ts decides what an email prints.
+ */
 export function isValidAttendeeName(value: string) {
   return (
     value.length <= 200 &&
     /\p{L}/u.test(value) &&
-    !/[<>\u0000-\u001F\u007F]/.test(value)
+    !/[<>\u0000-\u001F\u007F]/.test(value) &&
+    !NAME_LINK_MARKER.test(value.normalize("NFKC"))
   );
 }
 
@@ -81,6 +92,7 @@ const attendeeNameSchema = z
   .trim()
   .min(1, "Name is required")
   .max(200, "Name must be at most 200 characters")
+  .refine((value) => !NAME_LINK_MARKER.test(value.normalize("NFKC")), "A name can't contain a web address")
   .refine(isValidAttendeeName, "Enter a valid name");
 
 /** Upper bound for `teamMaxSize`; keeps a single unit from swallowing an event. */
@@ -790,11 +802,19 @@ const broadcastTemplateIds = new Set(BROADCAST_STARTER_TEMPLATES.map((template) 
 
 export const broadcastAudienceSchema = orgScoped.extend(broadcastAudienceFields);
 
+/**
+ * One press of Send (the composer makes one per send; the mobile API takes the
+ * `Idempotency-Key` header). A repeat with the same key returns the first
+ * broadcast instead of emailing the audience again.
+ */
+export const broadcastIdempotencyKeySchema = z.string().trim().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/);
+
 export const sendEventBroadcastSchema = orgScoped.extend({
   ...broadcastAudienceFields,
   subject: broadcastSubjectSchema,
   body: broadcastBodySchema,
   design: broadcastDesignSchema,
+  idempotencyKey: broadcastIdempotencyKeySchema.optional(),
 });
 
 export const sendEventBroadcastTestSchema = orgScoped.extend({

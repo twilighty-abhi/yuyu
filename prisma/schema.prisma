@@ -720,10 +720,15 @@ model EventBroadcast {
   design          String                    @default("classic")
   recipientCount  Int                       @default(0)
   createdAt       DateTime                  @default(now())
+  /// Client-chosen key for one press of Send (the composer, or the mobile
+  /// `Idempotency-Key` header): a repeated submission returns this broadcast
+  /// instead of emailing the audience again. Null for older broadcasts.
+  idempotencyKey  String?
 
   event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
+  @@unique([eventId, createdByUserId, idempotencyKey])
   @@index([eventId, createdAt])
 }
 
@@ -1744,9 +1749,17 @@ model OutboxMessage {
   sentAt      DateTime?
   lastError   String?
   createdAt   DateTime     @default(now())
+  /// The organisation whose event or booking the message is about, set by the
+  /// enqueue helpers in lib/outbox.ts; null for account mail (password reset,
+  /// verification) and older rows. Delivery takes turns between organisations
+  /// so one organisation's backlog cannot hold back another's (docs/DECISIONS.md).
+  /// Not a foreign key: queue rows are transient and must not lock Organisation.
+  organisationId String?
 
   @@index([status, availableAt])
   @@index([createdAt])
+  @@index([status, kind, createdAt])
+  @@index([organisationId])
 }
 
 /// One-row operational state for externally scheduled work. This is separate

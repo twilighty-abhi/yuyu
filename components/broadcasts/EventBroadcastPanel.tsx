@@ -150,6 +150,9 @@ export function EventBroadcastPanel(props: {
   // After confirming, sending waits UNDO_SECONDS so a mistake can still be undone.
   const [countdown, setCountdown] = useState<{ left: number; count: number } | null>(null);
   const sendTimer = useRef<{ interval: ReturnType<typeof setInterval>; payload: SendPayload } | null>(null);
+  // One idempotency key per message as sent: a retry of the same content after
+  // an unclear failure reuses it, so the server never queues it twice.
+  const sendKey = useRef<{ content: string; key: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const subjectRef = useRef<HTMLInputElement | null>(null);
 
@@ -344,12 +347,16 @@ export function EventBroadcastPanel(props: {
       clearInterval(interval);
       sendTimer.current = null;
       setCountdown(null);
+      const content = JSON.stringify([payload.statuses, payload.attendance, payload.subject, payload.body, payload.design]);
+      if (sendKey.current?.content !== content) sendKey.current = { content, key: crypto.randomUUID().replaceAll("-", "") };
+      const idempotencyKey = sendKey.current.key;
       startTransition(async () => {
-        const result = await sendEventBroadcast({ organisationSlug, eventId, statuses: payload.statuses, attendance: payload.attendance, subject: payload.subject, body: payload.body, design: payload.design });
+        const result = await sendEventBroadcast({ organisationSlug, eventId, statuses: payload.statuses, attendance: payload.attendance, subject: payload.subject, body: payload.body, design: payload.design, idempotencyKey });
         if (!result.ok) {
           autosave.resume();
           return showToast(result.error, "error");
         }
+        sendKey.current = null;
         // The server removed the draft with the send. What was sent is the new
         // starting point; edits made during the countdown stay unsaved and autosave.
         autosave.reset({ ...payload }, { hasDraft: false, savedAt: null });

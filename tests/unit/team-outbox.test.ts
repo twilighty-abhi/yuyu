@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
+    // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
+    $queryRaw: async () => [],
     team: { findUnique: mocks.teamFind },
     rSVP: { findUnique: mocks.rsvpFind },
   },
@@ -83,7 +85,7 @@ describe("team outbox payloads", () => {
   });
 
   it("enqueues the documented kinds", async () => {
-    const client = { outboxMessage: { create: mocks.create } };
+    const client = { outboxMessage: { create: mocks.create }, team: { findUnique: async () => null }, rSVP: { findUnique: async () => null } };
     await enqueueTeamCreated(client as never, { to: "lead@example.test", teamId: "team_1", manageToken, reason: "created" });
     await enqueueTeamMemberAdded(client as never, { to: "m@example.test", checkInToken: "ticket-token" });
     expect(mocks.create).toHaveBeenNthCalledWith(1, { data: expect.objectContaining({ kind: "team-created" }) });
@@ -132,7 +134,7 @@ describe("team outbox delivery", () => {
 
   it("emails an added member their own ticket while the registration still exists", async () => {
     mocks.findMany.mockResolvedValue([message({ kind: "team-member-added", payload: { to: "m@example.test", checkInToken: "ticket-token", addedByName: "Lead" } })]);
-    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.WAITLISTED, guestName: "Member", user: null, event: { title: "Jam" }, team: { name: "Byte Me" } });
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.WAITLISTED, guestName: "Member", guestEmail: "m@example.test", user: null, event: { title: "Jam" }, team: { name: "Byte Me" } });
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 1, failed: 0 });
     expect(mocks.memberAdded).toHaveBeenCalledWith(expect.objectContaining({
       to: "m@example.test",

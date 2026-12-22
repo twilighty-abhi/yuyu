@@ -172,6 +172,30 @@ describe.sequential("mobile API integration", () => {
     expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(RsvpStatus.PENDING_APPROVAL);
   });
 
+  it("returns the broadcast already queued for a retry with the same Idempotency-Key (contract 1.4.0)", async () => {
+    const owner = await signIn("owner");
+    const guest = await prisma.rSVP.create({ data: { eventId: ids.eventA, attendeeKey: `guest:${email("bcast")}`, guestEmail: email("bcast"), guestName: "Broadcast guest", status: RsvpStatus.CONFIRMED } });
+    const send = (key: string) => {
+      const request = post("/x", { statuses: ["CONFIRMED"], subject: "Doors open", body: "<p>See you</p>" }, owner.accessToken);
+      request.headers.set("idempotency-key", key);
+      return sendBroadcast(request, params({ orgSlug: slugs.orgA, eventId: ids.eventA }));
+    };
+    try {
+      const first = await send(`retry-${suffix}`);
+      const retry = await send(`retry-${suffix}`);
+      expect([first.status, retry.status]).toEqual([201, 201]);
+      const [a, b] = [(await first.json()).data, (await retry.json()).data];
+      expect(b).toEqual(a);
+      await expect(prisma.eventBroadcast.count({ where: { eventId: ids.eventA } })).resolves.toBe(1);
+      expect((await send("bad key!")).status).toBe(400);
+    } finally {
+      const broadcasts = await prisma.eventBroadcast.findMany({ where: { eventId: ids.eventA }, select: { id: true } });
+      for (const broadcast of broadcasts) await prisma.outboxMessage.deleteMany({ where: { kind: "event-broadcast", payload: { path: ["broadcastId"], equals: broadcast.id } } });
+      await prisma.eventBroadcast.deleteMany({ where: { eventId: ids.eventA } });
+      await prisma.rSVP.delete({ where: { id: guest.id } });
+    }
+  });
+
   it("shows every organiser the programme with speakers and effective times, never another organisation's", async () => {
     const start = new Date(Date.now() + 2 * 60 * 60_000);
     const at = (minutes: number) => new Date(start.getTime() + minutes * 60_000);

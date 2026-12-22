@@ -105,6 +105,9 @@ async function reserveRsvp(params: {
   /** Organiser manual add: a solo registration is allowed even on a TEAMS_ONLY event. */
   allowSoloWithoutTeam?: boolean;
 }) {
+  // A guest's own sign-up (no account, not an organiser's manual add): its
+  // confirmation waits behind the organisation's other mail (lib/outbox.ts).
+  const guestInitiated = !params.data.userId && params.enforceOpen !== false;
   const reservation = await prisma.$transaction(async (tx) => {
     let capacity = params.capacity;
     let privacyType = params.privacyType;
@@ -162,6 +165,7 @@ async function reserveRsvp(params: {
         eventTitle: params.notification.eventTitle,
         status,
         checkInToken: rsvp.checkInToken,
+        ...(guestInitiated ? { guestInitiated } : {}),
       });
       await params.afterCreate?.(tx, rsvp.id);
       const count = await tx.rSVP.count({ where: params.target });
@@ -217,6 +221,7 @@ async function reserveRsvp(params: {
       status,
       checkInToken: rsvp.checkInToken,
       ...(team ? { teamName: team.name } : {}),
+      ...(guestInitiated ? { guestInitiated } : {}),
     });
     if (intent?.mode === "solo" && intent.seeker && teamEvent.soloPolicy === SoloPolicy.SOLO_WITH_MATCHING) {
       await tx.teamSeekerProfile.create({

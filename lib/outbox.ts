@@ -18,6 +18,7 @@ import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
+import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -28,6 +29,12 @@ type RsvpConfirmationPayload = {
   checkInToken: string;
   /** Set for registrations on a TEAM event that belong to a team. */
   teamName?: string;
+  /**
+   * A guest's own sign-up on a public form (no account, not added by an
+   * organiser). Delivered after the organisation's other transactional mail,
+   * since nobody proved they own the address (dueMessages).
+   */
+  guestInitiated?: boolean;
 };
 
 type RsvpStatusPayload = {
@@ -130,15 +137,81 @@ type EventBroadcastPayload = { to: string; broadcastId: string; rsvpId: string }
 
 type EventBroadcastTestPayload = { to: string; eventId: string; subject: string; body: string; design?: string; recipientName?: string };
 
+/*
+ * Every enqueue helper records the organisation the message is about
+ * (OutboxMessage.organisationId), looked up from the payload's registration,
+ * team, booking, submission or event with the caller's client, so it sees rows
+ * created in the same transaction. Delivery takes turns between organisations
+ * (dueMessages). Account mail (reset, verification, collaborator invites) has
+ * no organisation; neither has a decline notice, which carries no reference.
+ */
+
+type OrganisationRow = { event: { organisationId: string } | null; eventInstance: { series: { organisationId: string } } | null } | null;
+const rsvpOrganisationSelect = { event: { select: { organisationId: true } }, eventInstance: { select: { series: { select: { organisationId: true } } } } } as const;
+
+function organisationOf(row: OrganisationRow) {
+  return row?.event?.organisationId ?? row?.eventInstance?.series.organisationId ?? null;
+}
+
+async function organisationForTicket(client: OutboxClient, checkInToken: string | undefined) {
+  if (!checkInToken) return null;
+  return organisationOf(await client.rSVP.findUnique({ where: { checkInToken }, select: rsvpOrganisationSelect }));
+}
+
+async function organisationForRsvp(client: OutboxClient, rsvpId: string) {
+  return organisationOf(await client.rSVP.findUnique({ where: { id: rsvpId }, select: rsvpOrganisationSelect }));
+}
+
+async function organisationForEvent(client: OutboxClient, eventId: string) {
+  return (await client.event.findUnique({ where: { id: eventId }, select: { organisationId: true } }))?.organisationId ?? null;
+}
+
+/**
+ * Guest sign-ups on one event whose confirmation is sent straight away in an
+ * hour. Beyond it, confirmations are spread over the following hours (the
+ * ticket is still shown on screen at once), so one event flooded with
+ * anonymous registrations cannot fill the shared queue (docs/SECURITY.md).
+ */
+export const GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR = 300;
+const HOUR_MS = 60 * 60_000;
+
+/**
+ * When a guest-initiated confirmation becomes due: now while the event (or
+ * occurrence) has had at most GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR guest
+ * sign-ups in the last hour, otherwise one more hour per further block of that
+ * size. Counted from the registrations themselves, so it needs no Redis.
+ */
+async function guestConfirmationAvailableAt(client: OutboxClient, checkInToken: string, now = new Date()) {
+  const rsvp = await client.rSVP.findUnique({ where: { checkInToken }, select: { eventId: true, eventInstanceId: true } });
+  if (!rsvp) return now;
+  const target = rsvp.eventId ? { eventId: rsvp.eventId } : rsvp.eventInstanceId ? { eventInstanceId: rsvp.eventInstanceId } : null;
+  if (!target) return now;
+  const recent = await client.rSVP.count({ where: { ...target, userId: null, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } } });
+  const over = recent - GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR;
+  if (over <= 0) return now;
+  if (over === 1) {
+    reportOpsAlert({
+      level: "warning",
+      source: "email",
+      title: `Guest confirmation emails deferred: more than ${GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR} guest sign-ups to one event in an hour`,
+      context: { event: rsvp.eventId ?? rsvp.eventInstanceId },
+    });
+  }
+  return new Date(now.getTime() + Math.ceil(over / GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR) * HOUR_MS);
+}
+
 export async function enqueueEventBroadcastRecipients(client: OutboxClient, recipients: EventBroadcastPayload[]) {
   if (recipients.length === 0) return { count: 0 };
+  // One broadcast per call: every recipient belongs to the same event.
+  const broadcast = await client.eventBroadcast.findUnique({ where: { id: recipients[0]!.broadcastId }, select: { event: { select: { organisationId: true } } } });
+  const organisationId = broadcast?.event.organisationId ?? null;
   return client.outboxMessage.createMany({
-    data: recipients.map((payload) => ({ kind: "event-broadcast", payload: payload as Prisma.InputJsonValue })),
+    data: recipients.map((payload) => ({ kind: "event-broadcast", payload: payload as Prisma.InputJsonValue, organisationId })),
   });
 }
 
 export async function enqueueEventBroadcastTest(client: OutboxClient, payload: EventBroadcastTestPayload) {
-  return client.outboxMessage.create({ data: { kind: "event-broadcast-test", payload: payload as Prisma.InputJsonValue } });
+  return client.outboxMessage.create({ data: { kind: "event-broadcast-test", payload: payload as Prisma.InputJsonValue, organisationId: await organisationForEvent(client, payload.eventId) } });
 }
 
 export async function enqueueCollaboratorInvite(client: OutboxClient, payload: CollaboratorInvitePayload) { return client.outboxMessage.create({ data: { kind: "collaborator-invite", payload: payload as Prisma.InputJsonValue } }); }
@@ -147,10 +220,13 @@ export async function enqueueRsvpConfirmation(
   client: OutboxClient,
   payload: RsvpConfirmationPayload,
 ) {
+  const availableAt = payload.guestInitiated ? await guestConfirmationAvailableAt(client, payload.checkInToken) : undefined;
   return client.outboxMessage.create({
     data: {
       kind: "rsvp-confirmation",
       payload: payload as Prisma.InputJsonValue,
+      organisationId: await organisationForTicket(client, payload.checkInToken),
+      ...(availableAt ? { availableAt } : {}),
     },
   });
 }
@@ -163,41 +239,52 @@ export async function enqueueRsvpStatusNotification(
     data: {
       kind: "rsvp-status",
       payload: payload as Prisma.InputJsonValue,
+      organisationId: await organisationForTicket(client, payload.checkInToken),
     },
   });
 }
 
 export async function enqueueGroupBooking(client: OutboxClient, payload: GroupBookingPayload) {
-  return client.outboxMessage.create({ data: { kind: "group-booking", payload: payload as Prisma.InputJsonValue } });
+  const booking = await client.passBooking.findUnique({ where: { id: payload.bookingId }, select: { eventGroup: { select: { organisationId: true } } } });
+  return client.outboxMessage.create({ data: { kind: "group-booking", payload: payload as Prisma.InputJsonValue, organisationId: booking?.eventGroup.organisationId ?? null } });
+}
+
+async function organisationForTeam(client: OutboxClient, teamId: string) {
+  return (await client.team.findUnique({ where: { id: teamId }, select: { event: { select: { organisationId: true } } } }))?.event.organisationId ?? null;
 }
 
 export async function enqueueTeamCreated(client: OutboxClient, payload: TeamCreatedPayload) {
-  return client.outboxMessage.create({ data: { kind: "team-created", payload: payload as Prisma.InputJsonValue } });
+  return client.outboxMessage.create({ data: { kind: "team-created", payload: payload as Prisma.InputJsonValue, organisationId: await organisationForTeam(client, payload.teamId) } });
 }
 
 export async function enqueueTeamMemberAdded(client: OutboxClient, payload: TeamMemberAddedPayload) {
-  return client.outboxMessage.create({ data: { kind: "team-member-added", payload: payload as Prisma.InputJsonValue } });
+  return client.outboxMessage.create({ data: { kind: "team-member-added", payload: payload as Prisma.InputJsonValue, organisationId: await organisationForTicket(client, payload.checkInToken) } });
 }
 
 export async function enqueueSubmissionReceived(client: OutboxClient, payload: SubmissionReceivedPayload) {
-  return client.outboxMessage.create({ data: { kind: "submission-received", payload: payload as Prisma.InputJsonValue } });
+  const submission = await client.submission.findUnique({ where: { id: payload.submissionId }, select: { event: { select: { organisationId: true } } } });
+  return client.outboxMessage.create({ data: { kind: "submission-received", payload: payload as Prisma.InputJsonValue, organisationId: submission?.event.organisationId ?? null } });
 }
 
 export async function enqueueSubmissionLink(client: OutboxClient, payload: SubmissionLinkPayload) {
-  return client.outboxMessage.create({ data: { kind: "submission-link", payload: payload as Prisma.InputJsonValue } });
+  return client.outboxMessage.create({ data: { kind: "submission-link", payload: payload as Prisma.InputJsonValue, organisationId: await organisationForRsvp(client, payload.rsvpId) } });
 }
 
 export async function enqueueResultsPublished(client: OutboxClient, payloads: ResultsPublishedPayload[]) {
   if (payloads.length === 0) return { count: 0 };
+  const organisations = new Map<string, string | null>();
+  for (const eventId of new Set(payloads.map((payload) => payload.eventId))) organisations.set(eventId, await organisationForEvent(client, eventId));
   return client.outboxMessage.createMany({
-    data: payloads.map((payload) => ({ kind: "results-published", payload: payload as Prisma.InputJsonValue })),
+    data: payloads.map((payload) => ({ kind: "results-published", payload: payload as Prisma.InputJsonValue, organisationId: organisations.get(payload.eventId) ?? null })),
   });
 }
 
 export async function enqueueAttendanceChecks(client: OutboxClient, payloads: AttendanceCheckPayload[]) {
   if (payloads.length === 0) return { count: 0 };
+  const rsvps = await client.rSVP.findMany({ where: { id: { in: payloads.map((payload) => payload.rsvpId) } }, select: { id: true, ...rsvpOrganisationSelect } });
+  const organisations = new Map(rsvps.map((rsvp) => [rsvp.id, organisationOf(rsvp)]));
   return client.outboxMessage.createMany({
-    data: payloads.map((payload) => ({ kind: "attendance-check", payload: payload as Prisma.InputJsonValue })),
+    data: payloads.map((payload) => ({ kind: "attendance-check", payload: payload as Prisma.InputJsonValue, organisationId: organisations.get(payload.rsvpId) ?? null })),
   });
 }
 
@@ -217,10 +304,12 @@ export async function enqueueEventInvite(
   client: OutboxClient,
   payload: EventInvitePayload,
 ) {
+  const organisation = await client.organisation.findUnique({ where: { slug: payload.orgSlug }, select: { id: true } });
   return client.outboxMessage.create({
     data: {
       kind: "event-invite",
       payload: payload as Prisma.InputJsonValue,
+      organisationId: organisation?.id ?? null,
     },
   });
 }
@@ -292,7 +381,8 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     !isBoundedString(payload.eventTitle, 200) ||
     !isBoundedString(payload.checkInToken, 128) ||
     !Object.values(RsvpStatus).includes(payload.status as RsvpStatus) ||
-    (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200))
+    (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200)) ||
+    (payload.guestInitiated !== undefined && typeof payload.guestInitiated !== "boolean")
   ) {
     return null;
   }
@@ -390,6 +480,32 @@ function asRsvpStatusPayload(value: Prisma.JsonValue): RsvpStatusPayload | null 
   return payload as RsvpStatusPayload;
 }
 
+/** Every address a registration currently reaches: its account, guest address, crew entry or booking contact. */
+const rsvpAddressSelect = {
+  guestEmail: true,
+  crewMember: { select: { email: true } },
+  pass: { select: { booking: { select: { contactEmail: true } } } },
+} as const;
+
+type RsvpAddresses = {
+  guestEmail: string | null;
+  user?: { email: string | null } | null;
+  crewMember?: { email: string } | null;
+  pass?: { booking: { contactEmail: string } } | null;
+};
+
+/**
+ * Whether a queued message's recipient is still an address of the
+ * registration. Mail drains slowly (20 a minute by default), so an organiser
+ * may correct a mistyped address before a queued ticket or broadcast goes
+ * out; the old address must then receive nothing (docs/SECURITY.md).
+ */
+function stillAddressedTo(rsvp: RsvpAddresses, to: string) {
+  const recipient = to.trim().toLowerCase();
+  return [rsvp.user?.email, rsvp.guestEmail, rsvp.crewMember?.email, rsvp.pass?.booking.contactEmail]
+    .some((address) => typeof address === "string" && address.trim().toLowerCase() === recipient);
+}
+
 async function getCurrentRsvp(checkInToken: string) {
   return prisma.rSVP.findUnique({
     where: { checkInToken },
@@ -397,7 +513,8 @@ async function getCurrentRsvp(checkInToken: string) {
       status: true,
       isCrew: true,
       guestName: true,
-      user: { select: { name: true } },
+      ...rsvpAddressSelect,
+      user: { select: { name: true, email: true } },
       event: { select: { startDateTime: true, endDateTime: true, timezone: true, location: true } },
       eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { timezone: true } } } },
     },
@@ -529,29 +646,42 @@ export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attenda
 export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite"];
 
 /**
- * Due messages, oldest first within each tier: account access kinds, then the
- * other transactional kinds (tickets, bookings, team and submission emails),
- * then bulk kinds.
+ * Due messages. Account access kinds go first, oldest first. Everything else
+ * takes turns between organisations (OutboxMessage.organisationId; rows
+ * without one form one group): each organisation's oldest message, then each
+ * one's second, and so on. Within one organisation the tiers still hold:
+ * transactional kinds (tickets, bookings, team and submission emails), then
+ * guests' own sign-up confirmations (no account, nobody proved the address),
+ * then bulk kinds. So one organisation's backlog, such as a flood of anonymous
+ * sign-ups to one public event or a large broadcast, only delays that
+ * organisation's own mail (docs/DECISIONS.md, 2027-01-03).
  */
 async function dueMessages(take: number) {
-  const due = { status: OutboxStatus.PENDING, availableAt: { lte: new Date() } };
-  const tiers = [
-    { kind: { in: [...ACCOUNT_OUTBOX_KINDS] } },
-    { kind: { notIn: [...ACCOUNT_OUTBOX_KINDS, ...BULK_OUTBOX_KINDS] } },
-    { kind: { in: [...BULK_OUTBOX_KINDS] } },
-  ];
-  const messages: Awaited<ReturnType<typeof prisma.outboxMessage.findMany>> = [];
-  const seen = new Set<string>();
-  for (const tier of tiers) {
-    if (messages.length >= take) break;
-    const rows = await prisma.outboxMessage.findMany({ where: { ...due, ...tier }, orderBy: { createdAt: "asc" }, take: take - messages.length });
-    for (const row of rows) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      messages.push(row);
-    }
-  }
-  return messages;
+  const now = new Date();
+  const account = await prisma.outboxMessage.findMany({
+    where: { status: OutboxStatus.PENDING, availableAt: { lte: now }, kind: { in: [...ACCOUNT_OUTBOX_KINDS] } },
+    orderBy: { createdAt: "asc" },
+    take,
+  });
+  if (account.length >= take) return account;
+  const tier = Prisma.sql`CASE
+    WHEN "kind" IN (${Prisma.join([...BULK_OUTBOX_KINDS])}) THEN 3
+    WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
+    ELSE 1 END`;
+  const turns = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM (
+      SELECT "id", "createdAt", ${tier} AS "tier",
+        ROW_NUMBER() OVER (PARTITION BY "organisationId" ORDER BY ${tier}, "createdAt", "id") AS "turn"
+      FROM "OutboxMessage"
+      WHERE "status" = 'PENDING' AND "availableAt" <= ${sqlUtcTimestamp(now)}
+        AND "kind" NOT IN (${Prisma.join([...ACCOUNT_OUTBOX_KINDS])})
+    ) AS "due"
+    ORDER BY "turn", "tier", "createdAt", "id"
+    LIMIT ${take - account.length}`;
+  if (turns.length === 0) return account;
+  const rows = await prisma.outboxMessage.findMany({ where: { id: { in: turns.map((row) => row.id) } } });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return [...account, ...turns.flatMap((row) => byId.get(row.id) ?? [])];
 }
 
 /**
@@ -593,9 +723,11 @@ export async function deliverOutboxBatch(limit = 20) {
  */
 export type OutboxBatchOptions = {
   /**
-   * Called before each message is claimed; false ends the batch with the
-   * message left untouched (the send budget for this minute is spent, or the
-   * pass ran out of time). The worker uses it for the shared send rate.
+   * Called after each message is claimed and before it is sent; false ends
+   * the batch and hands the message back unchanged (the send budget for this
+   * minute is spent, or the pass ran out of time). A message another worker
+   * claimed first never uses the budget. The worker uses it for the shared
+   * send rate.
    */
   reserve?: () => Promise<boolean>;
 };
@@ -621,16 +753,22 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   let failed = 0;
   let stopped: "budget" | "connection" | null = null;
   for (const message of messages) {
-    if (options.reserve && !(await options.reserve())) {
-      stopped = "budget";
-      break;
-    }
     const claimTime = new Date();
     const claim = await prisma.outboxMessage.updateMany({
       where: { id: message.id, status: OutboxStatus.PENDING },
       data: { status: OutboxStatus.PROCESSING, lockedAt: claimTime, attempts: { increment: 1 } },
     });
+    // Another pass or replica took it: no send from this minute's allowance is used.
     if (claim.count !== 1) continue;
+    if (options.reserve && !(await options.reserve())) {
+      // The allowance is spent: hand the message back exactly as it was.
+      await prisma.outboxMessage.updateMany({
+        where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime },
+        data: { status: OutboxStatus.PENDING, lockedAt: null, attempts: message.attempts },
+      });
+      stopped = "budget";
+      break;
+    }
 
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
@@ -639,7 +777,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const payload = asRsvpConfirmationPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
         const rsvp = await getCurrentRsvp(payload.checkInToken);
-        if (rsvp?.status !== payload.status) {
+        if (!rsvp || rsvp.status !== payload.status || !stillAddressedTo(rsvp, payload.to)) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
@@ -650,7 +788,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         if (!payload) throw new PermanentOutboxError();
         if (payload.approved) {
           const rsvp = await getCurrentRsvp(payload.checkInToken!);
-          if (rsvp?.status !== RsvpStatus.CONFIRMED) {
+          if (!rsvp || rsvp.status !== RsvpStatus.CONFIRMED || !stillAddressedTo(rsvp, payload.to)) {
             await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
             continue;
           }
@@ -746,12 +884,13 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           select: {
             status: true,
             guestName: true,
-            user: { select: { name: true } },
+            ...rsvpAddressSelect,
+            user: { select: { name: true, email: true } },
             event: { select: { title: true } },
             team: { select: { name: true } },
           },
         });
-        if (!rsvp?.event || !rsvp.team) {
+        if (!rsvp?.event || !rsvp.team || !stillAddressedTo(rsvp, payload.to)) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
@@ -921,13 +1060,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
-            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, user: { select: { name: true } }, pass: { select: { viewToken: true, booking: { select: { contactName: true } } } } },
+            select: { eventId: true, status: true, checkedInAt: true, checkInToken: true, guestName: true, guestEmail: true, crewMember: { select: { email: true } }, user: { select: { name: true, email: true } }, pass: { select: { viewToken: true, booking: { select: { contactName: true, contactEmail: true } } } } },
           }),
         ]);
-        // The broadcast or registration was removed, or the registration no
-        // longer belongs to the audience it was selected for. Drop silently
-        // rather than sending wording that no longer applies.
-        if (!broadcast || !rsvp || rsvp.eventId !== broadcast.eventId || !rsvpMatchesBroadcastAudience(rsvp, broadcast)) {
+        // The broadcast or registration was removed, the registration no
+        // longer belongs to the audience it was selected for, or its address
+        // was corrected since. Drop silently rather than sending wording that
+        // no longer applies, or a ticket link to an address that is not theirs.
+        if (!broadcast || !rsvp || rsvp.eventId !== broadcast.eventId || !rsvpMatchesBroadcastAudience(rsvp, broadcast) || !stillAddressedTo(rsvp, payload.to)) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }

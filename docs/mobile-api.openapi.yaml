@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.3.0"
+  version: "1.4.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -866,7 +866,19 @@ paths:
     post:
       tags: [Emails]
       summary: Queue a broadcast
-      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      description: |
+        Contract 1.4.0: send an `Idempotency-Key` header (8-100 letters,
+        digits, `-` or `_`, one new key per message the organiser sends) so a
+        retried request returns the broadcast it already queued (`201`, same
+        `broadcastId`) instead of emailing the audience twice. Without the
+        header every request queues a new broadcast.
+      parameters:
+        - { $ref: "#/components/parameters/orgSlug" }
+        - { $ref: "#/components/parameters/eventId" }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, minLength: 8, maxLength: 100, pattern: "^[A-Za-z0-9_-]+$" }
       requestBody:
         required: true
         content:

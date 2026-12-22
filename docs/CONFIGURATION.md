@@ -89,7 +89,7 @@ The live ticket stream at `/api/ticket/:token/events` is a long-lived `text/even
 | `SMTP_*` | Optional fallback | SMTP settings; configure new instances in Super admin → Settings. The names are `SMTP_SERVICE` (a Nodemailer well-known service such as `gmail`, used instead of host/port), `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` (`true`/`false`), `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_ALLOW_UNAUTHENTICATED` (`1` only for a private unauthenticated relay). When `SMTP_SERVICE`/`SMTP_HOST` is set without `SMTP_ALLOW_UNAUTHENTICATED=1`, `production:check` requires `SMTP_USER` and `SMTP_PASSWORD` |
 | `OUTBOX_RETENTION_DAYS` | Optional | Retention for non-capability sent/failed outbox history; defaults to 30 (capability-bearing rows are deleted immediately after delivery or terminal failure) |
 
-Configure SMTP, Google SSO, backup status, operational alerts, and the public hosting credit under **Super admin → Settings**. SMTP and Google client secrets and the alert webhook URL are encrypted at rest with a domain-separated key derived from `MFA_ENCRYPTION_KEY`, are never displayed after saving, and require the super-admin fresh-TOTP step-up. Production SMTP connections require TLS with certificate verification.
+Configure SMTP, Google SSO, backup status, operational alerts, the public hosting credit and the privacy page under **Super admin → Settings**. SMTP and Google client secrets and the alert webhook URL are encrypted at rest with a domain-separated key derived from `MFA_ENCRYPTION_KEY`, are never displayed after saving, and require the super-admin fresh-TOTP step-up. Production SMTP connections require TLS with certificate verification.
 
 ### Panel settings and environment fallbacks
 
@@ -100,6 +100,30 @@ Configure SMTP, Google SSO, backup status, operational alerts, and the public ho
 - **Not required in the environment.** Neither the startup check nor `npm run production:check` requires `EMAIL_FROM`, `SMTP_*`, or `AUTH_GOOGLE_*`; the preflight only notes when no SMTP fallback exists. Until SMTP is saved in the panel (or provided as a fallback), production email stays queued. Keeping an environment SMTP fallback is still recommended for bootstrap and disaster recovery (for example, a lost `MFA_ENCRYPTION_KEY`).
 - **Operational alerts** are configured only in the panel. Every application process posts them directly to the webhook (for example Mattermost) over outbound HTTPS, so app containers/pods need egress to the webhook host on port 443, in addition to SMTP (typically 465/587), PostgreSQL, Redis, and object storage. Browser crash reports reach the app at `/api/client-errors` and are forwarded the same way.
 - **Hosting credit** (the "Hosted on" card on the About page and the credit in the site and event footers) is configured only in the panel and has no environment variable. With nothing saved it credits IdliStack with its built-in logo and link; the defaults live in `lib/hostingCredit.ts`. A super-admin can hide it, or name another provider with an optional absolute `https://` link and a one-line description. Only the default provider has a logo: the credit never loads images from other sites. **Reset to default** restores the built-in credit. It is not a secret; changes are audited (`HOSTING_CREDIT_UPDATED`, `HOSTING_CREDIT_RESET`, boolean metadata only), apply on the server that saved them at once, and reach other replicas within a minute.
+
+### Privacy page
+
+The public privacy page (`/privacy`) is a built-in starting point
+(`lib/privacyPolicy.ts`) that every operator should complete and have
+reviewed. Under **Super admin → Settings → Privacy page** a super-admin can
+set, with no environment variable:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Operator name | blank | Adds "This instance is run by …" to *Who is responsible* and names the operator in *Contact*. Plain text, one line, up to 120 characters. |
+| Privacy contact email | blank | Adds the address to *Contact*. A plain address only (stored in lower case). |
+| Children's section | off | Replaces the built-in *Children* paragraph ("Yuyu is not designed for children…") with a section about what event groups collect for minors, why, who sees it and when it is deleted. |
+| Children's section text | blank | The operator's own wording, plain text with blank lines between paragraphs (up to 6,000 characters). Blank uses the built-in text. |
+
+With every field blank and the children's section off, the page reads
+exactly as the built-in policy, including its date; once something is saved,
+"Last updated" shows the save date. **A person must review the wording**,
+including the built-in children's text, against the law that applies to the
+operator; it is not legal advice. Values are rendered as escaped text, never
+HTML. Changes are audited (`PRIVACY_SETTINGS_UPDATED` with booleans only,
+`PRIVACY_SETTINGS_RESET`), apply at once on the server that saved them and
+reach other replicas within a minute. **Reset to built-in policy** clears
+them all.
 
 ## Object storage
 

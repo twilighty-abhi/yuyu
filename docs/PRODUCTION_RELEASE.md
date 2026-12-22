@@ -396,3 +396,25 @@ and its rollback note.
 
   The columns and table can stay; rolling forward picks the day rows up
   again.
+
+### `20261229000000_privacy_settings`
+
+- **What it adds.** [Privacy page settings](CONFIGURATION.md#privacy-page)
+  and [removing personal details](EVENT_GROUPS.md#removing-personal-details):
+  on `InstanceSetting`, nullable `privacyOperatorName`, `privacyContactEmail`,
+  `privacyChildrenText` and `privacyUpdatedAt`, and `privacyChildrenEnabled`
+  (default `false`); nullable `EventGroup.personalDataRemovedAt` and
+  `PassBooking.dataRemovedAt`. No enum changes, no constraints, and no
+  existing row changes: with nothing saved, `/privacy` reads exactly as
+  before. Personal details are only ever removed by an organiser's explicit
+  action, never by the migration.
+- **Locks.** `ALTER TABLE` on `InstanceSetting`, `EventGroup` and
+  `PassBooking` takes a brief ACCESS EXCLUSIVE lock on each. The new columns
+  are nullable or have a constant default, so nothing is rewritten or
+  scanned; the migration is effectively instant.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working: `/privacy` shows the
+  built-in policy again and the organiser action disappears. Details already
+  removed stay removed; on the old release a booking's export shows the
+  cleared fields as blank (`isMinor: false`) instead of "removed". The
+  columns can stay; rolling forward picks the saved settings up again.

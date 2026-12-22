@@ -221,7 +221,7 @@ describe("pass scanning at the PIN station", () => {
     const soon = new Date(Date.now() + 60 * 60 * 1000);
     const stationEvent = await makeEvent("station", { groupId, start: soon, pin: true });
     const event = await prisma.event.findUniqueOrThrow({ where: { id: stationEvent } });
-    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)!;
+    stationCookie.value = createCheckInStationProof(event.id, event.checkInStationSecretVersion);
     expect(stationCookie.value).toBeTruthy();
     const pass = await makePass(groupId, "Hal Station");
     const rsvp = await register(stationEvent, pass);

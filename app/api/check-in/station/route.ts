@@ -6,7 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanceCheck";
 import { getClientIpFromHeaders, checkRateLimitById } from "@/lib/rateLimit";
-import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationExpiresAt, stationOpensAt, verifyStationPin } from "@/lib/checkInStation";
+import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
@@ -56,23 +56,20 @@ export async function POST(request: Request) {
     const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
     if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);
     if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) return failure("Unable to open this check-in station.", 401);
-    const proof = createCheckInStationProof(event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime);
-    if (!proof) {
-      // Opening hours: from a day before the start until after the end.
-      const early = Date.now() < stationOpensAt(event.startDateTime).getTime();
-      return failure(early ? "This check-in station is not open yet. It opens 24 hours before the event starts." : "This check-in station has closed.", 401);
-    }
+    // No opening hours: the PIN works whenever the station is on.
+    const now = Date.now();
+    const proof = createCheckInStationProof(event.id, event.checkInStationSecretVersion, now);
     const response = NextResponse.json({ ok: true });
     // The station UI calls /api/check-in/station, so this must be available to
     // both the public page and its protected API. The signed proof itself is
     // still bound to one event and its current secret version.
-    response.cookies.set(CHECK_IN_STATION_COOKIE, proof, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", expires: stationExpiresAt(event.endDateTime), priority: "high" });
+    response.cookies.set(CHECK_IN_STATION_COOKIE, proof, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", expires: stationProofExpiresAt(now), priority: "high" });
     return response;
   }
   // Match the same cookie-selection behavior used by the server-rendered
   // station page rather than manually parsing a duplicate-cookie header.
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
-  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)) return failure("Station access has expired.", 401);
+  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return failure("Station access has expired.", 401);
   if (!(await checkRateLimitById("checkin", `station:${event.id}:${getClientIpFromHeaders(request.headers)}`))) return failure("Too many check-in requests. Please try again shortly.", 429);
   // Per-day check-in: the station always works on today's event day, decided
   // here on the server; it never takes a day from the client.

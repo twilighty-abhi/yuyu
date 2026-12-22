@@ -18,7 +18,7 @@ export default async function VenueCheckInStationPage({ params }: Props) {
   // A disabled/missing station deliberately looks identical to an unknown URL.
   if (!event?.checkInStationPinHash) notFound();
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
-  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
+  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
   // Per-day check-in: the station always works on today (docs/DAILY_CHECK_IN.md).
   const day = stationCheckInDay(event);
   const [stats, recent, form] = await Promise.all([

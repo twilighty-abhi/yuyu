@@ -29,7 +29,7 @@ vi.mock("@/lib/checkInStation", () => ({
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: () => "proof",
   hasValidCheckInStationProof: () => true,
-  stationExpiresAt: () => new Date("2035-01-01T13:00:00.000Z"),
+  stationProofExpiresAt: () => new Date("2035-01-01T13:00:00.000Z"),
   verifyStationPin: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "proof" }) }) }));

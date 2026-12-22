@@ -9,6 +9,9 @@ import { hasVerifiedGoogleEmail, isGoogleAuthoritativeEmail } from "@/lib/google
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { evaluateGoogleSignIn, loadGoogleSsoSettings } from "@/lib/googleSignIn";
 import { logAuthError } from "@/lib/authLogger";
+import { cookies } from "next/headers";
+import { SUPER_ADMIN_MFA_COOKIE } from "@/lib/superAdminMfa";
+import { endWebSession, isWebSessionLive, startWebSession, WEB_SESSION_IDLE_SECONDS, webSessionCookie } from "@/lib/webSession";
 
 /**
  * This code is returned only after the supplied password is valid. It lets the
@@ -41,12 +44,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
   adapter: authAdapter,
   // Credentials requires JWT sessions; OAuth accounts are still persisted
   // via the adapter's `linkAccount` hook.
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", maxAge: WEB_SESSION_IDLE_SECONDS },
   // Changing the session payload/secret can leave an old encrypted cookie in
   // browsers. A versioned name retires that incompatible token cleanly rather
-  // than asking Auth.js to decode it on every request.
+  // than asking Auth.js to decode it on every request. HTTPS deployments add
+  // the `__Host-` prefix (lib/webSession.ts).
   cookies: {
-    sessionToken: { name: "yuyu.session-token.v2" },
+    sessionToken: webSessionCookie(),
   },
   trustHost: true,
   logger: {
@@ -109,26 +113,33 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
       const userId = user?.id ?? token.sub;
       if (!userId) return null;
 
+      const sessionToken = token as typeof token & { authenticatedAt?: number; sessionVersion?: number; sessionRevoked?: boolean; sessionId?: string };
+      if (!user) {
+        // Every request after sign-in: the JWT counts only while its sign-in
+        // is still recorded server-side at the same session version
+        // (lib/webSession.ts). After sign-out, revocation, the fixed end of
+        // the session or deletion of the user, and for JWTs issued before
+        // sign-ins were recorded, Auth.js clears the cookie and returns a
+        // genuinely anonymous session.
+        if (sessionToken.sessionRevoked) return null;
+        return (await isWebSessionLive(sessionToken.sessionId, userId, sessionToken.sessionVersion)) ? token : null;
+      }
+
       const currentUser = await prisma.user.findUnique({
         where: { id: userId },
         select: { sessionVersion: true },
       });
       if (!currentUser) return null;
 
-      const sessionToken = token as typeof token & { authenticatedAt?: number; sessionVersion?: number; sessionRevoked?: boolean };
-      if (user) {
-        // Bind credentials to the version checked with the password. A reset
-        // racing token issuance must not mint a fresh session from old proof.
-        const verifiedVersion = (user as typeof user & { sessionVersion?: number }).sessionVersion;
-        if (verifiedVersion !== undefined && verifiedVersion !== currentUser.sessionVersion) return null;
-        token.sub = user.id;
-        sessionToken.authenticatedAt = Date.now();
-        sessionToken.sessionVersion = currentUser.sessionVersion;
-        sessionToken.sessionRevoked = false;
-      } else if (sessionToken.sessionRevoked || sessionToken.sessionVersion !== currentUser.sessionVersion) {
-        // Auth.js clears the cookie and returns a genuinely anonymous session.
-        return null;
-      }
+      // Bind credentials to the version checked with the password. A reset
+      // racing token issuance must not mint a fresh session from old proof.
+      const verifiedVersion = (user as typeof user & { sessionVersion?: number }).sessionVersion;
+      if (verifiedVersion !== undefined && verifiedVersion !== currentUser.sessionVersion) return null;
+      token.sub = user.id;
+      sessionToken.authenticatedAt = Date.now();
+      sessionToken.sessionVersion = currentUser.sessionVersion;
+      sessionToken.sessionRevoked = false;
+      sessionToken.sessionId = await startWebSession(userId);
       return token;
     },
     session({ session, token }) {
@@ -146,6 +157,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         // Auth.js creates or links the adapter user after callbacks.signIn.
         await prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
       }
+    },
+    async signOut(message) {
+      // The super-admin step-up proof is bound to the sign-in and dies with
+      // it (lib/superAdminMfa.ts). Also remove its cookie from this browser
+      // when a response is being written; outside a request there is none.
+      try {
+        (await cookies()).set(SUPER_ADMIN_MFA_COOKIE, "", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/super-admin", maxAge: 0 });
+      } catch { /* not inside a request */ }
+      // JWT sessions: Auth.js passes the decoded token of the cookie it is
+      // about to clear. End that sign-in for every copy of the cookie.
+      const token = "token" in message ? (message.token as { sessionId?: unknown } | null) : null;
+      await endWebSession(token?.sessionId);
     },
   },
   };

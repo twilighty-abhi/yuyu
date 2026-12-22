@@ -15,6 +15,10 @@ vi.mock("bcryptjs", () => ({ default: { compare: mocks.compare } }));
 vi.mock("@/lib/actionRateLimit", () => ({ checkSignInRateLimit: mocks.limit }));
 vi.mock("@/lib/mfa", () => ({ consumeMfaCode: mocks.consume, consumeRecoveryCode: mocks.recovery, decryptMfaSecret: () => "synthetic-seed" }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: async () => null, isNewUserRegistrationEnabled: mocks.registrationEnabled }));
+// The recorded sign-ins themselves are covered by web-session.test.ts and the session-hygiene integration test.
+const web = vi.hoisted(() => ({ start: vi.fn(), live: vi.fn(), end: vi.fn(), cookieSet: vi.fn() }));
+vi.mock("@/lib/webSession", async (original) => ({ ...(await original<typeof import("@/lib/webSession")>()), startWebSession: web.start, isWebSessionLive: web.live, endWebSession: web.end }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ set: web.cookieSet }) }));
 import "@/lib/auth";
 let config: NextAuthConfig;
 beforeEach(async () => {
@@ -25,6 +29,8 @@ beforeEach(async () => {
   mocks.find.mockResolvedValue({ id: "user_1", email: "person@example.test", emailVerified: new Date(), passwordHash: "hash", sessionVersion: 2 });
   mocks.accountFind.mockResolvedValue(null);
   mocks.registrationEnabled.mockResolvedValue(true);
+  web.start.mockResolvedValue("session_1");
+  web.live.mockResolvedValue(true);
 });
 const jwt = (args: unknown) => config.callbacks!.jwt!(args as Parameters<NonNullable<NonNullable<NextAuthConfig["callbacks"]>["jwt"]>>[0]);
 const authorize = (raw: Record<string, string>) => {
@@ -75,16 +81,51 @@ describe("authentication boundary", () => {
   it("rejects a login racing credential revocation", async () => {
     expect(await jwt({ token: {}, user: { id: "user_1", sessionVersion: 1 } })).toBeNull();
   });
-  it.each([{}, { sessionVersion: 1 }, { sessionVersion: 2, sessionRevoked: true }])("clears stale sessions %j", async (token) => {
-    expect(await jwt({ token: { sub: "user_1", ...token } })).toBeNull();
+  it("records every sign-in and puts its id into the JWT", async () => {
+    const token = await jwt({ token: {}, user: { id: "user_1", sessionVersion: 2 } });
+    expect(token).toMatchObject({ sub: "user_1", sessionVersion: 2, sessionRevoked: false, sessionId: "session_1" });
+    expect(web.start).toHaveBeenCalledExactlyOnceWith("user_1");
+    // A sign-in that lost the race against a revocation records nothing.
+    web.start.mockClear();
+    expect(await jwt({ token: {}, user: { id: "user_1", sessionVersion: 1 } })).toBeNull();
+    expect(web.start).not.toHaveBeenCalled();
+  });
+  it("honours a JWT only while its sign-in is still recorded at the same session version", async () => {
+    const token = { sub: "user_1", sessionVersion: 2, sessionId: "session_1" };
+    expect(await jwt({ token })).toEqual(token);
+    expect(web.live).toHaveBeenCalledExactlyOnceWith("session_1", "user_1", 2);
+    // Signed out, revoked, past its fixed end, or the user is gone.
+    web.live.mockResolvedValue(false);
+    expect(await jwt({ token })).toBeNull();
+    // One lookup per request, inside isWebSessionLive; no separate user query.
+    expect(mocks.find).not.toHaveBeenCalled();
+  });
+  it("clears a session marked revoked without a lookup", async () => {
+    expect(await jwt({ token: { sub: "user_1", sessionVersion: 2, sessionId: "session_1", sessionRevoked: true } })).toBeNull();
+    expect(web.live).not.toHaveBeenCalled();
   });
   it("does not let session updates renew authentication freshness", async () => {
-    const token = { sub: "user_1", sessionVersion: 2, authenticatedAt: 123 };
+    const token = { sub: "user_1", sessionVersion: 2, sessionId: "session_1", authenticatedAt: 123 };
     expect(await jwt({ token, trigger: "update", session: { authenticatedAt: Date.now(), sessionVersion: 99 } })).toEqual(token);
   });
-  it("clears deleted users", async () => {
-    mocks.find.mockResolvedValue(null);
-    expect(await jwt({ token: { sub: "user_1", sessionVersion: 2 } })).toBeNull();
+  it("ends the recorded sign-in and drops the super-admin proof cookie on sign-out", async () => {
+    const signOut = config.events!.signOut! as (message: unknown) => Promise<void>;
+    await signOut({ token: { sub: "user_1", sessionId: "session_1" } });
+    expect(web.end).toHaveBeenCalledExactlyOnceWith("session_1");
+    expect(web.cookieSet).toHaveBeenCalledWith("yuyu.super-admin-mfa.v1", "", expect.objectContaining({ path: "/super-admin", maxAge: 0, httpOnly: true }));
+    // An unreadable cookie gives Auth.js no token; nothing to end, nothing thrown.
+    await signOut({ token: null });
+    expect(web.end).toHaveBeenLastCalledWith(undefined);
+  });
+  it("sets the session lifetime and cookie name on purpose", async () => {
+    const factory = mocks.config as () => Promise<NextAuthConfig>;
+    expect(config.session).toEqual({ strategy: "jwt", maxAge: 14 * 24 * 60 * 60 });
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    expect((await factory()).cookies?.sessionToken).toEqual({ name: "yuyu.session-token.v2" });
+    vi.stubEnv("AUTH_URL", "https://events.example.test");
+    const https = await factory();
+    vi.unstubAllEnvs();
+    expect(https.cookies?.sessionToken).toEqual({ name: "__Host-yuyu.session-token.v2", options: { httpOnly: true, sameSite: "lax", path: "/", secure: true } });
   });
   it("rejects linking Google to an unverified pre-registered password", async () => {
     mocks.find.mockResolvedValue({ passwordHash: "attacker-hash", emailVerified: null });

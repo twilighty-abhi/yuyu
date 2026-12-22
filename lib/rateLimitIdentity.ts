@@ -14,7 +14,7 @@ import { CHECK_IN_STATION_COOKIE, readSignedStationProof, stationRateLimitKey } 
  * strict per-IP limits. This never authorises anything.
  */
 
-const SESSION_COOKIE = /^((?:__Secure-)?yuyu\.session-token\.v2)(?:\.(\d+))?$/;
+const SESSION_COOKIE = /^((?:__Host-|__Secure-)?yuyu\.session-token\.v2)(?:\.(\d+))?$/;
 
 /** The Auth.js session token, reassembling a chunked cookie (`name.0`, `name.1`, ...). */
 function sessionToken(request: NextRequest): { salt: string; token: string } | null {

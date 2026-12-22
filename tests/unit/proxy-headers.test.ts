@@ -71,7 +71,7 @@ describe("capability page caching", () => {
   });
 
   it("marks any page no-store for a signed-in request", async () => {
-    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc"]) {
+    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc", "__Host-yuyu.session-token.v2=abc", "__Host-yuyu.session-token.v2.1=abc"]) {
       const response = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie } }));
       expect(response.headers.get("cache-control"), cookie).toContain("no-store");
     }

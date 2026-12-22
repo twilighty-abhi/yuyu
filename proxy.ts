@@ -63,7 +63,7 @@ function isNoStorePage(pathname: string): boolean {
  * stored either.
  */
 function hasSessionCookie(request: NextRequest): boolean {
-  return request.cookies.getAll().some(({ name }) => /^(?:__Secure-)?yuyu\.session-token\.v2(?:\.\d+)?$/.test(name));
+  return request.cookies.getAll().some(({ name }) => /^(?:__Host-|__Secure-)?yuyu\.session-token\.v2(?:\.\d+)?$/.test(name));
 }
 
 /**

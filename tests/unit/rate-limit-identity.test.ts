@@ -72,6 +72,15 @@ describe("verified rate-limit identity (proxy.ts)", () => {
     expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_2") }))).not.toBe(key);
   });
 
+  it("verifies the __Host- prefixed cookie that HTTPS deployments use", async () => {
+    const name = "__Host-yuyu.session-token.v2";
+    const key = await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1", SECRET, name) }));
+    expect(key).toBe(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1") })));
+    expect(key).toMatch(/^user:[a-f0-9]{32}$/);
+    // The salt is the cookie name, so a token minted for the unprefixed name does not verify under the prefixed one.
+    expect(await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1") }))).toBeNull();
+  });
+
   it("reassembles a chunked session cookie", async () => {
     const token = await sessionCookie("user_1");
     const middle = Math.floor(token.length / 2);

@@ -13,6 +13,7 @@ import {
   deleteGroupField,
   removeEventFromGroup,
   reorderGroupFields,
+  setEventGroupPublished,
   setEventGroupRole,
   updateEventGroup,
   upsertGroupField,
@@ -149,5 +150,18 @@ export async function reorderGroupFieldsAction(input: unknown): Promise<GroupRes
   if (!access.ok) return access;
   const result = await reorderGroupFields(access.ctx, parsed.data.groupId, parsed.data.fieldIds);
   if (result.ok) revalidateGroup(access.orgSlug, parsed.data.groupId);
+  return result;
+}
+
+export async function setEventGroupPublishedAction(input: unknown): Promise<GroupResult<{ isPublished: boolean }>> {
+  const parsed = groupSchema.extend({ published: z.boolean() }).safeParse(input);
+  if (!parsed.success) return invalid;
+  const access = await gate(parsed.data.organisationSlug);
+  if (!access.ok) return access;
+  const result = await setEventGroupPublished(access.ctx, parsed.data.groupId, parsed.data.published);
+  if (result.ok) {
+    revalidateGroup(access.orgSlug, parsed.data.groupId);
+    revalidatePath(`/${access.orgSlug}`, "layout");
+  }
   return result;
 }

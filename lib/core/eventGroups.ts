@@ -567,3 +567,35 @@ export async function reorderGroupFields(ctx: OrganiserGroupContext, groupId: st
   await audit(ctx, "EVENT_GROUP_FIELDS_REORDERED", "EventGroup", groupId, { fields: ids.length });
   return { ok: true, data: undefined };
 }
+
+/* ---------- Publishing ---------- */
+
+export const PUBLISH_NEEDS_OPEN_EVENT = "Publish at least one event in the group, with its website released, before publishing the group.";
+
+/**
+ * Publishes or unpublishes the public group page (docs/EVENT_GROUPS.md).
+ * Publishing needs at least one published event with a released website, so
+ * the page never opens with nothing to register for. Pass QR codes scan at
+ * every event of the group either way; unpublishing only closes the page and
+ * new bookings.
+ */
+export async function setEventGroupPublished(ctx: OrganiserGroupContext, groupId: string, published: unknown): Promise<GroupResult<{ isPublished: boolean }>> {
+  if (typeof published !== "boolean") return fail("Invalid input.");
+  try {
+    await prisma.$transaction(async (tx) => {
+      await lockGroup(tx, ctx, groupId);
+      if (published) {
+        const open = await tx.event.count({
+          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } } },
+        });
+        if (open === 0) throw new GroupRefusal(PUBLISH_NEEDS_OPEN_EVENT);
+      }
+      await tx.eventGroup.update({ where: { id: groupId }, data: { isPublished: published } });
+    });
+  } catch (error) {
+    if (error instanceof GroupRefusal) return fail(error.message);
+    throw error;
+  }
+  await audit(ctx, published ? "EVENT_GROUP_PUBLISHED" : "EVENT_GROUP_UNPUBLISHED", "EventGroup", groupId);
+  return { ok: true, data: { isPublished: published } };
+}

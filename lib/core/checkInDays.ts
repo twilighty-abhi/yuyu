@@ -33,6 +33,7 @@ export const dailyCheckInSettingSchema = z
 
 export const LATER_DAYS_CHECKED_IN = "People have checked in on later days, so separate check-in for each day can't be turned off.";
 const DAYS_WOULD_ORPHAN = "People have already checked in on days this change would remove. Undo those check-ins or keep the event's days.";
+const LIST_DAYS_WOULD_ORPHAN = "A check-in list is tied to a day this change would remove. Archive or delete that list, or keep the event's days.";
 const NO_PERMISSION = "You do not have permission to change check-in settings for this event.";
 
 class SettingRefusal extends Error {}
@@ -155,8 +156,12 @@ export async function eventDayCheckInGuard(
   const candidate = { ...next, checkInDayStartMinute: current.checkInDayStartMinute };
   const days = await storedDays(tx, eventId);
   const ineligible = dailyCheckInIneligibility(candidate) !== null;
+  const allowed = new Set(ineligible ? [] : eventCheckInDays(candidate).map((day) => day.date));
+  // A check-in list tied to a day ("Lunch · Day 2") would otherwise point at
+  // a day the event no longer has, and its entry rule could never pass.
+  const listDays = await tx.checkInList.findMany({ where: { eventId, archived: false, eventDay: { not: null } }, select: { eventDay: true }, distinct: ["eventDay"] });
+  if (listDays.some((list) => !allowed.has(checkInDayFromDbDate(list.eventDay!)))) return { ok: false, error: LIST_DAYS_WOULD_ORPHAN };
   if (days.length === 0) return { ok: true, turnOff: ineligible };
-  const allowed = new Set(eventCheckInDays(candidate).map((day) => day.date));
   if (ineligible || days.some((day) => !allowed.has(day))) return { ok: false, error: DAYS_WOULD_ORPHAN };
   return { ok: true, turnOff: false };
 }

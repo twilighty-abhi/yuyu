@@ -248,5 +248,16 @@ describe.sequential("per-day check-in", () => {
       const quiet = await createEvent({ dailyCheckIn: true });
       expect(await prisma.$transaction((tx) => eventDayCheckInGuard(tx, quiet.id, { ...twoDayWindow, endDateTime: new Date("2035-03-06T18:00:00Z") }))).toEqual({ ok: true, turnOff: true });
     });
+
+    it("refuses an edit that removes a day a check-in list is tied to", async () => {
+      const event = await createEvent({ dailyCheckIn: true });
+      await prisma.checkInList.create({ data: { eventId: event.id, name: "Lunch · Day 2", eventDay: new Date(`${DAY2}T00:00:00Z`), requiresEntryCheckIn: true } });
+      const shortened = { ...twoDayWindow, endDateTime: new Date("2035-03-06T18:00:00Z") };
+      const guard = () => prisma.$transaction((tx) => eventDayCheckInGuard(tx, event.id, shortened));
+      expect(await guard()).toMatchObject({ ok: false, error: expect.stringContaining("check-in list") });
+      // An archived list is read-only, so it no longer blocks the edit.
+      await prisma.checkInList.updateMany({ where: { eventId: event.id }, data: { archived: true } });
+      expect(await guard()).toEqual({ ok: true, turnOff: true });
+    });
   });
 });

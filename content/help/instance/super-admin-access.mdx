@@ -35,6 +35,12 @@ There's no link to the super-admin area in the app's menus. Bookmark `/super-adm
 
 <Screenshot name="super-admin-mfa" alt="The Verify super-admin access page asking for a six-digit authenticator code" />
 
+<Callout kind="warning">
+
+Do step 2 as soon as the account exists. Until the super-admin account has an authenticator, anyone who can sign in to it can add their own and open the super-admin area. While it is missing, `/super-admin` shows **Set up an authenticator first**, the server writes a warning to its log each time it starts, and the release check (`scripts/check-instance-secrets.mjs`) prints the same warning. If the authenticator is ever turned off later, the [alerts webhook](/help/instance/settings#alerts-webhook) also gets the start-up warning when **Include warnings** is on.
+
+</Callout>
+
 ## The 10-minute check
 
 The super-admin check is separate from signing in. It lasts **10 minutes** from when you verify, then Yuyu asks for a new code. Every super-admin page checks it again, including when you move between sections, and so does every change you make there (saving settings, sending test emails, retrying failed email).

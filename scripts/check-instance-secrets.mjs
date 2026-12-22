@@ -9,6 +9,10 @@
 // The application keeps running in that state, but email delivery, Google
 // sign-in, alerts, and MFA step-up fail at use time.
 //
+// It also warns (without failing) when the SUPER_ADMIN_EMAIL account has no
+// authenticator yet: until it enrols one, a sign-in to that account is enough
+// to enrol one and open the super-admin area.
+//
 // It never prints a decrypted value, a ciphertext, or a user identifier.
 import crypto from "node:crypto";
 import { PrismaClient } from "@prisma/client";
@@ -77,6 +81,22 @@ try {
     process.exitCode = 1;
   } else {
     console.log(`Stored secrets decrypt with this MFA_ENCRYPTION_KEY (${checked} instance setting(s), ${seeds.length} MFA seed(s)).`);
+  }
+
+  // Posture warning, never a failure: a new instance cannot have enrolled yet,
+  // so the exit code is unchanged. Keep the wording in step with
+  // lib/superAdminPosture.ts. No address or identifier is printed.
+  const superAdminEmail = process.env.SUPER_ADMIN_EMAIL?.trim();
+  if (superAdminEmail) {
+    const admins = await prisma.$queryRaw`SELECT "mfaEnabledAt" FROM "User" WHERE lower("email") = lower(${superAdminEmail})`;
+    if (admins.length === 0) {
+      console.warn("Warning: no account exists yet for SUPER_ADMIN_EMAIL. Create it, verify its email, and set up an authenticator in Account -> Security.");
+    } else if (admins.some((row) => !row.mfaEnabledAt)) {
+      console.warn(
+        "Warning: the SUPER_ADMIN_EMAIL account has no authenticator. Until it sets one up in Account -> Security, " +
+          "anyone who can sign in to that account can enrol their own and open the super-admin area.",
+      );
+    }
   }
 } finally {
   await prisma.$disconnect();

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import nodemailer from "nodemailer";
 import { getEmailSettings } from "@/lib/instanceSettings";
 
@@ -32,12 +33,50 @@ export function assertEmailAccepted(result: { accepted?: unknown; rejected?: unk
   }
 }
 
+type EmailTransport = Awaited<ReturnType<typeof buildEmailTransport>>;
+type PooledScope = { transport?: Promise<EmailTransport> };
+
+const SCOPE_KEY = Symbol.for("yuyu.emailTransportScope");
+
+/** Shared across Next.js bundles (AGENTS.md), so every copy of this module sees one scope. */
+function scopeStorage(): AsyncLocalStorage<PooledScope> {
+  const store = globalThis as typeof globalThis & { [SCOPE_KEY]?: AsyncLocalStorage<PooledScope> };
+  store[SCOPE_KEY] ??= new AsyncLocalStorage<PooledScope>();
+  return store[SCOPE_KEY]!;
+}
+
 /**
- * Build a fresh transport for each send from settings read at send time. There
- * is deliberately no module-level cache: a super-admin change applies on the
- * next send on every replica and worker without a restart.
+ * Run one outbox pass over a single pooled SMTP connection: every
+ * getEmailTransport() call inside `fn` shares one transport, built from
+ * settings read when the pass starts, and it is closed when `fn` ends. One
+ * login per pass instead of one per email (docs/DECISIONS.md, 2026-12-22).
  */
-export async function getEmailTransport(options: { timeoutMs?: number } = {}) {
+export async function withPooledEmailTransport<T>(fn: () => Promise<T>): Promise<T> {
+  const scope: PooledScope = {};
+  try {
+    return await scopeStorage().run(scope, fn);
+  } finally {
+    const transport = await scope.transport?.catch(() => null);
+    transport?.transporter?.close();
+  }
+}
+
+/**
+ * Inside an outbox pass (withPooledEmailTransport), the pass's pooled
+ * transport. Otherwise a fresh transport for each send from settings read at
+ * send time. There is deliberately no module-level cache: a super-admin change
+ * applies on the next send or pass on every replica and worker without a restart.
+ */
+export async function getEmailTransport(options: { timeoutMs?: number } = {}): Promise<EmailTransport> {
+  const scope = options.timeoutMs === undefined ? scopeStorage().getStore() : undefined;
+  if (scope) {
+    scope.transport ??= buildEmailTransport({ pool: true });
+    return scope.transport;
+  }
+  return buildEmailTransport({ timeoutMs: options.timeoutMs });
+}
+
+async function buildEmailTransport(options: { timeoutMs?: number; pool?: boolean }) {
   const settings = await getEmailSettings();
   const production = process.env.NODE_ENV === "production";
   // Same explicit CI/staging bypass as lib/env.ts (e.g. Mailpit on plain port
@@ -58,7 +97,9 @@ export async function getEmailTransport(options: { timeoutMs?: number } = {}) {
     greetingTimeout: Math.min(options.timeoutMs ?? SMTP_GREETING_TIMEOUT_MS, SMTP_GREETING_TIMEOUT_MS),
     socketTimeout: Math.min(options.timeoutMs ?? SMTP_SOCKET_TIMEOUT_MS, SMTP_SOCKET_TIMEOUT_MS),
   };
-  const common = { auth, disableFileAccess: true, disableUrlAccess: true, requireTLS, tls, ...timeouts };
+  // A pass's pooled transport keeps one connection (one login) open and reuses it.
+  const pooling = options.pool ? { pool: true as const, maxConnections: 1 } : {};
+  const common = { auth, disableFileAccess: true, disableUrlAccess: true, requireTLS, tls, ...timeouts, ...pooling };
   return {
     from: settings.from,
     source: settings.source,

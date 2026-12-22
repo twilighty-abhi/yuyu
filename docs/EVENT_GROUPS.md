@@ -173,6 +173,22 @@ already registered, and the booking's manage link is emailed to it (with a
 fresh manage token). A second request racing the first is caught by the
 unique constraint and handled the same way.
 
+### Overlapping activities
+
+When two chosen activities overlap in time, the registration form shows a
+warning naming them, but still lets the person register for both
+(`findOverlappingActivities` in `lib/activityOverlap.ts`, shown by
+`components/group-passes/OverlapWarning.tsx`). Only activities are compared,
+because a main entry spans the day. Times are compared as instants, so
+events in different time zones compare correctly; one activity ending
+exactly when another starts is not an overlap; a day-long or multi-day
+activity overlaps everything inside it. The manage page's **Add events**
+warns the same way when a picked activity overlaps another picked one or
+an activity the pass already holds (not a rejected one). The server does
+not check overlaps: it is advice, never a refusal. When registering
+others, each person's chosen activities are checked separately, including
+people with **Same events as me**.
+
 ## Registering others
 
 With **People per booking** (`maxPeoplePerBooking`) above 1, the form asks
@@ -498,6 +514,33 @@ an optional `passScanCode`, handled like `ticketToken`.
 The scan code is a bearer value for staff check-in only: it never opens a
 page, and it is never logged, audited, or sent to analytics or webhooks.
 
+### Main-entry note
+
+When a pass is scanned or checked in at an **activity**, staff see a small
+note, **Not checked in at main entry today**, if the group has a main
+entry running today and that pass has no check-in there today
+(`lib/core/mainEntryNote.ts`, rules in `lib/mainEntryNoteRules.ts`). The
+note never blocks or delays entry, and it appears whether or not
+**Activities need main entry** is on.
+
+- **Today** is the calendar date in the group's time zone. A main entry
+  runs on every date from the date it starts to the date it ends, in that
+  zone. Only published main entries count.
+- A main entry with per-day check-in ([DAILY_CHECK_IN.md](DAILY_CHECK_IN.md))
+  counts only today's day check-in, using its own operating day (the day a
+  scan there would record). Any other main entry counts its one
+  whole-event check-in.
+- Groups with no main entry today, main-entry events themselves, events
+  outside a group and tickets without a pass never show the note, and cost
+  no extra query. Otherwise it is one indexed query, limited to this
+  organisation, this group and this pass.
+- It appears on the desk's confirm dialog and result panel (scan and
+  search), on the PIN station (its response gains only this one boolean
+  about other events), and as the optional `notAtMainEntryToday: true` on
+  mobile `CheckInResult` and `CheckInPreview` (contract 1.2.0,
+  [MOBILE_API.md](MOBILE_API.md)). Offline scans and check-in lists don't
+  show it, and offline rosters gain nothing.
+
 ## Audit
 
 Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
@@ -540,6 +583,12 @@ only promise.
   publishing).
 - Unit: `tests/unit/offline-pass-match.test.ts` (offline roster matching,
   including rosters saved before pass codes).
+- Unit: `tests/unit/activity-overlap.test.ts` (overlap rules: touching
+  ends, time zones, day-long and multi-day activities) and
+  `tests/unit/main-entry-note.test.ts` (which main entries run today, per-day
+  main entries). PostgreSQL: `tests/integration/main-entry-note.db.test.ts`
+  (desk, PIN station and mobile API; checked in or not, per-day main entry,
+  no main entry today, other groups, organisations and passes).
 - End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
   `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
   a waitlist for one full activity, cancelling from the manage link) and

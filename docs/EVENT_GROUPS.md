@@ -87,11 +87,23 @@ answers keep pointing at the same question. Up to 100 questions per group.
 Questions such as school, class, company or age group are ordinary questions
 an organiser adds; nothing is built in.
 
+## Registration on grouped events
+
+A grouped event shows registration as closed everywhere outside the group:
+its public page and embed hide the sign-up form, and the mobile API reports
+`registrationOpen: false` with the reason "Registration for this event is
+through its event group." (`registrationClosedReason` in
+`lib/core/registrationWindow.ts`). Any attempt that still reaches the server
+is refused under the `Event` row lock. The organiser's **Add events** picker
+warns before adding a published event, because its sign-ups close at once.
+
 ## Who can manage groups
 
 Organisation **owners and admins** only, like creating events
 (`canManageEvents`). Members and event co-organisers, whatever their grants,
-cannot see or change groups. Creating a group also needs a verified email
+cannot open or change groups. On a grouped event's dashboard they see only
+that registration runs through an event group, without its name or the
+event's role; owners and admins see both and a link to the group. Creating a group also needs a verified email
 address. The Server Actions in `app/actions/event-groups.ts` authenticate,
 check the role, rate limit (`create` for new groups, `action` for the rest),
 and call the cores in `lib/core/eventGroups.ts`.

@@ -3,12 +3,12 @@
 -- groupRole NULL and behaves exactly as before. New enum values: none in
 -- existing types; two new types.
 --
--- Locks: CREATE TYPE/TABLE take no lock on existing tables. ALTER TABLE
--- "Event" ADD COLUMN (nullable, no default) takes a brief ACCESS EXCLUSIVE
--- lock without a rewrite. The CHECK constraint and foreign key are added
--- NOT VALID and then validated, so the long scan runs under SHARE UPDATE
--- EXCLUSIVE and does not block reads or writes. CREATE INDEX on "Event" takes
--- SHARE (blocks writes for the build; the column is all NULL, so it is quick).
+-- Locks: Prisma applies this file in one transaction. ALTER TABLE "Event"
+-- ADD COLUMN (nullable, no default, no rewrite) takes ACCESS EXCLUSIVE on
+-- "Event", which is then held until commit, through the index build and both
+-- constraint validations. The new column is all NULL, so those finish quickly,
+-- but reads and writes on "Event" wait for the whole migration. New tables and
+-- types lock nothing existing.
 
 -- CreateEnum
 CREATE TYPE "EventGroupRole" AS ENUM ('MAIN_ENTRY', 'ACTIVITY');

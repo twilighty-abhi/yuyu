@@ -60,6 +60,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env.WEBHOOKS_ALLOW_PRIVATE_TARGETS;
+  await prisma.deliveryTurn.deleteMany({ where: { organisationId: { in: [noisyOrgId, victimOrgId].filter(Boolean) } } });
   await prisma.organisation.deleteMany({ where: { id: { in: [noisyOrgId, victimOrgId].filter(Boolean) } } });
   await prisma.$disconnect();
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -76,6 +77,32 @@ describe("webhook delivery fairness across organisations", () => {
     expect(result).toEqual({ delivered: 25, failed: 0 });
   });
 
+  it("reaches every organisation within two passes when more organisations than one pass have deliveries due", async () => {
+    const secretEncrypted = encryptWebhookSecret("whsec_" + "b".repeat(43));
+    const older = Date.now() - 20 * 60_000;
+    const many: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const org = await prisma.organisation.create({ data: { name: `Many ${i}`, slug: `wh-many-${i}-${suffix}` } });
+      many.push(org.id);
+      const endpoint = await prisma.webhookEndpoint.create({ data: { organisationId: org.id, url: `${base}/fast`, eventTypes: ["registration.created"], secretEncrypted } });
+      await prisma.webhookDelivery.createMany({
+        data: [0, 1].map((n) => ({ endpointId: endpoint.id, organisationId: org.id, eventId: `evt_many_${i}_${n}_${suffix}`, eventType: "registration.created", payload: { id: n }, nextAttemptAt: new Date(older + i * 10 + n) })),
+      });
+    }
+    const late = await prisma.organisation.create({ data: { name: "Late", slug: `wh-late-${suffix}` } });
+    many.push(late.id);
+    const lateEndpoint = await prisma.webhookEndpoint.create({ data: { organisationId: late.id, url: `${base}/fast`, eventTypes: ["registration.created"], secretEncrypted } });
+    const lateRow = await prisma.webhookDelivery.create({ data: { endpointId: lateEndpoint.id, organisationId: late.id, eventId: `evt_late_${suffix}`, eventType: "registration.created", payload: { id: "late" }, nextAttemptAt: new Date(Date.now() - 60_000) } });
+    try {
+      await deliverWebhookBatch();
+      await deliverWebhookBatch();
+      await expect(prisma.webhookDelivery.findUniqueOrThrow({ where: { id: lateRow.id } })).resolves.toMatchObject({ status: WebhookDeliveryStatus.SUCCEEDED });
+    } finally {
+      await prisma.deliveryTurn.deleteMany({ where: { organisationId: { in: many } } });
+      await prisma.organisation.deleteMany({ where: { id: { in: many } } });
+    }
+  });
+
   it("counts a 2xx slower than the threshold towards automatic disabling, without retrying it", async () => {
     await prisma.webhookDelivery.deleteMany({ where: { organisationId: noisyOrgId } });
     await prisma.webhookEndpoint.update({ where: { id: noisyEndpointId }, data: { url: `${base}/slower`, consecutiveFailures: 3 } });
@@ -83,7 +110,10 @@ describe("webhook delivery fairness across organisations", () => {
       data: { endpointId: noisyEndpointId, organisationId: noisyOrgId, eventId: `evt_slow_${suffix}`, eventType: "registration.created", payload: { id: `evt_slow_${suffix}` } },
     });
     await expect(deliverWebhookNow(row.id)).resolves.toMatchObject({ ok: true, statusCode: 200 });
-    await expect(prisma.webhookDelivery.findUniqueOrThrow({ where: { id: row.id } })).resolves.toMatchObject({ status: WebhookDeliveryStatus.SUCCEEDED });
+    // Delivered, with the reason it counts against the endpoint on the row.
+    const delivered = await prisma.webhookDelivery.findUniqueOrThrow({ where: { id: row.id } });
+    expect(delivered).toMatchObject({ status: WebhookDeliveryStatus.SUCCEEDED });
+    expect(delivered.lastError).toMatch(/^Slow reply \(5\.\d s\)$/);
     await expect(prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: noisyEndpointId } })).resolves.toMatchObject({ enabled: true, consecutiveFailures: 4 });
   });
 });

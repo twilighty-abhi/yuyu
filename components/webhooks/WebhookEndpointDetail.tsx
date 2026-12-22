@@ -122,7 +122,7 @@ export function WebhookEndpointDetail(props: {
 
       {endpoint.state === "auto_disabled" ? (
         <Callout tone="danger" title="Turned off automatically">
-          Yuyu stopped sending to this endpoint after {props.autoDisableAfter} failed deliveries in a row{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""}. Fix the receiver, send a test, then turn it back on.
+          Yuyu stopped sending to this endpoint after {props.autoDisableAfter} failed or slow deliveries in a row{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""}. Fix the receiver (deliveries marked “Slow reply” took more than 5 seconds to answer), send a test, then turn it back on.
         </Callout>
       ) : null}
 
@@ -135,7 +135,7 @@ export function WebhookEndpointDetail(props: {
           {endpoint.description ? <p className="text-body-ui text-ink-secondary">{endpoint.description}</p> : null}
           <p className="text-caption text-ink-muted">
             Last success {endpoint.lastSuccessLabel ?? "never"} · Last failure {endpoint.lastFailureLabel ?? "never"}
-            {endpoint.consecutiveFailures > 0 ? ` · ${endpoint.consecutiveFailures} failed in a row` : ""}
+            {endpoint.consecutiveFailures > 0 ? ` · ${endpoint.consecutiveFailures} failed or slow in a row` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

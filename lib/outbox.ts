@@ -19,6 +19,7 @@ import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
+import { markOrganisationsServed } from "@/lib/deliveryTurn";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -167,37 +168,41 @@ async function organisationForEvent(client: OutboxClient, eventId: string) {
 }
 
 /**
- * Guest sign-ups on one event whose confirmation is sent straight away in an
- * hour. Beyond it, confirmations are spread over the following hours (the
- * ticket is still shown on screen at once), so one event flooded with
- * anonymous registrations cannot fill the shared queue (docs/SECURITY.md).
+ * Guests' own sign-ups (RSVP.guestSelfSignUp) on one event or occurrence
+ * whose confirmation is sent straight away in an hour. Past it, confirmations
+ * are spread out at that hourly pace (the n-th sign-up over the line waits
+ * n/300 of an hour), never later than GUEST_CONFIRMATION_LATEST_BEFORE_START
+ * before the event starts. The ticket is shown on screen at once, and the
+ * form says the email may take a while (docs/SECURITY.md). So one event
+ * flooded with anonymous registrations cannot fill the shared queue, and
+ * organiser adds, imports, pass and crew registrations never count.
  */
 export const GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR = 300;
+export const GUEST_CONFIRMATION_LATEST_BEFORE_START_MS = 30 * 60_000;
 const HOUR_MS = 60 * 60_000;
 
-/**
- * When a guest-initiated confirmation becomes due: now while the event (or
- * occurrence) has had at most GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR guest
- * sign-ups in the last hour, otherwise one more hour per further block of that
- * size. Counted from the registrations themselves, so it needs no Redis.
- */
+/** When a guest's own sign-up confirmation becomes due; counted from the registrations themselves, so it needs no Redis. */
 async function guestConfirmationAvailableAt(client: OutboxClient, checkInToken: string, now = new Date()) {
-  const rsvp = await client.rSVP.findUnique({ where: { checkInToken }, select: { eventId: true, eventInstanceId: true } });
-  if (!rsvp) return now;
-  const target = rsvp.eventId ? { eventId: rsvp.eventId } : rsvp.eventInstanceId ? { eventInstanceId: rsvp.eventInstanceId } : null;
-  if (!target) return now;
-  const recent = await client.rSVP.count({ where: { ...target, userId: null, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } } });
+  const rsvp = await client.rSVP.findUnique({
+    where: { checkInToken },
+    select: { eventId: true, eventInstanceId: true, event: { select: { startDateTime: true } }, eventInstance: { select: { startDateTime: true } } },
+  });
+  const target = rsvp?.eventId ? { eventId: rsvp.eventId } : rsvp?.eventInstanceId ? { eventInstanceId: rsvp.eventInstanceId } : null;
+  if (!rsvp || !target) return now;
+  const recent = await client.rSVP.count({ where: { ...target, guestSelfSignUp: true, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } } });
   const over = recent - GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR;
   if (over <= 0) return now;
-  if (over === 1) {
-    reportOpsAlert({
-      level: "warning",
-      source: "email",
-      title: `Guest confirmation emails deferred: more than ${GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR} guest sign-ups to one event in an hour`,
-      context: { event: rsvp.eventId ?? rsvp.eventInstanceId },
-    });
-  }
-  return new Date(now.getTime() + Math.ceil(over / GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR) * HOUR_MS);
+  let at = now.getTime() + Math.ceil((over / GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR) * HOUR_MS);
+  const start = rsvp.event?.startDateTime ?? rsvp.eventInstance?.startDateTime;
+  if (start) at = Math.min(at, Math.max(now.getTime(), start.getTime() - GUEST_CONFIRMATION_LATEST_BEFORE_START_MS));
+  // Repeats within five minutes collapse into one alert (lib/opsAlerts.ts).
+  reportOpsAlert({
+    level: "warning",
+    source: "email",
+    title: `Guest confirmation emails spread out: more than ${GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR} guest sign-ups to one event in an hour`,
+    context: { event: rsvp.eventId ?? rsvp.eventInstanceId },
+  });
+  return new Date(at);
 }
 
 export async function enqueueEventBroadcastRecipients(client: OutboxClient, recipients: EventBroadcastPayload[]) {
@@ -652,7 +657,8 @@ export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email
  * one's second, and so on. Within one organisation the tiers still hold:
  * transactional kinds (tickets, bookings, team and submission emails), then
  * guests' own sign-up confirmations (no account, nobody proved the address),
- * then bulk kinds. So one organisation's backlog, such as a flood of anonymous
+ * then bulk kinds. Within a turn, organisations served least recently go
+ * first. So one organisation's backlog, such as a flood of anonymous
  * sign-ups to one public event or a large broadcast, only delays that
  * organisation's own mail (docs/DECISIONS.md, 2027-01-03).
  */
@@ -668,15 +674,19 @@ async function dueMessages(take: number) {
     WHEN "kind" IN (${Prisma.join([...BULK_OUTBOX_KINDS])}) THEN 3
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
     ELSE 1 END`;
+  // Within a turn, the organisation served least recently goes first
+  // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one
+  // batch holds every one is still reached within a few batches.
   const turns = await prisma.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM (
-      SELECT "id", "createdAt", ${tier} AS "tier",
-        ROW_NUMBER() OVER (PARTITION BY "organisationId" ORDER BY ${tier}, "createdAt", "id") AS "turn"
-      FROM "OutboxMessage"
-      WHERE "status" = 'PENDING' AND "availableAt" <= ${sqlUtcTimestamp(now)}
-        AND "kind" NOT IN (${Prisma.join([...ACCOUNT_OUTBOX_KINDS])})
+      SELECT m."id", m."createdAt", ${tier} AS "tier", t."lastServedAt",
+        ROW_NUMBER() OVER (PARTITION BY m."organisationId" ORDER BY ${tier}, m."createdAt", m."id") AS "turn"
+      FROM "OutboxMessage" AS m
+      LEFT JOIN "DeliveryTurn" AS t ON t."queue" = 'email' AND t."organisationId" = COALESCE(m."organisationId", '')
+      WHERE m."status" = 'PENDING' AND m."availableAt" <= ${sqlUtcTimestamp(now)}
+        AND m."kind" NOT IN (${Prisma.join([...ACCOUNT_OUTBOX_KINDS])})
     ) AS "due"
-    ORDER BY "turn", "tier", "createdAt", "id"
+    ORDER BY "turn", "tier", "lastServedAt" ASC NULLS FIRST, "createdAt", "id"
     LIMIT ${take - account.length}`;
   if (turns.length === 0) return account;
   const rows = await prisma.outboxMessage.findMany({ where: { id: { in: turns.map((row) => row.id) } } });
@@ -769,6 +779,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       stopped = "budget";
       break;
     }
+    if (!ACCOUNT_OUTBOX_KINDS.includes(message.kind)) await markOrganisationsServed("email", [message.organisationId]);
 
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);

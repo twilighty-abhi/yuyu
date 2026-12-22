@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db";
 import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
 import {
   isValidAttendeeName,
+  isValidStoredAttendeeName,
   manualRsvpSchema,
   rsvpGuestSchema,
   rsvpLoggedInSchema,
@@ -92,6 +93,11 @@ type RsvpTarget = { eventId: string } | { eventInstanceId: string };
  * serializes admissions for a capacity while retaining a database constraint
  * as the final duplicate-registration guard.
  */
+/** A confirmation queued to go out later than a minute from now (a flooded event, lib/outbox.ts). */
+function emailDelayed(availableAt: Date) {
+  return availableAt.getTime() > Date.now() + 60_000;
+}
+
 async function reserveRsvp(params: {
   target: RsvpTarget;
   capacity: number | null;
@@ -157,10 +163,10 @@ async function reserveRsvp(params: {
         privacyType,
       });
       const rsvp = await tx.rSVP.create({
-        data: { ...params.data, status },
+        data: { ...params.data, status, guestSelfSignUp: guestInitiated },
         select: { id: true, checkInToken: true },
       });
-      await enqueueRsvpConfirmation(tx, {
+      const confirmation = await enqueueRsvpConfirmation(tx, {
         to: params.notification.to,
         eventTitle: params.notification.eventTitle,
         status,
@@ -169,7 +175,7 @@ async function reserveRsvp(params: {
       });
       await params.afterCreate?.(tx, rsvp.id);
       const count = await tx.rSVP.count({ where: params.target });
-      return { ...rsvp, status, count, teamId: null as string | null };
+      return { ...rsvp, status, count, teamId: null as string | null, emailDelayed: emailDelayed(confirmation.availableAt) };
     }
 
     // TEAM event (docs/TEAMS.md): capacity counts units, still under the
@@ -208,14 +214,14 @@ async function reserveRsvp(params: {
       team = { id: joined.id, name: joined.name };
     }
     const rsvp = await tx.rSVP.create({
-      data: { ...params.data, status, teamId: team?.id ?? null },
+      data: { ...params.data, status, teamId: team?.id ?? null, guestSelfSignUp: guestInitiated },
       select: { id: true, checkInToken: true },
     });
     if (team && newTeamManageToken) {
       await tx.team.update({ where: { id: team.id }, data: { leaderRsvpId: rsvp.id } });
       await enqueueTeamCreated(tx, { to: params.notification.to, teamId: team.id, manageToken: newTeamManageToken, reason: "created" });
     }
-    await enqueueRsvpConfirmation(tx, {
+    const confirmation = await enqueueRsvpConfirmation(tx, {
       to: params.notification.to,
       eventTitle: params.notification.eventTitle,
       status,
@@ -230,7 +236,7 @@ async function reserveRsvp(params: {
     }
     await params.afterCreate?.(tx, rsvp.id);
     const count = await tx.rSVP.count({ where: params.target });
-    return { ...rsvp, status, count, teamId: team?.id ?? null };
+    return { ...rsvp, status, count, teamId: team?.id ?? null, emailDelayed: emailDelayed(confirmation.availableAt) };
   });
   emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
   return reservation;
@@ -452,7 +458,7 @@ export function validateAndNormalizeAnswers(params: {
 export async function submitRsvpCore(
   input: unknown,
   opts: { userId: string | null; team?: TeamRegistrationIntent },
-): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string; teamId?: string | null }>> {
+): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string; teamId?: string | null; emailDelayed?: boolean }>> {
   const userId = opts.userId;
   const teamIntent = opts.team;
 
@@ -539,7 +545,7 @@ export async function submitRsvpCore(
       if (!existingName && !submittedName) {
         return { ok: false, error: "Name is required." };
       }
-      if (!isValidAttendeeName(submittedName || existingName)) {
+      if (!(submittedName ? isValidAttendeeName(submittedName) : isValidStoredAttendeeName(existingName))) {
         return { ok: false, error: "Enter a valid name." };
       }
 
@@ -594,7 +600,7 @@ export async function submitRsvpCore(
 
       return {
         ok: true,
-        data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId },
+        data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
       };
     } catch (e: unknown) {
       if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
@@ -722,7 +728,7 @@ export async function submitRsvpCore(
 
     return {
       ok: true,
-      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId },
+      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
@@ -847,7 +853,7 @@ async function submitInstanceRsvp(params: {
   guestEmail: string | null;
   guestName?: string | null;
   name?: string | null;
-}): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string }>> {
+}): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string; emailDelayed?: boolean }>> {
   const { org, eventInstanceId, userId } = params;
 
   const instance = await prisma.eventInstance.findFirst({
@@ -910,7 +916,7 @@ async function submitInstanceRsvp(params: {
       if (!existingName && !submittedName) {
         return { ok: false, error: "Name is required." };
       }
-      if (!isValidAttendeeName(submittedName || existingName)) {
+      if (!(submittedName ? isValidAttendeeName(submittedName) : isValidStoredAttendeeName(existingName))) {
         return { ok: false, error: "Enter a valid name." };
       }
 
@@ -957,7 +963,7 @@ async function submitInstanceRsvp(params: {
 
     return {
       ok: true,
-      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken },
+      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };

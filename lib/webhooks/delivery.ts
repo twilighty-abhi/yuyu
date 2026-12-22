@@ -17,6 +17,7 @@ import {
   WebhookTargetBlockedError,
 } from "@/lib/webhooks/urlSafety";
 import { redactAlertText } from "@/lib/opsAlerts";
+import { markOrganisationsServed } from "@/lib/deliveryTurn";
 
 /**
  * Webhook delivery worker (docs/WEBHOOKS.md#delivery-and-retries).
@@ -38,9 +39,11 @@ const STALE_LEASE_MS = 5 * 60_000;
 const BATCH_SIZE = 25;
 const CONCURRENCY = 5;
 /**
- * A 2xx slower than this still counts as delivered but also as a failure of
- * the endpoint towards automatic disabling: a receiver that always answers
- * just under the 10 s timeout would otherwise hold delivery slots forever.
+ * A 2xx that takes longer than this after the request was sent (DNS, the
+ * connection and TLS are not counted) still counts as delivered, but also as
+ * a failure of the endpoint towards automatic disabling, and the delivery is
+ * marked "Slow reply": a receiver that always answers just under the 10 s
+ * timeout would otherwise hold delivery slots forever.
  */
 export const WEBHOOK_SLOW_SUCCESS_MS = 5_000;
 const RESPONSE_EXCERPT_BYTES = 512;
@@ -93,7 +96,8 @@ function sanitizeExcerpt(raw: Buffer) {
   return text ? redactAlertText(text, 120) : "";
 }
 
-export type WebhookHttpResult = { statusCode: number; responseTimeMs: number; excerpt: string };
+/** `responseTimeMs`: the whole attempt, from DNS to the response. `replyMs`: from the moment the request was sent to the response. */
+export type WebhookHttpResult = { statusCode: number; responseTimeMs: number; replyMs: number; excerpt: string };
 
 /**
  * POST with a hard timeout, no redirects (Node's http client never follows
@@ -118,6 +122,7 @@ export async function postWebhook(params: { url: string; body: string; headers: 
 
   return await new Promise<WebhookHttpResult>((resolve, reject) => {
     let settled = false;
+    let sentAt: number | null = null;
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
@@ -144,6 +149,7 @@ export async function postWebhook(params: { url: string; body: string; headers: 
             resolve({
               statusCode: response.statusCode ?? 0,
               responseTimeMs: Math.round(performance.now() - started),
+              replyMs: Math.round(performance.now() - (sentAt ?? started)),
               excerpt: sanitizeExcerpt(Buffer.concat(chunks)),
             }),
           );
@@ -167,6 +173,10 @@ export async function postWebhook(params: { url: string; body: string; headers: 
       request.destroy();
     }, Math.max(1, timeoutMs - (performance.now() - started)));
     request.on("error", (error) => finish(() => reject(error)));
+    // The whole body is handed to the socket: what follows is the receiver's time.
+    request.on("finish", () => {
+      sentAt = performance.now();
+    });
     request.end(body);
   });
 }
@@ -174,6 +184,7 @@ export async function postWebhook(params: { url: string; body: string; headers: 
 type ClaimedRow = {
   id: string;
   endpointId: string;
+  organisationId: string;
   eventId: string;
   eventType: string;
   payload: Prisma.JsonValue;
@@ -187,16 +198,19 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
   // precision is rounded, possibly up into the next millisecond, so a row
   // queued in this same millisecond counts as due.
   const dueBy = new Date(now.getTime() + 1);
-  const byId = options.deliveryId ? Prisma.sql`AND "id" = ${options.deliveryId}` : Prisma.empty;
+  const byId = options.deliveryId ? Prisma.sql`AND w."id" = ${options.deliveryId}` : Prisma.empty;
   // Take turns between organisations: every organisation's oldest due row,
-  // then every one's second, and so on, so a pass is shared evenly among the
-  // organisations with due rows. Rows another worker holds are skipped.
+  // then every one's second, and so on; within a turn the organisation served
+  // least recently goes first (DeliveryTurn), so with more organisations than
+  // a pass holds each is still reached within a few passes. Rows another
+  // worker holds are skipped.
   return prisma.$queryRaw<ClaimedRow[]>`
     WITH "due" AS (
-      SELECT "id", "nextAttemptAt",
-        ROW_NUMBER() OVER (PARTITION BY "organisationId" ORDER BY "nextAttemptAt", "id") AS "turn"
-      FROM "WebhookDelivery"
-      WHERE "status" = 'PENDING' AND "nextAttemptAt" <= ${sqlUtcTimestamp(dueBy)} ${byId}
+      SELECT w."id", w."nextAttemptAt", t."lastServedAt",
+        ROW_NUMBER() OVER (PARTITION BY w."organisationId" ORDER BY w."nextAttemptAt", w."id") AS "turn"
+      FROM "WebhookDelivery" AS w
+      LEFT JOIN "DeliveryTurn" AS t ON t."queue" = 'webhook' AND t."organisationId" = w."organisationId"
+      WHERE w."status" = 'PENDING' AND w."nextAttemptAt" <= ${sqlUtcTimestamp(dueBy)} ${byId}
     )
     UPDATE "WebhookDelivery" AS d
     SET "status" = 'PROCESSING', "lockedAt" = ${sqlUtcTimestamp(now)}, "attempts" = d."attempts" + 1, "lastAttemptAt" = ${sqlUtcTimestamp(now)}
@@ -204,11 +218,11 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
       SELECT w."id" FROM "WebhookDelivery" AS w
       JOIN "due" ON "due"."id" = w."id"
       WHERE w."status" = 'PENDING'
-      ORDER BY "due"."turn", "due"."nextAttemptAt", w."id"
+      ORDER BY "due"."turn", "due"."lastServedAt" ASC NULLS FIRST, "due"."nextAttemptAt", w."id"
       LIMIT ${options.limit}
       FOR UPDATE OF w SKIP LOCKED
     )
-    RETURNING d."id", d."endpointId", d."eventId", d."eventType", d."payload", d."attempts", d."lockedAt"
+    RETURNING d."id", d."endpointId", d."organisationId", d."eventId", d."eventType", d."payload", d."attempts", d."lockedAt"
   `;
 }
 
@@ -255,6 +269,7 @@ async function deliverClaimed(row: ClaimedRow): Promise<DeliveryOutcome> {
 
   let statusCode: number | null = null;
   let responseTimeMs: number | null = null;
+  let replyMs: number | null = null;
   let failure: string | null = null;
   let permanent = false;
   let countsAgainstEndpoint = true;
@@ -282,6 +297,7 @@ async function deliverClaimed(row: ClaimedRow): Promise<DeliveryOutcome> {
     });
     statusCode = result.statusCode;
     responseTimeMs = result.responseTimeMs;
+    replyMs = result.replyMs;
     if (statusCode < 200 || statusCode > 299) {
       const kind = statusCode >= 300 && statusCode < 400 ? "Redirect not followed" : "Unexpected response";
       failure = `${kind} (HTTP ${statusCode})${result.excerpt ? `: ${result.excerpt}` : ""}`;
@@ -293,11 +309,13 @@ async function deliverClaimed(row: ClaimedRow): Promise<DeliveryOutcome> {
 
   const now = new Date();
   if (!failure) {
+    const slow = replyMs !== null && replyMs > WEBHOOK_SLOW_SUCCESS_MS;
     await prisma.webhookDelivery.updateMany({
       where: leaseWhere(row),
-      data: { status: WebhookDeliveryStatus.SUCCEEDED, lockedAt: null, deliveredAt: now, lastStatusCode: statusCode, responseTimeMs, lastError: null },
+      // A slow reply is delivered, but the log says why it counts against the endpoint.
+      data: { status: WebhookDeliveryStatus.SUCCEEDED, lockedAt: null, deliveredAt: now, lastStatusCode: statusCode, responseTimeMs, lastError: slow ? `Slow reply (${(replyMs! / 1000).toFixed(1)} s)` : null },
     });
-    if (responseTimeMs !== null && responseTimeMs > WEBHOOK_SLOW_SUCCESS_MS) {
+    if (slow) {
       // Delivered, so not retried; but a receiver this slow counts towards
       // automatic disabling, like a failure.
       const updated = await prisma.webhookEndpoint.update({
@@ -356,6 +374,7 @@ export async function deliverWebhookBatch(limit = BATCH_SIZE) {
     data: { status: WebhookDeliveryStatus.PENDING, lockedAt: null },
   });
   const rows = await claimDeliveries({ limit: Math.min(Math.max(limit, 1), 100) });
+  await markOrganisationsServed("webhook", rows.map((row) => row.organisationId));
   const outcomes = await runWithConcurrency(rows, CONCURRENCY, (row) =>
     deliverClaimed(row).catch(async () => {
       // Unexpected (database) failure: release the lease for a later retry.

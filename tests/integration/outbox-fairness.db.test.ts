@@ -32,7 +32,8 @@ import { prisma } from "@/lib/db";
 import { drainOutbox } from "@/lib/outboxWorker";
 import { resetLocalSendBudget } from "@/lib/email/sendRate";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
-import { GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR, deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
+import { submitRsvpCore } from "@/lib/rsvpCore";
+import { GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR, GUEST_CONFIRMATION_LATEST_BEFORE_START_MS, deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const orgIds: string[] = [];
@@ -40,13 +41,22 @@ let floodOrgId = "";
 let victimOrgId = "";
 let eventId = "";
 
-async function createOrgWithEvent(label: string) {
+async function createOrgWithEvent(label: string, startDateTime = new Date("2035-01-01T10:00:00Z")) {
   const org = await prisma.organisation.create({ data: { name: `Outbox ${label}`, slug: `outbox-${label}-${suffix}` } });
   orgIds.push(org.id);
   const event = await prisma.event.create({
-    data: { organisationId: org.id, title: `Event ${label}`, slug: `outbox-${label}-${suffix}`, startDateTime: new Date("2035-01-01T10:00:00Z"), endDateTime: new Date("2035-01-01T12:00:00Z"), timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC },
+    data: { organisationId: org.id, title: `Event ${label}`, slug: `outbox-${label}-${suffix}`, startDateTime, endDateTime: new Date(startDateTime.getTime() + 2 * 3_600_000), timezone: "UTC", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC, page: { create: { isPublished: true } } },
   });
-  return { orgId: org.id, eventId: event.id };
+  return { orgId: org.id, orgSlug: org.slug, eventId: event.id, eventSlug: event.slug };
+}
+
+/** `count` guests' own sign-ups (or organiser adds) registered on an event just now. */
+async function bulkGuests(forEvent: string, count: number, guestSelfSignUp: boolean, label = "bulk") {
+  await prisma.rSVP.createMany({
+    data: Array.from({ length: count }, (_, i) => ({
+      eventId: forEvent, guestEmail: `${label}-${i}-${suffix}@example.test`, guestName: "Bulk", attendeeKey: `guest:${label}-${i}-${suffix}@example.test`, status: RsvpStatus.CONFIRMED, guestSelfSignUp,
+    })),
+  });
 }
 
 async function guestRsvp(forEvent: string, label: string) {
@@ -74,6 +84,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   await prisma.outboxMessage.deleteMany({ where: { organisationId: { in: orgIds } } });
+  await prisma.deliveryTurn.deleteMany({ where: { organisationId: { in: orgIds } } });
   await prisma.organisation.deleteMany({ where: { id: { in: orgIds } } });
   await prisma.$disconnect();
 });
@@ -119,21 +130,70 @@ describe("outbox fairness between organisations", () => {
     expect(mocks.confirmation.mock.calls[0]![0]).toMatchObject({ to: approved.guestEmail });
   });
 
-  it("spreads a flooded event's guest confirmations over later hours", async () => {
+  it("spreads a flooded event's guest confirmations at the hourly pace, counting only guests' own sign-ups", async () => {
     const flooded = await createOrgWithEvent("flooded");
-    await prisma.rSVP.createMany({
-      data: Array.from({ length: GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR }, (_, i) => ({
-        eventId: flooded.eventId, guestEmail: `bulk-${i}-${suffix}@example.test`, guestName: "Bulk", attendeeKey: `guest:bulk-${i}-${suffix}@example.test`, status: RsvpStatus.CONFIRMED,
-      })),
-    });
-    const extra = await guestRsvp(flooded.eventId, "over-cap");
+    // Organiser adds and imports never count towards the guest pace.
+    await bulkGuests(flooded.eventId, GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR + 50, false, "added");
+    const first = await guestRsvp(flooded.eventId, "first-guest");
     const before = Date.now();
+    const notDeferred = await enqueueRsvpConfirmation(prisma, { to: first.guestEmail!, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: first.checkInToken, guestInitiated: true });
+    expect(notDeferred.availableAt.getTime()).toBeLessThan(before + 5_000);
+    expect(mocks.alert).not.toHaveBeenCalled();
+
+    await bulkGuests(flooded.eventId, GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR + 29, true);
+    const extra = await guestRsvp(flooded.eventId, "over-cap");
+    // The 30th guest over the line waits 30/300 of an hour (6 minutes), not a whole hour.
     const deferred = await enqueueRsvpConfirmation(prisma, { to: extra.guestEmail!, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: extra.checkInToken, guestInitiated: true });
-    expect(deferred.availableAt.getTime()).toBeGreaterThanOrEqual(before + 59 * 60_000);
+    expect(deferred.availableAt.getTime()).toBeGreaterThanOrEqual(before + 5 * 60_000);
+    expect(deferred.availableAt.getTime()).toBeLessThan(Date.now() + 7 * 60_000);
     expect(mocks.alert).toHaveBeenCalledWith(expect.objectContaining({ level: "warning", source: "email" }));
     // An organiser-added or account registration is never deferred.
     const organiser = await enqueueRsvpConfirmation(prisma, { to: extra.guestEmail!, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: extra.checkInToken });
     expect(organiser.availableAt.getTime()).toBeLessThan(before + 60_000);
+  });
+
+  it("never holds a guest confirmation past shortly before the event starts", async () => {
+    const start = new Date(Date.now() + 2 * 3_600_000);
+    const soon = await createOrgWithEvent("soon", start);
+    // 600 over the line would mean two hours of waiting.
+    await bulkGuests(soon.eventId, GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR + 600, true);
+    const late = await guestRsvp(soon.eventId, "late");
+    const row = await enqueueRsvpConfirmation(prisma, { to: late.guestEmail!, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: late.checkInToken, guestInitiated: true });
+    expect(row.availableAt.getTime()).toBeLessThanOrEqual(start.getTime() - GUEST_CONFIRMATION_LATEST_BEFORE_START_MS);
+    expect(row.availableAt.getTime()).toBeGreaterThan(Date.now() + 60 * 60_000);
+  });
+
+  it("marks a guest's own sign-up and tells the form when its email is spread out", async () => {
+    const busy = await createOrgWithEvent("busy");
+    await bulkGuests(busy.eventId, GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR + 20, true);
+    const email = `form-guest-${suffix}@example.test`;
+    const result = await submitRsvpCore({ orgSlug: busy.orgSlug, eventSlug: busy.eventSlug, guestEmail: email, name: "Form Guest", answers: {} }, { userId: null });
+    expect(result).toMatchObject({ ok: true, data: { emailDelayed: true } });
+    await expect(prisma.rSVP.findFirstOrThrow({ where: { eventId: busy.eventId, guestEmail: email } })).resolves.toMatchObject({ guestSelfSignUp: true });
+    const quiet = await createOrgWithEvent("quiet");
+    const calm = await submitRsvpCore({ orgSlug: quiet.orgSlug, eventSlug: quiet.eventSlug, guestEmail: email, name: "Form Guest", answers: {} }, { userId: null });
+    expect(calm.ok && calm.data?.emailDelayed).toBeFalsy();
+  });
+
+  it("reaches every organisation within a few batches when more organisations than one batch have mail due", async () => {
+    // 25 organisations with older backlogs, then one more with a single notice.
+    const busy: string[] = [];
+    for (let i = 0; i < 25; i += 1) busy.push((await createOrgWithEvent(`many-${i}`)).orgId);
+    const base = Date.now() - 30 * 60_000;
+    await prisma.outboxMessage.createMany({
+      data: busy.flatMap((organisationId, i) => Array.from({ length: 4 }, (_, n) => ({
+        kind: "rsvp-status", organisationId, createdAt: new Date(base + i * 10 + n),
+        payload: { to: `many-${i}-${n}-${suffix}@example.test`, eventTitle: "Busy event", approved: false },
+      }))),
+    });
+    const late = await createOrgWithEvent("late-org");
+    const notice = await prisma.outboxMessage.create({ data: { kind: "rsvp-status", organisationId: late.orgId, payload: { to: `late-${suffix}@example.test`, eventTitle: "Event", approved: false } } });
+    await deliverOutboxBatchWithCount(20);
+    await deliverOutboxBatchWithCount(20);
+    await expect(prisma.outboxMessage.findUniqueOrThrow({ where: { id: notice.id } })).resolves.toMatchObject({ status: OutboxStatus.SENT });
+    // Two batches of 20 reached 26 organisations: each at most once before anyone went twice.
+    const served = await prisma.outboxMessage.groupBy({ by: ["organisationId"], where: { organisationId: { in: busy }, status: OutboxStatus.SENT }, _count: true });
+    expect(served.length).toBe(25);
   });
 });
 

@@ -340,7 +340,8 @@ describe("event broadcast delivery", () => {
     // One ranking query for the rest of the batch: turns per organisation, tiers within one.
     expect(mocks.queryRaw).toHaveBeenCalledOnce();
     const [strings, ...values] = mocks.queryRaw.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
-    expect(strings.join("?")).toContain('PARTITION BY "organisationId"');
+    expect(strings.join("?")).toContain('PARTITION BY m."organisationId"');
+    expect(strings.join("?")).toContain('"lastServedAt" ASC NULLS FIRST');
     expect(values.at(-1)).toBe(3);
     const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
     expect(claimed).toEqual(["reset_1", "ticket_0", "bulk_0", "ticket_1"]);

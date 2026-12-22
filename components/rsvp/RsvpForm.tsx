@@ -21,12 +21,12 @@ async function postRsvp(body: unknown) {
     credentials: "include",
     body: JSON.stringify(body),
   });
-  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus } } = {};
+  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean } } = {};
   try {
     data = (await res.json()) as {
       ok?: boolean;
       error?: string;
-      data?: { ticketToken?: string; status?: RsvpStatus };
+      data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean };
     };
   } catch {
     /* empty */
@@ -48,6 +48,7 @@ async function postRsvp(body: unknown) {
       ok: true as const,
       ticketToken: data.data?.ticketToken ?? "",
       status: data.data?.status ?? null,
+      emailDelayed: data.data?.emailDelayed === true,
     };
   }
   return {
@@ -103,6 +104,8 @@ export function RsvpForm(props: {
   const [rsvpStatus, setRsvpStatus] = useState<RsvpStatus | null>(null);
   const [ticketToken, setTicketToken] = useState("");
   const [registeredAs, setRegisteredAs] = useState<"create" | "join" | "solo" | null>(null);
+  // Many guests registered for this event in the last hour: their emails are spread out (lib/outbox.ts).
+  const [emailDelayed, setEmailDelayed] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -153,6 +156,7 @@ export function RsvpForm(props: {
       if (!res.ok) setError(res.error);
       else {
         setRegisteredAs(teamIntent?.mode ?? null);
+        setEmailDelayed(res.emailDelayed);
         saveSuccessfulRsvp({ ticketToken: res.ticketToken, status: res.status }, teamIntent?.mode ?? null);
       }
     });
@@ -203,6 +207,11 @@ export function RsvpForm(props: {
           </p>
         ) : registeredAs === "join" && team?.joinTeam ? (
           <p className="text-body-ui">You’re on {team.joinTeam.name}. Your registration follows the team’s status.</p>
+        ) : null}
+        {emailDelayed ? (
+          <p className="text-body-ui">
+            Lots of people are registering right now, so your confirmation email may take a while to arrive. {isConfirmed ? "The ticket here is valid: save it now." : null}
+          </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
           {isConfirmed && ticketDownloadUrl ? (

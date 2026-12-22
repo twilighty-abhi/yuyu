@@ -14,14 +14,20 @@ not raised). Instead, who gets the rate is shared out:
   enqueue helpers in `lib/outbox.ts`; rows without one, such as decline
   notices and rows queued before this change, form one group): each
   organisation's oldest due message, then each one's second, and so on.
+  Within a turn, the organisation served least recently goes first
+  (`DeliveryTurn`), so with more organisations than one batch holds every one
+  is still reached within a few batches.
 - Within one organisation the tiers still hold: transactional email, then
   guests' own sign-up confirmations (`guestInitiated`, a registration with no
   account that an organiser did not add), then bulk kinds.
-- Guest sign-up confirmations beyond 300 guest registrations on one event in
-  an hour are spread over the following hours (the ticket still shows on
-  screen at once) and raise one warning alert.
+- Past 300 guests' own sign-ups (`RSVP.guestSelfSignUp`) on one event in an
+  hour, their confirmations are spread out at that pace, never later than
+  30 minutes before the event starts. The form says the email may take a
+  while (the on-screen ticket is valid) and a warning alert is raised.
+  Organiser adds, imports, pass and crew registrations do not count.
 - Sign-up limits count per mailbox (`+tag` and Gmail dots ignored) and add
-  1,000 guest sign-ups a day per client address.
+  1,000 guest sign-ups a day per client address, with its own message and
+  `Retry-After`.
 - Webhook deliveries take turns between organisations too, and run on their
   own timer beside the email drain.
 

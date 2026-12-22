@@ -248,6 +248,7 @@ export function EventCheckInClient(props: {
    * or null for a guest found by search.
    */
   const [scanRawInput, setScanRawInput] = useState<string | null>(null);
+  const offlineBookingBusy = useRef(false);
   const [offlineRoster, setOfflineRoster] = useState<OfflineRoster | null>(null);
   const [queuedCount, setQueuedCount] = useState(0);
   const [isOnline, setIsOnline] = useState(true);
@@ -750,30 +751,37 @@ export function EventCheckInClient(props: {
       setManual("");
     };
     if (scanIsOffline) {
+      // A second tap while this one is queueing would queue the same people twice.
+      if (offlineBookingBusy.current) return;
+      offlineBookingBusy.current = true;
       void (async () => {
-        const roster = await getOfflineRoster(eventId);
-        const attendee = roster?.rows.find((row) => row.rsvpId === scanPreview.rsvpId);
-        if (!roster || !attendee) {
-          showToast("This attendee is no longer in the offline roster.", "error");
-          return;
-        }
-        const day = offlineDayFor(roster);
-        const plan = planOfflineBookingCheckIn(roster, attendee, await getPendingOfflineCheckIns(eventId), day);
-        const people: Parameters<typeof summarise>[0] = [];
-        for (const entry of plan) {
-          if (entry.outcome !== "queue") {
-            people.push({ displayName: entry.attendee.displayName, outcome: entry.outcome, reason: entry.reason });
-            continue;
+        try {
+          const roster = await getOfflineRoster(eventId);
+          const attendee = roster?.rows.find((row) => row.rsvpId === scanPreview.rsvpId);
+          if (!roster || !attendee) {
+            showToast("This attendee is no longer in the offline roster.", "error");
+            return;
           }
-          // One ordinary queued check-in per person; the sync validates each.
-          const queued = await queueLocalCheckIn(entry.attendee, { quiet: true, force: false });
-          people.push({ displayName: entry.attendee.displayName, outcome: queued === "queued" ? "queued" : queued === "already" ? "already" : "skipped", reason: queued === "none" ? "no offline roster" : undefined });
+          const day = offlineDayFor(roster);
+          const plan = planOfflineBookingCheckIn(roster, attendee, await getPendingOfflineCheckIns(eventId), day);
+          const people: Parameters<typeof summarise>[0] = [];
+          for (const entry of plan) {
+            if (entry.outcome !== "queue") {
+              people.push({ displayName: entry.attendee.displayName, outcome: entry.outcome, reason: entry.reason });
+              continue;
+            }
+            // One ordinary queued check-in per person; the sync validates each.
+            const queued = await queueLocalCheckIn(entry.attendee, { quiet: true, force: false });
+            people.push({ displayName: entry.attendee.displayName, outcome: queued === "queued" ? "queued" : queued === "already" ? "already" : "skipped", reason: queued === "none" ? "no offline roster" : undefined });
+          }
+          if (plan[0]?.outcome !== "skipped") {
+            const checkedInAt = offlineCheckedInAt((await getOfflineRoster(eventId))?.rows.find((row) => row.rsvpId === attendee.rsvpId) ?? attendee, day);
+            setLastResult({ ...scanPreview, bookingCompanions: undefined, alreadyCheckedIn: plan[0]?.outcome === "already", checkedInAt, kind: plan[0]?.outcome === "already" ? "already" : "success" });
+          }
+          summarise(people, true);
+        } finally {
+          offlineBookingBusy.current = false;
         }
-        if (plan[0]?.outcome !== "skipped") {
-          const checkedInAt = offlineCheckedInAt((await getOfflineRoster(eventId))?.rows.find((row) => row.rsvpId === attendee.rsvpId) ?? attendee, day);
-          setLastResult({ ...scanPreview, bookingCompanions: undefined, alreadyCheckedIn: plan[0]?.outcome === "already", checkedInAt, kind: plan[0]?.outcome === "already" ? "already" : "success" });
-        }
-        summarise(people, true);
       })();
       return;
     }

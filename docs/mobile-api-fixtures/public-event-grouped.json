@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "data": {
+    "event": {
+      "id": "clevent000000000000000041",
+      "slug": "open-day-workshops",
+      "title": "Open Day Workshops",
+      "coverImageUrl": null,
+      "startDateTime": "2031-03-06T10:00:00.000Z",
+      "endDateTime": "2031-03-06T16:00:00.000Z",
+      "timezone": "Europe/London",
+      "location": "Community Hall, 1 High Street",
+      "mapLinkUrl": "https://maps.example/hall",
+      "isOnline": false,
+      "accentColor": "#2F6FEB",
+      "status": "PUBLISHED",
+      "registrationMode": "INDIVIDUAL",
+      "organisation": {
+        "slug": "civic-tech",
+        "name": "Civic Tech Meetup",
+        "logoUrl": null
+      },
+      "description": "Hands-on workshops during the open day.",
+      "tags": [
+        "workshop"
+      ],
+      "capacity": 120,
+      "showRegistrationCount": true,
+      "confirmedCount": 64,
+      "privacyType": "PUBLIC",
+      "registrationOpen": false,
+      "registrationFull": false,
+      "registrationClosedReason": "Registration for this event is through its event group.",
+      "onlineUrl": null,
+      "eventGroup": {
+        "title": "Community Open Day",
+        "url": "https://yuyu.example/civic-tech/g/community-open-day",
+        "entry": "both"
+      }
+    },
+    "registration": {
+      "requiresApproval": false,
+      "fields": [],
+      "myRsvp": null
+    },
+    "schedule": [],
+    "speakers": [],
+    "feedbackOpen": false
+  }
+}

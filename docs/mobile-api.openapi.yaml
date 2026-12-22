@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.4.0"
+  version: "1.5.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -27,6 +27,13 @@ info:
     an event still reports `registrationOpen: false` with the same
     `registrationClosedReason`, and an RSVP still answers `PASS_REQUIRED`, so
     earlier clients keep working unchanged.
+
+    1.5.0 adds an optional `Idempotency-Key` request header to
+    `POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/broadcasts`: a retry
+    with the same key and the same message returns the broadcast already
+    queued instead of emailing the audience again, and the same key with a
+    different message is refused (`409 CONFLICT`). Without the header nothing
+    changes, so earlier clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -867,11 +874,12 @@ paths:
       tags: [Emails]
       summary: Queue a broadcast
       description: |
-        Contract 1.4.0: send an `Idempotency-Key` header (8-100 letters,
+        Contract 1.5.0: send an `Idempotency-Key` header (8-100 letters,
         digits, `-` or `_`, one new key per message the organiser sends) so a
         retried request returns the broadcast it already queued (`201`, same
-        `broadcastId`) instead of emailing the audience twice. Without the
-        header every request queues a new broadcast.
+        `broadcastId`) instead of emailing the audience twice; the same key
+        with a different message is `409 CONFLICT`. Without the header every
+        request queues a new broadcast.
       parameters:
         - { $ref: "#/components/parameters/orgSlug" }
         - { $ref: "#/components/parameters/eventId" }

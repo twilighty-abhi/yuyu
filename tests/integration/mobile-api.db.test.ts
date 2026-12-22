@@ -172,7 +172,7 @@ describe.sequential("mobile API integration", () => {
     expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(RsvpStatus.PENDING_APPROVAL);
   });
 
-  it("returns the broadcast already queued for a retry with the same Idempotency-Key (contract 1.4.0)", async () => {
+  it("returns the broadcast already queued for a retry with the same Idempotency-Key (contract 1.5.0)", async () => {
     const owner = await signIn("owner");
     const guest = await prisma.rSVP.create({ data: { eventId: ids.eventA, attendeeKey: `guest:${email("bcast")}`, guestEmail: email("bcast"), guestName: "Broadcast guest", status: RsvpStatus.CONFIRMED } });
     const send = (key: string) => {
@@ -188,6 +188,10 @@ describe.sequential("mobile API integration", () => {
       expect(b).toEqual(a);
       await expect(prisma.eventBroadcast.count({ where: { eventId: ids.eventA } })).resolves.toBe(1);
       expect((await send("bad key!")).status).toBe(400);
+      // The same key for a different message is refused, not reported as sent.
+      const reused = post("/x", { statuses: ["CONFIRMED"], subject: "Another message", body: "<p>See you</p>" }, owner.accessToken);
+      reused.headers.set("idempotency-key", `retry-${suffix}`);
+      expect((await sendBroadcast(reused, params({ orgSlug: slugs.orgA, eventId: ids.eventA }))).status).toBe(409);
     } finally {
       const broadcasts = await prisma.eventBroadcast.findMany({ where: { eventId: ids.eventA }, select: { id: true } });
       for (const broadcast of broadcasts) await prisma.outboxMessage.deleteMany({ where: { kind: "event-broadcast", payload: { path: ["broadcastId"], equals: broadcast.id } } });

@@ -153,11 +153,12 @@ describe("event broadcast actions", () => {
     expect(mocks.orgFind).not.toHaveBeenCalled();
   });
 
-  it("applies the broadcast rate limit", async () => {
+  it("applies the broadcast rate limit after the permission check, before queueing", async () => {
     mocks.rateLimited.mockResolvedValue(true);
     const result = await sendEventBroadcast(baseInput);
-    expect(result.ok).toBe(false);
-    expect(mocks.orgFind).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/^Too many emails/) });
+    expect(mocks.rateLimited).toHaveBeenCalledWith("broadcast", expect.any(String));
+    expect(mocks.broadcastCreate).not.toHaveBeenCalled();
   });
 
   it("limits test sends in their own bucket so testing never blocks the real send", async () => {

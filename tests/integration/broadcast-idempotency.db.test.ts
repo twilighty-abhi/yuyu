@@ -11,7 +11,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  */
 
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
+const limits = vi.hoisted(() => ({ broadcast: false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async (bucket: string) => bucket === "broadcast" && limits.broadcast, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 // Never let a test start the real delivery loop against the shared test database.
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: () => undefined }));
@@ -75,6 +76,24 @@ describe("broadcast send idempotency", () => {
   it("returns the first broadcast for a later retry with the same key", async () => {
     const retry = await sendEventBroadcastForUser(ownerId, input(`send${suffix}`));
     expect(retry).toMatchObject({ ok: true, data: { recipientCount: 3 } });
+    await expect(queuedFor(eventId)).resolves.toEqual({ broadcasts: 1, queued: 3 });
+  });
+
+  it("returns the queued broadcast for a retry even when the sender has reached the broadcast limit", async () => {
+    limits.broadcast = true;
+    try {
+      await expect(sendEventBroadcastForUser(ownerId, input(`send${suffix}`))).resolves.toMatchObject({ ok: true, data: { recipientCount: 3 } });
+      await expect(sendEventBroadcastForUser(ownerId, input(`fresh${suffix}`))).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/^Too many emails/) });
+    } finally {
+      limits.broadcast = false;
+    }
+    await expect(queuedFor(eventId)).resolves.toEqual({ broadcasts: 1, queued: 3 });
+  });
+
+  it("refuses a reused key with a different message instead of reporting it as sent", async () => {
+    const changed = { ...input(`send${suffix}`), subject: "Doors open at 10" };
+    await expect(sendEventBroadcastForUser(ownerId, changed)).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/different message/) });
+    await expect(sendEventBroadcastForUser(ownerId, { ...input(`send${suffix}`), statuses: [RsvpStatus.CONFIRMED, RsvpStatus.WAITLISTED] })).resolves.toMatchObject({ ok: false });
     await expect(queuedFor(eventId)).resolves.toEqual({ broadcasts: 1, queued: 3 });
   });
 

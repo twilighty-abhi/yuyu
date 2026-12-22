@@ -10,7 +10,7 @@ const bodySchema = z.object({ statuses: z.unknown(), attendance: z.unknown().opt
 /**
  * Queue a broadcast through the same transaction, sanitiser, rate limit and
  * audit as the dashboard. An optional `Idempotency-Key` header (contract
- * 1.4.0) makes a retried request return the broadcast it already queued.
+ * 1.5.0) makes a retried request return the broadcast it already queued.
  */
 export const POST = eventRoute("POST /api/mobile/v1/orgs/:orgSlug/events/:eventId/broadcasts", null, async (request, _params, { auth, event }) => {
   const body = await readJsonBody(request);

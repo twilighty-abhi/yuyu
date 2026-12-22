@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { load } from "js-yaml";
+
+type Job = { "timeout-minutes"?: unknown; permissions?: unknown };
+type Workflow = { permissions?: unknown; concurrency?: unknown; jobs: Record<string, Job> };
+
+const directory = ".github/workflows";
+const files = readdirSync(directory).filter((name) => /\.ya?ml$/.test(name)).map((name) => join(directory, name));
+
+describe("GitHub Actions workflows", () => {
+  it("finds the workflows", () => {
+    expect(files.length).toBeGreaterThanOrEqual(3);
+  });
+
+  // A tag such as @v4 can be moved to different code by whoever controls the
+  // action's repository. A full commit SHA cannot. The trailing comment keeps
+  // the release readable for people and for Dependabot.
+  it.each(files)("%s pins every action to a full commit SHA with the release in a comment", (file) => {
+    const uses = readFileSync(file, "utf8").split("\n").filter((line) => /^\s*(-\s+)?uses:/.test(line));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const line of uses) {
+      if (/uses:\s+\.\//.test(line)) continue; // an action inside this repository
+      expect(line).toMatch(/uses:\s+[\w.-]+\/[\w./-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$/);
+    }
+  });
+
+  it.each(files)("%s limits run time, concurrency and token permissions", (file) => {
+    const workflow = load(readFileSync(file, "utf8")) as Workflow;
+    // No permissions at workflow level: a job added later starts with none.
+    expect(workflow.permissions).toEqual({});
+    expect(workflow.concurrency).toBeTruthy();
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      expect(typeof job["timeout-minutes"], `${name}: timeout-minutes`).toBe("number");
+      // Each job lists its own permissions (an object, never "write-all").
+      expect(job.permissions !== null && typeof job.permissions, `${name}: permissions`).toBe("object");
+    }
+  });
+});

@@ -1,4 +1,6 @@
+import "server-only";
 import crypto from "node:crypto";
+import { SCAN_CODE_PREFIX } from "@/lib/passPaths";
 
 /**
  * Event-group pass secrets (docs/EVENT_GROUPS.md, "Why there are three
@@ -15,7 +17,6 @@ import crypto from "node:crypto";
  *
  * None of these may be logged, audited, sent to analytics or webhooks.
  */
-export const SCAN_CODE_PREFIX = "yyp_";
 const SCAN_CODE_BYTES = 20;
 const TOKEN_BYTES = 32;
 
@@ -38,23 +39,6 @@ export function generatePassManageToken(): { raw: string; hash: string } {
   return { raw, hash: hashPassManageToken(raw) };
 }
 
-/** Shape checks before any lookup, so malformed values never reach the database. */
-export function isScanCodeShape(value: unknown): value is string {
-  return typeof value === "string" && /^yyp_[A-Za-z0-9_-]{26,40}$/.test(value);
-}
-
-export function isPassTokenShape(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{40,64}$/.test(value);
-}
-
-export function passViewPath(viewToken: string): string {
-  return `/pass/${encodeURIComponent(viewToken)}`;
-}
-
-export function passManagePath(rawManageToken: string): string {
-  return `/pass/manage/${encodeURIComponent(rawManageToken)}`;
-}
-
-export function groupPagePath(orgSlug: string, groupSlug: string): string {
-  return `/${encodeURIComponent(orgSlug)}/g/${encodeURIComponent(groupSlug)}`;
-}
+// Shape checks and paths are pure and safe for client code; they live in
+// lib/passPaths.ts so importing them never pulls node:crypto into a bundle.
+export { SCAN_CODE_PREFIX, groupPagePath, isPassTokenShape, isScanCodeShape, passManagePath, passViewPath } from "@/lib/passPaths";

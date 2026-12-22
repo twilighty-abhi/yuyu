@@ -12,7 +12,7 @@ import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import { bookGroupPassesAction } from "@/app/actions/group-passes";
 import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
-import { passViewPath } from "@/lib/passTokens";
+import { passViewPath } from "@/lib/passPaths";
 
 export type GroupFormEvent = {
   id: string;

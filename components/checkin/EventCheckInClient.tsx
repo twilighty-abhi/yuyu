@@ -37,7 +37,7 @@ import {
   type WalkInPreviewData,
   type WalkInResultData,
 } from "@/app/actions/checkin";
-import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
+import { gateCheckInForStatus, OFFLINE_SYNC_RATE_LIMITED, parseCheckInPayload } from "@/lib/checkIn";
 import {
   getOfflineRoster,
   hashOfflineCode,
@@ -367,8 +367,12 @@ export function EventCheckInClient(props: {
       await removeQueuedOfflineCheckIns(completedOfflineQueueIds(pendingCheckIns, res.data!));
       await refreshOfflineState();
       router.refresh();
-      if (res.data!.failed.length > 0) {
-        showToast(`${res.data!.failed.length} check-in${res.data!.failed.length === 1 ? "" : "s"} need attention.`, "warning");
+      const waiting = res.data!.failed.filter((item) => item.error === OFFLINE_SYNC_RATE_LIMITED).length;
+      const attention = res.data!.failed.length - waiting;
+      if (attention > 0) {
+        showToast(`${attention} check-in${attention === 1 ? "" : "s"} need attention.`, "warning");
+      } else if (waiting > 0) {
+        showToast(`${waiting} check-in${waiting === 1 ? "" : "s"} will sync in a minute.`, "info");
       } else {
         showToast("Offline check-ins synced.", "success");
       }

@@ -28,6 +28,7 @@ vi.mock("@/lib/checkInMutations", async (importOriginal) => {
 import { prisma } from "@/lib/db";
 import { eventCheckInDays } from "@/lib/checkInDays";
 import { OFFLINE_SYNC_RATE_LIMITED, syncOfflineCheckInsForUser } from "@/lib/core/checkin";
+import { isUserRateLimited } from "@/lib/actionRateLimit";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
 const orgSlug = `sync-cost-${suffix}`;
@@ -77,15 +78,19 @@ describe("offline sync cost", () => {
     });
     expect(result.ok).toBe(true);
     const data = result.ok ? result.data! : null;
-    // checkinUser allows 300 a minute, and the request itself was one of them.
+    // checkinSync allows 300 writes a minute.
     expect(data!.syncedIds).toHaveLength(300);
     expect(commits.count).toBe(300);
     expect(data!.failed).toHaveLength(100);
     expect(new Set(data!.failed.map((item) => item.error))).toEqual(new Set([OFFLINE_SYNC_RATE_LIMITED]));
     expect(await prisma.rSVP.count({ where: { eventId: ids.plain, checkedInAt: { not: null } } })).toBe(300);
-    // The allowance is used up: the next call is refused before any work.
+    // The sync allowance is used up: the next item stays queued without a
+    // write, while the operator's live-scan limit (checkinUser) is untouched.
+    commits.count = 0;
     const next = await syncOfflineCheckInsForUser(ids.flood, { organisationSlug: orgSlug, eventId: ids.plain, checkIns: [{ rsvpId: rsvpIds[399]!, clientMutationId: `again-${suffix}`, checkedInAt: scannedAt }] });
-    expect(next).toMatchObject({ ok: false, error: expect.stringMatching(/^Too many/) });
+    expect(next).toMatchObject({ ok: true, data: { failed: [{ error: OFFLINE_SYNC_RATE_LIMITED }] } });
+    expect(commits.count).toBe(0);
+    expect(await isUserRateLimited("checkinUser", ids.flood)).toBe(false);
   });
 
   it("settles re-sent per-day items that are already on record with one read, not a transaction each", async () => {

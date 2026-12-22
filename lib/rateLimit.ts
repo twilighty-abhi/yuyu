@@ -28,12 +28,14 @@ export type Bucket =
   | "checkin"
   | "checkinUser"
   | "checkinStation"
+  | "checkinSync"
   | "globalVerified"
   | "actionVerified"
   | "verifiedIp"
   | "checkinStationPin"
   | "checkinStationPinFailures"
   | "checkinStationPinIpFailures"
+  | "checkinStationUnlockIp"
   | "search"
   | "apiRead"
   | "apiWrite"
@@ -103,6 +105,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // venue IP that every gate device shares.
   checkinUser: { max: 300, windowMs: 60_000 },
   checkinStation: { max: 300, windowMs: 60_000 },
+  // Offline sync writes per user, charged per item that needs a write; kept
+  // apart from `checkinUser` so syncing a backlog never refuses live scans.
+  checkinSync: { max: 300, windowMs: 60_000 },
   // proxy.ts: requests that carry a verified session or station proof are
   // limited per user/device instead of the per-IP `global`/`action` buckets,
   // under a per-IP ceiling ten times the anonymous one.
@@ -120,6 +125,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // The same, per client address: below the event ceiling, so one address
   // alone can never lock a station for everyone.
   checkinStationPinIpFailures: { max: 20, windowMs: 60 * 60_000 },
+  // Station unlock attempts per client address across every event, existing
+  // or not: bounds the bcrypt work one address can cause by inventing event
+  // addresses, the same way whether or not a station exists.
+  checkinStationUnlockIp: { max: 30, windowMs: 60_000 },
   search: { max: 60, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },

@@ -9,6 +9,7 @@ import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
   bookGroupPasses,
+  MAX_EVENTS_PER_PERSON,
   MAX_REGISTRATIONS_PER_BOOKING,
   registrationsInBooking,
   cancelEventWithManageToken,
@@ -27,9 +28,9 @@ import { groupPagePath } from "@/lib/passTokens";
  * requests, and a repeat registration that re-sends the manage link, email a
  * capability, so they also use the `passManageLinkEmail` limit (strict per
  * email) and `passManageLinkIp` (generous per venue network), never the
- * account password-reset budget. Bookings are also limited per address by
- * the registrations they create (`groupBookingPlacesIp`), not only per
- * request. Manage actions
+ * account password-reset budget. Bookings, and events added from a manage
+ * link, are also limited per address by the registrations they create
+ * (`groupBookingPlacesIp`), not only per request. Manage actions
  * take the manage token as their capability and are limited per token.
  * Business rules live in lib/core/groupPasses.ts.
  */
@@ -85,6 +86,9 @@ export async function manageAddEventsAction(input: unknown): Promise<PassResult<
   const parsed = manageTarget.passthrough().safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
   if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
+  // Registrations added from a manage link use the same per-address budget as bookings.
+  const eventCount = Array.isArray(parsed.data.eventIds) ? new Set((parsed.data.eventIds as unknown[]).filter((id) => typeof id === "string")).size : 1;
+  if (await isGroupBookingRateLimited(Math.max(1, Math.min(MAX_EVENTS_PER_PERSON, eventCount)))) return { ok: false, error: TOO_MANY };
   const { token, ...rest } = parsed.data;
   const result = await addEventsWithManageToken(token, rest);
   if (result.ok) revalidatePath("/pass", "layout");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -128,6 +129,42 @@ function pinFailureKey(event: { id: string; checkInStationSecretVersion: number 
   return `event:${event.id}:v${event.checkInStationSecretVersion}`;
 }
 
+const PIN_ATTEMPTS_FROM_ADDRESS = "Too many wrong PINs from this network. Try again later, or ask an organiser to set a new PIN.";
+
+/**
+ * The limiters every unlock attempt passes, in the same order and with the
+ * same answers whether or not the station exists (`subject` is the event id,
+ * or a digest of the requested slugs when there is no station):
+ * - `checkinStationUnlockIp`: unlock attempts per client address across all
+ *   events, which bounds the bcrypt work one address can cause;
+ * - `checkinStationPin`: attempts per address and event, per minute;
+ * - the two wrong-PIN caps for this PIN version, per address (below the event
+ *   ceiling, so one address can never lock the station) and per event from all
+ *   addresses together, each reserved atomically before the PIN is compared
+ *   (parallel guesses can't overshoot) and given back by `release` when the
+ *   PIN is right.
+ * Returns the refusal, or the reservation.
+ */
+async function reservePinAttempt(ip: string, subject: string, failureKey: string): Promise<NextResponse | { eventCount: number; eventMax: number; release: () => Promise<void> }> {
+  if (!(await checkRateLimitById("checkinStationUnlockIp", `ip:${ip}`))) return failure("Too many attempts. Please try again shortly.", 429);
+  if (!(await checkRateLimitById("checkinStationPin", `ip:${ip}:event:${subject}`))) return failure("Too many attempts. Please try again shortly.", 429);
+  const ipFailureKey = `ip:${ip}:${failureKey}`;
+  const [eventHit, ipHit] = await Promise.all([recordRateLimitHit("checkinStationPinFailures", failureKey), recordRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]);
+  if (!eventHit || eventHit.count > eventHit.max) {
+    if (ipHit) await releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey);
+    return failure(STATION_LOCKED_MESSAGE, 429);
+  }
+  if (!ipHit || ipHit.count > ipHit.max) {
+    await releaseRateLimitHit("checkinStationPinFailures", failureKey);
+    return failure(PIN_ATTEMPTS_FROM_ADDRESS, 429);
+  }
+  return {
+    eventCount: eventHit.count,
+    eventMax: eventHit.max,
+    release: async () => { await Promise.all([releaseRateLimitHit("checkinStationPinFailures", failureKey), releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]); },
+  };
+}
+
 /** The moment an event's station locks: an audit record for the organisation and a warning for the operator. */
 async function reportStationLocked(event: { id: string; organisationId: string; checkInStationSecretVersion: number }) {
   try {
@@ -147,40 +184,25 @@ export async function POST(request: Request) {
   // No station: unknown event, station off, switched off automatically 7
   // days after the event ended, or an event that isn't published (draft,
   // offline or cancelled). Answered exactly like a wrong PIN or a missing
-  // proof, after the same limiter and one bcrypt comparison, so a caller
-  // can't tell which events have a station. All of one address's attempts
-  // at stations that don't exist share one bucket.
+  // proof: the same limiters, keyed the same way (by a digest of the
+  // requested slugs instead of the event id), and one bcrypt comparison, so
+  // a caller can't tell which events have a station.
   if (!event || !event.checkInStationPinHash || event.status !== "PUBLISHED" || isStationExpired(event)) {
     if (input.action !== "unlock") return failure(NO_ACCESS, 401);
-    if (!(await checkRateLimitById("checkinStationPin", `ip:${ip}:event:none`))) return failure("Too many attempts. Please try again shortly.", 429);
+    const subject = `s${createHash("sha256").update(`${input.organisationSlug}/${input.eventSlug}`).digest("hex").slice(0, 24)}`;
+    const attempt = await reservePinAttempt(ip, subject, `event:${subject}:v0`);
+    if (attempt instanceof NextResponse) return attempt;
     await verifyStationPin(input.pin ?? "", null);
     return failure(WRONG_PIN, 401);
   }
   if (input.action === "unlock") {
-    const allowed = await checkRateLimitById("checkinStationPin", `ip:${ip}:event:${event.id}`);
-    if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);
-    // Wrong PINs for this PIN version: per address (below the event ceiling,
-    // so one address can never lock the station) and per event from all
-    // addresses together. Each attempt reserves its place atomically before
-    // the PIN is compared, so parallel guesses can't overshoot either cap,
-    // and gives it back when the PIN is right. Devices already unlocked keep
-    // working; a new PIN reopens a locked station.
-    const failureKey = pinFailureKey(event);
-    const ipFailureKey = `ip:${ip}:${failureKey}`;
-    const [eventHit, ipHit] = await Promise.all([recordRateLimitHit("checkinStationPinFailures", failureKey), recordRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]);
-    if (!eventHit || eventHit.count > eventHit.max) {
-      if (ipHit) await releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey);
-      return failure(STATION_LOCKED_MESSAGE, 429);
-    }
-    if (!ipHit || ipHit.count > ipHit.max) {
-      await releaseRateLimitHit("checkinStationPinFailures", failureKey);
-      return failure("Too many attempts. Please try again later.", 429);
-    }
+    const attempt = await reservePinAttempt(ip, event.id, pinFailureKey(event));
+    if (attempt instanceof NextResponse) return attempt;
     if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) {
-      if (eventHit.count === eventHit.max) await reportStationLocked(event);
+      if (attempt.eventCount === attempt.eventMax) await reportStationLocked(event);
       return failure(WRONG_PIN, 401);
     }
-    await Promise.all([releaseRateLimitHit("checkinStationPinFailures", failureKey), releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]);
+    await attempt.release();
     // A station has no user: the unlock is audited for the event (no PIN, no
     // address) before the proof is handed out.
     await recordAuditEvent({ action: "CHECK_IN_STATION_UNLOCKED", organisationId: event.organisationId, targetType: "Event", targetId: event.id });

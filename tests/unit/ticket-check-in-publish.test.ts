@@ -22,7 +22,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   checkInEvent: { create: mocks.checkInEventCreate },
 } }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: vi.fn().mockResolvedValue(false), isUserRateLimited: vi.fn().mockResolvedValue(false) }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: vi.fn().mockResolvedValue(false), isUserRateLimited: vi.fn().mockResolvedValue(false), chargeUserRateLimit: vi.fn(async (...args: [string, string, number]) => args[2]) }));
 vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: () => ({ payload: "p", proof: { eventId: "event_1", version: 2, expiresAt: 1, device: "device_1" } }), stationRateLimitKey: () => "station:event_1:device_1" }));
 vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: vi.fn().mockResolvedValue(true) }));
 vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.9", checkRateLimitById: vi.fn().mockResolvedValue(true) }));

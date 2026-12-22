@@ -3,7 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import { revalidatePath } from "next/cache";
-import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
+import { gateCheckInForStatus, OFFLINE_SYNC_RATE_LIMITED, parseCheckInPayload } from "@/lib/checkIn";
 import { prisma } from "@/lib/db";
 import { EventPermission, Prisma, type AttendanceResponse, type RsvpStatus } from "@prisma/client";
 import { attendanceStateOf, type AttendanceState } from "@/lib/attendanceCheck";
@@ -764,8 +764,7 @@ export async function downloadOfflineCheckInRosterForUser(
   };
 }
 
-/** An offline item over the operator's per-minute check-in allowance: it stays queued for the next sync. */
-export const OFFLINE_SYNC_RATE_LIMITED = "Too many check-ins to sync at once. The rest will sync in a minute.";
+export { OFFLINE_SYNC_RATE_LIMITED };
 
 export type OfflineSyncResult = {
   syncedIds: string[];
@@ -879,10 +878,11 @@ export async function syncOfflineCheckInsForUser(
     return false;
   });
 
-  // Each write counts against the operator's check-in limit (the request
-  // itself already used one unit), so one call can't run hundreds of
-  // transactions on a single unit. Items over the allowance stay queued.
-  const allowed = toCommit.length > 1 ? 1 + (await chargeUserRateLimit("checkinUser", ctx.actorUserId, toCommit.length - 1)) : toCommit.length;
+  // Each write counts against the operator's own sync allowance
+  // (`checkinSync`, apart from `checkinUser` so a backlog never uses up their
+  // live scans), so one call can't run hundreds of transactions on a single
+  // unit. Items over the allowance stay queued.
+  const allowed = await chargeUserRateLimit("checkinSync", ctx.actorUserId, toCommit.length);
 
   for (const [index, item] of toCommit.entries()) {
     if (index >= allowed) {

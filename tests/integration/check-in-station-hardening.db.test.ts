@@ -133,6 +133,25 @@ describe.sequential("PIN door station hardening", () => {
     expect(await answer(await call(draft.slug, { action: "bootstrap" }))).toEqual(noProof);
   });
 
+  it("limits attempts at a station that doesn't exist exactly like one that does", async () => {
+    const live = await makeEvent("16180339");
+    const ip = nextIp();
+    const statuses = async (slug: string, times: number) => {
+      const seen: number[] = [];
+      for (let index = 0; index < times; index += 1) seen.push((await call(slug, { action: "unlock", pin: "00000000" }, ip)).status);
+      return seen;
+    };
+    // One address spends the per-event minute on a made-up event and on a real station alike...
+    const made = await statuses(`made-up-${suffix}`, 6);
+    const real = await statuses(live.slug, 6);
+    expect(made).toEqual([401, 401, 401, 401, 401, 429]);
+    expect(real).toEqual(made);
+    // ...and the next event, with or without a station, still answers 401, not 429.
+    const other = await makeEvent("16180339");
+    expect((await call(`another-made-up-${suffix}`, { action: "unlock", pin: "00000000" }, ip)).status).toBe(401);
+    expect((await call(other.slug, { action: "unlock", pin: "00000000" }, ip)).status).toBe(401);
+  });
+
   it("searches names or a whole email, never a part of one, and shows answers only for a scanned guest", async () => {
     const event = await makeEvent("87654321");
     const form = await prisma.eventRegistrationForm.create({ data: { eventId: event.id } });

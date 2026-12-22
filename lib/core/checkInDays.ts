@@ -41,6 +41,8 @@ class SettingRefusal extends Error {}
 type LockedEvent = CheckInDayEvent & { dailyCheckIn: boolean; checkInDayStartMinute: number };
 
 async function lockEvent(tx: Prisma.TransactionClient, eventId: string): Promise<LockedEvent> {
+  // Must stay an explicit FOR UPDATE: check-in commits read the mode under
+  // FOR KEY SHARE (lib/checkInMutations.ts), which a plain UPDATE doesn't block.
   await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
   return tx.event.findUniqueOrThrow({
     where: { id: eventId },

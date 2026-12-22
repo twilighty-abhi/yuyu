@@ -511,8 +511,14 @@ change on the same event. All of them lock the same `Event` row:
   and create the registrations in the same transaction.
 - A walk-in scan locks the one `Event` row `FOR UPDATE`, counts places and
   creates and checks in the registration in the same transaction. Undoing a
-  walk-in holds the `Event` row `FOR SHARE` (as every check-in commit does)
-  while it deletes the registration. Walk-in paths take no group lock.
+  walk-in's check-in takes the `Event` row `FOR UPDATE` before anything else
+  (other check-ins and undos hold it `FOR SHARE`), because it deletes the
+  registration and may promote from the waitlist. Walk-in paths take no
+  group lock.
+- Removing personal details locks the `EventGroup` row, then every member
+  `Event` row `FOR SHARE` in id order, before checking that everything has
+  ended, so an end-date change (`updateEvent`, `Event` `FOR UPDATE`) either
+  commits first and is seen, or waits.
 
 Locks are always taken group first, then events in id order, so these paths
 never deadlock with each other.
@@ -637,6 +643,26 @@ Changes are audited (`EVENT_ENTRY_MODE_UPDATED`,
   online registrations never use the held places.
 - `reserveRsvp` needs no change: grouped events take registrations only
   through the group (`PASS_REQUIRED`).
+- **Staff confirmations.** Promoting from the waitlist, approving,
+  re-accepting and Undo restore of an online registration follow the same
+  online rule as registration (`lib/eventPlaces.ts`, used by
+  `confirmRsvpWithinCapacity` and `hasCapacityToRestoreConfirmedRsvp`),
+  so the held places stay for the door; the refusal reads "Event is still at
+  capacity, or only places held for walk-ins are left." Door actions (a
+  walk-in, or confirming a waitlisted pass at the door) use any free place up
+  to the capacity, and restoring a deleted walk-in counts only the capacity.
+- **Automatic promotion.** When a confirmed place is freed (a cancellation,
+  including the pass manage page, or an undone walk-in), the oldest
+  waitlisted registration is confirmed only when the event has a free place
+  and, in `BOTH`, the online share has room (`promoteOldestWaitlistedTx`). A
+  capacity override can leave more people confirmed than the capacity; then
+  a cancellation promotes nobody until the count is back below it.
+- **Editing the capacity.** `updateEvent` refuses only *lowering* the
+  capacity below the confirmed places, so an event over capacity after an
+  override can still be edited. In `BOTH` with places held for walk-ins,
+  the capacity must stay above `walkInPlaces` (and can't be removed): "This
+  event holds 5 places for walk-ins, so its capacity must be more than 5.
+  Lower the places held for walk-ins in Check-in settings first."
 
 ### Admitting a pass at the door
 
@@ -687,8 +713,12 @@ frees the place. This happens inside the undo transaction
 behave the same; it is audited as `EVENT_WALK_IN_REMOVED` and raises
 `registration.status_changed` (`CANCELLED`) after commit. Undoing a
 registration made online, or confirmed from the waitlist at the door, keeps
-the registration. An undo does not move the waitlist: the freed place is for
-the next person at the door.
+the registration. In events that take online registration (`BOTH`, or a
+walk-in left behind after switching to registration only) the freed place
+then moves the waitlist, as a cancellation does, within the online share
+("Automatic promotion" above), raising `registration.status_changed`
+(`CONFIRMED`) for the promoted registration. In `WALK_IN` events the freed
+place is for the next person at the door.
 
 ### Offline
 

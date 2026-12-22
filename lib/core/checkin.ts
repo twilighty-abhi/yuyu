@@ -17,7 +17,7 @@ import {
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { z } from "zod";
@@ -307,6 +307,7 @@ async function commitDeskCheckIn(
     const currentGate = gateCheckInForStatus(committed.status, force);
     return { ok: false, error: currentGate.ok ? "Check-in could not be completed." : currentGate.reason };
   }
+  if (committed.state === "settings-changed") return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
   // The earliest entry on any day: a new day row moves RSVP.checkedInAt only earlier.
   const firstCheckedInAt = rsvp.checkedInAt && rsvp.checkedInAt < committed.checkedInAt ? rsvp.checkedInAt : committed.checkedInAt;
   if (committed.state === "already-checked-in") return result(true, committed.checkedInAt, rsvp.checkedInAt ?? committed.checkedInAt);
@@ -393,7 +394,13 @@ export async function undoCheckInForUser(actorUserId: string | null, input: unkn
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   const day = resolvedDay.day;
-  const undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
+  let undone: boolean;
+  try {
+    undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
+  } catch (error) {
+    if (error instanceof CheckInSettingsChangedError) return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
+    throw error;
+  }
   if (!undone) return { ok: false, error: day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in." };
 
   revalidateAfterCheckIn(ctx.orgSlug, {
@@ -638,6 +645,8 @@ export async function syncOfflineCheckInsForUser(
     } else if (committed.state === "already-checked-in") {
       alreadyCheckedInIds.push(rsvp.id);
       completedMutationIds.push(checkIn.clientMutationId);
+    } else if (committed.state === "settings-changed") {
+      fail(CHECK_IN_SETTINGS_CHANGED);
     } else {
       const currentGate = committed.state === "ineligible" ? gateCheckInForStatus(committed.status, checkIn.force) : null;
       fail(committed.state === "missing" ? "RSVP not found for this event." : currentGate?.ok ? "Check-in could not be completed." : currentGate!.reason);

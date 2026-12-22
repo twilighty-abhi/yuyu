@@ -6,16 +6,36 @@ import { prisma } from "@/lib/db";
 import { publishTicketCheckedIn } from "@/lib/ticketCheckInEvents";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
-import { checkInDayToDbDate, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
+import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
 
 /** Must match the `CheckInEvent_known_source` database constraint. */
 export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual";
+
+/** A webhook/live-update day, fixed at commit time so later setting changes can't alter it. */
+export type CommittedCheckInDay = { date: CheckInDayDate; number: number };
 
 export type CheckInCommitResult =
   | { state: "checked-in"; checkedInAt: Date; day?: CheckInDayDate }
   | { state: "already-checked-in"; checkedInAt: Date; day?: CheckInDayDate }
   | { state: "ineligible"; status: RsvpStatus }
-  | { state: "missing" };
+  | { state: "missing" }
+  /**
+   * The event's per-day check-in setting, dates or time zone changed between
+   * resolving the day and committing (docs/DAILY_CHECK_IN.md). Nothing was
+   * written; the caller shows CHECK_IN_SETTINGS_CHANGED and the operator retries.
+   */
+  | { state: "settings-changed" };
+
+/** UI-safe message for a check-in or undo that raced a change to the event's check-in settings. */
+export const CHECK_IN_SETTINGS_CHANGED = "Check-in settings changed. Try again.";
+
+/** Thrown by an undo that raced a settings change; callers map it to CHECK_IN_SETTINGS_CHANGED. */
+export class CheckInSettingsChangedError extends Error {
+  constructor() {
+    super(CHECK_IN_SETTINGS_CHANGED);
+    this.name = "CheckInSettingsChangedError";
+  }
+}
 
 type CheckInParams = {
   rsvpId: string;
@@ -47,6 +67,39 @@ type UndoParams = {
  * atomically.
  */
 export type CommittedInTx<T> = { result: T; afterCommit: () => void };
+
+type LockedCheckInMode = { daily: boolean; days: Map<CheckInDayDate, number> };
+
+/**
+ * Re-reads the event's check-in mode under FOR SHARE, inside the commit
+ * transaction. Turning per-day check-in on or off and editing dates take the
+ * same Event row FOR UPDATE, so a scan resolved against stale settings either
+ * waits for them and is checked here, or commits first and is seen by them.
+ * Series-occurrence registrations have no Event row: whole-event only.
+ */
+async function lockCheckInMode(tx: Prisma.TransactionClient, rsvpId: string): Promise<LockedCheckInMode | null> {
+  const rows = await tx.$queryRaw<Array<{ dailyCheckIn: boolean; startDateTime: Date; endDateTime: Date; timezone: string; checkInDayStartMinute: number }>>`
+    SELECT e."dailyCheckIn", e."startDateTime", e."endDateTime", e."timezone", e."checkInDayStartMinute"
+    FROM "Event" e INNER JOIN "RSVP" r ON r."eventId" = e."id"
+    WHERE r."id" = ${rsvpId}
+    FOR SHARE OF e
+  `;
+  const event = rows[0];
+  if (!event) return null;
+  if (!event.dailyCheckIn) return { daily: false, days: new Map() };
+  return { daily: true, days: new Map(eventCheckInDays(event).map((day) => [day.date, day.number])) };
+}
+
+/**
+ * Whether a day resolved before the transaction still fits the locked mode.
+ * With no event row (a missing registration, or a series occurrence) the
+ * normal path answers "missing" or "ineligible" itself.
+ */
+function modeMatches(mode: LockedCheckInMode | null, day: CheckInDayDate | null): boolean {
+  if (!mode) return true;
+  if (!mode.daily) return day === null;
+  return day !== null && mode.days.has(day);
+}
 
 function statusesFor(force: boolean): readonly RsvpStatus[] {
   return force ? (["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"] as const) : (["CONFIRMED"] as const);
@@ -126,13 +179,16 @@ async function dayCheckInTx(tx: Prisma.TransactionClient, params: CheckInParams 
 export async function commitCheckInProjectionTx(tx: Prisma.TransactionClient, params: CheckInParams): Promise<CommittedInTx<CheckInCommitResult>> {
   const day = params.day ?? null;
   if (day !== null && !isCheckInDayDate(day)) throw new Error("Invalid check-in day.");
+  const mode = await lockCheckInMode(tx, params.rsvpId);
+  if (!modeMatches(mode, day)) return { result: { state: "settings-changed" }, afterCommit: () => {} };
   const result = day === null ? await wholeEventCheckInTx(tx, params) : await dayCheckInTx(tx, { ...params, day });
+  const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;
   return {
     result,
     afterCommit: () => {
       if (result.state !== "checked-in") return;
       publishTicketCheckedIn({ rsvpId: params.rsvpId, checkedInAt: result.checkedInAt, ...(result.day ? { day: result.day } : {}) });
-      emitWebhookEvent({ type: "checkin.created", rsvpId: params.rsvpId, checkedInAt: result.checkedInAt, ...(result.day ? { day: result.day } : {}) });
+      emitWebhookEvent({ type: "checkin.created", rsvpId: params.rsvpId, checkedInAt: result.checkedInAt, ...(committedDay ? { day: committedDay } : {}) });
     },
   };
 }
@@ -197,11 +253,14 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
 export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient, params: UndoParams): Promise<CommittedInTx<boolean>> {
   const day = params.day ?? null;
   if (day !== null && !isCheckInDayDate(day)) throw new Error("Invalid check-in day.");
+  const mode = await lockCheckInMode(tx, params.rsvpId);
+  if (!modeMatches(mode, day)) throw new CheckInSettingsChangedError();
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
+  const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;
   return {
     result: undone,
     afterCommit: () => {
-      if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(day ? { day } : {}) });
+      if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(committedDay ? { day: committedDay } : {}) });
     },
   };
 }

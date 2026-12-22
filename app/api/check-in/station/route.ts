@@ -9,7 +9,7 @@ import { getClientIpFromHeaders, checkRateLimitById } from "@/lib/rateLimit";
 import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, stationExpiresAt, stationOpensAt, verifyStationPin } from "@/lib/checkInStation";
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
-import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { dayCheckInTime, dayCheckInTimes, loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
@@ -111,7 +111,13 @@ export async function POST(request: Request) {
   }
   if (!rsvp) return failure("RSVP not found.");
   if (input.action === "undo") {
-    const undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null });
+    let undone: boolean;
+    try {
+      undone = await commitUndoCheckInProjection({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", day: day?.date ?? null });
+    } catch (error) {
+      if (error instanceof CheckInSettingsChangedError) return failure(CHECK_IN_SETTINGS_CHANGED, 409);
+      throw error;
+    }
     if (!undone) return failure(day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in.", 409);
     revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
     return NextResponse.json({ ok: true });
@@ -130,6 +136,7 @@ export async function POST(request: Request) {
     }
     else {
       if (updated.state === "missing") return failure("RSVP not found.", 404);
+      if (updated.state === "settings-changed") return failure(CHECK_IN_SETTINGS_CHANGED, 409);
       if (updated.state === "ineligible") {
         const currentGate = gateCheckInForStatus(updated.status, Boolean(input.force));
         return failure(currentGate.ok ? "Check-in could not be completed." : currentGate.reason, 409);

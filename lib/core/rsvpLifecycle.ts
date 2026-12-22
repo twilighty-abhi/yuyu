@@ -379,7 +379,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
       ...(to ? { notification: { to, eventTitle: ctx.event.title, checkInToken: rsvp.checkInToken } } : {}),
     });
     if (result === "full") {
-      return { ok: false, error: "Event is still at capacity." };
+      return { ok: false, error: "Event is still at capacity, or only places held for walk-ins are left." };
     }
     if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
     await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });

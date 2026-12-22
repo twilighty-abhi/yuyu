@@ -1,8 +1,16 @@
-import { EventStatus, Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
+import { EventEntryMode, EventStatus, Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { countConfirmedForCapacity, countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { holdsWalkInPlaces, onlineShareFullTx } from "@/lib/eventPlaces";
+
+type LockedPlacesRow = { capacity: number | null; entryMode?: EventEntryMode | null; eventGroupId?: string | null; walkInPlaces?: number | null };
+
+/** The place rule fields of a locked Event row (older test doubles may omit the walk-in columns). */
+function placesEvent(id: string, row: LockedPlacesRow) {
+  return { id, capacity: row.capacity, entryMode: row.entryMode ?? EventEntryMode.REGISTRATION_ONLY, eventGroupId: row.eventGroupId ?? null, walkInPlaces: row.walkInPlaces ?? null };
+}
 
 export { countConfirmedUnits };
 
@@ -24,22 +32,30 @@ export async function countConfirmedForInstance(
 }
 
 /** Caller must already be inside the restore transaction. Uses the same target
- * row lock as new reservations so an undo cannot race a final-slot claim. */
+ * row lock as new reservations so an undo cannot race a final-slot claim.
+ * A restored online registration (not `walkIn`) also respects the places held
+ * for walk-ins in "registration and walk-in" events (lib/eventPlaces.ts). */
 export async function hasCapacityToRestoreConfirmedRsvp(
   tx: Prisma.TransactionClient,
   target: { eventId: string } | { eventInstanceId: string },
+  options: { walkIn?: boolean } = {},
 ): Promise<boolean> {
   let capacity: number | null;
   if ("eventId" in target) {
-    const rows = await tx.$queryRaw<Array<{ capacity: number | null; registrationMode?: RegistrationMode }>>`
-      SELECT "capacity", "registrationMode" FROM "Event" WHERE "id" = ${target.eventId} FOR UPDATE
+    const rows = await tx.$queryRaw<Array<LockedPlacesRow & { registrationMode?: RegistrationMode }>>`
+      SELECT "capacity", "registrationMode", "entryMode", "eventGroupId", "walkInPlaces" FROM "Event" WHERE "id" = ${target.eventId} FOR UPDATE
     `;
-    if (!rows[0]) return false;
-    capacity = rows[0].capacity;
+    const event = rows[0];
+    if (!event) return false;
+    capacity = event.capacity;
     // TEAM events count registration units; a restored solo RSVP is one unit.
-    if (rows[0].registrationMode === RegistrationMode.TEAM) {
+    if (event.registrationMode === RegistrationMode.TEAM) {
       return capacity == null || (await countConfirmedUnits(tx, target.eventId)) < capacity;
     }
+    if (capacity == null) return true;
+    const confirmed = await tx.rSVP.count({ where: { ...target, status: RsvpStatus.CONFIRMED, ...takesCapacity } });
+    if (confirmed >= capacity) return false;
+    return options.walkIn || !(await onlineShareFullTx(tx, placesEvent(target.eventId, event), confirmed));
   } else {
     await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${target.eventInstanceId} FOR UPDATE`;
     const instance = await tx.eventInstance.findUnique({
@@ -76,12 +92,14 @@ export async function confirmRsvpWithinCapacity(params: {
     let capacity: number | null;
     let isOpen: boolean;
     let teamMode = false;
+    let lockedEvent: ReturnType<typeof placesEvent> | null = null;
     if (params.eventId) {
-      const events = await tx.$queryRaw<Array<{ capacity: number | null; status: EventStatus; endDateTime: Date; registrationMode?: RegistrationMode }>>`
-        SELECT "capacity", "status", "endDateTime", "registrationMode" FROM "Event" WHERE "id" = ${params.eventId} FOR UPDATE
+      const events = await tx.$queryRaw<Array<LockedPlacesRow & { status: EventStatus; endDateTime: Date; registrationMode?: RegistrationMode }>>`
+        SELECT "capacity", "status", "endDateTime", "registrationMode", "entryMode", "eventGroupId", "walkInPlaces" FROM "Event" WHERE "id" = ${params.eventId} FOR UPDATE
       `;
       const event = events[0];
       if (!event) return "changed";
+      lockedEvent = placesEvent(params.eventId, event);
       capacity = event.capacity;
       isOpen = event.status === EventStatus.PUBLISHED && event.endDateTime > new Date();
       teamMode = event.registrationMode === RegistrationMode.TEAM;
@@ -104,7 +122,14 @@ export async function confirmRsvpWithinCapacity(params: {
     const confirmed = teamMode
       ? await countConfirmedUnits(tx, params.eventId!)
       : await tx.rSVP.count({ where: { ...target, status: RsvpStatus.CONFIRMED, ...takesCapacity } });
-    if (capacity != null && confirmed >= capacity) {
+    let full = capacity != null && confirmed >= capacity;
+    if (!full && !teamMode && lockedEvent && holdsWalkInPlaces(lockedEvent)) {
+      // An online registration (not a walk-in) also respects the places held
+      // for walk-ins in "registration and walk-in" events (lib/eventPlaces.ts).
+      const rsvp = await tx.rSVP.findUnique({ where: { id: params.rsvpId }, select: { isWalkIn: true } });
+      if (rsvp && !rsvp.isWalkIn) full = await onlineShareFullTx(tx, lockedEvent, confirmed);
+    }
+    if (full) {
       if (params.whenFull !== "waitlist") return "full";
       const waitlisted = await tx.rSVP.updateMany({
         where: { id: params.rsvpId, ...target, status: { in: params.expectedStatuses }, ...(teamMode ? { teamId: null } : {}) },

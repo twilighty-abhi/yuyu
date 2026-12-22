@@ -85,4 +85,21 @@ describe("password sign-in limit", () => {
     vi.advanceTimersByTime(30 * MINUTE + 1);
     expect(await attempts(1, owner, "198.51.100.7")).toEqual([allowed]);
   });
+
+  it("lets a known browser past the account-wide limit, but not past its own limits", async () => {
+    for (let address = 1; address <= 60; address += 1) await attempts(10, owner, `203.0.113.${address}`);
+    expect(await attempts(1, owner, "198.51.100.7")).toEqual([{ limited: true, accountLimitTripped: true }]);
+    edge.ip = "198.51.100.8";
+    const known = [];
+    for (let i = 0; i < 11; i += 1) known.push(await checkSignInRateLimit(owner, { knownDevice: true }));
+    expect(known).toEqual([...Array(10).fill(allowed), refused]);
+  });
+
+  it("counts an IPv6 client per /48 against one account", async () => {
+    const results = [];
+    for (let subnet = 0; subnet < 11; subnet += 1) results.push(...(await attempts(1, owner, `2001:db8:1:${subnet.toString(16)}::1`)));
+    expect(results).toEqual([...Array(10).fill(allowed), refused]);
+    // Another /48 is a different client.
+    expect(await attempts(1, owner, "2001:db8:2::1")).toEqual([allowed]);
+  });
 });

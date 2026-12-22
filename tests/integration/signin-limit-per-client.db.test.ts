@@ -13,15 +13,20 @@ const edge = vi.hoisted(() => {
   process.env.REDIS_URL = "";
   process.env.TRUSTED_PROXY_IP_HEADER = "x-real-ip";
   process.env.NEXT_PUBLIC_BASE_URL = "https://yuyu.test";
-  return { ip: "198.51.100.60" };
+  process.env.AUTH_SECRET ||= "integration-auth-secret-with-at-least-32-characters";
+  return { ip: "198.51.100.60", cookies: new Map<string, string>() };
 });
 
-vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-real-ip": edge.ip }) }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-real-ip": edge.ip }),
+  cookies: async () => ({ get: (name: string) => (edge.cookies.has(name) ? { name, value: edge.cookies.get(name)! } : undefined) }),
+}));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 
 import { POST as mobileLogin } from "@/app/api/mobile/v1/auth/login/route";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { prisma } from "@/lib/db";
+import { knownDeviceCookieName, knownDeviceCookieValue } from "@/lib/knownDevice";
 
 const run = randomUUID().replace(/-/g, "").slice(0, 12);
 const PASSWORD = "owner-correct-password-1";
@@ -109,5 +114,20 @@ describe.sequential("password sign-in limit per client address", () => {
     // Other accounts are not affected.
     const other = await createAccount("other");
     expect(await signInFrom("198.51.100.63", other.email!, PASSWORD)).toMatchObject({ ok: true, user: { id: other.id } });
+
+    // A browser that signed in to this account before is exempt from the
+    // account-wide limit, so the owner still gets in while it holds...
+    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, target.id, target.email!));
+    expect(await signInFrom("198.51.100.64", target.email!, PASSWORD)).toMatchObject({ ok: true, user: { id: target.id } });
+    // ...but still has its own per-(account, address) limit.
+    const fromKnownDevice = [];
+    for (let i = 0; i < 10; i += 1) fromKnownDevice.push((await signInFrom("198.51.100.64", target.email!, `known-device-guess-${i}`)) as { reason?: string });
+    expect(fromKnownDevice.map((result) => result.reason)).toEqual([...Array(9).fill("invalid"), "rate_limited"]);
+    // A proof for another account, or a forged one, does not exempt anyone.
+    edge.cookies.set(knownDeviceCookieName(), knownDeviceCookieValue(undefined, other.id, target.email!));
+    expect(await signInFrom("198.51.100.65", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
+    edge.cookies.set(knownDeviceCookieName(), `${knownDeviceCookieValue(undefined, target.id, target.email!)}x`);
+    expect(await signInFrom("198.51.100.66", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
+    edge.cookies.clear();
   }, 120_000);
 });

@@ -1,9 +1,11 @@
 import "server-only";
 
 import bcrypt from "bcryptjs";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { checkSignInRateLimit } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
+import { knownDeviceCookieName, knownDeviceUserId } from "@/lib/knownDevice";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 
 /*
@@ -45,8 +47,9 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
   if (!parsed.success) return { ok: false, reason: "invalid" };
   const { email, password } = parsed.data;
   // Per client address, per (account, client address) and per account, in
-  // that order; see checkSignInRateLimit.
-  const limit = await checkSignInRateLimit(email);
+  // that order; see checkSignInRateLimit. A browser that signed in to this
+  // account before skips only the account-wide key.
+  const limit = await checkSignInRateLimit(email, { knownDevice: await isKnownDevice(email) });
   if (limit.accountLimitTripped) await recordAccountSignInLimit(email);
   if (limit.limited) return { ok: false, reason: "rate_limited" };
 
@@ -85,6 +88,24 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
       sessionVersion: user.sessionVersion,
     },
   };
+}
+
+/**
+ * True when this browser carries a valid known-device proof (lib/knownDevice.ts)
+ * for this email and its user id still owns the email. Mobile sign-in has no
+ * cookie and always answers false.
+ */
+async function isKnownDevice(email: string) {
+  let value: string | undefined;
+  try {
+    value = (await cookies()).get(knownDeviceCookieName())?.value;
+  } catch {
+    return false; // Not inside a request.
+  }
+  const userId = value ? knownDeviceUserId(value, email) : null;
+  if (!userId) return false;
+  const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  return owner?.id === userId;
 }
 
 /**

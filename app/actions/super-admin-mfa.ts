@@ -29,7 +29,7 @@ export async function verifySuperAdminMfa(input: unknown): Promise<ActionResult>
 
   let valid = false;
   try {
-    valid = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted), user.email, parsed.data.code);
+    valid = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), user.email, parsed.data.code);
   } catch {
     return { ok: false, error: "Could not verify the authenticator code. Start again or contact an administrator." };
   }

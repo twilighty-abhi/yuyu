@@ -15,17 +15,54 @@ function encryptionKey() {
   return key;
 }
 
-export function encryptMfaSecret(secret: string) {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+/*
+ * Each use of MFA_ENCRYPTION_KEY has its own HKDF subkey (the pattern of
+ * lib/instanceConfigSecrets.ts), so a value made for one purpose is useless
+ * for another. The raw key is used only to read "v1" seed ciphertexts written
+ * before this derivation existed. scripts/check-instance-secrets.mjs repeats
+ * the seed label and associated data; keep the two in step.
+ */
+const SUBKEY_LABELS = {
+  seed: "yuyu-mfa-seed-v2",
+  replay: "yuyu-mfa-totp-replay-v1",
+  recoveryCode: "yuyu-mfa-recovery-code-v2",
+} as const;
+
+function subkey(purpose: keyof typeof SUBKEY_LABELS) {
+  return Buffer.from(crypto.hkdfSync("sha256", encryptionKey(), Buffer.alloc(0), SUBKEY_LABELS[purpose], 32));
 }
 
-export function decryptMfaSecret(value: string) {
+/**
+ * Whose secret a ciphertext holds and what it is: the stored authenticator
+ * seed, or the pending setup kept while a user enrols. It is authenticated
+ * with the ciphertext, so a value copied to another account, or a pending
+ * setup placed in the seed column, does not decrypt.
+ */
+export type MfaSecretBinding = { userId: string; purpose: "seed" | "enrolment" };
+
+function associatedData(binding: MfaSecretBinding) {
+  return Buffer.from(`yuyu-mfa-${binding.purpose}:${binding.userId}`, "utf8");
+}
+
+export function encryptMfaSecret(secret: string, binding: MfaSecretBinding) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", subkey("seed"), iv);
+  cipher.setAAD(associatedData(binding));
+  const encrypted = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
+  return ["v2", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
+}
+
+/**
+ * Reads "v2" values (derived subkey, bound to the user and purpose) and the
+ * "v1" values every release before the derivation wrote (raw key, no binding).
+ * A v1 value is left as stored: the previous release cannot read v2, so
+ * rewriting seeds on use would turn an image rollback into a lockout.
+ */
+export function decryptMfaSecret(value: string, binding: MfaSecretBinding) {
   const [version, iv, tag, encrypted] = value.split(".");
-  if (version !== "v1" || !iv || !tag || !encrypted) throw new Error("Invalid encrypted MFA secret.");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(iv, "base64url"));
+  if ((version !== "v1" && version !== "v2") || !iv || !tag || !encrypted) throw new Error("Invalid encrypted MFA secret.");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", version === "v2" ? subkey("seed") : encryptionKey(), Buffer.from(iv, "base64url"));
+  if (version === "v2") decipher.setAAD(associatedData(binding));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
 }
@@ -58,9 +95,30 @@ export function generateRecoveryCodes() {
   });
 }
 
-export function hashRecoveryCode(code: string) {
-  const normalized = code.replace(/[\s-]/g, "").toUpperCase();
-  return crypto.createHmac("sha256", process.env.AUTH_SECRET ?? "").update(normalized).digest("hex");
+const normalizeRecoveryCode = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
+
+/**
+ * The stored form of a new recovery code: keyed with its own subkey of
+ * MFA_ENCRYPTION_KEY (so rotating AUTH_SECRET does not void it) and bound to
+ * the account (so a hash copied to another row matches nothing).
+ */
+export function hashRecoveryCode(userId: string, code: string) {
+  const digest = crypto.createHmac("sha256", subkey("recoveryCode")).update(`${userId}:${normalizeRecoveryCode(code)}`).digest("hex");
+  return `v2:${digest}`;
+}
+
+/** The form stored before the derivation: keyed with AUTH_SECRET, no version marker, no user. */
+function legacyRecoveryCodeHash(code: string) {
+  return crypto.createHmac("sha256", process.env.AUTH_SECRET ?? "").update(normalizeRecoveryCode(code)).digest("hex");
+}
+
+/**
+ * Every stored form `code` can have for this account: the current hash, then
+ * the legacy one. Codes issued before the derivation keep working until they
+ * are used or replaced; they cannot be re-hashed without the code itself.
+ */
+export function recoveryCodeHashCandidates(userId: string, code: string): [current: string, legacy: string] {
+  return [hashRecoveryCode(userId, code), legacyRecoveryCodeHash(code)];
 }
 
 /**
@@ -69,12 +127,12 @@ export function hashRecoveryCode(code: string) {
  * reintroducing a code through a stale read/replace update.
  */
 export async function consumeRecoveryCode(userId: string, code: string) {
-  const recoveryHash = hashRecoveryCode(code);
+  const [current, legacy] = recoveryCodeHashCandidates(userId, code);
   const consumed = await prisma.$executeRaw`
     UPDATE "User"
-    SET "recoveryCodeHashes" = array_remove("recoveryCodeHashes", ${recoveryHash})
+    SET "recoveryCodeHashes" = array_remove(array_remove("recoveryCodeHashes", ${current}), ${legacy})
     WHERE "id" = ${userId}
-      AND ${recoveryHash} = ANY("recoveryCodeHashes")
+      AND (${current} = ANY("recoveryCodeHashes") OR ${legacy} = ANY("recoveryCodeHashes"))
   `;
   return consumed === 1;
 }
@@ -88,7 +146,7 @@ export async function consumeMfaCode(secret: string, email: string, input: strin
   if (delta === null) return false;
   const step = Math.floor(now / 30_000) + delta;
   // Never persist the code or seed. Bind the claim to this seed and time step.
-  const digest = crypto.createHmac("sha256", encryptionKey()).update(`totp-use:${secret}:${step}`).digest("hex");
+  const digest = crypto.createHmac("sha256", subkey("replay")).update(`totp-use:${secret}:${step}`).digest("hex");
   const claimed = await prisma.verificationToken.createMany({
     data: { identifier: "mfa-replay", token: digest, expires: new Date((step + 2) * 30_000) },
     skipDuplicates: true,

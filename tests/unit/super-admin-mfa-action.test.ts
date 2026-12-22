@@ -65,5 +65,7 @@ describe("super-admin MFA action", () => {
       path: "/super-admin",
     }));
     expect(mocks.auditCreate).toHaveBeenCalledOnce();
+    // The stored seed is opened as this account's seed, not as anyone else's.
+    expect(mocks.decrypt).toHaveBeenCalledWith("encrypted", { userId: "admin_1", purpose: "seed" });
   });
 });

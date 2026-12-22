@@ -67,7 +67,7 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
     const code = parsed.data.totp ?? "";
     if (!user.email) return { ok: false, reason: "invalid" };
     if (!code) return { ok: false, reason: "mfa_required" };
-    const validTotp = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted), user.email, code);
+    const validTotp = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: user.id, purpose: "seed" }), user.email, code);
     if (!validTotp && !(await consumeRecoveryCode(user.id, code))) return { ok: false, reason: "invalid" };
   }
 

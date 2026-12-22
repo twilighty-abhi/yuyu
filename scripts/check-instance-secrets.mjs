@@ -20,20 +20,28 @@ if (key.length !== 32 || key.toString("base64").replace(/=+$/, "") !== raw.repla
   process.exit(1);
 }
 
-// Must match lib/instanceConfigSecrets.ts (domain-separated subkey) and lib/mfa.ts (raw key).
+// Must match lib/instanceConfigSecrets.ts (domain-separated subkey) and lib/mfa.ts ("v2" seeds: the
+// seed subkey with the user id as associated data; "v1" seeds from older releases: the raw key).
 const instanceKey = Buffer.from(crypto.hkdfSync("sha256", key, Buffer.alloc(0), "yuyu-instance-service-settings-v1", 32));
+const seedKey = Buffer.from(crypto.hkdfSync("sha256", key, Buffer.alloc(0), "yuyu-mfa-seed-v2", 32));
 
-function decrypts(value, aesKey) {
+function decrypts(value, aesKey, associatedData) {
   try {
     const [version, iv, tag, encrypted] = value.split(".");
-    if (version !== "v1" || !iv || !tag || !encrypted) return false;
+    if (version !== (associatedData ? "v2" : "v1") || !iv || !tag || !encrypted) return false;
     const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, Buffer.from(iv, "base64url"));
+    if (associatedData) decipher.setAAD(Buffer.from(associatedData, "utf8"));
     decipher.setAuthTag(Buffer.from(tag, "base64url"));
     Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]);
     return true;
   } catch {
     return false;
   }
+}
+
+// A v2 seed also fails here when it sits on a different account than the one it was encrypted for.
+function seedDecrypts(row) {
+  return row.value.startsWith("v2.") ? decrypts(row.value, seedKey, `yuyu-mfa-seed:${row.id}`) : decrypts(row.value, key);
 }
 
 const prisma = new PrismaClient();
@@ -55,8 +63,9 @@ try {
     if (!decrypts(value, instanceKey)) failures.push(`${label} (Super admin -> Settings)`);
   }
 
-  const seeds = await prisma.$queryRaw`SELECT "mfaSecretEncrypted" AS value FROM "User" WHERE "mfaSecretEncrypted" IS NOT NULL`;
-  const unreadableSeeds = seeds.filter((row) => !decrypts(row.value, key)).length;
+  // The id is only the associated data of v2 seeds; it is never printed.
+  const seeds = await prisma.$queryRaw`SELECT "id", "mfaSecretEncrypted" AS value FROM "User" WHERE "mfaSecretEncrypted" IS NOT NULL`;
+  const unreadableSeeds = seeds.filter((row) => !seedDecrypts(row)).length;
   if (unreadableSeeds > 0) failures.push(`${unreadableSeeds} of ${seeds.length} enrolled authenticator seed(s)`);
 
   if (failures.length > 0) {

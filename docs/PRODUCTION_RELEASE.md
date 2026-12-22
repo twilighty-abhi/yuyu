@@ -243,6 +243,21 @@ team, judging and attendance-confirmation data (it counts crew against
 capacity and treats team events as individual events), and its outbox worker
 marks any queued email of the new kinds `FAILED`.
 
+A release that includes the MFA key-derivation change writes new authenticator
+seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
+image cannot read either, so an account that turned two-step verification on
+after that upgrade cannot pass the code step on the older image (and the
+super-admin step-up fails for it). Seeds stored earlier are left unchanged
+and keep working on both. Before an image-only rollback past that change,
+count the affected accounts:
+
+```sql
+SELECT count(*) FROM "User" WHERE "mfaSecretEncrypted" LIKE 'v2.%';
+```
+
+When it is not 0, roll forward instead, or accept that those users must set
+two-step verification up again after an operator clears it for them.
+
 **Restore the backup** once new-feature data exists. This discards
 everything written since the backup.
 

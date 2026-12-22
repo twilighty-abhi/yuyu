@@ -63,7 +63,7 @@ Generate independent keys with `openssl rand -base64 32`. Rotating the Server Ac
 node --env-file=/secure/path/yuyu.env scripts/check-instance-secrets.mjs
 ```
 
-It reports which stored values cannot be decrypted, never printing them, and exits non-zero (it is also included in the `migrator` image and can run in the Helm migration job with `migration.checkInstanceSecrets=true`). Fix it by restoring the original key on every replica and job. If the original key is lost, set one new key everywhere, re-enter the SMTP password, Google client secret, and alert webhook in Super admin → Settings, and have enrolled users re-enrol MFA (recovery codes are hashed, not encrypted, and still work).
+It reports which stored values cannot be decrypted, never printing them, and exits non-zero (it is also included in the `migrator` image and can run in the Helm migration job with `migration.checkInstanceSecrets=true`). Fix it by restoring the original key on every replica and job. If the original key is lost, set one new key everywhere, re-enter the SMTP password, Google client secret, and alert webhook in Super admin → Settings, and have enrolled users re-enrol MFA. Recovery codes issued before the MFA key-derivation change are keyed with `AUTH_SECRET` and still work in that case; codes issued since are keyed from `MFA_ENCRYPTION_KEY` and stop working with it, so those users need an operator to clear their two-step verification in the database before they can enrol again.
 
 ## Redis and request trust
 

@@ -12,6 +12,7 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }
 vi.mock("@/lib/mfa", () => ({
   createMfaEnrollment: mocks.createEnrollment, decryptMfaSecret: mocks.decrypt, encryptMfaSecret: mocks.encrypt,
   generateRecoveryCodes: mocks.generateCodes, hashRecoveryCode: mocks.hashCode, verifyMfaCode: mocks.verify, consumeMfaCode: mocks.verify,
+  recoveryCodeHashCandidates: (userId: string, code: string) => [`hash:${userId}:${code}`, `legacy:${code}`],
 }));
 
 const tx = {
@@ -36,7 +37,7 @@ beforeEach(() => {
   mocks.decrypt.mockReturnValue(JSON.stringify({ secret: "SECRET", sessionVersion: 0 }));
   mocks.verify.mockReturnValue(true);
   mocks.generateCodes.mockReturnValue(["ABCD-EF12-3456"]);
-  mocks.hashCode.mockImplementation((value: string) => `hash:${value}`);
+  mocks.hashCode.mockImplementation((userId: string, value: string) => `hash:${userId}:${value}`);
   mocks.pending.mockResolvedValue({ token: "pending" });
   mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: [] });
   mocks.userUpdate.mockResolvedValue({ count: 1 });
@@ -51,6 +52,26 @@ describe("account security actions", () => {
     await expect(confirmMfaEnrollment({ code: "123456" })).resolves.toEqual({ ok: true, data: { recoveryCodes: ["ABCD-EF12-3456"] } });
     expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ mfaEnabledAt: expect.any(Date), sessionVersion: { increment: 1 } }) }));
     expect(mocks.auditCreate).toHaveBeenCalled();
+    // The pending setup and the stored seed are bound to this account under different purposes,
+    // and each recovery-code hash to this account.
+    expect(mocks.encrypt.mock.calls.map(([, binding]) => binding)).toEqual([{ userId: "user_1", purpose: "enrolment" }, { userId: "user_1", purpose: "seed" }]);
+    expect(mocks.decrypt).toHaveBeenCalledWith("pending", { userId: "user_1", purpose: "enrolment" });
+    expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ recoveryCodeHashes: ["hash:user_1:ABCD-EF12-3456"] }) }));
+  });
+
+  it("disables MFA with a recovery code stored in the current or the legacy form", async () => {
+    mocks.verify.mockReturnValue(false);
+    for (const stored of ["hash:user_1:ABCD-EF12-3456", "legacy:ABCD-EF12-3456"]) {
+      mocks.userUpdate.mockClear();
+      mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: [stored], sessionVersion: 1 });
+      await expect(disableMfa({ code: "ABCD-EF12-3456" })).resolves.toEqual({ ok: true });
+      expect(mocks.decrypt).toHaveBeenLastCalledWith("encrypted", { userId: "user_1", purpose: "seed" });
+      expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ recoveryCodeHashes: { hasSome: ["hash:user_1:ABCD-EF12-3456", "legacy:ABCD-EF12-3456"] } }),
+      }));
+    }
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: ["hash:user_2:ABCD-EF12-3456"], sessionVersion: 1 });
+    await expect(disableMfa({ code: "ABCD-EF12-3456" })).resolves.toEqual({ ok: false, error: "Invalid authenticator or recovery code." });
   });
 
   it("rejects an invalid setup code", async () => {

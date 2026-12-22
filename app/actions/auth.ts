@@ -81,13 +81,30 @@ export async function signUpWithPassword(
 const verificationTokenSchema = z.object({
   token: z.string().regex(/^[a-f0-9]{64}$/, "Invalid verification link."),
 });
+// Same bounds as sign-in: existing passwords of any accepted length must work.
+const verificationPasswordSchema = z.object({ password: z.string().min(1).max(128) });
 
+const WRONG_VERIFICATION_PASSWORD = "That password does not match this account. If you did not choose it, reset your password instead.";
+
+/**
+ * Confirming the link also needs the account password, so a password chosen
+ * by someone else is never activated by the mailbox owner's click.
+ */
 export async function confirmEmailVerification(input: unknown): Promise<ActionResult<{ verified: true }>> {
   const parsed = verificationTokenSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "This verification link is invalid or has expired." };
-  if (await isActionRateLimited("auth")) return { ok: false, error: "Too many attempts. Please try again later." };
-  const verified = await verifyEmail(parsed.data.token);
-  if (!verified) return { ok: false, error: "This verification link is invalid or has expired." };
+  const { token } = parsed.data;
+  // Per client address and per link, so the link cannot be used to guess the password.
+  if (await isActionRateLimited("auth", token)) return { ok: false, error: "Too many attempts. Please try again later." };
+  const credentials = verificationPasswordSchema.safeParse(input);
+  if (!credentials.success) {
+    return { ok: false, error: "Enter your password to confirm your email.", fieldErrors: { password: ["Enter the password you chose for this account."] } };
+  }
+  const outcome = await verifyEmail(token, credentials.data.password);
+  if (outcome === "wrong_password") {
+    return { ok: false, error: WRONG_VERIFICATION_PASSWORD, fieldErrors: { password: ["This password does not match."] } };
+  }
+  if (outcome !== "verified") return { ok: false, error: "This verification link is invalid or has expired." };
   return { ok: true, data: { verified: true } };
 }
 

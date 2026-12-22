@@ -202,7 +202,10 @@ email and always gives the same reply ("If that email has registered for
 this group, we've sent it a new link to its passes."), whether or not a
 booking exists. When one does, a new manage token replaces the old one and
 the new link is emailed. It answers only for published groups, and it is
-rate limited per IP address and per email.
+rate limited per IP address and per email. A booking's manage link is
+reissued at most once every five minutes (`MANAGE_LINK_RESEND_MS`), whether
+asked for here or by registering again, so nobody can flood someone else's
+inbox with an address they know; the reply is the same either way.
 
 ## Emails
 
@@ -216,6 +219,33 @@ the booking and drops the message if its manage token has been replaced
 since, so it never sends a dead link. The kind is a capability (deleted
 after delivery) and is listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`. It is
 transactional, not bulk: it is sent ahead of broadcasts.
+
+## Other features with pass registrations
+
+Pass registrations are ordinary registrations, with these differences where
+one email can belong to several people:
+
+- **Editing a guest** keeps the attendee key `pass:<passId>`; it is never
+  rebuilt from the email (`updateRsvpRegistrationForUser`).
+- **Undo after deleting a guest** keeps the pass in the snapshot. The
+  registration comes back only onto the same pass, while the event is still
+  in that pass's group and the pass has no other registration there.
+- **Custom emails** go one per address, so for a pass registration
+  `{{name}}` is the booking's contact and `{{ticketLink}}` is the pass page,
+  not one person's ticket.
+- **Feedback certificates** look the registration up by email. An
+  ordinary registration with that email wins; a single pass registration is
+  used; with several pass registrations under one email the form asks the
+  person to contact the organiser instead of guessing whose certificate it
+  is.
+- **Ticket links** (`/ticket/{token}`) for a pass registration redirect to
+  the pass page.
+- **Attendance confirmation** ("Are you still coming?") isn't available for
+  events in a group yet: it asks one question per registration and email,
+  which doesn't fit people who share a contact's email.
+- **Event slugs** `g` and `i` are never generated for events, because
+  `/{orgSlug}/g/…` and `/{orgSlug}/i/…` are fixed routes; `pass` is a
+  reserved organisation slug.
 
 ## Registration on grouped events
 

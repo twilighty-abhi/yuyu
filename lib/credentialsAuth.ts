@@ -2,7 +2,7 @@ import "server-only";
 
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { checkSignInRateLimit } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 
@@ -44,7 +44,11 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
   const parsed = credentialsSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: "invalid" };
   const { email, password } = parsed.data;
-  if (await isActionRateLimited("auth", email)) return { ok: false, reason: "rate_limited" };
+  // Per client address, per (account, client address) and per account, in
+  // that order; see checkSignInRateLimit.
+  const limit = await checkSignInRateLimit(email);
+  if (limit.accountLimitTripped) await recordAccountSignInLimit(email);
+  if (limit.limited) return { ok: false, reason: "rate_limited" };
 
   const user = await prisma.user.findUnique({
     where: { email },
@@ -81,4 +85,21 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
       sessionVersion: user.sessionVersion,
     },
   };
+}
+
+/**
+ * The account-wide sign-in limit was just reached: many client addresses are
+ * trying this account, and until the window ends nobody can sign in to it
+ * with a password, its owner included. Written once per window, and only for
+ * an existing account. No address, email or count is stored. Best effort: the
+ * request that got here is refused either way.
+ */
+async function recordAccountSignInLimit(email: string) {
+  try {
+    const account = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (!account) return;
+    await prisma.auditEvent.create({ data: { action: "SIGN_IN_ACCOUNT_LIMIT_REACHED", targetType: "User", targetId: account.id } });
+  } catch {
+    console.warn("[auth] Could not record the account sign-in limit event");
+  }
 }

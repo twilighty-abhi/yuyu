@@ -23,6 +23,14 @@ class EmailVerificationRequiredError extends CredentialsSignin {
   code = "email_verification_required";
 }
 
+/**
+ * Decided before the account is looked up, from the client address and the
+ * submitted email alone, so it says nothing about the account or the password.
+ */
+class RateLimitedError extends CredentialsSignin {
+  code = "rate_limited";
+}
+
 // The config callback runs for every Auth.js request, `auth()` call and
 // server-side signIn/signOut, so Google SSO follows the instance settings
 // stored in the database at request time (no restart or rebuild). When Google
@@ -72,6 +80,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         // Shared with mobile sign-in (lib/credentialsAuth.ts).
         const result = await verifyPasswordCredentials(raw);
         if (result.ok) return result.user;
+        if (result.reason === "rate_limited") throw new RateLimitedError();
         if (result.reason === "email_verification_required") throw new EmailVerificationRequiredError();
         if (result.reason === "mfa_required") throw new MfaRequiredError();
         return null;

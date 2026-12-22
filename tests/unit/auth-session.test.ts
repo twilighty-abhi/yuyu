@@ -9,9 +9,10 @@ vi.mock("next-auth", () => ({
 }));
 vi.mock("next-auth/providers/credentials", () => ({ default: (options: unknown) => options }));
 vi.mock("@/lib/authAdapter", () => ({ authAdapter: {} }));
-vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, account: { findUnique: mocks.accountFind } } }));
+const auditCreate = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db", () => ({ prisma: { user: { findUnique: mocks.find }, account: { findUnique: mocks.accountFind }, auditEvent: { create: auditCreate } } }));
 vi.mock("bcryptjs", () => ({ default: { compare: mocks.compare } }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limit }));
+vi.mock("@/lib/actionRateLimit", () => ({ checkSignInRateLimit: mocks.limit }));
 vi.mock("@/lib/mfa", () => ({ consumeMfaCode: mocks.consume, consumeRecoveryCode: mocks.recovery, decryptMfaSecret: () => "synthetic-seed" }));
 vi.mock("@/lib/instanceSettings", () => ({ getGoogleSsoSettings: async () => null, isNewUserRegistrationEnabled: mocks.registrationEnabled }));
 import "@/lib/auth";
@@ -19,7 +20,7 @@ let config: NextAuthConfig;
 beforeEach(async () => {
   vi.clearAllMocks();
   config = await (mocks.config as () => Promise<NextAuthConfig>)();
-  mocks.limit.mockResolvedValue(false);
+  mocks.limit.mockResolvedValue({ limited: false, accountLimitTripped: false });
   mocks.compare.mockResolvedValue(true);
   mocks.find.mockResolvedValue({ id: "user_1", email: "person@example.test", emailVerified: new Date(), passwordHash: "hash", sessionVersion: 2 });
   mocks.accountFind.mockResolvedValue(null);
@@ -32,11 +33,32 @@ const authorize = (raw: Record<string, string>) => {
 };
 describe("authentication boundary", () => {
   it("limits the normalized account before reading or hashing", async () => {
-    mocks.limit.mockResolvedValue(true);
-    expect(await authorize({ email: " PERSON@example.test ", password: "password" })).toBeNull();
-    expect(mocks.limit).toHaveBeenCalledWith("auth", "person@example.test");
+    mocks.limit.mockResolvedValue({ limited: true, accountLimitTripped: false });
+    // The sign-in screen gets its own code, so it can say "wait" instead of "wrong password".
+    await expect(authorize({ email: " PERSON@example.test ", password: "password" })).rejects.toMatchObject({ code: "rate_limited" });
+    expect(mocks.limit).toHaveBeenCalledWith("person@example.test");
     expect(mocks.find).not.toHaveBeenCalled();
     expect(mocks.compare).not.toHaveBeenCalled();
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+  it("audits the moment an account-wide sign-in limit is reached, without the email", async () => {
+    mocks.limit.mockResolvedValue({ limited: true, accountLimitTripped: true });
+    await expect(authorize({ email: "person@example.test", password: "password" })).rejects.toMatchObject({ code: "rate_limited" });
+    expect(auditCreate).toHaveBeenCalledExactlyOnceWith({ data: { action: "SIGN_IN_ACCOUNT_LIMIT_REACHED", targetType: "User", targetId: "user_1" } });
+    expect(mocks.compare).not.toHaveBeenCalled();
+  });
+  it("writes no audit row when the limited address has no account, and survives an audit failure", async () => {
+    mocks.limit.mockResolvedValue({ limited: true, accountLimitTripped: true });
+    mocks.find.mockResolvedValue(null);
+    await expect(authorize({ email: "nobody@example.test", password: "password" })).rejects.toMatchObject({ code: "rate_limited" });
+    expect(auditCreate).not.toHaveBeenCalled();
+
+    mocks.find.mockResolvedValue({ id: "user_1" });
+    auditCreate.mockRejectedValueOnce(new Error("database unavailable"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(authorize({ email: "person@example.test", password: "password" })).rejects.toMatchObject({ code: "rate_limited" });
+    expect(warn).toHaveBeenCalledWith("[auth] Could not record the account sign-in limit event");
+    warn.mockRestore();
   });
   it("performs dummy password work for missing identities", async () => {
     mocks.find.mockResolvedValue(null);

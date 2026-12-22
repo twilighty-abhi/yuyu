@@ -137,6 +137,10 @@ export function LoginForm({ accountCreationEnabled, googleSsoConfigured }: { acc
         setMessage("Verify your email before signing in. You can request a new link below.");
         return;
       }
+      if (r.code === "rate_limited") {
+        setError("Too many sign-in attempts. Wait a few minutes and try again.");
+        return;
+      }
       setError(mfaRequired ? "Invalid authenticator or recovery code." : "Invalid email or password.");
       return;
     }

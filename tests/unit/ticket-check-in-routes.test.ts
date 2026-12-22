@@ -29,7 +29,7 @@ vi.mock("@/lib/rateLimit", () => ({
 import { GET as getStatus } from "@/app/api/ticket/[token]/status/route";
 import { GET as getEvents } from "@/app/api/ticket/[token]/events/route";
 import { publishTicketCheckedIn } from "@/lib/ticketCheckInEvents";
-import { MAX_OPEN_TICKET_STREAMS, MAX_STREAMS_PER_ADDRESS, MAX_STREAMS_PER_TICKET, openTicketStream, ticketStreamCounts } from "@/lib/ticketStreamRegistry";
+import { MAX_OPEN_TICKET_STREAMS, maxStreamsPerAddress, MAX_STREAMS_PER_TICKET, openTicketStream, ticketStreamCounts } from "@/lib/ticketStreamRegistry";
 
 const TOKEN = "opaque-ticket-token-123";
 const CHECKED_AT = new Date("2035-01-01T10:15:00.000Z");
@@ -241,11 +241,11 @@ describe("GET /api/ticket/:token/events", () => {
   });
 
   it("answers 429 to one more stream from an address that already holds its maximum", async () => {
-    for (let i = 0; i < MAX_STREAMS_PER_ADDRESS; i += 1) openTicketStream(`rsvp_other_${i}`, "203.0.113.7", vi.fn());
+    for (let i = 0; i < maxStreamsPerAddress(); i += 1) openTicketStream(`rsvp_other_${i}`, "203.0.113.7", vi.fn());
     const refused = await call(getEvents, TOKEN);
     expect(refused.status).toBe(429);
     expect(await refused.text()).toBe("");
-    expect(ticketStreamCounts("rsvp_1", "203.0.113.7")).toEqual({ total: MAX_STREAMS_PER_ADDRESS, ticket: 0, address: MAX_STREAMS_PER_ADDRESS });
+    expect(ticketStreamCounts("rsvp_1", "203.0.113.7")).toEqual({ total: maxStreamsPerAddress(), ticket: 0, address: maxStreamsPerAddress() });
     expect(mocks.unsubscribes).toHaveLength(0);
 
     mocks.clientIp = "198.51.100.30";
@@ -258,7 +258,7 @@ describe("GET /api/ticket/:token/events", () => {
     const heavy: Array<ReturnType<typeof vi.fn>> = [];
     for (let i = 0; i < MAX_OPEN_TICKET_STREAMS; i += 1) {
       const close = vi.fn();
-      const address = `10.0.${i % (MAX_OPEN_TICKET_STREAMS / MAX_STREAMS_PER_ADDRESS)}.1`;
+      const address = `10.0.${i % (MAX_OPEN_TICKET_STREAMS / maxStreamsPerAddress())}.1`;
       expect(openTicketStream(`rsvp_heavy_${i}`, address, close)).not.toBeNull();
       heavy.push(close);
     }

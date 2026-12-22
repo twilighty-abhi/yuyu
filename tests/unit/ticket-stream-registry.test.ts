@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_OPEN_TICKET_STREAMS, MAX_STREAMS_PER_ADDRESS, MAX_STREAMS_PER_TICKET, openTicketStream, ticketStreamCounts } from "@/lib/ticketStreamRegistry";
+import { MAX_OPEN_TICKET_STREAMS, maxStreamsPerAddress, MAX_STREAMS_PER_TICKET, openTicketStream, ticketStreamCounts } from "@/lib/ticketStreamRegistry";
 
 function resetRegistry() {
   delete (globalThis as Record<symbol, unknown>)[Symbol.for("yuyu.ticketStreams.registry")];
@@ -61,14 +61,22 @@ describe("per-ticket limit", () => {
 });
 
 describe("per-address limit", () => {
+  it("defaults to 200 streams, enough for a venue on one NAT address, and can be configured", () => {
+    expect(maxStreamsPerAddress(undefined)).toBe(200);
+    expect(maxStreamsPerAddress("500")).toBe(500);
+    expect(maxStreamsPerAddress(" 50 ")).toBe(50);
+    expect(maxStreamsPerAddress("9999")).toBe(MAX_OPEN_TICKET_STREAMS);
+    for (const raw of ["", "0", "-1", "1.5", "abc", "12345", "0x10"]) expect(maxStreamsPerAddress(raw), raw).toBe(200);
+  });
+
   it("refuses the next stream from an address that holds its maximum, without closing anything", () => {
-    const streams = Array.from({ length: MAX_STREAMS_PER_ADDRESS }, (_, i) => open(`rsvp_${i}`, "198.51.100.7"));
+    const streams = Array.from({ length: maxStreamsPerAddress() }, (_, i) => open(`rsvp_${i}`, "198.51.100.7"));
     expect(streams.every((stream) => !stream.closed && !stream.refused)).toBe(true);
 
     const extra = open("rsvp_extra", "198.51.100.7");
     expect(extra.refused).toBe(true);
     expect(streams.every((stream) => !stream.closed)).toBe(true);
-    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(MAX_STREAMS_PER_ADDRESS);
+    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(maxStreamsPerAddress());
     // Other addresses are not affected, and a freed slot can be used again.
     expect(open("rsvp_extra", "198.51.100.8").refused).toBe(false);
     streams[0]!.release();
@@ -76,13 +84,13 @@ describe("per-address limit", () => {
   });
 
   it("lets a ticket at its maximum reconnect from a full address, because its oldest stream gives way", () => {
-    for (let i = 0; i < MAX_STREAMS_PER_ADDRESS - MAX_STREAMS_PER_TICKET; i += 1) open(`rsvp_${i}`, "198.51.100.7");
+    for (let i = 0; i < maxStreamsPerAddress() - MAX_STREAMS_PER_TICKET; i += 1) open(`rsvp_${i}`, "198.51.100.7");
     const mine = Array.from({ length: MAX_STREAMS_PER_TICKET }, () => open("rsvp_mine", "198.51.100.7"));
-    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(MAX_STREAMS_PER_ADDRESS);
+    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(maxStreamsPerAddress());
     const again = open("rsvp_mine", "198.51.100.7");
     expect(again.refused).toBe(false);
     expect(mine[0]!.closed).toBe(true);
-    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(MAX_STREAMS_PER_ADDRESS);
+    expect(ticketStreamCounts(undefined, "198.51.100.7").address).toBe(maxStreamsPerAddress());
   });
 });
 
@@ -90,7 +98,7 @@ describe("process limit", () => {
   /** Many addresses, each with its own tickets, fill the process. */
   function fill() {
     const streams: Array<ReturnType<typeof open>> = [];
-    for (let i = 0; i < MAX_OPEN_TICKET_STREAMS; i += 1) streams.push(open(`rsvp_heavy_${i}`, addressFor(i % (MAX_OPEN_TICKET_STREAMS / MAX_STREAMS_PER_ADDRESS))));
+    for (let i = 0; i < MAX_OPEN_TICKET_STREAMS; i += 1) streams.push(open(`rsvp_heavy_${i}`, addressFor(i % (MAX_OPEN_TICKET_STREAMS / maxStreamsPerAddress()))));
     expect(streams.some((stream) => stream.refused)).toBe(false);
     return streams;
   }

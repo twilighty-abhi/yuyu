@@ -10,10 +10,12 @@ import "server-only";
  *   replaces the oldest, which is most likely a connection the device has
  *   already abandoned. An attendee with the ticket open on a phone and a
  *   laptop uses two.
- * - One client address holds at most `MAX_STREAMS_PER_ADDRESS` streams. A
- *   further one is refused (the route answers 429) rather than replacing
- *   another attendee's stream on the same venue network; the refused ticket
- *   page falls back to its status check.
+ * - One client address holds at most `maxStreamsPerAddress()` streams (200
+ *   unless `TICKET_STREAMS_PER_ADDRESS` says otherwise), sized for a venue
+ *   whose attendees share one NAT address. A further one is refused (the
+ *   route answers 429) rather than replacing another attendee's stream on the
+ *   same network; the refused ticket page falls back to its status check,
+ *   which backs off on 429.
  * - When the process is full, a new stream replaces the oldest stream of the
  *   client address that holds the most. Addresses that hold many streams give
  *   way first, so they cannot keep others out.
@@ -23,7 +25,14 @@ import "server-only";
  */
 export const MAX_OPEN_TICKET_STREAMS = 5_000;
 export const MAX_STREAMS_PER_TICKET = 4;
-export const MAX_STREAMS_PER_ADDRESS = 20;
+export const DEFAULT_STREAMS_PER_ADDRESS = 200;
+
+/** `TICKET_STREAMS_PER_ADDRESS`: a whole number from 1 to the process limit; anything else gives the default. */
+export function maxStreamsPerAddress(raw: string | undefined = process.env.TICKET_STREAMS_PER_ADDRESS): number {
+  const value = raw?.trim() ?? "";
+  if (!/^[1-9]\d{0,3}$/.test(value)) return DEFAULT_STREAMS_PER_ADDRESS;
+  return Math.min(Number(value), MAX_OPEN_TICKET_STREAMS);
+}
 
 type OpenStream = { rsvpId: string; address: string; close: () => void };
 
@@ -98,7 +107,7 @@ export function openTicketStream(rsvpId: string, address: string, close: () => v
   const ticketStreams = r.byTicket.get(rsvpId);
   const ticketOldest = ticketStreams && ticketStreams.size >= MAX_STREAMS_PER_TICKET ? oldest(ticketStreams) : undefined;
   const addressStreams = (r.byAddress.get(address)?.size ?? 0) - (ticketOldest?.address === address ? 1 : 0);
-  if (addressStreams >= MAX_STREAMS_PER_ADDRESS) return null;
+  if (addressStreams >= maxStreamsPerAddress()) return null;
 
   for (let streams = r.byTicket.get(rsvpId); streams && streams.size >= MAX_STREAMS_PER_TICKET; streams = r.byTicket.get(rsvpId)) {
     replace(oldest(streams));

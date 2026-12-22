@@ -29,6 +29,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # A new migration must sort after every migration on the base branch,
+      # or fresh and upgraded databases apply them in different orders.
+      - name: New migrations sort after the existing ones
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          node scripts/check-migration-order.mjs "origin/${BASE_REF}"
       - run: npx prisma validate
         env:
           # Prisma resolves datasource URLs while validating the schema, even

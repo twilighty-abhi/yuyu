@@ -494,7 +494,7 @@ describe.sequential("event-group passes", () => {
       await expect(addEventsWithManageToken(booked.manageToken, { passId: booked.pass.id, eventIds: [sameDay.id] })).resolves.toEqual({ ok: true, data: { waitlisted: [] } });
       await expect(prisma.rSVP.findUnique({ where: { eventId_passId: { eventId: sameDay.id, passId: booked.pass.id } } })).resolves.toMatchObject({ status: RsvpStatus.CONFIRMED, attendeeKey: `pass:${booked.pass.id}` });
       // Adding again is a no-op, never a second registration.
-      await expect(addEventsWithManageToken(booked.manageToken, { passId: booked.pass.id, eventIds: [sameDay.id] })).resolves.toMatchObject({ ok: true });
+      await expect(addEventsWithManageToken(booked.manageToken, { passId: booked.pass.id, eventIds: [sameDay.id] })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("already registered") });
       await expect(prisma.rSVP.count({ where: { eventId: sameDay.id, passId: booked.pass.id } })).resolves.toBe(1);
       await expect(prisma.rSVP.count({ where: { eventId: foreign.id } })).resolves.toBe(0);
 

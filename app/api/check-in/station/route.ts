@@ -11,6 +11,7 @@ import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
+import { readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
@@ -66,7 +67,10 @@ export async function POST(request: Request) {
   // station page rather than manually parsing a duplicate-cookie header.
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
   if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)) return failure("Station access has expired.", 401);
-  if (!(await checkRateLimitById("checkin", `station:${event.id}:${getClientIpFromHeaders(request.headers)}`))) return failure("Too many check-in requests. Please try again shortly.", 429);
+  // Per unlocked device, not per venue IP (docs/SECURITY.md). The proof is
+  // valid for this event, so its device key is too.
+  const signed = readSignedStationProof(proof);
+  if (!signed || !(await checkRateLimitById("checkinStation", stationRateLimitKey(signed)))) return failure("Too many check-in requests. Please try again shortly.", 429);
   if (input.action === "bootstrap") {
     const [confirmed, checkedIn, recent, form] = await Promise.all([
       prisma.rSVP.count({ where: { eventId: event.id, status: "CONFIRMED" } }), prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { not: null } } }),

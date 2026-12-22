@@ -22,6 +22,7 @@ vi.mock("@/lib/rateLimit", () => ({
   getClientIpFromHeaders: () => "203.0.113.9",
   checkRateLimitById: mocks.rateLimit,
 }));
+vi.mock("@/lib/stationProofSignature", () => ({ readSignedStationProof: (value: string | undefined) => (value ? { payload: "p", proof: { eventId: "event_1", version: 1, expiresAt: 1, device: "device_1" } } : null), stationRateLimitKey: () => "station:event_1:device_1" }));
 vi.mock("@/lib/checkInStation", () => ({
   CHECK_IN_STATION_COOKIE: "station-proof",
   createCheckInStationProof: mocks.createProof,

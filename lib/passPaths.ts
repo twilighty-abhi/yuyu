@@ -38,5 +38,11 @@ export function passPrintPath(viewTokens: readonly string[]): string {
 }
 
 export function parsePassPrintTokens(segment: string): string[] {
-  return decodeURIComponent(segment).split(".").filter(Boolean);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    return [];
+  }
+  return decoded.split(".").filter(Boolean);
 }

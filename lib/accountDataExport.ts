@@ -72,6 +72,8 @@ export type AccountExportSource = {
     contactEmail: string;
     createdAt: Date;
     guardianConsentAt: Date | null;
+    /** Set when the organiser removed guardian details and answers after the group ended. Optional for older callers. */
+    dataRemovedAt?: Date | null;
     eventGroup: { title: string; organisation: { name: string } };
     answers: Array<AnswerValue & { passId: string | null; field: { label: string } }>;
     passes: Array<{
@@ -192,10 +194,13 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       contactEmail: booking.contactEmail,
       bookedAt: booking.createdAt.toISOString(),
       guardianConsentAt: iso(booking.guardianConsentAt),
+      // The organiser removed guardian details, minor flags, consent and answers after the group ended.
+      personalDetailsRemovedAt: iso(booking.dataRemovedAt ?? null),
       answers: booking.answers.filter((answer) => answer.passId === null).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
       people: booking.passes.map((pass) => ({
         name: pass.name,
-        isMinor: pass.isMinor,
+        // After removal the flag reads false; null says "no longer known" rather than "not a minor".
+        isMinor: booking.dataRemovedAt ? null : pass.isMinor,
         guardianName: pass.guardianName,
         guardianPhone: pass.guardianPhone,
         answers: booking.answers.filter((answer) => answer.passId === pass.id).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
@@ -311,6 +316,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
         contactEmail: true,
         createdAt: true,
         guardianConsentAt: true,
+        dataRemovedAt: true,
         eventGroup: { select: { title: true, organisation: { select: { name: true } } } },
         answers: { select: { ...answerSelect, passId: true, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 2000 },
         passes: {

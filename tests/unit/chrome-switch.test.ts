@@ -16,4 +16,10 @@ describe("chromeFor", () => {
     expect(chromeFor("/dashboard/org")).toBe("own");
     expect(chromeFor("/teams")).toBe("own");
   });
+
+  it("prints event-group passes without the site header and footer", () => {
+    expect(chromeFor("/pass/abc")).toBe("site");
+    expect(chromeFor("/pass/manage/abc")).toBe("site");
+    expect(chromeFor("/pass/print/abc.def")).toBe("own");
+  });
 });

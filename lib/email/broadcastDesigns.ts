@@ -143,6 +143,8 @@ type FrameInput = {
   brand: BroadcastBrand;
   /** Public site address for site-relative images; "" keeps them relative (preview); null drops them. */
   baseUrl: string | null;
+  /** Who the Classic footer says sent it; "Yuyu Events" unless the instance has a name. */
+  platformName?: string;
 };
 
 function document(title: string, bodyStyle: string, inner: string): string {
@@ -180,7 +182,7 @@ function classic(input: FrameInput): string {
           <div style="padding: 32px;">${inlineBroadcastStyles(input.bodyHtml)}</div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
             You are receiving this because you registered for ${title} with ${org}.<br>
-            Sent through Yuyu Events.
+            Sent through ${escapeHtml(input.platformName ?? "Yuyu Events")}.
           </div>
         </div>`,
   );

@@ -333,6 +333,12 @@ export const checkInResultSchema = z.object({
   checkInDay: checkInDaySchema.optional(),
   /** Per-day check-in: the first entry on any day, or null. */
   firstCheckedInAt: iso.nullable().optional(),
+  /**
+   * Contract 1.2.0, event-group activities only: present (true) when a main
+   * entry of the group runs today and this pass has no check-in there today.
+   * A note for staff; it never blocks entry.
+   */
+  notAtMainEntryToday: z.literal(true).optional(),
 }).strict();
 
 export const checkInPreviewSchema = checkInResultSchema.extend({

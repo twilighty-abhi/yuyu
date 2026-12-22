@@ -15,6 +15,8 @@ import { useLoadMoreFocus } from "@/components/ui/use-load-more-focus";
 import { cn } from "@/lib/cn";
 import { ATTENDANCE_STATE_LABELS, type AttendanceState } from "@/lib/attendanceCheck";
 import { DotFace } from "@/components/brand/DotFace";
+import { MainEntryNote } from "@/components/checkin/MainEntryNote";
+import { MAIN_ENTRY_NOTE_TEXT } from "@/lib/mainEntryNoteRules";
 import {
   checkInByRsvpId,
   downloadOfflineCheckInRoster,
@@ -663,7 +665,7 @@ export function EventCheckInClient(props: {
             result = {
               outcome,
               name: d.displayName,
-              detail: d.walkIn === "promoted" ? "Confirmed from the waitlist" : d.checkInDay ? d.checkInDay.label : null,
+              detail: [d.walkIn === "promoted" ? "Confirmed from the waitlist" : d.checkInDay ? d.checkInDay.label : null, d.notAtMainEntryToday ? MAIN_ENTRY_NOTE_TEXT : null].filter(Boolean).join(" · ") || null,
               rsvpId: canUndoFastScan(outcome) || outcome === "already" ? d.rsvpId : null,
             };
           } else {
@@ -1110,6 +1112,7 @@ export function EventCheckInClient(props: {
                 <p className="break-words font-display text-[34px] font-extrabold leading-none tracking-[-0.03em]">{lastResult.displayName}</p>
                 {lastResult.teamName ? <p className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold"><Users aria-hidden className="size-4 shrink-0" /><span className="sr-only">Team: </span>{lastResult.teamName}</p> : null}
                 {isCrewTicket(lastResult) ? <p className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold"><BadgeCheck aria-hidden className="size-4 shrink-0" />Event crew</p> : null}
+                <MainEntryNote data={lastResult} variant="line" />
                 <p className="mt-2 text-sm opacity-90">
                   {lastResult.email ?? ""}
                   {lastResult.email && lastResult.checkedInAt ? " · " : ""}
@@ -1203,6 +1206,7 @@ export function EventCheckInClient(props: {
                   <CrewChip data={scanPreview} />
                   <AttendanceChip state={scanPreview.attendance} />
                   {scanPreview.alreadyCheckedIn ? <Chip size="sm" tone="neutral">Already checked in</Chip> : null}
+                  <MainEntryNote data={scanPreview} variant="chip" />
                 </div>
                 {!scanPreview.gate.ok ? <Callout tone={scanPreview.gate.blocked ? "danger" : "warning"}>{scanPreview.gate.reason}</Callout> : null}
                 <div className="text-ink"><CheckInDetailsList details={scanPreview.checkInDetails} /></div>

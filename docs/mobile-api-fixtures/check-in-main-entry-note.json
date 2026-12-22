@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "data": {
+    "rsvpId": "clrsvp000000000000000031",
+    "displayName": "Robin Visitor",
+    "email": "robin.visitor@example.test",
+    "status": "CONFIRMED",
+    "alreadyCheckedIn": false,
+    "checkedInAt": "2031-03-06T10:02:00.000Z",
+    "checkInDetails": [],
+    "registrationDetails": [],
+    "notAtMainEntryToday": true
+  }
+}

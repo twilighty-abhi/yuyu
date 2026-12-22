@@ -152,6 +152,16 @@ describe("fast scan at the desk", () => {
     await prisma.user.delete({ where: { id: outsider.id } });
   });
 
+  it("carries the main-entry note for a walk-in at an activity", async () => {
+    const span = { startDateTime: new Date(Date.now() - 24 * 60 * 60 * 1000), endDateTime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), timezone: "UTC" };
+    const day = await prisma.eventGroup.create({ data: { organisationId, title: "Note day", slug: `note-${suffix}`, ...span } });
+    const main = await makeEvent("note-main", { groupId: day.id, entryMode: EventEntryMode.REGISTRATION_ONLY });
+    await prisma.event.update({ where: { id: main.id }, data: { groupRole: EventGroupRole.MAIN_ENTRY, startDateTime: new Date(Date.now() - 60 * 60 * 1000) } });
+    const activity = await makeEvent("note-activity", { groupId: day.id });
+    const pass = await makePass(day.id, "Noa Note");
+    expect(await scan(activity.id, pass.scanCode)).toMatchObject({ ok: true, data: { walkIn: "added", notAtMainEntryToday: true } });
+  });
+
   it("undoing the last fast-scanned walk-in frees the place", async () => {
     const event = await makeEvent("undo", { capacity: 1 });
     const first = await makePass(groupId, "Yan First");

@@ -89,6 +89,7 @@ const fixtures: Array<[file: string, component: string, zod: z.ZodType]> = [
   ["guests.json", "GuestListResponse", dto.successEnvelope(dto.guestListDtoSchema)],
   ["check-in-preview.json", "CheckInPreviewResponse", dto.successEnvelope(dto.checkInPreviewSchema)],
   ["check-in-daily.json", "CheckInResultResponse", dto.successEnvelope(dto.checkInResultSchema)],
+  ["check-in-main-entry-note.json", "CheckInResultResponse", dto.successEnvelope(dto.checkInResultSchema)],
   ["check-in-stats-daily.json", "CheckInStatsResponse", dto.successEnvelope(dto.checkInStatsDtoSchema)],
   ["lookup-daily.json", "LookupResponse", dto.successEnvelope(dto.lookupDtoSchema)],
   ["broadcasts-meta.json", "BroadcastsMetaResponse", dto.successEnvelope(dto.broadcastsMetaDtoSchema)],

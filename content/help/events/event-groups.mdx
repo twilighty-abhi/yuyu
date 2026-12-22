@@ -56,12 +56,12 @@ All settings start off, so a new group works like a simple sign-up for one perso
 
 | Setting | What it does |
 | --- | --- |
-| **People per booking** | How many people one person may register together, from 1 to 20. Leave it at 1 to let people register only themselves. |
+| **People per booking** | How many people one person may register together, from 1 to 20. Leave it at 1 to let people register only themselves. Above 1, the form offers **Just me** or **Me and others**. |
 | **Ask about minors** | Asks whether each person is under the age limit and, if so, requires a guardian's details and consent. |
 | **Minors are people under** | The age below which someone counts as a minor, 18 unless you change it. |
 | **Activities need a main-entry event** | Someone registering for an activity must also register for a main-entry event on the same day. |
 
-For now each booking holds one person, whatever **People per booking** says; registering others comes later.
+With **People per booking** above 1, the person registering gives their email once and adds the others by name. Each person gets their own pass, QR code and place at each event they choose, and answers the questions you ask of each person. A booking is never split: if an event has fewer places left than the people in a booking who chose it, the booking is refused with a message, so a family isn't partly registered. See [Event groups](/help/attending/event-groups) for what attendees see.
 
 Under **Colour**, pick the accent for the group's public page and passes, or leave Yuyu's default.
 
@@ -90,6 +90,12 @@ To see it, open the group in your dashboard and select **preview the group page*
 
 If an event fills up while someone is registering, they join that event's waitlist; their other events aren't affected.
 
+If someone chooses two activities whose times overlap, the registration form and the manage page warn them, but they can still register for both.
+
+### Checking in at activities
+
+When you scan a pass at an activity, and the group has a main-entry event running today, the check-in screen shows **Not checked in at main entry today** if that person hasn't checked in at the main entry yet today. It's only a note: the check-in still goes ahead. It appears on the check-in desk, the PIN check-in station and the mobile app, but not when checking in offline or on check-in lists. Groups with no main entry that day never show it.
+
 ## What changes for an event in a group
 
 While an event is in a group:
@@ -105,6 +111,32 @@ Everything else works as usual: details, places, the event page, crew, custom em
 
 - To take an event out of a group, choose **Remove** next to it. It becomes a normal event again. Once people have registered for it through the group, it can't be removed.
 - To delete a group, choose **Delete group**. Its events stay, as normal events, and its questions are deleted. A group can't be deleted once people have registered for any of its events.
+
+## Remove personal details after the group ends
+
+When the group collects details for minors, or asks questions such as phone numbers or access needs, you can delete those details once everything is over. Attendance stays: names, registrations, check-ins and your reports don't change.
+
+<Steps>
+
+1. Open the group's page, after the group and all its events have ended.
+2. At the bottom, under **Remove personal details**, choose **Remove personal details**.
+3. Read what will be deleted and choose **Remove details**.
+
+</Steps>
+
+Yuyu deletes, for everyone who registered through the group:
+
+- whether each person was a minor, and their parent or guardian's name and phone number
+- the record of when the person registering agreed to the guardian consent, and which wording they saw
+- every answer to the group's questions
+
+It then tells you how many it removed and shows the date on the group page. You can't undo this, so download anything you must keep first. The button is greyed out until the group has ended, and when there is nothing left to remove. Running it again removes nothing more.
+
+<Callout kind="permission">
+
+Only owners and admins can remove personal details. The step is recorded in the activity log with the numbers removed, never the details themselves.
+
+</Callout>
 
 ## Good to know
 

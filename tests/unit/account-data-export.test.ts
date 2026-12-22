@@ -168,6 +168,7 @@ describe("account data export: event-group bookings", () => {
       contactEmail: "ada@example.test",
       bookedAt: "2030-02-10T00:00:00.000Z",
       guardianConsentAt: "2030-02-10T00:00:00.000Z",
+      personalDetailsRemovedAt: null,
       answers: [{ question: "Phone", answer: "+14155550123" }],
       people: [{
         name: "Young Ada",
@@ -181,6 +182,37 @@ describe("account data export: event-group bookings", () => {
     const json = JSON.stringify(data);
     for (const value of Object.values(passSecrets)) expect(json).not.toContain(value);
     for (const key of ["scanCode", "viewToken", "manageTokenHash"]) expect(json).not.toContain(`"${key}`);
+  });
+
+  it("says when the organiser removed personal details, without claiming a person was not a minor", () => {
+    const source = pollutedSource();
+    (source as unknown as { passBookings: unknown }).passBookings = [{
+      contactName: "Ada Lovelace",
+      contactEmail: "ada@example.test",
+      createdAt: new Date("2030-02-10T00:00:00Z"),
+      guardianConsentAt: null,
+      dataRemovedAt: new Date("2030-03-10T00:00:00Z"),
+      eventGroup: { title: "Science Weekend", organisation: { name: "Analytical Society" } },
+      answers: [],
+      passes: [{
+        id: "pass_1",
+        name: "Young Ada",
+        isMinor: false,
+        guardianName: null,
+        guardianPhone: null,
+        rsvps: [{ status: "CONFIRMED", checkedInAt: new Date("2030-03-01T09:30:00Z"), event: { title: "Day one", startDateTime: new Date("2030-03-01T09:00:00Z") } }],
+      }],
+    }];
+    const [booking] = buildAccountDataExport(source, new Date("2030-04-01T00:00:00Z")).eventGroupBookings;
+    expect(booking).toMatchObject({ guardianConsentAt: null, personalDetailsRemovedAt: "2030-03-10T00:00:00.000Z", answers: [] });
+    expect(booking!.people).toEqual([{
+      name: "Young Ada",
+      isMinor: null,
+      guardianName: null,
+      guardianPhone: null,
+      answers: [],
+      events: [{ event: "Day one", startsAt: "2030-03-01T09:00:00.000Z", status: "CONFIRMED", checkedInAt: "2030-03-01T09:30:00.000Z" }],
+    }]);
   });
 
   it("is an empty list for older sources without bookings", () => {

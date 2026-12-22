@@ -8,11 +8,13 @@ import { Providers } from "@/components/providers";
 import { ChromeSwitch } from "@/components/chrome/ChromeSwitch";
 import { HostingCreditProvider } from "@/components/chrome/HostingCredit";
 import { getHostingCredit } from "@/lib/hostingCreditSettings";
+import { InstanceBrandingProvider } from "@/components/chrome/InstanceBranding";
+import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { connection } from "next/server";
 import { cookies } from "next/headers";
 import { COLOR_MODE_COOKIE, isColorMode } from "@/lib/colorMode";
 
-export const metadata: Metadata = {
+const DEFAULT_METADATA: Metadata = {
   title: {
     default: "Yuyu — Events",
     template: "%s · Yuyu",
@@ -27,6 +29,24 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", images: ["/brand/og-default.png"] },
 };
 
+/**
+ * With an instance name saved (Super admin → Settings), titles and the site
+ * name use it, and Yuyu's own default share card is left out. With nothing
+ * saved, the metadata is exactly Yuyu's.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const branding = await getInstanceBranding();
+  if (!branding.customName) return DEFAULT_METADATA;
+  return {
+    ...DEFAULT_METADATA,
+    title: { default: branding.name, template: `%s · ${branding.name}` },
+    applicationName: branding.name,
+    appleWebApp: { capable: true, title: branding.name, statusBarStyle: "default" },
+    openGraph: { siteName: branding.name },
+    twitter: { card: "summary" },
+  };
+}
+
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -40,13 +60,17 @@ export default async function RootLayout({
   const initialColorMode = isColorMode(savedColorMode) ? savedColorMode : null;
   // The footers' "Hosted on" credit (Super admin → Settings); cached and never throws.
   const hostingCredit = await getHostingCredit();
+  // Instance name and logo for the header and footers; cached and never throws.
+  const branding = await getInstanceBranding();
 
   return (
     <html lang="en" data-color-mode={initialColorMode ?? undefined} suppressHydrationWarning>
       <body className="flex min-h-dvh flex-col">
           <Providers initialColorMode={initialColorMode}>
             <HostingCreditProvider value={hostingCredit}>
-              <ChromeSwitch>{children}</ChromeSwitch>
+              <InstanceBrandingProvider value={branding}>
+                <ChromeSwitch>{children}</ChromeSwitch>
+              </InstanceBrandingProvider>
             </HostingCreditProvider>
           </Providers>
       </body>

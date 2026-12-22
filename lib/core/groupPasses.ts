@@ -15,6 +15,7 @@ import { zonedDatetimeLocalValue } from "@/lib/timeZone";
 import { compareGroupEvents } from "@/lib/core/eventGroups";
 import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
+import { isShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
 
 /**
@@ -26,8 +27,12 @@ import { generatePassManageToken, generateScanCode, generateViewToken, hashPassM
  *
  * Capacity: a booking locks every chosen Event row in id order (the same
  * row lock reserveRsvp, updateEvent and the group membership changes take),
- * then counts places exactly as reserveRsvp does. An event that filled in the
- * meantime waitlists only that event, never the whole booking.
+ * then counts places exactly as reserveRsvp does. Each person takes one
+ * place. A booking is never split: an event with some places left but fewer
+ * than the people who chose it refuses the whole booking before anything is
+ * saved, and an event that is already full waitlists everyone who chose it.
+ * An event that filled in the meantime waitlists only that event, never the
+ * whole booking.
  *
  * Secrets: the scan code, view token and raw manage token never reach logs,
  * audit metadata, webhooks or error messages. The raw manage token exists
@@ -35,8 +40,6 @@ import { generatePassManageToken, generateScanCode, generateViewToken, hashPassM
  */
 
 export { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
-/** One person per booking until registering others is built (docs/EVENT_GROUPS.md, "Planned"). */
-export const MAX_PEOPLE_PER_BOOKING_NOW = 1;
 
 export type PassResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; code?: "PASS_REQUIRED" };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
@@ -358,8 +361,42 @@ async function reservePassPlaces(
   return created;
 }
 
+/**
+ * Refuses the booking when an event has some places left but fewer than the
+ * people in this booking who chose it, so a booking is never split silently
+ * (some confirmed, some waitlisted). An event with no places left waitlists
+ * everyone who chose it, as for one person. Runs under the event row locks,
+ * before anything is saved.
+ */
+async function assertRoomForEveryone(tx: Prisma.TransactionClient, events: readonly LockedEvent[], demand: ReadonlyMap<string, number>): Promise<void> {
+  for (const event of events) {
+    const wanted = demand.get(event.id) ?? 0;
+    if (event.capacity == null || wanted <= 1) continue;
+    // Places this booking may take online: for "registration and walk-in"
+    // events, the share not held for the door (lib/walkInRules.ts).
+    const [confirmed, confirmedWalkIns] = await Promise.all([
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, ...takesCapacity } }),
+      tx.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true } }),
+    ]);
+    const left = onlinePlacesLeft(event, { confirmed, confirmedOnline: confirmed - confirmedWalkIns })!;
+    if (isShortOfPlaces(left, wanted)) throw new PassRefusal(shortOfPlacesMessage({ title: event.title, left, wanted }));
+  }
+}
+
+/** Case- and space-insensitive name, to spot the same person entered twice. */
+function nameKey(name: string): string {
+  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+}
+
+export type BookedPass = { name: string; viewToken: string };
+
 export type BookingOutcome =
-  | { kind: "created"; viewToken: string; waitlisted: string[] }
+  /**
+   * `viewToken` is the first person's pass (kept for one-person bookings);
+   * `passes` lists every pass in booking order. `waitlisted` names each event
+   * that put someone on its waitlist, once.
+   */
+  | { kind: "created"; viewToken: string; passes: BookedPass[]; waitlisted: string[] }
   /** The email already has a booking in this group: a manage link was emailed; nothing else is revealed. */
   | { kind: "existing" };
 
@@ -398,7 +435,15 @@ export async function bookGroupPasses(
     },
   });
   if (!group || (!group.isPublished && !opts.preview)) return fail(GROUP_NOT_FOUND);
-  if (data.people.length > Math.min(group.maxPeoplePerBooking, MAX_PEOPLE_PER_BOOKING_NOW)) return fail("Register one person at a time.");
+  if (data.people.length > group.maxPeoplePerBooking) {
+    return fail(group.maxPeoplePerBooking === 1 ? "Register one person at a time." : `Register at most ${group.maxPeoplePerBooking} people in one booking.`);
+  }
+  const names = new Set<string>();
+  for (const person of data.people) {
+    const key = nameKey(person.name);
+    if (names.has(key)) return fail(`${person.name} is in this booking twice. Each person needs their own name.`);
+    names.add(key);
+  }
 
   let bookingRows: Array<Record<string, unknown> & { fieldId: string }> = [];
 
@@ -437,7 +482,9 @@ export async function bookGroupPasses(
   if (anyMinor && !data.guardianConsent) return fail("A parent or guardian must agree before a minor can be registered.");
 
   const manage = generatePassManageToken();
-  let outcome: { viewToken: string; created: Array<{ rsvpId: string; title: string; status: RsvpStatus }> };
+  const demand = new Map<string, number>();
+  for (const person of people) for (const id of person.eventIds) demand.set(id, (demand.get(id) ?? 0) + 1);
+  let outcome: { passes: BookedPass[]; created: Array<{ rsvpId: string; title: string; status: RsvpStatus }> };
   try {
     outcome = await prisma.$transaction(async (tx) => {
       await lockGroupShared(tx, group.id);
@@ -445,6 +492,7 @@ export async function bookGroupPasses(
       if (existing) throw new ExistingBooking();
       const events = await lockOpenGroupEvents(tx, group.id, people.flatMap((person) => person.eventIds), now);
       const byId = new Map(events.map((event) => [event.id, event]));
+      await assertRoomForEveryone(tx, events, demand);
       const created = await tx.passBooking.create({
         data: {
           eventGroupId: group.id,
@@ -459,7 +507,7 @@ export async function bookGroupPasses(
         select: { id: true },
       });
       const rsvps: Array<{ rsvpId: string; title: string; status: RsvpStatus }> = [];
-      let firstViewToken = "";
+      const passes: BookedPass[] = [];
       for (const [index, person] of people.entries()) {
         const pass = await tx.pass.create({
           data: {
@@ -476,11 +524,11 @@ export async function bookGroupPasses(
           },
           select: { id: true, name: true, viewToken: true },
         });
-        if (index === 0) firstViewToken = pass.viewToken;
+        passes.push({ name: pass.name, viewToken: pass.viewToken });
         rsvps.push(...(await reservePassPlaces(tx, pass, data.contactEmail, person.eventIds.map((id) => byId.get(id)!))));
       }
       await enqueueGroupBooking(tx, { to: data.contactEmail, bookingId: created.id, manageToken: manage.raw, reason: "booked" });
-      return { viewToken: firstViewToken, created: rsvps };
+      return { passes, created: rsvps };
     });
   } catch (error) {
     if (error instanceof PassRefusal) return fail(error.message);
@@ -493,7 +541,12 @@ export async function bookGroupPasses(
   for (const row of outcome.created) emitWebhookEvent({ type: "registration.created", rsvpId: row.rsvpId });
   return {
     ok: true,
-    data: { kind: "created", viewToken: outcome.viewToken, waitlisted: outcome.created.filter((row) => row.status === RsvpStatus.WAITLISTED).map((row) => row.title) },
+    data: {
+      kind: "created",
+      viewToken: outcome.passes[0]!.viewToken,
+      passes: outcome.passes,
+      waitlisted: [...new Set(outcome.created.filter((row) => row.status === RsvpStatus.WAITLISTED).map((row) => row.title))],
+    },
   };
 }
 
@@ -744,4 +797,99 @@ export async function cancelEventWithManageToken(rawToken: unknown, input: unkno
   }
   const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken });
   return result.ok ? { ok: true, data: undefined } : fail(result.error);
+}
+
+const manageCancelManySchema = z.object({ passId: z.string().trim().min(1).max(64).optional() }).strict();
+
+export type CancelManyOutcome = {
+  /** Registrations cancelled. */
+  cancelled: number;
+  /** "Name at “Event”" for registrations kept because the person has checked in (or a checked-in activity needs that main entry). */
+  kept: string[];
+};
+
+/**
+ * Cancels every registration of one person (`passId`) or of the whole
+ * booking (no `passId`) through the ordinary cancel path, so each event's
+ * waitlist moves up as for any other cancellation. Activities go before main
+ * entries, so the "activities need main entry" rule never blocks a full
+ * cancellation; registrations already checked in are kept and listed. The
+ * passes themselves stay, so their links keep working and show no events.
+ * The caller rate limits per manage token and IP once for the whole request.
+ */
+export async function cancelManyWithManageToken(rawToken: unknown, input: unknown): Promise<PassResult<CancelManyOutcome>> {
+  const booking = await bookingByManageToken(rawToken);
+  if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
+  const parsed = manageCancelManySchema.safeParse(input);
+  if (!parsed.success) return fail("Invalid request.");
+  const passes = parsed.data.passId ? booking.passes.filter((pass) => pass.id === parsed.data.passId) : booking.passes;
+  if (passes.length === 0) return fail("Pass not found.");
+
+  let cancelled = 0;
+  const kept: string[] = [];
+  for (const pass of passes) {
+    const rsvps = await prisma.rSVP.findMany({
+      where: { passId: pass.id, eventId: { not: null } },
+      select: { checkInToken: true, checkedInAt: true, eventId: true, event: { select: { title: true, groupRole: true, startDateTime: true } } },
+    });
+    // Activities first, so a main entry is never refused for an activity still held.
+    rsvps.sort((a, b) => (a.event?.groupRole === b.event?.groupRole ? 0 : a.event?.groupRole === EventGroupRole.ACTIVITY ? -1 : 1));
+    for (const rsvp of rsvps) {
+      const label = `${pass.name} at “${rsvp.event?.title ?? "an event"}”`;
+      if (rsvp.checkedInAt) {
+        kept.push(label);
+        continue;
+      }
+      if (booking.eventGroup.activitiesNeedMainEntry && rsvp.event?.groupRole === EventGroupRole.MAIN_ENTRY && rsvp.eventId) {
+        const blocking = await activitiesLeftWithoutMainEntry(pass.id, rsvp.eventId, rsvp.event.startDateTime, booking.eventGroup.timezone);
+        if (blocking) {
+          kept.push(label);
+          continue;
+        }
+      }
+      const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken }, { callerRateLimited: true });
+      if (result.ok) cancelled += 1;
+      // Checked in meanwhile (or already gone): keep going with the rest.
+      else if (result.error !== "RSVP not found.") kept.push(label);
+    }
+  }
+  return { ok: true, data: { cancelled, kept } };
+}
+
+/* ---------- Print all passes ---------- */
+
+/**
+ * The passes for the print page, by their view tokens. Each view token is
+ * already a read-only capability for its own pass (and a printed pass shows
+ * the same QR code), so a print link reveals nothing beyond its passes. All
+ * tokens must belong to one booking; anything else is "not found".
+ */
+export async function getPrintPasses(viewTokens: unknown): Promise<PassView[] | null> {
+  if (!Array.isArray(viewTokens) || viewTokens.length === 0 || viewTokens.length > 20 || !viewTokens.every(isPassTokenShape)) return null;
+  const unique = [...new Set(viewTokens as string[])];
+  const rows = await prisma.pass.findMany({
+    where: { viewToken: { in: unique } },
+    orderBy: { sortOrder: "asc" },
+    select: {
+      name: true,
+      scanCode: true,
+      bookingId: true,
+      eventGroup: { select: { title: true, slug: true, accentColor: true, timezone: true, organisation: { select: { slug: true, name: true } } } },
+      rsvps: passEventsSelect,
+    },
+  });
+  if (rows.length !== unique.length || new Set(rows.map((row) => row.bookingId)).size !== 1) return null;
+  return rows.map((pass) => ({
+    name: pass.name,
+    scanCode: pass.scanCode,
+    group: {
+      title: pass.eventGroup.title,
+      slug: pass.eventGroup.slug,
+      organisationSlug: pass.eventGroup.organisation.slug,
+      organisationName: pass.eventGroup.organisation.name,
+      accentColor: pass.eventGroup.accentColor,
+      timezone: pass.eventGroup.timezone,
+    },
+    events: toPassEvents(pass.rsvps),
+  }));
 }

@@ -53,6 +53,8 @@ export type AccountExportSource = {
     submission?: ExportSubmission | null;
     /** The user's own attendance confirmation reply; its token hash is never read. */
     attendanceCheck?: { sentAt: Date; response: AttendanceResponse | null; respondedAt: Date | null; note: string | null } | null;
+    /** Per-day check-in events (docs/DAILY_CHECK_IN.md): each day the user was checked in. */
+    dayCheckIns?: Array<{ day: Date; checkedInAt: Date }>;
   }>;
   feedback: Array<{
     submittedAt: Date;
@@ -122,6 +124,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         status: rsvp.status,
         registeredAt: rsvp.createdAt.toISOString(),
         checkedInAt: iso(rsvp.checkedInAt),
+        ...(rsvp.dayCheckIns?.length ? { dayCheckIns: rsvp.dayCheckIns.map((row) => ({ day: row.day.toISOString().slice(0, 10), checkedInAt: row.checkedInAt.toISOString() })) } : {}),
         team: rsvp.team?.name ?? null,
         teamRole: rsvp.team ? (rsvp.id != null && rsvp.team.leaderRsvpId === rsvp.id ? "leader" : "member") : null,
         answers: rsvp.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
@@ -231,6 +234,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
         submission: { select: submissionSelect },
         // The reply, its time and note; the check's token hash is never read.
         attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
+        dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
         event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
         eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
         answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },

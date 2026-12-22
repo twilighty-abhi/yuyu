@@ -15,6 +15,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.identity.mockResolvedValue(null);
   vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-real-ip");
+  // A plain-HTTP deployment, where the session cookie has no prefix (lib/sessionCookieName.ts).
+  vi.stubEnv("AUTH_URL", "http://localhost:3000");
   // A fresh documentation-range address per test, so buckets never carry over.
   address = `198.18.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
 });
@@ -68,7 +70,7 @@ describe("anonymous page renders per client address", () => {
 
     const user = `user:${address}`;
     mocks.identity.mockResolvedValue(user);
-    expect((await get("/acme/launch", { cookie: "__Host-yuyu.session-token.v2=jwt" })).status).toBe(200);
+    expect((await get("/acme/launch", { cookie: "yuyu.session-token.v2=jwt" })).status).toBe(200);
     mocks.identity.mockResolvedValue(`station:${address}`);
     expect((await get("/acme/launch", { cookie: "yuyu.check-in-station.v2=proof" })).status).toBe(200);
     expect(mocks.identity).toHaveBeenCalledTimes(2);

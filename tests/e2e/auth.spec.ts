@@ -115,12 +115,21 @@ test("email verification activates an account through a single-use confirmation"
   const token = randomBytes(32).toString("hex");
   await prisma.user.update({ where: { id: userId }, data: { emailVerified: null } });
   await prisma.verificationToken.create({ data: { identifier: `email-verification:${userId}`, token: createHash("sha256").update(token).digest("hex"), expires: new Date(Date.now() + 60_000) } });
+  // Earlier tests in this file change the password; pin it for this one.
+  await prisma.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(password, 12) } });
   const path = `/verify-email?token=${token}`;
   await page.goto(path);
+  // The link alone is not enough: the account password is required too.
+  await page.locator('input[type="password"]:visible').fill("not-the-account-password");
+  await page.getByRole("button", { name: "Confirm email", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "does not match this account" })).toBeVisible();
+  expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).emailVerified).toBeNull();
+  await page.locator('input[type="password"]:visible').fill(password);
   await page.getByRole("button", { name: "Confirm email", exact: true }).click();
   await expect(page).toHaveURL(/\/login\?verified=1$/);
   expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).emailVerified).not.toBeNull();
   await page.goto(path);
+  await page.locator('input[type="password"]:visible').fill(password);
   await page.getByRole("button", { name: "Confirm email", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "invalid or has expired" })).toBeVisible();
 });

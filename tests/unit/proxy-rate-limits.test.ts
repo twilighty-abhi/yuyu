@@ -98,6 +98,7 @@ describe("proxy rate limits", () => {
   });
 
   it("gives a verified session's page reads a wide bucket of its own under the per-IP ceiling, not no limit", async () => {
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
     mocks.identity.mockResolvedValue("user:abc");
     const signedIn = (headers: Record<string, string> = {}) =>
       new NextRequest("https://events.example.test/acme/launch", { headers: { cookie: "yuyu.session-token.v2=jwt", ...headers } });
@@ -113,6 +114,7 @@ describe("proxy rate limits", () => {
     expect(mocks.checkRateLimitById.mock.calls).toEqual([["pagePrefetch", "user:abc", { memoryWhenUnavailable: true }]]);
     mocks.checkRateLimitById.mockImplementation(async (bucket: string) => bucket !== "pageVerified");
     expect((await proxy(signedIn())).status).toBe(429);
+    vi.unstubAllEnvs();
   });
 });
 

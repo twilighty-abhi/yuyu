@@ -118,8 +118,9 @@ export async function requireSuperAdmin(): Promise<
 
 /**
  * Require a fresh, separate TOTP challenge for the instance-wide admin panel.
- * The proof is a short-lived, signed HttpOnly cookie bound to the current user
- * and session version, so account/session revocation invalidates it immediately.
+ * The proof is a short-lived, signed HttpOnly cookie bound to the current user,
+ * session version and sign-in, so account/session revocation and signing out
+ * invalidate it immediately.
  */
 export async function requireSuperAdminMfa() {
   const session = await requireSuperAdmin();
@@ -128,7 +129,8 @@ export async function requireSuperAdminMfa() {
     select: { mfaEnabledAt: true, sessionVersion: true },
   });
   const proof = (await cookies()).get(SUPER_ADMIN_MFA_COOKIE)?.value;
-  if (!user?.mfaEnabledAt || !hasValidSuperAdminMfaProof(proof, session.user.id, user.sessionVersion)) {
+  const authenticatedAt = (session as typeof session & { authenticatedAt?: number }).authenticatedAt;
+  if (!user?.mfaEnabledAt || !hasValidSuperAdminMfaProof(proof, session.user.id, user.sessionVersion, authenticatedAt)) {
     redirect("/super-admin-mfa");
   }
   return session;

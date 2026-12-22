@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { encode } from "next-auth/jwt";
 import { createCheckInStationProof } from "@/lib/checkInStation";
@@ -7,8 +7,15 @@ import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 
 const SECRET = "s".repeat(40);
 const originalSecret = process.env.AUTH_SECRET;
-beforeEach(() => { process.env.AUTH_SECRET = SECRET; });
-afterEach(() => { process.env.AUTH_SECRET = originalSecret; });
+beforeEach(() => {
+  process.env.AUTH_SECRET = SECRET;
+  // Plain-HTTP deployment: the session cookie has no prefix (lib/sessionCookieName.ts).
+  vi.stubEnv("AUTH_URL", "http://localhost:3000");
+});
+afterEach(() => {
+  process.env.AUTH_SECRET = originalSecret;
+  vi.unstubAllEnvs();
+});
 
 
 function request(cookies: Record<string, string>) {
@@ -72,6 +79,20 @@ describe("verified rate-limit identity (proxy.ts)", () => {
     expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_2") }))).not.toBe(key);
   });
 
+  it("on HTTPS verifies only the __Host- prefixed cookie", async () => {
+    vi.stubEnv("AUTH_URL", "https://events.example.test");
+    const name = "__Host-yuyu.session-token.v2";
+    const key = await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1", SECRET, name) }));
+    expect(key).toMatch(/^user:[a-f0-9]{32}$/);
+    // The salt is the cookie name, so a token minted for the unprefixed name does not verify under the prefixed one.
+    expect(await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1") }))).toBeNull();
+    // A leftover (or planted) unprefixed cookie is not an identity on HTTPS.
+    expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1") }))).toBeNull();
+    vi.stubEnv("AUTH_URL", "http://localhost:3000");
+    expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1") }))).toBe(key);
+    expect(await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1", SECRET, name) }))).toBeNull();
+  });
+
   it("reassembles a chunked session cookie", async () => {
     const token = await sessionCookie("user_1");
     const middle = Math.floor(token.length / 2);
@@ -85,14 +106,6 @@ describe("verified rate-limit identity (proxy.ts)", () => {
     expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1", SECRET, "other-cookie") }))).toBeNull();
   });
 
-  it("verifies a session stored under a __Host- or __Secure- prefixed cookie name", async () => {
-    for (const name of ["__Host-yuyu.session-token.v2", "__Secure-yuyu.session-token.v2"]) {
-      const token = await sessionCookie("user_1", SECRET, name);
-      expect(await verifiedRateLimitIdentity(request({ [name]: token })), name).toBe(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1") })));
-      // The prefix is part of the salt: a token minted for another name does not verify.
-      expect(await verifiedRateLimitIdentity(request({ [name]: await sessionCookie("user_1") })), name).toBeNull();
-    }
-  });
 });
 
 describe("mobile API bearer identity (proxy.ts)", () => {

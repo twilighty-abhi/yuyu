@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import crypto from "crypto";
 import { checkRateLimit, checkRateLimitById, getClientIp, notePageLimitRefusal, type RateLimitOptions } from "@/lib/rateLimit";
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
-import { SESSION_COOKIE_PATTERN } from "@/lib/sessionCookieName";
+import { isSessionCookieName } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
 
 function tooMany(apiV1 = false, mobile = false) {
@@ -132,7 +132,7 @@ function isNoStorePage(pathname: string): boolean {
  * stored either.
  */
 function hasSessionCookie(request: NextRequest): boolean {
-  return request.cookies.getAll().some(({ name }) => SESSION_COOKIE_PATTERN.test(name));
+  return request.cookies.getAll().some(({ name }) => isSessionCookieName(name));
 }
 
 /**

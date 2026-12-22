@@ -32,7 +32,7 @@ import { verifySuperAdminMfa } from "@/app/actions/super-admin-mfa";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireSuperAdmin.mockResolvedValue({ user: { id: "admin_1", email: "admin@example.test" } });
+  mocks.requireSuperAdmin.mockResolvedValue({ user: { id: "admin_1", email: "admin@example.test" }, authenticatedAt: 1_765_000_000_000 });
   mocks.rateLimit.mockResolvedValue(false);
   mocks.userFind.mockResolvedValue({
     email: "admin@example.test",
@@ -56,8 +56,17 @@ describe("super-admin MFA action", () => {
     expect(mocks.userFind).not.toHaveBeenCalled();
   });
 
+  it("issues no proof, and uses up no code, for a session that does not say when it signed in", async () => {
+    mocks.requireSuperAdmin.mockResolvedValue({ user: { id: "admin_1", email: "admin@example.test" } });
+    await expect(verifySuperAdminMfa({ code: "123456" })).resolves.toEqual({ ok: false, error: "Sign in again before accessing super admin." });
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.cookieSet).not.toHaveBeenCalled();
+  });
+
   it("sets a short-lived HttpOnly proof only after successful TOTP verification", async () => {
     await expect(verifySuperAdminMfa({ code: "123456" })).resolves.toEqual({ ok: true });
+    // Bound to the sign-in that passed the step-up, so signing out ends it.
+    expect(mocks.createProof).toHaveBeenCalledExactlyOnceWith("admin_1", 4, 1_765_000_000_000);
     expect(mocks.cookieSet).toHaveBeenCalledWith("mfa-proof", "signed-proof", expect.objectContaining({
       httpOnly: true,
       sameSite: "strict",

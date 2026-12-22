@@ -68,6 +68,18 @@ describe("confirmPasswordReset", () => {
     })).resolves.toEqual({ ok: false, error: "Invalid or expired reset link." });
     expect(tx.user.update).not.toHaveBeenCalled();
   });
+
+  it("limits confirmation per client address and link, never per email address", async () => {
+    const token = "a".repeat(64);
+    await confirmPasswordReset({ email: "person@example.com", token, password: "new-password" });
+    expect(rateLimitMock).toHaveBeenCalledTimes(1);
+    expect(rateLimitMock).toHaveBeenCalledWith("auth", token);
+
+    rateLimitMock.mockResolvedValue(true);
+    await expect(confirmPasswordReset({ email: "person@example.com", token, password: "new-password" }))
+      .resolves.toEqual({ ok: false, error: "Invalid or expired reset link." });
+    expect(bcryptMock.hash).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("requestPasswordReset", () => {

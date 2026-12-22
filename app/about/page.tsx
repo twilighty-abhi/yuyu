@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
 import { AboutPage } from "@/components/landing/about/AboutPage";
+import { getHostingCredit } from "@/lib/hostingCreditSettings";
 
 export const metadata: Metadata = {
   title: "About",
@@ -8,6 +9,6 @@ export const metadata: Metadata = {
 };
 
 export default async function Page() {
-  const session = await auth();
-  return <AboutPage getStartedHref={session?.user ? "/dashboard" : "/login"} />;
+  const [session, hostingCredit] = await Promise.all([auth(), getHostingCredit()]);
+  return <AboutPage getStartedHref={session?.user ? "/dashboard" : "/login"} hostingCredit={hostingCredit} />;
 }

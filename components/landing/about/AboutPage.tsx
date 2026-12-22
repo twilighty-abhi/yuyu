@@ -8,6 +8,7 @@ import { CONTRIBUTING_URL, DISCUSSIONS_URL, GITHUB_REPO, GITHUB_URL, NEW_ISSUE_U
 import { Container, DotIcon, SectionHeading } from "../primitives";
 import { BuildingNote } from "./BuildingNote";
 import { MakerSection } from "./MakerSection";
+import type { HostingCredit } from "@/lib/hostingCredit";
 
 
 const story = [
@@ -32,7 +33,7 @@ const openCards = [
 ];
 
 /** Yuyu's About page (Figma "About page — desktop", 124:1826). */
-export function AboutPage({ getStartedHref }: { getStartedHref: string }) {
+export function AboutPage({ getStartedHref, hostingCredit }: { getStartedHref: string; hostingCredit: HostingCredit }) {
   return (
     <div className="flex flex-col">
       {/* Hero */}
@@ -116,7 +117,7 @@ export function AboutPage({ getStartedHref }: { getStartedHref: string }) {
       </section>
 
       {/* Who makes Yuyu */}
-      <MakerSection />
+      <MakerSection hostingCredit={hostingCredit} />
 
       {/* Closing CTA (always dark) */}
       <section aria-labelledby="about-cta-title">

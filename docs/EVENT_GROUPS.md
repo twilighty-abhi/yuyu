@@ -385,10 +385,19 @@ never deadlock with each other.
 
 Owners and admins publish or unpublish a group from its page
 (`setEventGroupPublished` in `lib/core/eventGroups.ts`). Publishing needs at
-least one event in the group that is published with a released website, so
-the page never opens with nothing to register for. Unpublishing closes the
-group page and new bookings only: existing passes keep scanning at every
-event they are registered for.
+least one **open** event in the group (published, website released, not
+ended, sign-ups not closed: the same rule as the public page), so the page
+never opens with nothing to register for. When **Activities need a main-entry
+event** is on, at least one open main-entry event is needed too.
+Unpublishing closes the group page, new bookings and lost-pass requests
+(which only work on published groups): existing passes keep scanning at
+every event they are registered for, and their manage links keep working.
+
+Offline check-in: a cancelled registration is not in the offline roster, so
+a pass whose registration for this event was cancelled shows "This pass isn't
+in the offline roster" offline, where the online desk shows the cancellation.
+A roster records whether the event is in a group (`isGrouped`), so offline
+pass codes at events outside any group are answered like unknown tickets.
 
 ## Scanning
 

@@ -10,7 +10,7 @@ import { setEventGroupPublishedAction } from "@/app/actions/event-groups";
 
 /**
  * Publishes or unpublishes the public group page (docs/EVENT_GROUPS.md).
- * Unpublishing closes the page and new bookings; existing passes keep working.
+ * Unpublishing closes the page, new bookings and lost-pass requests; existing passes keep working.
  */
 export function PublishEventGroupButton({ organisationSlug, groupId, isPublished }: { organisationSlug: string; groupId: string; isPublished: boolean }) {
   const router = useRouter();
@@ -28,7 +28,7 @@ export function PublishEventGroupButton({ organisationSlug, groupId, isPublished
         title={isPublished ? "Unpublish this group?" : "Publish this group?"}
         message={
           isPublished
-            ? "The group page closes and nobody new can register. Existing passes still work at every event."
+            ? "The group page closes: nobody new can register, and lost-pass requests stop sending links. Existing passes still work at every event, and their manage links keep working."
             : "The group page opens and people can register for its published events. Each person gets one pass with one QR code for every event in the group."
         }
         confirmLabel={isPublished ? "Unpublish" : "Publish"}

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
@@ -584,7 +585,8 @@ export async function reorderGroupFields(ctx: OrganiserGroupContext, groupId: st
 
 /* ---------- Publishing ---------- */
 
-export const PUBLISH_NEEDS_OPEN_EVENT = "Publish at least one event in the group, with its website released, before publishing the group.";
+export const PUBLISH_NEEDS_OPEN_EVENT = "Publish at least one upcoming event in the group, with its website released and sign-ups open, before publishing the group.";
+export const PUBLISH_NEEDS_OPEN_MAIN_ENTRY = "Activities in this group need a main-entry event, so publish at least one upcoming main-entry event with sign-ups open first.";
 
 /**
  * Publishes or unpublishes the public group page (docs/EVENT_GROUPS.md).
@@ -599,10 +601,19 @@ export async function setEventGroupPublished(ctx: OrganiserGroupContext, groupId
     await prisma.$transaction(async (tx) => {
       await lockGroup(tx, ctx, groupId);
       if (published) {
-        const open = await tx.event.count({
-          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } } },
+        // Same "open" rule as the public group page (lib/core/groupPasses.ts):
+        // published, website released, not ended, sign-ups not closed.
+        const now = new Date();
+        const candidates = await tx.event.findMany({
+          where: { eventGroupId: groupId, organisationId: ctx.organisationId, status: "PUBLISHED", page: { is: { isPublished: true } }, endDateTime: { gt: now } },
+          select: { groupRole: true, startDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true },
         });
-        if (open === 0) throw new GroupRefusal(PUBLISH_NEEDS_OPEN_EVENT);
+        const open = candidates.filter((event) => !isRegistrationClosed(event, now));
+        if (open.length === 0) throw new GroupRefusal(PUBLISH_NEEDS_OPEN_EVENT);
+        const group = await tx.eventGroup.findUniqueOrThrow({ where: { id: groupId }, select: { activitiesNeedMainEntry: true } });
+        if (group.activitiesNeedMainEntry && !open.some((event) => event.groupRole === EventGroupRole.MAIN_ENTRY)) {
+          throw new GroupRefusal(PUBLISH_NEEDS_OPEN_MAIN_ENTRY);
+        }
       }
       await tx.eventGroup.update({ where: { id: groupId }, data: { isPublished: published } });
     });

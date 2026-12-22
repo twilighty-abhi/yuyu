@@ -7,7 +7,7 @@ import { Callout, Card, SettingsRow } from "@/components/ui/display";
 import { Field, Input, PasswordInput } from "@/components/ui/field";
 import { saveInstanceServiceSettings, sendInstanceTestEmail } from "@/app/actions/instance-settings";
 
-type Values = { emailFrom: string; smtpService: string; smtpHost: string; smtpPort: string; smtpSecure: boolean; smtpUser: string; smtpAllowUnauthenticated: boolean; googleClientId: string; backupProvider: string; backupLastSuccessAt: string; backupRetentionDays: string; hasSmtpPassword: boolean; hasGoogleClientSecret: boolean };
+type Values = { emailFrom: string; smtpService: string; smtpHost: string; smtpPort: string; smtpSecure: boolean; smtpUser: string; smtpAllowUnauthenticated: boolean; emailSendRatePerMinute: string; googleClientId: string; backupProvider: string; backupLastSuccessAt: string; backupRetentionDays: string; hasSmtpPassword: boolean; hasGoogleClientSecret: boolean };
 type TextKey = { [K in keyof Values]: Values[K] extends string ? K : never }[keyof Values];
 type Status = { tone: "success" | "danger"; text: string } | null;
 
@@ -15,6 +15,8 @@ type Status = { tone: "success" | "danger"; text: string } | null;
 export type InstanceServiceSettingsFallback = {
   smtpNote: string;
   emailFromNote?: string;
+  /** Where the effective sending rate comes from when none is saved here. */
+  sendRateNote: string;
   googleNote: string;
   backupNote?: string;
   /** Saved but not decryptable with this replica's MFA_ENCRYPTION_KEY. */
@@ -44,6 +46,7 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
         emailFrom: values.emailFrom, smtpService: values.smtpService, smtpHost: values.smtpHost,
         smtpPort: values.smtpPort || undefined, smtpSecure: values.smtpSecure, smtpUser: values.smtpUser,
         smtpAllowUnauthenticated: values.smtpAllowUnauthenticated, googleClientId: values.googleClientId,
+        emailSendRatePerMinute: values.emailSendRatePerMinute || undefined,
         backupProvider: values.backupProvider, backupLastSuccessAt: utcIso(values.backupLastSuccessAt),
         backupRetentionDays: values.backupRetentionDays || undefined,
         smtpPassword: smtpPassword || undefined, googleClientSecret: googleClientSecret || undefined,
@@ -103,6 +106,7 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
             </Field>
             <CheckboxField label="Use implicit TLS" checked={values.smtpSecure} onCheckedChange={(checked) => set("smtpSecure", checked === true)} />
             <CheckboxField label="Private unauthenticated relay" checked={values.smtpAllowUnauthenticated} onCheckedChange={(checked) => set("smtpAllowUnauthenticated", checked === true)} />
+            {field("emailSendRatePerMinute", "Sending rate (emails per minute)", "number", fallback.sendRateNote)}
           </div>
         </SettingsRow>
         <SettingsRow title="Google SSO" description={`Register the callback URL shown in the deployment documentation with Google. ${fallback.googleNote}`}>

@@ -6,6 +6,7 @@ import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } fro
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
+import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, MAX_EMAIL_SEND_RATE_PER_MINUTE, resolveEmailSendRate } from "@/lib/email/sendRate";
 
 /** Only the host of the write-only webhook URL is shown; its path is the credential. */
 function webhookHost(encrypted: string | null | undefined) {
@@ -31,6 +32,7 @@ export default async function SuperAdminSettingsPage() {
     getGoogleSsoStatus(),
   ]);
   const backup = resolveBackupPosture(settings);
+  const sendRate = resolveEmailSendRate(settings?.emailSendRatePerMinute);
 
   // The form holds saved values only; environment fallbacks are shown as
   // placeholders and notes so saving never copies them into the database.
@@ -43,6 +45,7 @@ export default async function SuperAdminSettingsPage() {
     emailFromNote: email.fromSource === "database" ? undefined
       : email.fromSource === "environment" ? `Not saved here; using EMAIL_FROM from the environment: ${email.from}`
         : `Not saved here; using the default: ${email.from}`,
+    sendRateNote: `${sendRate.source === "database" ? "Saved here." : sendRate.source === "environment" ? `Not saved here; using EMAIL_SEND_RATE_PER_MINUTE from the environment: ${sendRate.perMinute} a minute.` : `Not saved here; using the default: ${DEFAULT_EMAIL_SEND_RATE_PER_MINUTE} a minute.`} The total for all replicas, 1 to ${MAX_EMAIL_SEND_RATE_PER_MINUTE}. Raise it only as far as your email provider allows; each pass logs in to SMTP once.`,
     googleNote: google.source === "database"
       ? google.hasSecret ? "Using the Google client saved here; environment values are ignored. Clear the client ID to turn Google sign-in off or fall back to the environment."
         : "The saved client ID has no secret, so Google sign-in is off until you enter one."
@@ -56,6 +59,7 @@ export default async function SuperAdminSettingsPage() {
     googleSecretUnreadable: google.secretUnreadable,
     placeholders: {
       emailFrom: email.fromSource === "database" ? undefined : email.from,
+      emailSendRatePerMinute: sendRate.source === "database" ? undefined : String(sendRate.perMinute),
       ...(email.source === "environment" ? {
         smtpService: email.service, smtpHost: email.host,
         smtpPort: email.service ? undefined : String(email.port), smtpUser: email.user,
@@ -81,6 +85,7 @@ export default async function SuperAdminSettingsPage() {
           smtpSecure: settings?.smtpSecure ?? false,
           smtpUser: settings?.smtpUser ?? "",
           smtpAllowUnauthenticated: settings?.smtpAllowUnauthenticated ?? false,
+          emailSendRatePerMinute: settings?.emailSendRatePerMinute ? String(settings.emailSendRatePerMinute) : "",
           googleClientId: settings?.googleClientId ?? "",
           backupProvider: settings?.backupProvider ?? "",
           backupLastSuccessAt: utcInputValue(settings?.backupLastSuccessAt),

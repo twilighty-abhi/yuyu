@@ -5,6 +5,7 @@ import { CHECK_IN_STATION_COOKIE, hasValidCheckInStationProof } from "@/lib/chec
 import { EventCheckInClient } from "@/components/checkin/EventCheckInClient";
 import { CheckInStationUnlock } from "@/components/checkin/CheckInStationUnlock";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
+import { loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Venue check-in", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -18,13 +19,14 @@ export default async function VenueCheckInStationPage({ params }: Props) {
   if (!event?.checkInStationPinHash) notFound();
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
   if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion, event.startDateTime, event.endDateTime)) return <StationFrame><CheckInStationUnlock organisationSlug={orgSlug} eventSlug={eventSlug} /></StationFrame>;
-  const [confirmed, checkedIn, recent, form] = await Promise.all([
-    prisma.rSVP.count({ where: { eventId: event.id, status: "CONFIRMED" } }),
-    prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { not: null } } }),
-    listRecentCheckIns(event.id),
+  // Per-day check-in: the station always works on today (docs/DAILY_CHECK_IN.md).
+  const day = stationCheckInDay(event);
+  const [stats, recent, form] = await Promise.all([
+    loadCheckInStats(event, day),
+    listRecentCheckIns(event.id, null, day?.date ?? null),
     prisma.eventRegistrationForm.findUnique({ where: { eventId: event.id }, select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } } }),
   ]);
-  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed, checkedIn }} recent={recent.rows} recentNextCursor={recent.nextCursor} attendeeExportHref={null} /></StationFrame>;
+  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={recent.rows} recentNextCursor={recent.nextCursor} attendeeExportHref={null} /></StationFrame>;
 }
 
 /** The kiosk has no site chrome (components/chrome/OrganiserChrome.tsx), so the page brings its own gutter. */

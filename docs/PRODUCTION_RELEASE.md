@@ -507,3 +507,30 @@ and its rollback note.
   The new enum values are only in the new columns, which the previous
   release never reads. The columns can stay; rolling forward picks the
   settings up again.
+
+### `20270103000500_outbox_organisation`
+
+- **What it adds.** Nullable `OutboxMessage.organisationId` and two indexes
+  (`organisationId`; `status, kind, createdAt`). The new release records the
+  organisation on every queued email and takes turns between organisations
+  when sending. Rows queued before the migration keep NULL and are sent as
+  one group, as before. No enum changes.
+- **Locks.** Brief ACCESS EXCLUSIVE lock on `OutboxMessage`; the two index
+  builds block queueing new email until they finish (normally instant; see
+  [production operations](production-operations.md) for pre-building them
+  concurrently on a large backlog).
+- **Rollback.** The previous release never selects the column, so an
+  image-only rollback keeps working and sends in its old order. Guest
+  confirmations deferred by the new release keep their later `availableAt`
+  and are sent then. The column and indexes can stay.
+
+### `20270103000600_broadcast_idempotency`
+
+- **What it adds.** Nullable `EventBroadcast.idempotencyKey` with a unique
+  index on (`eventId`, `createdByUserId`, `idempotencyKey`). No enum changes;
+  existing broadcasts keep NULL.
+- **Locks.** Brief ACCESS EXCLUSIVE lock on `EventBroadcast` and one index
+  build over it.
+- **Rollback.** The previous release never sets or reads the key, so an
+  image-only rollback keeps working (without double-send protection). The
+  column can stay.

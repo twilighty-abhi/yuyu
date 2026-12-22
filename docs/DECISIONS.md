@@ -4,6 +4,40 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2027-01-03: Outbox takes turns between organisations; guest sign-up mail is bounded
+
+**Decision.** The send rate stays as decided below (20 a minute by default,
+not raised). Instead, who gets the rate is shared out:
+
+- Account access email still goes first (entry below). All other email takes
+  turns between organisations (`OutboxMessage.organisationId`, recorded by the
+  enqueue helpers in `lib/outbox.ts`; rows without one, such as decline
+  notices and rows queued before this change, form one group): each
+  organisation's oldest due message, then each one's second, and so on.
+- Within one organisation the tiers still hold: transactional email, then
+  guests' own sign-up confirmations (`guestInitiated`, a registration with no
+  account that an organiser did not add), then bulk kinds.
+- Guest sign-up confirmations beyond 300 guest registrations on one event in
+  an hour are spread over the following hours (the ticket still shows on
+  screen at once) and raise one warning alert.
+- Sign-up limits count per mailbox (`+tag` and Gmail dots ignored) and add
+  1,000 guest sign-ups a day per client address.
+- Webhook deliveries take turns between organisations too, and run on their
+  own timer beside the email drain.
+
+Guest registration stays without an address confirmation step (owner
+decision D1, option C): a double opt-in would change the sign-up experience
+and capacity rules for every event.
+
+**Why.** The 2026-12-23 audit (Y-04) showed that anonymous sign-ups to any
+public event, 100 a minute per client address, queue confirmations five times
+faster than the instance sends, and every organisation's tickets waited behind
+them for hours. Raising the rate is not an option (see the 2026-11-03 entry).
+
+**Revisit when** a per-event "confirm your email before the ticket is sent"
+option is built (then guest confirmations could become a single short fixed
+text), or the rate becomes high enough that one tenant can no longer fill it.
+
 ## 2026-12-23: Only pre-message SMTP failures skip the retry count; account email first
 
 **Decision.** This narrows the "no attempt used" rule of the 2026-12-22 entry

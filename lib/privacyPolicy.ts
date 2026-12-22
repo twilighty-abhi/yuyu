@@ -10,7 +10,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  */
 
 /** Shown as "Last updated" while nothing is saved. */
-export const BASE_PRIVACY_UPDATED = "15 October 2026";
+export const BASE_PRIVACY_UPDATED = "23 December 2026";
 
 export const BASE_PRIVACY_NOTICE =
   "This policy describes how Yuyu handles personal information. Each operator must add its own name, contact details, hosting providers, retention periods and the laws that apply to it, and should have it reviewed by a lawyer. It is not legal advice.";
@@ -76,7 +76,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     id: "cookies-and-device-storage",
     title: "Cookies and storage on your device",
     body: [
-      "We use only the cookies needed to run the service: a sign-in cookie, security cookies that protect forms, a short-lived cookie for administrator verification, and a cookie that keeps a door station unlocked until shortly after the event. We also remember your light or dark theme and sidebar preference for up to a year.",
+      "We use only the cookies needed to run the service: a sign-in cookie, security cookies that protect forms, a short-lived cookie for administrator verification, and a cookie that keeps a door station unlocked for up to 24 hours. We also remember your light or dark theme and sidebar preference for up to a year.",
       "After you register, your browser remembers your ticket for that event so the page can show it again. Cancelling removes it. If an organiser downloads a guest list for offline check-in, it is kept on their device for up to 24 hours and then deleted.",
       "We do not use advertising or cross-site tracking cookies.",
     ],
@@ -223,7 +223,8 @@ function effectiveSettings(row: PrivacySettingsRow) {
   return { operatorName, contactEmail, children };
 }
 
-const BASE_UPDATED_AT = Date.UTC(2026, 9, 15);
+/** The built-in policy's date; a saved change shows its own date only when later. */
+export const BASE_PRIVACY_UPDATED_AT = Date.UTC(2026, 11, 23);
 
 function paragraphsOf(section: LegalSection) {
   return Array.isArray(section.body) ? [...section.body] : [section.body];
@@ -258,6 +259,6 @@ export function resolvePrivacyPolicy(row: PrivacySettingsRow): PrivacyPolicy {
     return { ...section };
   });
   const savedAt = row?.privacyUpdatedAt?.getTime();
-  const updated = savedAt && savedAt > BASE_UPDATED_AT ? cachedDateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(savedAt) : BASE_PRIVACY_UPDATED;
+  const updated = savedAt && savedAt > BASE_PRIVACY_UPDATED_AT ? cachedDateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(savedAt) : BASE_PRIVACY_UPDATED;
   return { updated, notice: BASE_PRIVACY_NOTICE, sections };
 }

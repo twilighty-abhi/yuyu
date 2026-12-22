@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ZodError, ZodType } from "zod";
+import { readBoundedText } from "@/lib/boundedBody";
 
 /*
  * Response envelope for /api/mobile/v1 (Yuyu mobile apps, Android and iOS).
@@ -145,15 +146,11 @@ const MAX_BODY_BYTES = 256 * 1024;
 
 /** Read a bounded JSON body. Returns `{ value }` or a ready error response. */
 export async function readJsonBody(request: Request, maxBytes = MAX_BODY_BYTES): Promise<{ value: unknown } | { response: Response }> {
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) return { response: mobileError("INVALID_REQUEST", "Request is too large.") };
-  let text: string;
-  try {
-    text = await request.text();
-  } catch {
-    return { response: mobileError("INVALID_REQUEST", "Invalid request body.") };
-  }
-  if (Buffer.byteLength(text, "utf8") > maxBytes) return { response: mobileError("INVALID_REQUEST", "Request is too large.") };
+  // Stops reading once the limit is passed, also for a body without Content-Length.
+  const body = await readBoundedText(request, maxBytes);
+  if ("tooLarge" in body) return { response: mobileError("INVALID_REQUEST", "Request is too large.") };
+  if ("unreadable" in body) return { response: mobileError("INVALID_REQUEST", "Invalid request body.") };
+  const text = body.text;
   if (!text.trim()) return { value: {} };
   try {
     return { value: JSON.parse(text) as unknown };

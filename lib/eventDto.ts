@@ -39,6 +39,8 @@ export function toEventClientDto(event: Event): EventClientDto {
     teamMinSize: event.teamMinSize,
     teamMaxSize: event.teamMaxSize,
     soloPolicy: event.soloPolicy,
+    eventGroupId: event.eventGroupId,
+    groupRole: event.groupRole,
     createdAt: event.createdAt,
   };
 }

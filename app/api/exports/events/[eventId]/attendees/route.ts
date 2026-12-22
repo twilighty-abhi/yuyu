@@ -5,7 +5,9 @@ import { csvStreamResponse, exportFilename, exportFilterNames, exportNotFound } 
 import { prisma } from "@/lib/db";
 import { getMembership, isOrgAdmin } from "@/lib/permissions";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { attendanceCsvCells, attendeeBaseWhere, attendeeStatusWhere, parseAttendeeViewSearchParams, type AttendeeListView } from "@/lib/attendeeListQuery";
+import { attendanceCsvCells, attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams, type AttendeeListView } from "@/lib/attendeeListQuery";
+import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
+import { zonedIsoWithOffset } from "@/lib/timeZone";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,7 +27,12 @@ const EXPORT_BATCH_SIZE = 500;
  */
 
 function isFiltered(view: AttendeeListView) {
-  return view.status !== "all" || view.kind !== "all" || view.team !== "all" || view.attendance !== "all" || Boolean(view.query);
+  return view.status !== "all" || view.kind !== "all" || view.team !== "all" || view.attendance !== "all" || Boolean(view.query) || Boolean(view.day);
+}
+
+/** "Check-in: Day 2 (2027-03-07)": one column per event day for per-day check-in events (docs/DAILY_CHECK_IN.md). */
+function dayColumnHeader(day: { number: number; date: string }) {
+  return `Check-in: Day ${day.number} (${day.date})`;
 }
 
 function answerValue(answer: { valueText: string | null; valueBool: boolean | null; valueNumber: number | null; valueDate: Date | null }) {
@@ -59,6 +66,11 @@ export async function GET(request: Request, context: RouteContext) {
       title: true,
       organisationId: true,
       registrationMode: true,
+      dailyCheckIn: true,
+      startDateTime: true,
+      endDateTime: true,
+      timezone: true,
+      checkInDayStartMinute: true,
       registrationForm: {
         select: { fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } },
       },
@@ -86,13 +98,16 @@ export async function GET(request: Request, context: RouteContext) {
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
   const lists = event.checkInLists;
+  // Per-day check-in events: one column per day, after the answers and before the lists.
+  const days = event.dailyCheckIn ? eventCheckInDays(event) : [];
+  const filterDay = attendeeCheckInDay(view.day, event.dailyCheckIn ? days.map((day) => day.date) : null);
   const origin = await getRequestOrigin();
   // "Not asked" only once someone at this event has been asked, as in Guests · People.
   const attendanceAsked = (await prisma.attendanceCheck.findFirst({ where: { eventId: event.id }, select: { id: true } })) != null;
   // Unfiltered: every registration, as before. Filtered: the People list's
   // own conditions, with the organisation re-checked in the same query.
   const where: Prisma.RSVPWhereInput = isFiltered(view)
-    ? { AND: [attendeeBaseWhere({ kind: "event", eventId: event.id, organisationId: event.organisationId }, view, { teamMode: teamColumns }), attendeeStatusWhere(view.status)] }
+    ? { AND: [attendeeBaseWhere({ kind: "event", eventId: event.id, organisationId: event.organisationId }, view, { teamMode: teamColumns }), attendeeStatusWhere(view.status, filterDay)] }
     : { eventId: event.id };
   await recordAuditEvent({
     action: "ATTENDEE_LIST_EXPORTED",
@@ -108,7 +123,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...lists.map((list) => `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`), "Attendance confirmation", "Attendance note"],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...lists.map((list) => `Check-in: ${list.name}${list.archived ? " (archived)" : ""}`), "Attendance confirmation", "Attendance note"],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -125,6 +140,7 @@ export async function GET(request: Request, context: RouteContext) {
             answers: { select: { fieldId: true, valueText: true, valueBool: true, valueNumber: true, valueDate: true } },
             team: { select: { name: true, leaderRsvpId: true } },
             checkInListRecords: { select: { listId: true, checkedInAt: true } },
+            ...(days.length ? { dayCheckIns: { select: { day: true, checkedInAt: true } } } : {}),
             // The reply and note only; the check's token hash is never read.
             attendanceCheck: { select: { response: true, note: true } },
           },
@@ -134,6 +150,7 @@ export async function GET(request: Request, context: RouteContext) {
         const rows = rsvps.map((rsvp) => {
           const answers = new Map(rsvp.answers.map((answer) => [answer.fieldId, answerValue(answer)]));
           const listCheckIns = new Map(rsvp.checkInListRecords.map((record) => [record.listId, record.checkedInAt.toISOString()]));
+          const dayCheckIns = new Map(((rsvp as { dayCheckIns?: Array<{ day: Date; checkedInAt: Date }> }).dayCheckIns ?? []).map((row) => [checkInDayFromDbDate(row.day), zonedIsoWithOffset(row.checkedInAt, event.timezone)]));
           return [
             rsvp.user?.name ?? rsvp.guestName ?? "",
             rsvp.user?.email ?? rsvp.guestEmail ?? "",
@@ -143,6 +160,7 @@ export async function GET(request: Request, context: RouteContext) {
             rsvp.checkedInAt?.toISOString() ?? "",
             `${origin}/ticket/${rsvp.checkInToken}`,
             ...fields.map((field) => answers.get(field.id) ?? ""),
+            ...days.map((day) => dayCheckIns.get(day.date) ?? ""),
             ...lists.map((list) => listCheckIns.get(list.id) ?? ""),
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
           ];

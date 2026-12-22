@@ -4,7 +4,8 @@ import { csvByteStream } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { attendeeEmailExportFilename } from "@/lib/attendeeEmailExport";
-import { attendeeBaseWhere, attendeeStatusWhere, parseAttendeeViewSearchParams } from "@/lib/attendeeListQuery";
+import { attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams } from "@/lib/attendeeListQuery";
+import { eventCheckInDays } from "@/lib/checkInDays";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,12 +41,13 @@ export async function GET(request: Request, context: RouteContext) {
   const view = parseAttendeeViewSearchParams(new URL(request.url).searchParams);
   if (!view) return missing();
 
-  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, organisationId: true, registrationMode: true } });
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, organisationId: true, registrationMode: true, dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true } });
   if (!event) return missing();
   if (!(await canManageRegistrationsFor({ userId, organisationId: event.organisationId, eventId: event.id }))) return missing();
 
   const base = attendeeBaseWhere({ kind: "event", eventId: event.id, organisationId: event.organisationId }, view, { teamMode: event.registrationMode === "TEAM" });
-  const where = { AND: [base, attendeeStatusWhere(view.status)] };
+  const day = attendeeCheckInDay(view.day, event.dailyCheckIn ? eventCheckInDays(event).map((entry) => entry.date) : null);
+  const where = { AND: [base, attendeeStatusWhere(view.status, day)] };
   await recordAuditEvent({
     action: "ATTENDEE_LIST_EXPORTED",
     actorUserId: userId,

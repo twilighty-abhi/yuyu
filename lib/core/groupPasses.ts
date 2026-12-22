@@ -13,6 +13,7 @@ import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/ph
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
 import { compareGroupEvents } from "@/lib/core/eventGroups";
 import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
+import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
 
 /**
@@ -32,8 +33,7 @@ import { generatePassManageToken, generateScanCode, generateViewToken, hashPassM
  * only in the outbox payload that emails it.
  */
 
-/** Bumped whenever the guardian consent wording on the registration form changes. */
-export const GUARDIAN_CONSENT_VERSION = "2026-12-1";
+export { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 /** One person per booking until registering others is built (docs/EVENT_GROUPS.md, "Planned"). */
 export const MAX_PEOPLE_PER_BOOKING_NOW = 1;
 

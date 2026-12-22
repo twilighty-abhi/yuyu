@@ -1,9 +1,14 @@
 import type { CheckInPreviewData, CheckInResultData, LookupRow } from "@/lib/core/checkin";
+import type { CheckInDay } from "@/lib/checkInDays";
 import { checkInPreviewSchema, checkInResultSchema, guestSchema } from "@/lib/mobile/schemas";
 
 /* Mobile check-in DTOs. The QR token used by the web print flow is never returned here. */
 
+/** Fields the desk core adds for events with per-day check-in (docs/DAILY_CHECK_IN.md). */
+type DayFields = { checkInDay?: CheckInDay | null; firstCheckedInAt?: string | null };
+
 export function toCheckInResult(data: CheckInResultData) {
+  const day = data as CheckInResultData & DayFields;
   return checkInResultSchema.parse({
     rsvpId: data.rsvpId,
     displayName: data.displayName,
@@ -14,6 +19,7 @@ export function toCheckInResult(data: CheckInResultData) {
     checkInDetails: data.checkInDetails,
     registrationDetails: data.registrationDetails.map(({ label, value }) => ({ label, value })),
     ...(data.teamName ? { teamName: data.teamName } : {}),
+    ...(day.checkInDay ? { checkInDay: { date: day.checkInDay.date, number: day.checkInDay.number, label: day.checkInDay.label }, firstCheckedInAt: day.firstCheckedInAt ?? null } : {}),
   });
 }
 

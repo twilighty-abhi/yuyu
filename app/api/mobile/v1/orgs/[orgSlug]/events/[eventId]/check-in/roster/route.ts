@@ -8,9 +8,13 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
   const result = await downloadOfflineCheckInRosterForUser(auth.userId, { organisationSlug: event.organisation.slug, eventId: event.event.id });
   if (!result.ok) return mobileActionError(result);
   if (!result.data) return mobileError("INTERNAL_ERROR");
+  const data = result.data;
   return mobileOk(rosterDtoSchema.parse({
-    generatedAt: result.data.generatedAt,
-    rows: result.data.rows.map((row) => ({
+    generatedAt: data.generatedAt,
+    ...(data.dailyCheckIn
+      ? { dailyCheckIn: true, checkInDays: data.checkInDays, rosterDay: data.rosterDay, timezone: data.timezone, checkInDayStartMinute: data.checkInDayStartMinute }
+      : {}),
+    rows: data.rows.map((row) => ({
       rsvpId: row.rsvpId,
       displayName: row.displayName,
       email: row.email,
@@ -19,6 +23,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       registeredAt: row.registeredAt,
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
+      ...(row.dayCheckIns ? { dayCheckIns: row.dayCheckIns } : {}),
       ticketToken: row.ticketToken,
       ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
       checkInDetails: row.checkInDetails,

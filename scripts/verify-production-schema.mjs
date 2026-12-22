@@ -219,6 +219,13 @@ try {
     ...(passConstraints.some((row) => row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]),
     ...["RSVP_eventId_passId_key", "Pass_scanCode_key", "Pass_viewToken_key", "PassBooking_manageTokenHash_key", "PassBooking_eventGroupId_contactEmail_key"].filter((name) => !passIndexNames.has(name)),
   );
+  // Per-occurrence series running-order delays (20270103000900_series_schedule_delay_occurrence).
+  const scheduleItemColumns = await prisma.$queryRaw`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'EventScheduleItem' AND column_name = 'delayInstanceId'
+  `;
+  if (scheduleItemColumns.length === 0) missing.push("EventScheduleItem.delayInstanceId");
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

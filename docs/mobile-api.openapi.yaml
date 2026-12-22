@@ -1846,7 +1846,7 @@ components:
                     startDateTime: { $ref: "#/components/schemas/DateTime" }
                     endDateTime: { $ref: "#/components/schemas/DateTime" }
                     delayMinutes: { type: integer, description: The session's stored live delay (what the delay control sets); planned times are unchanged. }
-                    effectiveStartDateTime: { $ref: "#/components/schemas/DateTime", description: "Planned start shifted by the delays of earlier sessions in the same track (as on the public page)" }
+                    effectiveStartDateTime: { $ref: "#/components/schemas/DateTime", description: "Planned start shifted by the delays of earlier sessions in the same track, less any break that absorbs them (as on the public page)" }
                     effectiveEndDateTime: { $ref: "#/components/schemas/DateTime" }
                     speakers: { type: array, items: { $ref: "#/components/schemas/ScheduleSpeaker" } }
 

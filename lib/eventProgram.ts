@@ -8,12 +8,17 @@ export type EventProgramSession = {
 };
 
 /**
- * Planned times remain immutable. A session's delay is accumulated only after
- * its own effective time is calculated, so it shifts later sessions in the
- * same programme track without changing planned times in any track.
+ * Planned times remain immutable. A session's `delayMinutes` is how late it
+ * runs (it overran); the lateness carries to the next sessions of the same
+ * programme track, but only as far as it really reaches: a session starts at
+ * the later of its planned time and the previous session's effective end. A
+ * break or the night between two days absorbs a delay, so a 45-minute overrun
+ * at the end of day 1 doesn't move day 2's first session. Sessions that
+ * overlap their predecessor (planned in parallel within one track) carry the
+ * previous lateness unchanged.
  */
 export function effectiveEventProgram<T extends EventProgramSession>(sessions: T[]) {
-  const cumulativeDelayByTrack = new Map<string, number>();
+  const previousByTrack = new Map<string, { plannedEnd: number; lateMinutes: number }>();
   return [...sessions]
     .sort((a, b) => a.startDateTime.getTime() - b.startDateTime.getTime() || a.sortOrder - b.sortOrder)
     .map((session) => {
@@ -21,7 +26,7 @@ export function effectiveEventProgram<T extends EventProgramSession>(sessions: T
       // the new field until their database migration has been applied.
       const delayMinutes = Number.isFinite(session.delayMinutes) ? session.delayMinutes : 0;
       const trackId = session.trackId || "legacy-default-track";
-      const cumulativeDelayMinutes = cumulativeDelayByTrack.get(trackId) ?? 0;
+      const cumulativeDelayMinutes = carriedLateness(previousByTrack.get(trackId), session.startDateTime.getTime());
       const effectiveStartDateTime = new Date(
         session.startDateTime.getTime() + cumulativeDelayMinutes * 60_000,
       );
@@ -35,9 +40,20 @@ export function effectiveEventProgram<T extends EventProgramSession>(sessions: T
         effectiveStartDateTime,
         effectiveEndDateTime,
       };
-      cumulativeDelayByTrack.set(trackId, cumulativeDelayMinutes + delayMinutes);
+      previousByTrack.set(trackId, { plannedEnd: session.endDateTime.getTime(), lateMinutes: cumulativeDelayMinutes + delayMinutes });
       return result;
     });
+}
+
+/**
+ * Minutes a session starts late, given the previous session in its track:
+ * that session's lateness at its end, less the planned gap between them.
+ * Equivalent to `max(plannedStart, previousEffectiveEnd) - plannedStart`.
+ */
+export function carriedLateness(previous: { plannedEnd: number; lateMinutes: number } | undefined, plannedStart: number) {
+  if (!previous || previous.lateMinutes <= 0) return 0;
+  const gapMinutes = Math.max(0, (plannedStart - previous.plannedEnd) / 60_000);
+  return Math.max(0, Math.round(previous.lateMinutes - gapMinutes));
 }
 
 export function conflictingTrackSessionIds<T extends Pick<EventProgramSession, "id" | "trackId" | "startDateTime" | "endDateTime">>(sessions: T[]) {

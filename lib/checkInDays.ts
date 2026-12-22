@@ -75,16 +75,28 @@ function daysBetween(from: CheckInDayDate, to: CheckInDayDate): number {
   return Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86_400_000);
 }
 
+function localDateOf(parts: { year: number; month: number; day: number }): CheckInDayDate {
+  return `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
 /** The operating day an instant falls on, in the event's time zone. */
 export function operatingDayOf(instant: Date | string, timeZone: string, dayStartMinute?: number | null): CheckInDayDate {
   const at = new Date(instant);
   const parts = localParts(at, timeZone);
-  const date = `${String(parts.year).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  const date = localDateOf(parts);
   return parts.minutes < clampDayStart(dayStartMinute) ? addCheckInDays(date, -1) : date;
 }
 
+/**
+ * Day 1 is the local calendar date the event starts on. An event that starts
+ * before the day-start time (say 02:00, or 09:00 with days starting at 10:00)
+ * would otherwise get a phantom Day 1 on the previous date; scans before the
+ * day-start on that first date still clamp to Day 1.
+ */
 function firstAndLast(event: CheckInDayEvent): { first: CheckInDayDate; last: CheckInDayDate } {
-  const first = operatingDayOf(event.startDateTime, event.timezone, event.checkInDayStartMinute);
+  const startOperating = operatingDayOf(event.startDateTime, event.timezone, event.checkInDayStartMinute);
+  const startLocal = localDateOf(localParts(new Date(event.startDateTime), event.timezone));
+  const first = startLocal > startOperating ? startLocal : startOperating;
   const end = new Date(new Date(event.endDateTime).getTime() - 1);
   const last = operatingDayOf(end, event.timezone, event.checkInDayStartMinute);
   return { first, last: last < first ? first : last };

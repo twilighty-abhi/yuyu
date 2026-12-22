@@ -106,3 +106,32 @@ describe("current day", () => {
     expect(resolveCheckInDay({ ...twoDays, dailyCheckIn: true }, "yesterday", now)).toEqual({ ok: false, error: "Pick a day of this event." });
   });
 });
+
+describe("Day 1 is the local date the event starts", () => {
+  it("has no phantom previous day when the day start is after the event's start time", () => {
+    // 09:00–17:00 Kolkata on Sat 6 Mar 2027, days starting at 10:00.
+    const oneDay = {
+      startDateTime: new Date("2027-03-06T03:30:00Z"),
+      endDateTime: new Date("2027-03-06T11:30:00Z"),
+      timezone: "Asia/Kolkata",
+      checkInDayStartMinute: 600,
+    };
+    expect(eventCheckInDays(oneDay).map((day) => day.date)).toEqual(["2027-03-06"]);
+    expect(isDailyCheckInEligible(oneDay)).toBe(false);
+    expect(dailyCheckInIneligibility(oneDay)).toBe("The event runs on one day.");
+    // A scan at 09:30, before the 10:00 day start, clamps to Day 1.
+    expect(checkInDayForInstant(oneDay, new Date("2027-03-06T04:00:00Z")).date).toBe("2027-03-06");
+  });
+
+  it("starts at 02:00 on its own date with the 04:00 default", () => {
+    const night = {
+      startDateTime: new Date("2027-03-05T20:30:00Z"), // 02:00 Sat 6 Mar Kolkata
+      endDateTime: new Date("2027-03-07T12:30:00Z"), // 18:00 Sun 7 Mar
+      timezone: "Asia/Kolkata",
+      checkInDayStartMinute: 240,
+    };
+    expect(eventCheckInDays(night).map((day) => day.label)).toEqual(["Day 1 · Sat 6 Mar", "Day 2 · Sun 7 Mar"]);
+    // 03:00 on 6 Mar is still before the day start but counts for Day 1.
+    expect(checkInDayForInstant(night, new Date("2027-03-05T21:30:00Z")).number).toBe(1);
+  });
+});

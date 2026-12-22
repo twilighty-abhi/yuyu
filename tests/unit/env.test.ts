@@ -69,4 +69,14 @@ describe("production environment validation", () => {
     process.env.ALLOWED_EMBED_ORIGINS = "https://host.example.test/path";
     expect(validateRuntimeEnvironment).toThrow(/ALLOWED_EMBED_ORIGINS/);
   });
+  it("refuses to start with a TRUSTED_PROXY_HOPS that is not a whole number from 1 to 10", () => {
+    for (const hops of ["1", "2", "10", " 3 ", ""]) {
+      process.env.TRUSTED_PROXY_HOPS = hops;
+      expect(validateRuntimeEnvironment, JSON.stringify(hops)).not.toThrow();
+    }
+    for (const hops of ["0", "-1", "11", "1.5", "two", "+2"]) {
+      process.env.TRUSTED_PROXY_HOPS = hops;
+      expect(validateRuntimeEnvironment, hops).toThrow(/TRUSTED_PROXY_HOPS/);
+    }
+  });
 });

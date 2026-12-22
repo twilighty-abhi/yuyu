@@ -169,7 +169,7 @@ function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
     <section aria-labelledby="checkin-settings-title" className={cardClass}>
       <div className="flex items-center gap-1">
         <h2 id="checkin-settings-title" className="text-h4 text-ink">Check-in settings</h2>
-        <HelpLink article="check-in/check-in-desk" />
+        <HelpLink article="check-in/daily-check-in" />
       </div>
       <DailyCheckInSettings organisationSlug={organisation.slug} eventId={event.id} enabled={event.dailyCheckIn} dayStartMinute={event.checkInDayStartMinute} ineligibleReason={ineligible} />
     </section>

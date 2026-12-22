@@ -58,8 +58,33 @@ describe("proxy rate limits", () => {
     expect(mocks.identity).not.toHaveBeenCalled();
   });
 
-  it("does not look up an identity for ordinary page loads", async () => {
+  it("does not look up an identity for anonymous page loads", async () => {
     await proxy(api("/acme/launch"));
     expect(mocks.identity).not.toHaveBeenCalled();
+    expect(buckets()).toEqual(["page"]);
+  });
+
+  it("limits /discover as a page and a search, and router prefetches of it only as prefetches", async () => {
+    await proxy(api("/discover"));
+    expect(buckets()).toEqual(["page", "search"]);
+    vi.clearAllMocks();
+    mocks.checkRateLimit.mockResolvedValue(true);
+    await proxy(new NextRequest("https://events.example.test/discover", { headers: { rsc: "1", "next-router-prefetch": "1" } }));
+    expect(buckets()).toEqual(["pagePrefetch"]);
+    vi.clearAllMocks();
+    mocks.checkRateLimit.mockResolvedValue(true);
+    // Any other prefetch-like header is an ordinary render and pays the search limit.
+    await proxy(new NextRequest("https://events.example.test/discover", { headers: { purpose: "prefetch" } }));
+    expect(buckets()).toEqual(["page", "search"]);
+  });
+
+  it("limits mobile API traffic per access token under the per-IP ceiling", async () => {
+    mocks.identity.mockResolvedValue("mobile:0123456789abcdef0123456789abcdef");
+    await proxy(api("/api/mobile/v1/orgs/acme/events"));
+    expect(mocks.checkRateLimitById.mock.calls).toEqual([
+      ["globalVerified", "mobile:0123456789abcdef0123456789abcdef"],
+      ["verifiedIp", "ip:203.0.113.20"],
+    ]);
+    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
   });
 });

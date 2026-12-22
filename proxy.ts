@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 import crypto from "crypto";
 import { checkRateLimit, checkRateLimitById, getClientIp } from "@/lib/rateLimit";
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
+import { SESSION_COOKIE_PATTERN } from "@/lib/sessionCookieName";
+import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -20,6 +22,73 @@ function tooManyText() {
     status: 429,
     headers: { "Retry-After": "60", "Cache-Control": "no-store" },
   });
+}
+
+/**
+ * What a page URL serves: reads (GET, HEAD), Server Actions and form posts
+ * (POST), and OPTIONS, which Next answers itself. For any other method Next
+ * would render the page as if it were a GET. (TRACE never reaches this code:
+ * the runtime cannot represent it, so the edge has to refuse it.)
+ */
+const PAGE_METHODS = new Set(["GET", "HEAD", "POST", "OPTIONS"]);
+
+function methodNotAllowed() {
+  return new NextResponse("Method not allowed.", {
+    status: 405,
+    headers: { Allow: "GET, HEAD, POST, OPTIONS", "Cache-Control": "no-store" },
+  });
+}
+
+function forbiddenOrigin() {
+  return new NextResponse("Forbidden.", { status: 403, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * Whether a Server Action (or other page POST) may run for this `Origin`.
+ * Next's own check compares the origin with `X-Forwarded-Host`, which a proxy
+ * may pass on from the client, and ignores the scheme. In production the
+ * origin must instead be the canonical `NEXT_PUBLIC_BASE_URL` origin, or a
+ * host listed in `ALLOWED_ACTION_ORIGINS` on the same scheme. A request
+ * without `Origin` (no browser sends a cross-site POST without one) is left
+ * to Next's check. The CI production-build test mode also accepts the
+ * request's own host, because its browser uses a loopback address.
+ */
+function isAllowedActionOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (origin === null) return true;
+  if (process.env.NODE_ENV !== "production") return true;
+  let canonical: URL;
+  try {
+    canonical = new URL(process.env.NEXT_PUBLIC_BASE_URL ?? "");
+  } catch {
+    // Production start-up requires the canonical address; without it Next's check stands alone.
+    return true;
+  }
+  if (origin === canonical.origin) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin) return false;
+  const host = parsed.host.toLowerCase();
+  if (parsed.protocol === canonical.protocol && allowedActionHosts().some((pattern) => hostMatches(host, pattern))) return true;
+  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  return insecureCiTest && host === (request.headers.get("host") ?? "").toLowerCase();
+}
+
+/** `ALLOWED_ACTION_ORIGINS`: hosts in Next's `serverActions.allowedOrigins` form (`cdn.example.com`, `*.example.com`). */
+function allowedActionHosts(): string[] {
+  return (process.env.ALLOWED_ACTION_ORIGINS ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function hostMatches(host: string, pattern: string): boolean {
+  if (pattern.startsWith("*.")) return host.endsWith(pattern.slice(1)) && host.length > pattern.length - 1;
+  return host === pattern;
 }
 
 function allowedEmbedAncestors() {
@@ -63,7 +132,29 @@ function isNoStorePage(pathname: string): boolean {
  * stored either.
  */
 function hasSessionCookie(request: NextRequest): boolean {
-  return request.cookies.getAll().some(({ name }) => /^(?:__Secure-)?yuyu\.session-token\.v2(?:\.\d+)?$/.test(name));
+  return request.cookies.getAll().some(({ name }) => SESSION_COOKIE_PATTERN.test(name));
+}
+
+/**
+ * Files served by name: the root metadata files, the service worker and the
+ * `public/` folder (`public/brand` images also appear in emails). The landing
+ * page alone loads dozens, so they don't count as page renders, and Next sets
+ * their caching itself. Any other path, dotted or not, is a page or a
+ * not-found render.
+ */
+function isPublicFile(pathname: string): boolean {
+  return /^\/(?:robots\.txt|sitemap\.xml|manifest\.webmanifest|icon\.svg|apple-icon\.png|sw\.js|file\.svg|globe\.svg|next\.svg|vercel\.svg|window\.svg)$/.test(pathname)
+    || /^\/(?:brand|landing|help)\/(?:[\w.-]+\/)*[\w-]+\.(?:png|svg|ttf|txt|webp|jpe?g)$/.test(pathname);
+}
+
+/** Generated share images (`/{org}/{event}/opengraph-image`, `twitter-image`): rendered per request, cached by their route. */
+function isMetadataImage(pathname: string): boolean {
+  return /\/(?:opengraph|twitter)-image(?:-[\w-]+)?$/.test(pathname);
+}
+
+/** A request Next answers with the route tree only (parse-request-headers in Next), without rendering the page body. */
+function isRouterPrefetch(request: NextRequest): boolean {
+  return request.headers.get("rsc") === "1" && request.headers.get("next-router-prefetch") === "1";
 }
 
 /**
@@ -82,10 +173,23 @@ async function withinLimit(request: NextRequest, identity: string | null, anonym
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  // Route handlers live under `/api/`. A page path that only starts with the
+  // letters "api" (an organisation slug such as `apidays`) is a page and gets
+  // the page headers and limits below.
+  const isApiRoute = pathname === "/api" || pathname.startsWith("/api/");
+  // Route handlers answer 405 themselves for methods they do not export.
+  // Everything else is a page or a GET-only file: refuse PUT, DELETE, PATCH,
+  // PROPFIND and the like before any limiter or render runs.
+  if (!isApiRoute && !PAGE_METHODS.has(request.method)) return methodNotAllowed();
+
   // Only the dedicated, public embed route may be placed in another site's
   // frame. Every normal application page remains protected from clickjacking.
   const isEmbedPage = /^\/embed\/[^/]+\/[^/]+$/.test(pathname);
   const embedAncestors = isEmbedPage ? allowedEmbedAncestors() : [];
+
+  // Every POST to a page is a Server Action (with or without JavaScript):
+  // refuse a foreign Origin before anything else runs.
+  if (request.method === "POST" && !isApiRoute && !isAllowedActionOrigin(request)) return forbiddenOrigin();
 
   // Server Actions post to page URLs, not /api. Apply one distributed ceiling
   // before any action-specific subject/IP limits run in the action itself.
@@ -93,13 +197,24 @@ export async function proxy(request: NextRequest) {
   // under a wider per-IP ceiling, so many check-in desks on one venue network
   // don't throttle each other; anonymous requests keep the per-IP bucket.
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
-  const isLimitedApi = pathname.startsWith("/api") && pathname !== "/api/health";
-  const identity = isServerAction || isLimitedApi ? await verifiedRateLimitIdentity(request) : null;
+  const isLimitedApi = isApiRoute && pathname !== "/api/health";
+  // Anonymous page renders are limited per address; a verified session or
+  // station is exempt, so only look it up when such a cookie is present.
+  const isPageRead = !isApiRoute && (request.method === "GET" || request.method === "HEAD") && !isPublicFile(pathname);
+  const mayBeVerified = hasSessionCookie(request) || request.cookies.has(CHECK_IN_STATION_COOKIE);
+  const identity = isServerAction || isLimitedApi || (isPageRead && mayBeVerified) ? await verifiedRateLimitIdentity(request) : null;
   if (isServerAction) {
     if (!(await withinLimit(request, identity, "action", "actionVerified"))) return tooMany();
   }
 
-  if (pathname === "/discover") {
+  if (isPageRead && !identity) {
+    // The router prefetches linked pages; Next answers those with the route
+    // tree only, so they have their own, wider ceiling instead of using up
+    // the visitor's page allowance.
+    if (!(await checkRateLimit(request, isRouterPrefetch(request) ? "pagePrefetch" : "page"))) return tooManyText();
+  }
+
+  if (pathname === "/discover" && !isRouterPrefetch(request)) {
     if (!(await checkRateLimit(request, "search"))) return tooManyText();
   }
 
@@ -151,7 +266,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname.startsWith("/api")) {
+  if (isApiRoute) {
     const response = NextResponse.next();
     response.headers.set("X-Frame-Options", "DENY");
     return response;
@@ -166,9 +281,14 @@ export async function proxy(request: NextRequest) {
     `frame-ancestors ${isEmbedPage && embedAncestors.length > 0 ? embedAncestors.join(" ") : "'none'"}`,
     "frame-src https://maps.google.com https://www.google.com",
     "form-action 'self'",
+    // Images stay open to HTTPS: the email design preview (a srcdoc frame
+    // under this policy) shows organiser-chosen image URLs, and profile photos
+    // may come from Google or Gravatar.
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https:",
-    "connect-src 'self' https:",
+    // The browser code only talks to this origin (no direct storage uploads,
+    // analytics or third-party APIs), so scripts can't send data elsewhere.
+    "connect-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ""}`,
     // MUI/Emotion emits runtime style tags and attributes. A nonce combined
     // with unsafe-inline causes browsers to ignore unsafe-inline entirely.
@@ -181,19 +301,33 @@ export async function proxy(request: NextRequest) {
   requestHeaders.set("x-nonce", nonce);
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
-  // Cloudflare Email Address Obfuscation injects an unsigned decoder script
-  // after this CSP has been generated. Its script is intentionally blocked by
-  // the per-request nonce policy, so instruct intermediaries not to transform
-  // application HTML.
   // Bearer-capability pages (ticket, team management and join links, solo
   // submission links, attendance confirmation links, crew sign-up links,
-  // invitations, password
-  // reset and email verification; docs/TEAMS.md, docs/HACKATHON.md), signed-in
-  // areas and any signed-in request must never be stored by a browser or
-  // shared cache. This header replaces Next's own `private, no-store` in
-  // production, so say it here.
-  response.headers.set("Cache-Control", isNoStorePage(pathname) || hasSessionCookie(request) ? "private, no-cache, no-store, max-age=0, must-revalidate, no-transform" : "no-transform");
-  if (!isEmbedPage) response.headers.set("X-Frame-Options", "DENY");
+  // invitations, password reset and email verification; docs/TEAMS.md,
+  // docs/HACKATHON.md), signed-in areas and any signed-in request must never
+  // be stored by a browser or shared cache. This header replaces Next's own
+  // `private, no-store` in production, so say it here.
+  // Other pages get `no-transform`: Cloudflare Email Address Obfuscation
+  // injects an unsigned decoder script after this CSP has been generated, and
+  // the per-request nonce policy blocks it, so intermediaries must not
+  // transform application HTML. Public files and generated share images
+  // keep the caching Next and their route give them, except the
+  // service worker, which must never be cached after a deployment.
+  if (isNoStorePage(pathname) || hasSessionCookie(request)) {
+    response.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate, no-transform");
+  } else if (pathname === "/sw.js") {
+    response.headers.set("Cache-Control", "no-cache, no-store, must-revalidate, no-transform");
+  } else if (!isPublicFile(pathname) && !isMetadataImage(pathname)) {
+    response.headers.set("Cache-Control", "no-transform");
+  }
+  if (!isEmbedPage) {
+    response.headers.set("X-Frame-Options", "DENY");
+    // Pages keep other sites' windows out of their browsing context group and
+    // can't be loaded as a cross-site resource. Public files (brand images in
+    // emails) and share images stay loadable from anywhere.
+    response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    if (!isPublicFile(pathname) && !isMetadataImage(pathname)) response.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  }
   return response;
 }
 
@@ -201,12 +335,15 @@ export const config = {
   matcher: [
     "/api/:path*",
     "/search",
-    {
-      source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
+    // Server Actions post to any URL and are identified by this header, so
+    // their origin check and ceiling must not depend on the path.
+    { source: "/:path*", has: [{ type: "header", key: "next-action" }] },
+    // Every other request except real static assets. The exclusions are
+    // anchored to a path boundary: unanchored, `api` and `favicon.ico` also
+    // matched organisation slugs such as `apidays` or `favicon-icons`. There
+    // is no exception for prefetch headers: a client chooses its own headers,
+    // and a request that skips the proxy is answered without the CSP, frame
+    // and cache headers and without the limits above.
+    "/((?!api/|_next/static/|_next/image/|_next/image$|favicon\\.ico$).*)",
   ],
 };

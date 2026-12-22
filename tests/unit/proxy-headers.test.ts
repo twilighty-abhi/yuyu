@@ -71,11 +71,61 @@ describe("capability page caching", () => {
   });
 
   it("marks any page no-store for a signed-in request", async () => {
-    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc"]) {
+    for (const cookie of ["yuyu.session-token.v2=abc", "__Secure-yuyu.session-token.v2.0=abc", "__Host-yuyu.session-token.v2=abc"]) {
       const response = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie } }));
       expect(response.headers.get("cache-control"), cookie).toContain("no-store");
     }
     const other = await proxy(new NextRequest("https://events.example.test/acme/launch", { headers: { cookie: "theme=dark" } }));
     expect(other.headers.get("cache-control")).toBe("no-transform");
+  });
+});
+
+describe("caching of files and generated images", () => {
+  it("never lets the service worker be cached after a deployment", async () => {
+    const response = await proxy(new NextRequest("https://events.example.test/sw.js"));
+    expect(response.headers.get("cache-control")).toBe("no-cache, no-store, must-revalidate, no-transform");
+  });
+
+  it("leaves Next's own caching on public files and share images", async () => {
+    for (const path of ["/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/icon.svg", "/brand/email-lockup.png", "/landing/hero-cover-dots.svg", "/acme/launch/opengraph-image", "/acme/launch/twitter-image", "/acme/i/inst_1/opengraph-image"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBeNull();
+    }
+  });
+
+  it("still marks them no-store for a signed-in request", async () => {
+    const response = await proxy(new NextRequest("https://events.example.test/acme/launch/opengraph-image", { headers: { cookie: "yuyu.session-token.v2=abc" } }));
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  });
+});
+
+describe("cross-origin isolation and content policy", () => {
+  it("keeps pages out of other sites' windows and resource loads", async () => {
+    const page = await proxy(new NextRequest("https://events.example.test/acme/launch"));
+    expect(page.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(page.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  });
+
+  it("leaves the embed route, email images and share images loadable elsewhere", async () => {
+    const embedded = await proxy(new NextRequest("https://events.example.test/embed/acme/launch"));
+    expect(embedded.headers.get("cross-origin-opener-policy")).toBeNull();
+    expect(embedded.headers.get("cross-origin-resource-policy")).toBeNull();
+    for (const path of ["/brand/email-lockup.png", "/acme/launch/opengraph-image"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cross-origin-resource-policy"), path).toBeNull();
+    }
+  });
+
+  it("lets page scripts connect only to this origin", async () => {
+    const page = await proxy(new NextRequest("https://events.example.test/acme/launch"));
+    const csp = page.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("connect-src 'self';");
+    expect(csp).not.toMatch(/connect-src[^;]*https:/);
+  });
+
+  it("gives an organisation whose slug starts with api the page headers", async () => {
+    const response = await proxy(new NextRequest("https://events.example.test/apidays/launch"));
+    expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
   });
 });

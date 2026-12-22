@@ -2,6 +2,8 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import { decode } from "next-auth/jwt";
 import { CHECK_IN_STATION_COOKIE, readSignedStationProof, stationRateLimitKey } from "@/lib/stationProofSignature";
+import { SESSION_COOKIE_PATTERN } from "@/lib/sessionCookieName";
+import { hashMobileToken, parseMobileBearer } from "@/lib/mobile/tokens";
 
 /*
  * Who a request is, for proxy.ts rate limiting only (docs/SECURITY.md, "Rate
@@ -12,15 +14,20 @@ import { CHECK_IN_STATION_COOKIE, readSignedStationProof, stationRateLimitKey } 
  * random cookie never earns its own bucket: anything that fails to verify,
  * including a misconfigured secret, is treated as anonymous and stays on the
  * strict per-IP limits. This never authorises anything.
+ *
+ * Mobile API access tokens (`/api/mobile/v1/**` only) are opaque and can't be
+ * checked without the database, so a well-formed one earns a bucket keyed by
+ * its digest without being verified: a made-up token gains its own bucket
+ * but nothing else (the route still authenticates it and applies the
+ * per-user `mobileApi` limit), and every bucket stays under proxy.ts's
+ * per-IP `verifiedIp` ceiling.
  */
-
-const SESSION_COOKIE = /^((?:__Secure-)?yuyu\.session-token\.v2)(?:\.(\d+))?$/;
 
 /** The Auth.js session token, reassembling a chunked cookie (`name.0`, `name.1`, ...). */
 function sessionToken(request: NextRequest): { salt: string; token: string } | null {
   const groups = new Map<string, Array<{ index: number; value: string }>>();
   for (const { name, value } of request.cookies.getAll()) {
-    const match = SESSION_COOKIE.exec(name);
+    const match = SESSION_COOKIE_PATTERN.exec(name);
     if (!match) continue;
     const list = groups.get(match[1]!) ?? [];
     list.push({ index: match[2] === undefined ? -1 : Number(match[2]), value });
@@ -49,9 +56,17 @@ async function verifiedUserKey(request: NextRequest): Promise<string | null> {
   }
 }
 
-/** A verified per-user or per-station rate-limit key, or null for anonymous traffic. */
+function isMobileApiPath(pathname: string) {
+  return pathname.startsWith("/api/mobile/v1/");
+}
+
+/** A per-user, per-station or per-mobile-session rate-limit key, or null for anonymous traffic. */
 export async function verifiedRateLimitIdentity(request: NextRequest): Promise<string | null> {
   const station = readSignedStationProof(request.cookies.get(CHECK_IN_STATION_COOKIE)?.value);
   if (station) return stationRateLimitKey(station);
+  if (isMobileApiPath(request.nextUrl.pathname)) {
+    const bearer = parseMobileBearer(request.headers.get("authorization"));
+    if (bearer) return `mobile:${hashMobileToken(bearer).slice(0, 32)}`;
+  }
   return verifiedUserKey(request);
 }

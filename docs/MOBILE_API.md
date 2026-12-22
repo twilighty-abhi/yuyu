@@ -342,7 +342,10 @@ may see the event (the audience rule of `GET /public/events/:orgSlug/:eventSlug`
 send the bearer token for an invite-only event). Submit with the existing
 `POST /api/feedback`, **with the bearer token**: it opens an invite-only
 event's form, and on a certificate form the signed-in user's own confirmed
-registration gets the certificate token in the response. Without the bearer
+registration gets the certificate token in the response (or, when the form gives
+certificates only to guests who checked in and this guest did not,
+`"certificateNotice": "checked-in-only"` with a null token; the feedback is
+still stored). Without the bearer
 the answer for an invite-only event is the same 400 as for an event without
 an open form, and a typed `email` never returns a token: every address gets
 the same answer and a matching registration's own address is emailed a link

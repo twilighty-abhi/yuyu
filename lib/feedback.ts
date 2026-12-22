@@ -9,7 +9,7 @@ import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { resolvePublicEventAccessForUser } from "@/lib/publicEventAccess";
 import { checkRateLimitById } from "@/lib/rateLimit";
 import { readFeedbackCertificateClaim } from "@/lib/feedbackCertificateClaim";
-import { enqueueFeedbackCertificateMail, isCertificateEligible } from "@/lib/feedbackCertificateMail";
+import { enqueueFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND, isCertificateEligible } from "@/lib/feedbackCertificateMail";
 import {
   isValidInternationalPhone,
   normalizeInternationalPhone,
@@ -175,7 +175,32 @@ export async function feedbackCertificateIdentity(eventId: string, input: { view
 }
 
 const NOT_OPEN = "Feedback is not open for this event.";
-const CHECKED_IN_ONLY = "Certificates for this event are only for guests who checked in. Ask the organiser if you think this is wrong.";
+
+/** What a submission returns: the certificate token when one was issued, and why not when the guest was identified but is not eligible. */
+export type FeedbackSubmitResult = { certificateToken: string | null; certificateNotice?: "checked-in-only" };
+
+/** How recently an unclaimed certificate link to the same mailbox for the same event stops another one being sent. */
+const PENDING_LINK_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function mailboxKey(address: string, eventId: string) {
+  return `mail:${crypto.createHash("sha256").update(address.trim().toLowerCase()).digest("hex").slice(0, 32)}:${eventId}`;
+}
+
+/**
+ * Whether a certificate link sent to this mailbox for this event in the last
+ * day is still unclaimed. Run for every typed address (a mailbox nobody
+ * registered simply has no rows), so the work does not depend on a match.
+ */
+async function hasPendingCertificateLink(address: string, eventId: string) {
+  const rows = await prisma.outboxMessage.findMany({
+    where: { kind: FEEDBACK_CERTIFICATE_OUTBOX_KIND, createdAt: { gte: new Date(Date.now() - PENDING_LINK_WINDOW_MS) }, payload: { path: ["to"], equals: address } },
+    select: { payload: true },
+    take: 20,
+  });
+  const responseIds = rows.map((row) => (row.payload as { responseId?: unknown } | null)?.responseId).filter((id): id is string => typeof id === "string");
+  if (responseIds.length === 0) return false;
+  return (await prisma.eventFeedbackResponse.count({ where: { id: { in: responseIds }, rsvpId: null, form: { eventId } } })) > 0;
+}
 
 /**
  * Submit repeatable feedback. On a form without certificates every response
@@ -183,6 +208,9 @@ const CHECKED_IN_ONLY = "Certificates for this event are only for guests who che
  * - a personal feedback link (`ticketToken`) or the signed-in viewer's own
  *   registration identifies the guest: the response is linked and the
  *   certificate token is returned at once;
+ *   An identified guest who may not have a certificate ("only for guests who
+ *   checked in") keeps their feedback: it is stored without identity and the
+ *   answer says why there is no certificate;
  * - otherwise the typed e-mail never identifies anyone. The answers are stored
  *   without identity, every address gets the same answer, and when the
  *   address belongs to an eligible registration, that address is sent a link
@@ -193,7 +221,7 @@ const CHECKED_IN_ONLY = "Certificates for this event are only for guests who che
  * case and is otherwise never stored. An event the caller may not see answers
  * exactly like an event that does not exist.
  */
-export async function submitFeedback(input: unknown, options: { viewerUserId?: string | null } = {}): Promise<ActionResult<{ certificateToken: string | null }>> {
+export async function submitFeedback(input: unknown, options: { viewerUserId?: string | null } = {}): Promise<ActionResult<FeedbackSubmitResult>> {
   const parsed = submissionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Complete the feedback form and try again." };
   const viewerUserId = options.viewerUserId ?? null;
@@ -206,9 +234,9 @@ export async function submitFeedback(input: unknown, options: { viewerUserId?: s
   const formId = event.feedbackForm.id;
   let createdResponseId: string | null = null;
   let mail: { to: string; responseId: string; rsvpId: string } | null = null;
-  let mailSubject: string | null = null;
+  let mailTo: string | null = null;
   try {
-    const result = await prisma.$transaction(async (tx): Promise<ActionResult<{ certificateToken: string | null }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<ActionResult<FeedbackSubmitResult>> => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
       await tx.$queryRaw`SELECT "id" FROM "EventFeedbackForm" WHERE "id" = ${formId} FOR UPDATE`;
       const currentEvent = await tx.event.findUnique({ where: { id: event.id }, select: { status: true } });
@@ -221,19 +249,22 @@ export async function submitFeedback(input: unknown, options: { viewerUserId?: s
       if ("error" in normalized) return { ok: false, error: normalized.error };
       let rsvpId: string | null = null;
       let emailMatch: { id: string; to: string } | null = null;
+      let certificateNotice: FeedbackSubmitResult["certificateNotice"];
       if (form.certificateEnabled) {
         const identified = ticketToken
           ? await findFeedbackTicket(event.id, ticketToken, tx)
           : await findOwnFeedbackRegistration(event.id, viewerUserId, tx);
         if (ticketToken && !identified) return { ok: false, error: "This personal feedback link no longer works. Open the link from your ticket or your latest email." };
         if (identified) {
-          if (!isCertificateEligible(identified, form)) return { ok: false, error: CHECKED_IN_ONLY };
-          rsvpId = identified.id;
+          // The switch limits certificates, never feedback: keep the answers, without identity.
+          if (isCertificateEligible(identified, form)) rsvpId = identified.id;
+          else certificateNotice = "checked-in-only";
         } else {
           const email = parsed.data.email?.trim().toLowerCase();
           if (!email) return { ok: false, error: "Enter the email you registered with, so we can send you the certificate." };
           emailMatch = await eligibleRegistrationByEmail(tx, event.id, email, form);
-          mailSubject = emailMatch ? `rsvp:${emailMatch.id}` : `email:${crypto.createHash("sha256").update(email).digest("hex").slice(0, 32)}`;
+          // The mailbox the link would go to: the registration's own address, else the typed one (never mailed).
+          mailTo = emailMatch?.to ?? email;
         }
       }
       const certificateToken = rsvpId ? crypto.randomBytes(32).toString("hex") : null;
@@ -249,16 +280,18 @@ export async function submitFeedback(input: unknown, options: { viewerUserId?: s
       });
       createdResponseId = created.id;
       if (emailMatch) mail = { to: emailMatch.to, responseId: created.id, rsvpId: emailMatch.id };
-      return { ok: true, data: { certificateToken } };
+      return { ok: true, data: certificateNotice ? { certificateToken, certificateNotice } : { certificateToken } };
     });
     if (result.ok && createdResponseId) emitWebhookEvent({ type: "feedback.submitted", feedbackResponseId: createdResponseId });
     // The same steps for every address, so neither the answer nor its timing
-    // says whether the address is registered. At most a few links per
-    // registration per hour, so the form cannot flood someone's inbox.
-    if (result.ok && mailSubject) {
-      const allowed = await checkRateLimitById("certificateMail", mailSubject).catch(() => false);
-      const pending = mail as { to: string; responseId: string; rsvpId: string } | null;
-      if (allowed && pending) await enqueueFeedbackCertificateMail(prisma, pending).catch(() => console.error("[feedback] certificate email could not be queued"));
+    // says whether the address is registered. No new link while one sent in
+    // the last day is unclaimed, and at most three a day per mailbox and
+    // event, so the form cannot be used to flood someone's inbox.
+    if (result.ok && mailTo) {
+      const pendingLink = await hasPendingCertificateLink(mailTo, event.id).catch(() => true);
+      const allowed = !pendingLink && await checkRateLimitById("certificateMail", mailboxKey(mailTo, event.id)).catch(() => false);
+      const queued = mail as { to: string; responseId: string; rsvpId: string } | null;
+      if (allowed && queued) await enqueueFeedbackCertificateMail(prisma, queued).catch(() => console.error("[feedback] certificate email could not be queued"));
     }
     return result;
   } catch {

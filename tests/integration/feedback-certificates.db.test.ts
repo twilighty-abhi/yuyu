@@ -84,9 +84,11 @@ describe.sequential("certificate feedback is bound to a capability the guest hol
     expect(known).toEqual(unknown);
   });
 
-  it("queues the certificate link only for a registered address, to that registration's own address", async () => {
+  it("queues the certificate link only for a registered address, to that registration's own address, once while it is unclaimed", async () => {
     const rows = await queued();
     expect(rows.length).toBeGreaterThan(0);
+    // The guest's address was typed twice; the second time the first link was still unclaimed.
+    expect(rows.filter((row) => (row.payload as { rsvpId: string }).rsvpId === rsvps.guest.id)).toHaveLength(1);
     for (const row of rows) {
       const payload = row.payload as { to: string; rsvpId: string; responseId: string };
       expect(payload.to.toLowerCase()).toBe(payload.rsvpId === rsvps.guest.id ? guestEmail : accountEmail);
@@ -109,6 +111,9 @@ describe.sequential("certificate feedback is bound to a capability the guest hol
     // The same link again returns the same certificate; a claimed response is not mailed again.
     await expect(claimFeedbackCertificate(claim)).resolves.toEqual(claimed);
     await expect(deliverFeedbackCertificateMail(row!.payload, "<test@outbox.invalid>")).resolves.toBe("drop");
+    // Once claimed, the address can be sent a new link.
+    await submit({ email: guestEmail });
+    expect((await queued()).filter((entry) => (entry.payload as { rsvpId: string }).rsvpId === rsvps.guest.id)).toHaveLength(2);
   });
 
   it("refuses a tampered, foreign or expired claim", async () => {
@@ -136,10 +141,13 @@ describe.sequential("certificate feedback is bound to a capability the guest hol
     await expect(linkedTo(rsvps.account.id)).resolves.toBe(1);
   });
 
-  it("with \"only for guests who checked in\", refuses an identified guest who did not and mails nothing for a typed address", async () => {
+  it("with \"only for guests who checked in\", keeps an identified guest's feedback without a certificate and mails nothing for a typed address", async () => {
     await prisma.eventFeedbackForm.update({ where: { id: formId }, data: { certificateRequiresCheckIn: true } });
     const before = (await queued()).length;
-    await expect(submit({ ticketToken: rsvps.guest.token })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("checked in") });
+    const linkedBefore = await linkedTo(rsvps.guest.id);
+    await expect(submit({ ticketToken: rsvps.guest.token, answers: { comment: "kept" } })).resolves.toEqual({ ok: true, data: { certificateToken: null, certificateNotice: "checked-in-only" } });
+    await expect(prisma.eventFeedbackAnswer.count({ where: { valueText: "kept", response: { formId, rsvpId: null } } })).resolves.toBe(1);
+    await expect(linkedTo(rsvps.guest.id)).resolves.toBe(linkedBefore);
     await expect(submit({ email: guestEmail })).resolves.toEqual({ ok: true, data: { certificateToken: null } });
     await expect(queued()).resolves.toHaveLength(before);
     await prisma.rSVP.update({ where: { id: rsvps.guest.id }, data: { checkedInAt: new Date() } });

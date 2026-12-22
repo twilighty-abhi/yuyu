@@ -83,6 +83,16 @@ const nextConfig: NextConfig = {
         source: "/:orgSlug/:eventSlug/team/:joinToken",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Personal feedback links (?t=<ticket token>) and e-mailed certificate
+      // links (?c=<signed claim>) carry a capability in the query string.
+      {
+        source: "/:orgSlug/:eventSlug/feedback",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/:orgSlug/:eventSlug/feedback/certificate",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Solo submission links (docs/HACKATHON.md) are bearer capabilities.
       {
         source: "/submit/:token",

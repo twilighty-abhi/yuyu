@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   query: vi.fn(),
   outboxCreate: vi.fn(),
+  outboxFind: vi.fn(),
+  responseCount: vi.fn(),
   rateLimit: vi.fn(),
 }));
 
@@ -21,7 +23,8 @@ vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: async () => false }));
 vi.mock("@/lib/db", () => ({ prisma: {
   event: { findFirst: mocks.eventFind },
   rSVP: { findFirst: mocks.rsvpFind },
-  outboxMessage: { create: mocks.outboxCreate },
+  outboxMessage: { create: mocks.outboxCreate, findMany: mocks.outboxFind },
+  eventFeedbackResponse: { count: mocks.responseCount },
   $transaction: mocks.transaction,
 } }));
 
@@ -47,6 +50,8 @@ beforeEach(() => {
   mocks.rsvpFindMany.mockResolvedValue([]);
   mocks.rateLimit.mockResolvedValue(true);
   mocks.outboxCreate.mockResolvedValue({ id: "outbox_1" });
+  mocks.outboxFind.mockResolvedValue([]);
+  mocks.responseCount.mockResolvedValue(0);
   tx.event.findUnique.mockResolvedValue({ status: EventStatus.PUBLISHED });
   mocks.formFind.mockResolvedValue({ id: "form_1", isOpen: true, certificateEnabled: false, fields: [commentField] });
   mocks.responseCreate.mockResolvedValue({ id: "response_1" });
@@ -86,12 +91,12 @@ describe("feedback privacy and validation", () => {
     expect(mocks.responseCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ rsvpId: "rsvp_own" }) }));
   });
 
-  it("refuses an identified guest who has not checked in when the form asks for it", async () => {
+  it("keeps the feedback of an identified guest who has not checked in, without a certificate, and says why", async () => {
     mocks.formFind.mockResolvedValue({ ...certificateForm, certificateRequiresCheckIn: true });
     mocks.rsvpFind.mockResolvedValue({ id: "rsvp_1", status: RsvpStatus.CONFIRMED, checkedInAt: null });
     const result = await submitFeedback({ orgSlug: "org", eventSlug: "event", ticketToken, answers: { comment: "Useful" } });
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("only for guests who checked in") });
-    expect(mocks.responseCreate).not.toHaveBeenCalled();
+    expect(result).toEqual({ ok: true, data: { certificateToken: null, certificateNotice: "checked-in-only" } });
+    expect(mocks.responseCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ rsvpId: null, certificateToken: null }) }));
   });
 
   it("answers every typed address alike, stores the answers without identity and mails a link only to a registration's own address", async () => {
@@ -105,6 +110,27 @@ describe("feedback privacy and validation", () => {
     expect(mocks.rateLimit).toHaveBeenCalledTimes(2);
     expect(mocks.outboxCreate).toHaveBeenCalledTimes(1);
     expect(mocks.outboxCreate).toHaveBeenCalledWith({ data: { kind: "feedback-certificate", payload: { to: "Guest@Example.test", responseId: "response_1", rsvpId: "rsvp_1" } } });
+    // The pending-link check runs for every address, registered or not.
+    expect(mocks.outboxFind).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no new certificate link while one sent in the last day is unclaimed", async () => {
+    mocks.formFind.mockResolvedValue(certificateForm);
+    mocks.rsvpFind.mockResolvedValueOnce({ id: "rsvp_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, guestEmail: "guest@example.test", user: null });
+    mocks.outboxFind.mockResolvedValue([{ payload: { to: "guest@example.test", responseId: "response_0", rsvpId: "rsvp_1" } }]);
+    mocks.responseCount.mockResolvedValue(1);
+    await expect(submitFeedback({ orgSlug: "org", eventSlug: "event", email: "guest@example.test", answers: { comment: "x" } })).resolves.toEqual({ ok: true, data: { certificateToken: null } });
+    expect(mocks.outboxCreate).not.toHaveBeenCalled();
+    expect(mocks.rateLimit).not.toHaveBeenCalled();
+  });
+
+  it("caps certificate links per mailbox and event", async () => {
+    mocks.formFind.mockResolvedValue(certificateForm);
+    mocks.rsvpFind.mockResolvedValueOnce({ id: "rsvp_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, guestEmail: "guest@example.test", user: null });
+    mocks.rateLimit.mockResolvedValue(false);
+    await submitFeedback({ orgSlug: "org", eventSlug: "event", email: "guest@example.test", answers: { comment: "x" } });
+    expect(mocks.rateLimit).toHaveBeenCalledWith("certificateMail", expect.stringMatching(/^mail:[a-f0-9]{32}:event_1$/));
+    expect(mocks.outboxCreate).not.toHaveBeenCalled();
   });
 
   it("answers an event the caller may not see exactly like an event that does not exist, before any lock or write", async () => {

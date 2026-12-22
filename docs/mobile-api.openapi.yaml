@@ -1026,7 +1026,7 @@ paths:
                 type: object
                 properties:
                   ok: { const: true }
-                  data: { type: object, properties: { certificateToken: { type: [string, "null"] } } }
+                  data: { type: object, properties: { certificateToken: { type: [string, "null"] }, certificateNotice: { type: string, enum: [checked-in-only], description: "Present when the guest was identified but certificates are only for guests who checked in; the feedback was stored without a certificate." } } }
         "400": { description: "`{ ok: false, error: string }`." }
         "413": { description: Body over 128 KiB. }
         "429": { description: Rate limited. }

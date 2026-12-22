@@ -25,7 +25,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   $transaction: mocks.transaction,
 } }));
 
-import { beginMfaEnrollment, confirmMfaEnrollment, disableMfa, revokeAllSessions } from "@/app/actions/security";
+import { beginMfaEnrollment, confirmMfaEnrollment, disableMfa, regenerateRecoveryCodes, revokeAllSessions } from "@/app/actions/security";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -111,4 +111,72 @@ it("does not return recovery codes when the account changed during setup", async
   mocks.userUpdate.mockResolvedValue({ count: 0 });
   expect((await confirmMfaEnrollment({ code: "123456" })).ok).toBe(false);
   expect(mocks.auditCreate).not.toHaveBeenCalled();
+});
+
+describe("recovery codes", () => {
+  it("replaces the codes after a recent sign-in and a current authenticator code, and audits without them", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", sessionVersion: 3 });
+    await expect(regenerateRecoveryCodes({ code: " 123456 " })).resolves.toEqual({ ok: true, data: { recoveryCodes: ["ABCD-EF12-3456"] } });
+    expect(mocks.verify).toHaveBeenCalledWith(expect.anything(), "person@example.com", "123456");
+    // Conditional on the same authenticator and session version; sessions are not revoked.
+    expect(mocks.userUpdate).toHaveBeenCalledWith({
+      where: { id: "user_1", mfaSecretEncrypted: "encrypted", sessionVersion: 3 },
+      data: { recoveryCodeHashes: ["hash:user_1:ABCD-EF12-3456"] },
+    });
+    expect(mocks.mobileRevoke).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).toHaveBeenCalledExactlyOnceWith({ data: { action: "MFA_RECOVERY_CODES_REGENERATED", actorUserId: "user_1", targetType: "User", targetId: "user_1" } });
+    expect(JSON.stringify(mocks.auditCreate.mock.calls)).not.toContain("ABCD");
+  });
+
+  it("requires a recent sign-in before reading the account", async () => {
+    mocks.recent.mockResolvedValue(false);
+    await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "Sign in again before replacing recovery codes." });
+    expect(mocks.userFind).not.toHaveBeenCalled();
+    expect(mocks.verify).not.toHaveBeenCalled();
+  });
+
+  it("is rate limited like the other second-factor actions", async () => {
+    mocks.rateLimit.mockResolvedValue(true);
+    await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "Too many attempts. Please try again later." });
+    expect(mocks.rateLimit).toHaveBeenCalledWith("auth", "user_1");
+    expect(mocks.userFind).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a recovery code as proof", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", sessionVersion: 3 });
+    await expect(regenerateRecoveryCodes({ code: "ABCD-EF12-3456" })).resolves.toEqual({ ok: false, error: "Enter the six-digit code from your authenticator app." });
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the old codes after a wrong authenticator code, without MFA, or when the account changed", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", sessionVersion: 3 });
+    mocks.verify.mockReturnValue(false);
+    await expect(regenerateRecoveryCodes({ code: "000000" })).resolves.toEqual({ ok: false, error: "Invalid authenticator code." });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+
+    mocks.verify.mockReturnValue(true);
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: null, sessionVersion: 3 });
+    await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "MFA is not enabled." });
+
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", sessionVersion: 3 });
+    mocks.userUpdate.mockResolvedValue({ count: 0 });
+    await expect(regenerateRecoveryCodes({ code: "123456" })).resolves.toEqual({ ok: false, error: "Account security changed. Sign in again and retry." });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("audits a recovery code used to disable MFA, and none when an authenticator code was used", async () => {
+    mocks.userFind.mockResolvedValue({ mfaSecretEncrypted: "encrypted", recoveryCodeHashes: ["hash:ABCD-EF12-3456"], sessionVersion: 3 });
+    mocks.verify.mockReturnValue(false);
+    await expect(disableMfa({ code: "ABCD-EF12-3456" })).resolves.toEqual({ ok: true });
+    expect(mocks.auditCreate.mock.calls.map(([call]) => call.data)).toEqual([
+      { action: "MFA_RECOVERY_CODE_USED", actorUserId: "user_1", targetType: "User", targetId: "user_1", metadata: { context: "disable_mfa" } },
+      { action: "MFA_DISABLED", actorUserId: "user_1", targetType: "User", targetId: "user_1" },
+    ]);
+
+    mocks.auditCreate.mockClear();
+    mocks.verify.mockReturnValue(true);
+    await expect(disableMfa({ code: "123456" })).resolves.toEqual({ ok: true });
+    expect(mocks.auditCreate.mock.calls.map(([call]) => call.data.action)).toEqual(["MFA_DISABLED"]);
+  });
 });

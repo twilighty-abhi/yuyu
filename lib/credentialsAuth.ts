@@ -40,6 +40,20 @@ export type CredentialVerification =
   /** Only after a correct password. */
   | { ok: false; reason: "email_verification_required" };
 
+/**
+ * Removing a recovery code and recording its use commit together, so a code
+ * is never spent without a trace. The audit row holds no code or hash.
+ */
+function consumeRecoveryCodeAtSignIn(userId: string, code: string) {
+  return prisma.$transaction(async (tx) => {
+    if (!(await consumeRecoveryCode(userId, code, tx))) return false;
+    await tx.auditEvent.create({
+      data: { action: "MFA_RECOVERY_CODE_USED", actorUserId: userId, targetType: "User", targetId: userId, metadata: { context: "sign_in" } },
+    });
+    return true;
+  });
+}
+
 export async function verifyPasswordCredentials(raw: unknown): Promise<CredentialVerification> {
   const parsed = credentialsSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: "invalid" };
@@ -68,7 +82,7 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
     if (!user.email) return { ok: false, reason: "invalid" };
     if (!code) return { ok: false, reason: "mfa_required" };
     const validTotp = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: user.id, purpose: "seed" }), user.email, code);
-    if (!validTotp && !(await consumeRecoveryCode(user.id, code))) return { ok: false, reason: "invalid" };
+    if (!validTotp && !(await consumeRecoveryCodeAtSignIn(user.id, code))) return { ok: false, reason: "invalid" };
   }
 
   return {

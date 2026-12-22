@@ -134,4 +134,12 @@ describe("MFA security primitives", () => {
     expect(digests(RAW_KEY)).not.toContain(token);
     expect(digests(hkdf("yuyu-mfa-seed-v2"))).not.toContain(token);
   });
+
+  it("removes a recovery code through the caller's transaction when one is passed", async () => {
+    const { consumeRecoveryCode } = await import("@/lib/mfa");
+    const tx = { $executeRaw: vi.fn().mockResolvedValue(1) };
+    await expect(consumeRecoveryCode("user_1", "ABCD-EF12-3456", tx as never)).resolves.toBe(true);
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(dbMocks.executeRaw).not.toHaveBeenCalled();
+  });
 });

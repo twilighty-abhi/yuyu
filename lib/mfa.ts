@@ -124,11 +124,12 @@ export function recoveryCodeHashCandidates(userId: string, code: string): [curre
 /**
  * Atomically consume one recovery-code hash. Performing array removal inside
  * PostgreSQL prevents concurrent sign-ins from accepting the same code or
- * reintroducing a code through a stale read/replace update.
+ * reintroducing a code through a stale read/replace update. Pass a
+ * transaction client to record the use in the same transaction.
  */
-export async function consumeRecoveryCode(userId: string, code: string) {
+export async function consumeRecoveryCode(userId: string, code: string, client: Pick<typeof prisma, "$executeRaw"> = prisma) {
   const [current, legacy] = recoveryCodeHashCandidates(userId, code);
-  const consumed = await prisma.$executeRaw`
+  const consumed = await client.$executeRaw`
     UPDATE "User"
     SET "recoveryCodeHashes" = array_remove(array_remove("recoveryCodeHashes", ${current}), ${legacy})
     WHERE "id" = ${userId}

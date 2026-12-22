@@ -99,11 +99,49 @@ export async function disableMfa(input: unknown): Promise<ActionResult> {
     if (updated.count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { identifier: `mfa:${session.user.id}` } });
     await revokeUserMobileSessions(tx, session.user.id);
+    if (!validTotp) await tx.auditEvent.create({ data: { action: "MFA_RECOVERY_CODE_USED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id, metadata: { context: "disable_mfa" } } });
     await tx.auditEvent.create({ data: { action: "MFA_DISABLED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id } });
     return true;
   });
   if (!disabled) return { ok: false, error: "Account security changed. Sign in again and retry." };
   return { ok: true };
+}
+
+const totpSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/) });
+
+/**
+ * Replace every recovery code with a new set, shown once. Needs a recent
+ * sign-in and a current authenticator code. A recovery code is not accepted
+ * as proof, so one leaked code cannot be turned into ten new ones.
+ */
+export async function regenerateRecoveryCodes(input: unknown): Promise<ActionResult<{ recoveryCodes: string[] }>> {
+  const session = await requireAuth();
+  if (await isActionRateLimited("auth", session.user.id)) {
+    return { ok: false, error: "Too many attempts. Please try again later." };
+  }
+  const parsed = totpSchema.safeParse(input);
+  if (!parsed.success || !session.user.email) return { ok: false, error: "Enter the six-digit code from your authenticator app." };
+  if (!(await hasRecentAuthentication())) return { ok: false, error: "Sign in again before replacing recovery codes." };
+  const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { mfaSecretEncrypted: true, sessionVersion: true } });
+  if (!user?.mfaSecretEncrypted) return { ok: false, error: "MFA is not enabled." };
+  // Claimed like a sign-in code, so the same code cannot be replayed here.
+  if (!(await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), session.user.email, parsed.data.code))) {
+    return { ok: false, error: "Invalid authenticator code." };
+  }
+  const recoveryCodes = generateRecoveryCodes();
+  const replaced = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${session.user.id} FOR UPDATE`;
+    const updated = await tx.user.updateMany({
+      where: { id: session.user.id, mfaSecretEncrypted: user.mfaSecretEncrypted, sessionVersion: user.sessionVersion },
+      data: { recoveryCodeHashes: recoveryCodes.map((recoveryCode) => hashRecoveryCode(session.user.id, recoveryCode)) },
+    });
+    if (updated.count !== 1) return false;
+    // No metadata: the new codes and their hashes never reach the audit log.
+    await tx.auditEvent.create({ data: { action: "MFA_RECOVERY_CODES_REGENERATED", actorUserId: session.user.id, targetType: "User", targetId: session.user.id } });
+    return true;
+  });
+  if (!replaced) return { ok: false, error: "Account security changed. Sign in again and retry." };
+  return { ok: true, data: { recoveryCodes } };
 }
 
 export async function revokeAllSessions(): Promise<ActionResult> {

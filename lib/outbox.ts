@@ -15,6 +15,7 @@ import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
+import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
@@ -125,6 +126,12 @@ type EmailVerificationPayload = {
 };
 type CollaboratorInvitePayload = { to: string; eventTitle: string; inviteUrl: string; expiresAt?: string };
 
+/**
+ * The signed-out registration form was used with an address that belongs to
+ * an account (lib/rsvpCore.ts): "sign in to register". No capability.
+ */
+export type RegistrationSignInPayload = { to: string; eventTitle: string; eventPath: string };
+
 /** Per-recipient broadcast row. The template and ticket link are resolved at send time, so the queue never stores capabilities. */
 type EventBroadcastPayload = { to: string; broadcastId: string; rsvpId: string };
 
@@ -153,6 +160,10 @@ export async function enqueueRsvpConfirmation(
       payload: payload as Prisma.InputJsonValue,
     },
   });
+}
+
+export async function enqueueRegistrationSignIn(client: OutboxClient, payload: RegistrationSignInPayload) {
+  return client.outboxMessage.create({ data: { kind: "registration-sign-in", payload: payload as Prisma.InputJsonValue } });
 }
 
 export async function enqueueRsvpStatusNotification(
@@ -297,6 +308,13 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     return null;
   }
   return payload as RsvpConfirmationPayload;
+}
+
+export function asRegistrationSignInPayload(value: Prisma.JsonValue): RegistrationSignInPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (!isEmail(payload.to) || !isBoundedString(payload.eventTitle, 200) || !isBoundedString(payload.eventPath, 400) || !payload.eventPath.startsWith("/") || payload.eventPath.startsWith("//")) return null;
+  return payload as RegistrationSignInPayload;
 }
 
 export function asGroupBookingPayload(value: Prisma.JsonValue): GroupBookingPayload | null {
@@ -555,7 +573,8 @@ async function dueMessages(take: number) {
 }
 
 /**
- * Kinds added after the 1.0 release (teams, judging, attendance confirmation).
+ * Kinds added after the 1.0 release (teams, judging, attendance confirmation,
+ * event-group bookings, the guest form's "sign in to register" notice).
  * While two releases overlap (a rolling update, or an image rollback), the
  * older worker can claim one of these, does not know its kind, and marks it
  * FAILED with `PermanentOutboxError` after its first attempt, so the email
@@ -563,7 +582,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "registration-sign-in"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -765,6 +784,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           recipientName: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || undefined,
           messageId: stableMessageId,
         });
+      } else if (message.kind === "registration-sign-in") {
+        const payload = asRegistrationSignInPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        await sendRegistrationSignInEmail({ ...payload, messageId: stableMessageId });
       } else if (message.kind === "submission-received") {
         const payload = asSubmissionReceivedPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

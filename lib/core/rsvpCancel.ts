@@ -11,12 +11,17 @@ import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
 
+export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
+
 const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(256) }).strict();
 
 /**
  * Cancel an RSVP.  The caller must either:
  *  – be the logged-in user who owns the RSVP, OR
  *  – supply the correct `checkInToken` (for guest cancellation).
+ *
+ * A registration the organiser declined (REJECTED) cannot be cancelled here:
+ * the decision stays on the guest list and the address stays registered.
  *
  * When a CONFIRMED RSVP is cancelled and there are WAITLISTED RSVPs,
  * the oldest waitlisted RSVP is auto-promoted to CONFIRMED, if a place (and,
@@ -103,6 +108,10 @@ export async function cancelRsvpForUser(
     const current = await tx.rSVP.findUnique({ where: { id: rsvp.id } });
     if (!current) return { error: "RSVP not found." };
     if (current.checkedInAt) return { error: "Cannot cancel — you have already checked in." };
+    // The organiser declined this registration. Deleting it would erase the
+    // decision and free the person's key for a new registration, so it stays;
+    // organisers remove it from Guests (lib/core/rsvpAdmin.ts) if they want.
+    if (current.status === RsvpStatus.REJECTED) return { error: DECLINED_REGISTRATION };
     let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };
     await tx.rSVP.delete({ where: { id: current.id } });

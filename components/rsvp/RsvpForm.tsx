@@ -185,6 +185,22 @@ export function RsvpForm(props: {
     return <p className="text-body-ui text-ink-muted">Loading…</p>;
   }
 
+  if (done && isGuest && !ticketToken) {
+    // A guest's ticket goes only to the email address
+    // (lib/rsvpPublicResult.ts), and the answer is the same whether the address is
+    // new, already registered, or has an account, so say only where to look.
+    return (
+      <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
+        <CheckCircle2 aria-hidden className="yy-success-in size-8" />
+        <p className="text-body font-semibold">Check your email.</p>
+        <p className="text-body-ui">
+          We’ve sent the details of this registration to {guestEmail.trim()}
+          {registeredAs === "create" ? ", with your ticket and, for a new team, your team page link." : ", with your ticket or your place on the waitlist."} If it doesn’t arrive in a few minutes, check your spam folder.
+        </p>
+      </div>
+    );
+  }
+
   if (done) {
     const href = ticketToken ? `/ticket/${ticketToken}` : null;
     const ticketDownloadUrl = ticketToken ? `/api/ticket/${ticketToken}/download` : null;

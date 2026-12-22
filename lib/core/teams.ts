@@ -17,7 +17,7 @@ import type { ActionErrorCode, ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
-import { submitRsvpCore } from "@/lib/rsvpCore";
+import { findPersonRegistrationTx, submitRsvpCore } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { enqueueRsvpStatusNotification, enqueueTeamCreated, enqueueTeamMemberAdded } from "@/lib/outbox";
 import {
@@ -298,6 +298,8 @@ export function joinTeamByToken(
 // Leader actions
 // ---------------------------------------------------------------------------
 
+const ALREADY_REGISTERED = "This email is already registered for this event.";
+
 /**
  * The leader adds a member by name and email. Registration-open checks apply,
  * custom questions are skipped (as with organiser manual add), and the
@@ -327,6 +329,8 @@ export async function addTeamMemberByLeader(
       if (event.privacyType === EventPrivacyType.INVITE_ONLY) return fail(INVITE_ONLY_ADD_REFUSED);
       const size = await tx.rSVP.count({ where: { teamId: team.id } });
       if (!hasFreeSpace(event, size)) return fail("Your team is already full.");
+      // One person, one registration: also an account registration with this email (rsvpCore).
+      if (await findPersonRegistrationTx(tx, { eventId: event.id }, { email })) return fail(ALREADY_REGISTERED);
       const rsvp = await tx.rSVP.create({
         data: {
           eventId: event.id,
@@ -349,7 +353,7 @@ export async function addTeamMemberByLeader(
       return { ok: true, data: { rsvpId: rsvp.id, status: team.status } };
     });
   } catch (error) {
-    if (isUniqueViolation(error)) return fail("This email is already registered for this event.");
+    if (isUniqueViolation(error)) return fail(ALREADY_REGISTERED);
     console.error("[teams] add member failed");
     return fail("Could not add this member.");
   }

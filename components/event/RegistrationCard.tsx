@@ -205,9 +205,10 @@ export function RegistrationCard(props: {
               onRsvpSaved={({ ticketToken, status, teamMode }) => {
                 if (ticketToken) setSaved({ token: ticketToken, status });
                 // A new team leader needs the form's done message (the team page
-                // link is on its way by email), so that dialog stays open.
-                // Otherwise close it and let the card switch to the ticket link.
-                if (teamMode !== "create") setDialogOpen(false);
+                // link is on its way by email), and so does a guest, whose
+                // ticket is emailed rather than shown, so that dialog stays
+                // open. Otherwise close it and let the card switch to the ticket link.
+                if (teamMode !== "create" && ticketToken) setDialogOpen(false);
                 // `/api/rsvp` revalidates this page; refresh so the going/places
                 // count updates now. Client state (an open dialog) is kept.
                 router.refresh();

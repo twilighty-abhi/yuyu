@@ -126,8 +126,8 @@ type Registered = { rsvpId: string; ticketToken: string; email: string; status: 
 async function registerOk(event: Event, label: string, team?: TeamRegistrationIntent): Promise<Registered> {
   const { result, guestEmail } = await register(event, label, team);
   if (!result.ok || !result.data) throw new Error(`registration failed: ${result.ok ? "no data" : result.error}`);
-  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken } });
-  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken, email: guestEmail, status: rsvp.status, teamId: rsvp.teamId };
+  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken! } });
+  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken!, email: guestEmail, status: rsvp.status, teamId: rsvp.teamId };
 }
 
 async function createTeam(event: Event, name: string) {

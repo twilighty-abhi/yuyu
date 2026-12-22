@@ -57,7 +57,7 @@ async function register(event: Event, userId: string | null = null) {
     { userId },
   );
   if (!result.ok || !result.data) throw new Error(`registration failed: ${result.ok ? "no data" : result.error}`);
-  return prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken } });
+  return prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken! } });
 }
 
 async function project(event: Event, title: string, userId: string | null = null, status: SubmissionStatus = SubmissionStatus.SUBMITTED) {

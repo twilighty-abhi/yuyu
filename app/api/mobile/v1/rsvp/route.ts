@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
@@ -6,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { mobileActionError, mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
 import { rsvpResultDtoSchema } from "@/lib/mobile/schemas";
-import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { checkRegistrationRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
 
 function stringField(body: unknown, key: string) {
   return typeof body === "object" && body !== null && key in body && typeof (body as Record<string, unknown>)[key] === "string"
@@ -23,10 +22,7 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
   if ("response" in body) return body.response;
 
   const guestEmail = stringField(body.value, "guestEmail")?.trim().toLowerCase() ?? null;
-  const subjects = [`ip:${getClientIpFromHeaders(request.headers)}`];
-  if (guestEmail) subjects.push(`subject:${crypto.createHash("sha256").update(guestEmail).digest("hex").slice(0, 32)}`);
-  const limits = await Promise.all(subjects.map((subject) => checkRateLimitById("rsvp", subject)));
-  if (limits.some((allowed) => !allowed)) return mobileError("RATE_LIMITED", "Too many registration attempts. Please try again shortly.");
+  if (!(await checkRegistrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail))) return mobileError("RATE_LIMITED", "Too many registration attempts. Please try again shortly.");
 
   // No team intent: the app always registers solo (docs/TEAMS.md). A team
   // event that registers teams only fails with code TEAM_REQUIRED, which

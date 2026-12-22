@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { isActionRateLimited, isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import { canManageEvents, getMembership } from "@/lib/permissions";
 import {
   addEventsWithManageToken,
@@ -44,7 +44,7 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   const target = slugs.safeParse(input);
   if (!target.success) return { ok: false, error: "Invalid registration." };
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
-  if (await isActionRateLimited("rsvp", email)) return { ok: false, error: TOO_MANY };
+  if (await isRegistrationRateLimited(email)) return { ok: false, error: TOO_MANY };
   const session = await auth();
   const userId = session?.user?.id ?? null;
   const result = await bookGroupPasses(input, {
@@ -70,7 +70,7 @@ const manageTarget = z.object({ token: z.string().min(1).max(128) });
 export async function manageAddEventsAction(input: unknown): Promise<PassResult<{ waitlisted: string[] }>> {
   const parsed = manageTarget.passthrough().safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
-  if (await isActionRateLimited("rsvp", parsed.data.token)) return { ok: false, error: TOO_MANY };
+  if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
   const { token, ...rest } = parsed.data;
   const result = await addEventsWithManageToken(token, rest);
   if (result.ok) revalidatePath("/pass", "layout");
@@ -80,7 +80,7 @@ export async function manageAddEventsAction(input: unknown): Promise<PassResult<
 export async function manageCancelEventAction(input: unknown): Promise<PassResult> {
   const parsed = manageTarget.passthrough().safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
-  if (await isActionRateLimited("rsvp", parsed.data.token)) return { ok: false, error: TOO_MANY };
+  if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
   const { token, ...rest } = parsed.data;
   const result = await cancelEventWithManageToken(token, rest);
   if (result.ok) revalidatePath("/pass", "layout");

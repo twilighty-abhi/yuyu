@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import crypto from "crypto";
-import { checkRateLimit } from "@/lib/rateLimit";
+import { checkRateLimit, checkRateLimitById, getClientIp } from "@/lib/rateLimit";
+import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -63,6 +64,20 @@ function hasSessionCookie(request: NextRequest): boolean {
   return request.cookies.getAll().some(({ name }) => /^(?:__Secure-)?yuyu\.session-token\.v2(?:\.\d+)?$/.test(name));
 }
 
+/**
+ * Anonymous requests: the per-IP bucket. Verified identities: their own
+ * bucket, plus a per-IP ceiling ten times the anonymous one so one network
+ * still can't send without bound.
+ */
+async function withinLimit(request: NextRequest, identity: string | null, anonymous: "global" | "action", verified: "globalVerified" | "actionVerified") {
+  if (!identity) return checkRateLimit(request, anonymous);
+  const [own, network] = await Promise.all([
+    checkRateLimitById(verified, identity),
+    checkRateLimitById("verifiedIp", `ip:${getClientIp(request)}`),
+  ]);
+  return own && network;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   // Only the dedicated, public embed route may be placed in another site's
@@ -72,8 +87,14 @@ export async function proxy(request: NextRequest) {
 
   // Server Actions post to page URLs, not /api. Apply one distributed ceiling
   // before any action-specific subject/IP limits run in the action itself.
-  if (request.method === "POST" && request.headers.has("next-action")) {
-    if (!(await checkRateLimit(request, "action"))) return tooMany();
+  // A verified signed-in user or unlocked station is limited per user/device
+  // under a wider per-IP ceiling, so many check-in desks on one venue network
+  // don't throttle each other; anonymous requests keep the per-IP bucket.
+  const isServerAction = request.method === "POST" && request.headers.has("next-action");
+  const isLimitedApi = pathname.startsWith("/api") && pathname !== "/api/health";
+  const identity = isServerAction || isLimitedApi ? await verifiedRateLimitIdentity(request) : null;
+  if (isServerAction) {
+    if (!(await withinLimit(request, identity, "action", "actionVerified"))) return tooMany();
   }
 
   if (pathname === "/discover") {
@@ -82,8 +103,8 @@ export async function proxy(request: NextRequest) {
 
   // Liveness must not depend on Redis. Readiness remains protected because a
   // failed distributed limiter means the application is not fully ready.
-  if (pathname.startsWith("/api") && pathname !== "/api/health") {
-    if (!(await checkRateLimit(request, "global"))) {
+  if (isLimitedApi) {
+    if (!(await withinLimit(request, identity, "global", "globalVerified"))) {
       return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
     }
   }
@@ -112,11 +133,9 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname === "/api/rsvp" && request.method === "POST") {
-    if (!(await checkRateLimit(request, "rsvp"))) {
-      return tooMany();
-    }
-  }
+  // POST /api/rsvp applies the sign-up limits itself (`rsvpIp` per address and
+  // `rsvpEmail` per email, lib/rateLimit.ts), like the mobile RSVP route and
+  // the web form. Counting the address here as well would halve them.
 
   if (pathname === "/api/search" && request.method === "GET") {
     if (!(await checkRateLimit(request, "search"))) {

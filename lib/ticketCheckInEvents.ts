@@ -3,6 +3,7 @@ import "server-only";
 import { EventEmitter } from "node:events";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
+import { isCheckInDayDate } from "@/lib/checkInDays";
 
 /**
  * Realtime "your ticket was just checked in" notifications.
@@ -18,7 +19,8 @@ import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
  * until the client's next status read or reconnect. Publishing never throws.
  */
 
-export type TicketCheckedInMessage = { checkedInAt: string };
+/** `day` (YYYY-MM-DD) is set for events with per-day check-in (docs/DAILY_CHECK_IN.md). */
+export type TicketCheckedInMessage = { checkedInAt: string; day?: string };
 export type TicketCheckedInListener = (message: TicketCheckedInMessage) => void;
 export type TicketCheckInUnsubscribe = (() => void) & {
   /** Resolves once the subscription is active (or failed); never rejects. */
@@ -84,7 +86,8 @@ function parseMessage(raw: string): TicketCheckedInMessage | null {
     if (!value || typeof value !== "object") return null;
     const checkedInAt = (value as { checkedInAt?: unknown }).checkedInAt;
     if (typeof checkedInAt !== "string" || Number.isNaN(Date.parse(checkedInAt))) return null;
-    return { checkedInAt: new Date(checkedInAt).toISOString() };
+    const day = (value as { day?: unknown }).day;
+    return { checkedInAt: new Date(checkedInAt).toISOString(), ...(isCheckInDayDate(day) ? { day } : {}) };
   } catch {
     return null;
   }
@@ -99,13 +102,13 @@ function dispatchLocally(channel: string, message: TicketCheckedInMessage) {
  * Announce that an RSVP has just transitioned to checked in. Call only after
  * the database write has committed. Fire-and-forget: never throws or rejects.
  */
-export function publishTicketCheckedIn(params: { rsvpId: string; checkedInAt: Date | string }): void {
+export function publishTicketCheckedIn(params: { rsvpId: string; checkedInAt: Date | string; day?: string | null }): void {
   try {
     if (!RSVP_ID_PATTERN.test(params.rsvpId)) return;
     const at = new Date(params.checkedInAt);
     if (Number.isNaN(at.getTime())) return;
     const channel = channelFor(params.rsvpId);
-    const message: TicketCheckedInMessage = { checkedInAt: at.toISOString() };
+    const message: TicketCheckedInMessage = { checkedInAt: at.toISOString(), ...(isCheckInDayDate(params.day) ? { day: params.day } : {}) };
 
     if (!usesRedis()) {
       dispatchLocally(channel, message);

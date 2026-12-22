@@ -98,7 +98,10 @@ describe("GET /api/ticket/:token/status", () => {
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
-    expect(mocks.findUnique).toHaveBeenCalledWith({ where: { checkInToken: TOKEN }, select: { id: true, checkedInAt: true } });
+    // Check-in state only: the RSVP's own check-in fields and its event's per-day settings, nothing else.
+    const query = mocks.findUnique.mock.calls[0]![0] as { where: unknown; select: Record<string, unknown> };
+    expect(query.where).toEqual({ checkInToken: TOKEN });
+    expect(Object.keys(query.select).sort()).toEqual(["checkedInAt", "dayCheckIns", "event", "id"]);
   });
 
   it("reports not-yet-checked-in tickets", async () => {

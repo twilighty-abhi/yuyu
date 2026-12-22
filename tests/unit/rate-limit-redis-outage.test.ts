@@ -67,4 +67,21 @@ describe("rate limiter while Redis is unavailable", () => {
     // Ten checks spread over about a second of reconnect backoff.
     expect(Date.now() - started).toBeLessThan(4_000);
   });
+
+  it("counts page renders in the process instead of refusing them, and keeps sign-in failing closed", async () => {
+    const port = await listen(() => { /* placeholder; closed below */ });
+    await new Promise((resolve) => servers.splice(0, 1)[0].close(resolve));
+    const { checkRateLimitById } = await loadLimiter(port);
+    const memory = { memoryWhenUnavailable: true };
+
+    for (let i = 0; i < 240; i += 1) expect(await checkRateLimitById("page", "198.51.100.42", memory), String(i)).toBe(true);
+    // Still a limit: the in-process count refuses the 241st.
+    expect(await checkRateLimitById("page", "198.51.100.42", memory)).toBe(false);
+    expect(await checkRateLimitById("page", "198.51.100.43", memory)).toBe(true);
+    expect(await checkRateLimitById("pageVerified", "user:abc", memory)).toBe(true);
+    expect(await checkRateLimitById("verifiedIp", "ip:198.51.100.42", memory)).toBe(true);
+    // Without the option, and for security buckets, an outage still refuses.
+    expect(await checkRateLimitById("page", "198.51.100.44")).toBe(false);
+    expect(await checkRateLimitById("auth", "198.51.100.44")).toBe(false);
+  });
 });

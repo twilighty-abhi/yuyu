@@ -105,4 +105,28 @@ describe("verified rate-limit identity (proxy.ts)", () => {
     expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1", "w".repeat(40)) }))).toBeNull();
     expect(await verifiedRateLimitIdentity(request({ "yuyu.session-token.v2": await sessionCookie("user_1", SECRET, "other-cookie") }))).toBeNull();
   });
+
+});
+
+describe("mobile API bearer identity (proxy.ts)", () => {
+  const bearer = (token: string, path = "/api/mobile/v1/orgs/acme/events") =>
+    new NextRequest(`https://events.example.test${path}`, { headers: { authorization: `Bearer ${token}` } });
+  const token = `yma_${"a".repeat(43)}`;
+
+  it("keys a well-formed access token by its digest, so phones on one venue network don't share a bucket", async () => {
+    const key = await verifiedRateLimitIdentity(bearer(token));
+    expect(key).toMatch(/^mobile:[a-f0-9]{32}$/);
+    expect(key).not.toContain("a".repeat(8));
+    expect(await verifiedRateLimitIdentity(bearer(token, "/api/mobile/v1/me"))).toBe(key);
+    expect(await verifiedRateLimitIdentity(bearer(`yma_${"b".repeat(43)}`))).not.toBe(key);
+  });
+
+  it("ignores malformed tokens, refresh tokens and paths outside the mobile API", async () => {
+    for (const value of [`yma_${"a".repeat(42)}`, `ymr_${"a".repeat(43)}`, "not-a-token", `yma_${"a".repeat(43)}x`]) {
+      expect(await verifiedRateLimitIdentity(bearer(value)), value).toBeNull();
+    }
+    for (const path of ["/api/v1/events", "/api/rsvp", "/api/mobile/v1x/me", "/acme/launch"]) {
+      expect(await verifiedRateLimitIdentity(bearer(token, path)), path).toBeNull();
+    }
+  });
 });

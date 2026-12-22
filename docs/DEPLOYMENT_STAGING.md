@@ -170,15 +170,17 @@ server {
 }
 ```
 
-The staging template sets `TRUSTED_PROXY_IP_HEADER="x-forwarded-for"`, and
-Yuyu uses the **first** entry of that header as the client address for rate
-limiting (`getClientIpFromHeaders` in `lib/rateLimit.ts`). Nginx must therefore
-overwrite the header with the address it saw (`$remote_addr`), not append to it
-with `$proxy_add_x_forwarded_for`: appending keeps any value the client sent
-first, so a client could choose its own rate-limit identity. Alternatively set
-`TRUSTED_PROXY_IP_HEADER="x-real-ip"` in `.env.staging`, which the block above
-also sets from `$remote_addr`. If a CDN sits in front of Nginx, use the header
-that the CDN overwrites (for example `cf-connecting-ip`) instead.
+The staging template sets `TRUSTED_PROXY_IP_HEADER="x-forwarded-for"` and
+`TRUSTED_PROXY_HOPS="1"`. Yuyu takes the client address for rate limiting from
+the **last** entry of that header, the one this Nginx wrote (`lib/clientIp.ts`).
+The block above overwrites the header with `$remote_addr`; appending with
+`$proxy_add_x_forwarded_for` is equally safe, because entries a client sent in
+front are ignored. `TRUSTED_PROXY_IP_HEADER="x-real-ip"` works as well, since
+the block sets it from `$remote_addr`. If a CDN or a second proxy sits in front
+of Nginx, follow
+[Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies):
+with the default settings every visitor would share the CDN's address. Nginx
+already answers `TRACE` with `405`.
 
 Without the `/api/ticket/` location, Nginx buffers the live ticket stream and an
 attendee's ticket only tears at its 15-second status check.

@@ -5,6 +5,8 @@ import { withApiMonitoring } from "@/lib/apiMonitor";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 
 export const GET = withApiMonitoring("GET /api/search", async (request: Request) => {
+  // Results follow publication state, so no browser or intermediary may keep them.
+  const headers = { "Cache-Control": "no-store" };
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q")?.trim() ?? "";
   const qLower = q.toLowerCase();
@@ -18,7 +20,7 @@ export const GET = withApiMonitoring("GET /api/search", async (request: Request)
   ).slice(0, 8);
 
   if (q.length === 0) {
-    return NextResponse.json({ events: [] });
+    return NextResponse.json({ events: [] }, { headers });
   }
 
   const events = await prisma.event.findMany({
@@ -72,5 +74,5 @@ export const GET = withApiMonitoring("GET /api/search", async (request: Request)
       isOnline: e.isOnline,
       organisation: e.organisation,
     })),
-  });
+  }, { headers });
 });

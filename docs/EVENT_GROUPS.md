@@ -263,8 +263,9 @@ offline mode keep one-person check-in.
 
 For registration managers (organisation owners and admins, or the event's
 **Registrations** grant), Guests · People shows on a pass registration who
-booked it (**Booked by**, for people other than the contact), **Minor**, and
-under **Answers**: the contact's name and email, the guardian's name and
+booked it (**Booked by**, for people other than the contact), **Minor**,
+**Walk-in** for someone added at the door (`RSVP.isWalkIn`), and under
+**Answers**: the contact's name and email, the guardian's name and
 phone for a minor, and the group's answers (the pass's "each person" answers
 and the booking's "once per booking" answers), in the group's question
 order.
@@ -279,7 +280,8 @@ answer.
 The attendee CSV of a grouped event appends, after the existing columns:
 **Pass holder**, **Booking contact**, **Booking contact email**, **Minor**,
 **Parent or guardian**, **Guardian phone**, then one column per group
-question. Events outside a group keep their columns.
+question, then **Walk-in** (`Yes`/`No`). Events outside a group keep their
+columns.
 
 ## The pass page
 

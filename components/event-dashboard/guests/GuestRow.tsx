@@ -51,8 +51,8 @@ export type GuestRowActions = {
   moveToTeam?: (guest: AttendeeRow) => void;
 };
 
-/** `isCrew` comes with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit it. */
-type GuestRowGuest = AttendeeRow & { isCrew?: boolean };
+/** `isCrew` and `isWalkIn` come with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit them. */
+type GuestRowGuest = AttendeeRow & { isCrew?: boolean; isWalkIn?: boolean };
 
 export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { guest: GuestRowGuest; timeZone: string; now: string; busy: boolean; disabled: boolean; actions: GuestRowActions }) {
   const [answersOpen, setAnswersOpen] = useState(false);
@@ -98,6 +98,7 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
           </Chip>
         ) : null}
         {guest.pass?.isMinor ? <Chip size="sm" tone="neutral">Minor</Chip> : null}
+        {guest.isWalkIn ? <Chip size="sm" tone="neutral">Walk-in</Chip> : null}
         {guest.team ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[200px]">
             <span className="sr-only">Team: </span>

@@ -39,6 +39,16 @@ limits, emails and audit behaviour are identical.
   `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
   that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
   `INTERNAL_ERROR` (500).
+- Authentication failures come in two kinds. A bad access token or refresh
+  token always gets the same `UNAUTHENTICATED` (401) with no reason, whatever
+  is wrong with it. The sign-in endpoints answer with specific codes instead:
+  `POST /auth/login` uses `INVALID_REQUEST` (400, any wrong email, password or
+  second factor), `MFA_REQUIRED` (401) and `EMAIL_VERIFICATION_REQUIRED` (403)
+  only after a correct password, and `RATE_LIMITED` (429); `POST /auth/google`
+  uses `UNAUTHENTICATED` (401) for an ID token that fails verification and
+  `FORBIDDEN` (403) when Google sign-in is unavailable, account creation is
+  disabled or linking is refused. Do not refresh or sign out in response to a
+  sign-in error; show its message.
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
   - `TEAM_MEMBER` (409): an individual approve, reject, promote or re-accept
@@ -127,14 +137,22 @@ Success → `Session`:
 the Google ID token's signature against Google's JWKS, the issuer
 (`accounts.google.com`), expiry, and that `aud` is the instance's web Google
 client id or one of `GOOGLE_MOBILE_CLIENT_IDS` (Android and iOS OAuth client
-ids). When `aud` is the web client id (the usual "server client id" flow) and
-`GOOGLE_MOBILE_CLIENT_IDS` is configured, the token's `azp` must be one of
-those mobile ids. Requires `email_verified: true`. Applies the same linking and
+ids). `GOOGLE_MOBILE_CLIENT_IDS` is required: while it is unset the endpoint
+answers `FORBIDDEN` and `GET /auth/config` reports Google sign-in disabled.
+When `aud` is the web client id (the usual "server client id" flow), the
+token's `azp` must be one of those mobile ids. Requires `email_verified: true`.
+Applies the same linking and
 account-creation policy as web Google sign-in (`lib/googleSignIn.ts`); new
 Google links keep identity fields only. Success → `Session`.
-`FORBIDDEN` when Google sign-in is not configured on the instance, account
+`FORBIDDEN` when Google sign-in is not configured on the instance (no web
+Google client, or no `GOOGLE_MOBILE_CLIENT_IDS`), account
 creation is disabled, or linking is refused (an unverified password account
-with that email). `UNAUTHENTICATED` when the token fails verification.
+with that email, or a first link to a password account, or to an account
+linked to another Google identity, from an address Google is not
+authoritative for: neither `@gmail.com` nor a Workspace `hd` equal to the
+email's domain; the person signs in with their password or existing Google
+account instead).
+`UNAUTHENTICATED` when the token fails verification.
 
 ### `POST /auth/refresh`
 
@@ -156,7 +174,8 @@ because it can only reduce access (it signs this device out too).
 ### `GET /auth/config` (public)
 
 `{ "instanceName": "Yuyu", "googleSignIn": { "enabled": true, "webClientId": "…|null" }, "signupEnabled": true, "baseUrl": "https://…" }`.
-Google sign-in is enabled when web Google SSO is configured; use `webClientId`
+Google sign-in is enabled when web Google SSO is configured and
+`GOOGLE_MOBILE_CLIENT_IDS` lists the apps' OAuth client ids; use `webClientId`
 as the server client id when requesting an ID token. Never includes secrets.
 Account creation and password reset happen on the website.
 

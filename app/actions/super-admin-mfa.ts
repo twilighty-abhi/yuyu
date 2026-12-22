@@ -27,6 +27,9 @@ export async function verifySuperAdminMfa(input: unknown): Promise<ActionResult>
   if (!user?.email || !user.mfaEnabledAt || !user.mfaSecretEncrypted) {
     return { ok: false, error: "Authenticator MFA must be enabled before accessing super admin." };
   }
+  // The proof is bound to this sign-in, so signing out ends it (lib/superAdminMfa.ts).
+  const authenticatedAt = (session as typeof session & { authenticatedAt?: number }).authenticatedAt;
+  if (typeof authenticatedAt !== "number") return { ok: false, error: "Sign in again before accessing super admin." };
 
   const email = user.email;
   const mfaSecretEncrypted = user.mfaSecretEncrypted;
@@ -41,7 +44,7 @@ export async function verifySuperAdminMfa(input: unknown): Promise<ActionResult>
   if (attempt.status === "locked") return { ok: false, error: mfaLockedMessage(attempt.retryAfterSeconds) };
   if (attempt.status !== "ok") return { ok: false, error: "Invalid authenticator code." };
 
-  const proof = createSuperAdminMfaProof(session.user.id, user.sessionVersion);
+  const proof = createSuperAdminMfaProof(session.user.id, user.sessionVersion, authenticatedAt);
   (await cookies()).set(SUPER_ADMIN_MFA_COOKIE, proof, {
     httpOnly: true,
     sameSite: "strict",

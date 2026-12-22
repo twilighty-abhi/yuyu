@@ -3,13 +3,16 @@ import "server-only";
 import { cache } from "react";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { prisma } from "@/lib/db";
+import { isGoogleAuthoritativeEmail } from "@/lib/googleAuth";
 import { getGoogleSsoSettings, isNewUserRegistrationEnabled } from "@/lib/instanceSettings";
 import { logOpsError } from "@/lib/opsAlerts";
 
 /*
  * Google sign-in policy shared by the web Auth.js callback and the mobile
  * ID-token exchange: verified email only, never link to an unverified
- * password account, and create new accounts only while the instance allows it.
+ * password account, link to a verified password account only when Google is
+ * authoritative for the address, and create new accounts only while the
+ * instance allows it.
  */
 
 /**
@@ -43,13 +46,16 @@ export type GoogleSignInDecision = "allow" | "deny" | "account_creation_disabled
 export async function evaluateGoogleSignIn(params: {
   email: string | null | undefined;
   emailVerified: boolean;
+  /** Google hosts this mailbox (`isGoogleAuthoritativeEmail`). */
+  emailAuthoritative: boolean;
   providerAccountId: string;
 }): Promise<GoogleSignInDecision> {
   if (!params.emailVerified) return "deny";
   const email = params.email?.trim().toLowerCase();
   if (!email) return "deny";
   const existing = await prisma.user.findUnique({
-    where: { email }, select: { passwordHash: true, emailVerified: true },
+    where: { email },
+    select: { passwordHash: true, emailVerified: true, accounts: { where: { provider: "google" }, select: { id: true }, take: 1 } },
   });
   // A pre-registered, unverified password must never survive linking to
   // the real inbox owner's Google identity.
@@ -59,7 +65,16 @@ export async function evaluateGoogleSignIn(params: {
     where: { provider_providerAccountId: { provider: "google", providerAccountId: params.providerAccountId } },
     select: { id: true },
   });
-  if (existingAccount || existing) return "allow";
+  if (existingAccount) return "allow";
+  if (existing) {
+    // First link of this Google identity to an account that already has a
+    // password or another Google identity. A Google account on an address
+    // Google does not host proves only that someone once received mail
+    // there (the mailbox may have changed hands since), so the existing
+    // sign-in method stays the way in.
+    if ((existing.passwordHash || existing.accounts.length > 0) && !params.emailAuthoritative) return "deny";
+    return "allow";
+  }
 
   // A verified Google identity may create an account only while the
   // instance-wide account-creation policy permits it.
@@ -79,41 +94,50 @@ function defaultGoogleKeySet() {
 export type GoogleIdentity = {
   sub: string;
   email: string;
+  /** Google hosts this mailbox; required before a first link to a password account. */
+  emailAuthoritative: boolean;
   name: string | null;
   picture: string | null;
 };
 
-/** Comma-separated extra OAuth client ids (Android and iOS apps) accepted as `aud`. */
+/** Comma-separated OAuth client ids of the Yuyu mobile apps (Android and iOS). */
 export function mobileGoogleClientIds(raw = process.env.GOOGLE_MOBILE_CLIENT_IDS): string[] {
   return (raw ?? "").split(",").map((value) => value.trim()).filter(Boolean);
 }
 
 /**
- * Mobile Google sign-in is available when web Google SSO is configured. The
- * accepted audiences are the web client id plus `GOOGLE_MOBILE_CLIENT_IDS`.
+ * Mobile Google sign-in is available when web Google SSO is configured and
+ * `GOOGLE_MOBILE_CLIENT_IDS` names the apps. Without that list a token issued
+ * for the web client id cannot be tied to one of the apps (`azp`), so the
+ * exchange is off rather than open to every client of the web id. The
+ * accepted audiences are the web client id plus the listed mobile ids.
  */
 export type MobileGoogleConfig = { webClientId: string; mobileClientIds: string[] };
 
 export async function getMobileGoogleConfig(): Promise<MobileGoogleConfig | null> {
   const settings = await loadGoogleSsoSettings();
   if (!settings) return null;
-  return { webClientId: settings.clientId, mobileClientIds: mobileGoogleClientIds() };
+  const mobileClientIds = mobileGoogleClientIds();
+  if (mobileClientIds.length === 0) return null;
+  return { webClientId: settings.clientId, mobileClientIds };
 }
 
 /**
  * Verify a Google ID token's signature (Google JWKS), issuer, expiry and
  * audience, and require a verified email. `aud` must be the web client id or
  * a mobile client id. When the app requested the token for the web client id
- * (the usual Android/iOS "server client id" flow) and mobile client ids are
- * configured, the authorised party `azp` must be one of them, so a token
- * minted for some other client of the web id is refused. Returns null on any
- * failure.
+ * (the usual Android/iOS "server client id" flow), the authorised party `azp`
+ * must be one of the configured mobile client ids, so a token minted for some
+ * other client of the web id is refused. With no mobile client ids configured
+ * every token is refused. Returns null on any failure.
  */
 export async function verifyGoogleIdToken(
   idToken: string,
   config: MobileGoogleConfig,
   keySet: JWTVerifyGetKey = defaultGoogleKeySet(),
 ): Promise<GoogleIdentity | null> {
+  // Fail closed: the `azp` rule below needs the list of mobile client ids.
+  if (config.mobileClientIds.length === 0) return null;
   const audiences = Array.from(new Set([config.webClientId, ...config.mobileClientIds].filter(Boolean)));
   if (audiences.length === 0 || idToken.length > 8192) return null;
   try {
@@ -126,7 +150,7 @@ export async function verifyGoogleIdToken(
     });
     if (payload.email_verified !== true) return null;
     const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (aud.includes(config.webClientId) && config.mobileClientIds.length > 0) {
+    if (aud.includes(config.webClientId)) {
       if (typeof payload.azp !== "string" || !config.mobileClientIds.includes(payload.azp)) return null;
     }
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
@@ -134,6 +158,7 @@ export async function verifyGoogleIdToken(
     return {
       sub: payload.sub,
       email,
+      emailAuthoritative: isGoogleAuthoritativeEmail({ email, email_verified: payload.email_verified, hd: payload.hd }),
       name: typeof payload.name === "string" ? payload.name.slice(0, 120) : null,
       picture: typeof payload.picture === "string" && payload.picture.startsWith("https://") ? payload.picture.slice(0, 2048) : null,
     };
@@ -158,11 +183,13 @@ export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ 
     if (!userId) {
       const existing = await tx.user.findUnique({
         where: { email: identity.email },
-        select: { id: true, passwordHash: true, emailVerified: true },
+        select: { id: true, passwordHash: true, emailVerified: true, accounts: { where: { provider: "google" }, select: { id: true }, take: 1 } },
       });
       // Recheck at linking time, as the web adapter does: registration can
       // race the policy check.
       if (existing?.passwordHash && !existing.emailVerified) return null;
+      // Same rule as evaluateGoogleSignIn, rechecked for the same reason.
+      if (existing && (existing.passwordHash || existing.accounts.length > 0) && !identity.emailAuthoritative) return null;
       if (existing) {
         userId = existing.id;
       } else {
@@ -175,6 +202,15 @@ export async function completeGoogleSignIn(identity: GoogleIdentity): Promise<{ 
       // Google is used only for identity. Do not retain reusable OAuth tokens.
       await tx.account.create({
         data: { userId, type: "oidc", provider: "google", providerAccountId: identity.sub },
+      });
+      await tx.auditEvent.create({
+        data: {
+          action: "GOOGLE_ACCOUNT_LINKED",
+          actorUserId: userId,
+          targetType: "User",
+          targetId: userId,
+          metadata: { surface: "mobile" },
+        },
       });
     }
     const user = await tx.user.update({

@@ -91,7 +91,7 @@ export async function manageCancelEventAction(input: unknown): Promise<PassResul
 export async function manageCancelManyAction(input: unknown): Promise<PassResult<CancelManyOutcome>> {
   const parsed = manageTarget.passthrough().safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
-  if (await isActionRateLimited("rsvp", parsed.data.token)) return { ok: false, error: TOO_MANY };
+  if (await isRegistrationRateLimited(parsed.data.token)) return { ok: false, error: TOO_MANY };
   const { token, ...rest } = parsed.data;
   const result = await cancelManyWithManageToken(token, rest);
   if (result.ok) revalidatePath("/pass", "layout");

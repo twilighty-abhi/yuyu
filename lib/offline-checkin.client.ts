@@ -1,4 +1,6 @@
+import type { RsvpStatus } from "@prisma/client";
 import type { AttendanceState } from "@/lib/attendanceCheck";
+import { gateCheckInForStatus } from "@/lib/checkIn";
 import { isScanCodeShape } from "@/lib/passPaths";
 import { operatingDayOf, type CheckInDay } from "@/lib/checkInDays";
 
@@ -23,13 +25,19 @@ export type OfflineAttendee = {
    * (`YYYY-MM-DD`). On those rosters `checkedInAt` is the roster day's only.
    */
   dayCheckIns?: Record<string, string>;
+  /**
+   * Pass registrations (roster version 4): an opaque value shared by everyone
+   * in one booking, never the booking id. Rows without it have no companions.
+   */
+  bookingKey?: string;
 };
 
 /**
  * 2: rows carry `passScanCode` for pass registrations.
  * 3: rosters of events with per-day check-in carry their days and per-day check-ins.
+ * 4: pass registrations carry `bookingKey`, for "Check in all" offline.
  */
-export const OFFLINE_ROSTER_VERSION = 3;
+export const OFFLINE_ROSTER_VERSION = 4;
 /** The first roster version whose rows carry pass scan codes. */
 const PASS_CODE_ROSTER_VERSION = 2;
 
@@ -86,6 +94,50 @@ export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "versi
   // Saved before pass codes or before `isGrouped`: only a refresh can tell.
   if (roster.isGrouped === undefined || (roster.version ?? 1) < PASS_CODE_ROSTER_VERSION) return { kind: "stale-roster" };
   return { kind: "pass-not-in-roster" };
+}
+
+/* ---------- Check in a whole booking offline (docs/EVENT_GROUPS.md) ---------- */
+
+export type OfflineBookingCompanion = { rsvpId: string; displayName: string; status: RsvpStatus; alreadyCheckedIn: boolean };
+
+/**
+ * "Also in this booking" from the saved roster: the others with the same
+ * booking key, with whether this device knows they are checked in for `day`.
+ * Empty for ordinary registrations and for rosters saved before version 4.
+ */
+export function offlineBookingCompanions(
+  roster: Pick<OfflineRoster, "rows">,
+  attendee: Pick<OfflineAttendee, "rsvpId" | "bookingKey">,
+  day: CheckInDay | string | null,
+): OfflineBookingCompanion[] {
+  if (!attendee.bookingKey) return [];
+  return roster.rows
+    .filter((row) => row.bookingKey === attendee.bookingKey && row.rsvpId !== attendee.rsvpId)
+    .map((row) => ({ rsvpId: row.rsvpId, displayName: row.displayName, status: row.status as RsvpStatus, alreadyCheckedIn: Boolean(offlineCheckedInAt(row, day)) }));
+}
+
+export type OfflineBookingPlanEntry = { attendee: OfflineAttendee; outcome: "queue" | "already" | "skipped"; reason?: string };
+
+/**
+ * What "Check in all" does offline, scanned person first: queue each
+ * confirmed person not yet checked in or queued for `day`; report those
+ * already in; skip anyone not confirmed (never an override), as the desk
+ * does online. Each queued person syncs as an ordinary offline check-in.
+ */
+export function planOfflineBookingCheckIn(
+  roster: Pick<OfflineRoster, "rows">,
+  attendee: OfflineAttendee,
+  queue: readonly Pick<PendingOfflineCheckIn, "rsvpId" | "day">[],
+  day: CheckInDay | string | null,
+): OfflineBookingPlanEntry[] {
+  const companions = new Set(offlineBookingCompanions(roster, attendee, day).map((person) => person.rsvpId));
+  const people = [attendee, ...roster.rows.filter((row) => companions.has(row.rsvpId))];
+  return people.map((person) => {
+    const gate = gateCheckInForStatus(person.status as RsvpStatus, false);
+    if (!gate.ok) return { attendee: person, outcome: "skipped", reason: gate.reason };
+    if (offlineCheckedInAt(person, day) || isQueuedOffline(queue, person.rsvpId, day)) return { attendee: person, outcome: "already" };
+    return { attendee: person, outcome: "queue" };
+  });
 }
 
 export type PendingOfflineCheckIn = {

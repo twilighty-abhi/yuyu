@@ -7,8 +7,22 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   failure: vi.fn(),
   webhooks: vi.fn(),
+  pooled: vi.fn(),
+  rate: vi.fn(),
 }));
 vi.mock("@/lib/outbox", () => ({ deliverOutboxBatchWithCount: mocks.deliver }));
+vi.mock("@/lib/db", () => ({ prisma: {} }));
+vi.mock("@/lib/email/transporter", () => ({
+  withPooledEmailTransport: async <T,>(fn: () => Promise<T>) => {
+    mocks.pooled();
+    return fn();
+  },
+}));
+vi.mock("@/lib/email/sendRate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/email/sendRate")>()),
+  getEmailSendRate: mocks.rate,
+  redisSendCounter: () => null,
+}));
 vi.mock("@/lib/webhooks/delivery", () => ({ deliverWebhookBatch: mocks.webhooks }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
 vi.mock("@/lib/operationalHeartbeat", () => ({
@@ -17,7 +31,8 @@ vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerFailure: mocks.failure,
 }));
 
-import { drainOutbox, OUTBOX_DRAIN_BATCH, OUTBOX_DRAIN_MAX_BATCHES, runOutboxScheduler } from "@/lib/outboxWorker";
+import { drainOutbox, OUTBOX_DRAIN_BUDGET_MS, runOutboxScheduler } from "@/lib/outboxWorker";
+import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, resetLocalSendBudget, type SendCounter } from "@/lib/email/sendRate";
 
 describe("outbox scheduler", () => {
   beforeEach(() => {
@@ -25,7 +40,9 @@ describe("outbox scheduler", () => {
     mocks.started.mockResolvedValue(undefined);
     mocks.success.mockResolvedValue(undefined);
     mocks.failure.mockResolvedValue(undefined);
-    mocks.deliver.mockResolvedValue({ sent: 2, failed: 0, due: 2 });
+    mocks.deliver.mockResolvedValue({ sent: 2, failed: 0, due: 2, stopped: null });
+    mocks.rate.mockResolvedValue({ perMinute: DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, source: "default" });
+    resetLocalSendBudget();
     mocks.purge.mockResolvedValue({ verificationTokens: 1 });
     mocks.webhooks.mockResolvedValue({ delivered: 1, failed: 0 });
   });
@@ -55,62 +72,151 @@ describe("outbox scheduler", () => {
   });
 });
 
+type Reserve = { reserve?: () => Promise<boolean> };
+
+/** A fake clock: `sleep` advances it, so pacing is measured without real waiting. */
+function fakeClock(start = 0) {
+  const clock = { t: start, now: () => clock.t, sleep: async (ms: number) => { clock.t += ms; } };
+  return clock;
+}
+
+/** A queue of `total` messages; each send calls the worker's reserve first, as the real batch does. */
+function fakeQueue(total: number, options: { sendMs?: number; clock?: ReturnType<typeof fakeClock> } = {}) {
+  const queue = { remaining: total, sent: 0 };
+  mocks.deliver.mockImplementation(async (limit: number, opts: Reserve = {}) => {
+    const due = Math.min(limit, queue.remaining);
+    let sent = 0;
+    let stopped: "budget" | null = null;
+    for (let i = 0; i < due; i += 1) {
+      if (opts.reserve && !(await opts.reserve())) {
+        stopped = "budget";
+        break;
+      }
+      if (options.clock && options.sendMs) options.clock.t += options.sendMs;
+      queue.remaining -= 1;
+      queue.sent += 1;
+      sent += 1;
+    }
+    return { sent, failed: 0, due, stopped };
+  });
+  return queue;
+}
+
+/** A shared counter like Redis INCR: one store for every "replica". */
+function sharedCounter(): SendCounter & { store: Map<string, number> } {
+  const store = new Map<string, number>();
+  return {
+    store,
+    async increment(key) {
+      const next = (store.get(key) ?? 0) + 1;
+      store.set(key, next);
+      return next;
+    },
+  };
+}
+
 describe("outbox drain", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetLocalSendBudget();
+    mocks.rate.mockResolvedValue({ perMinute: DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, source: "default" });
   });
 
-  it("keeps delivering full batches until the queue is empty", async () => {
-    mocks.deliver
-      .mockResolvedValueOnce({ sent: 50, failed: 0, due: 50 })
-      .mockResolvedValueOnce({ sent: 49, failed: 1, due: 50 })
-      .mockResolvedValueOnce({ sent: 12, failed: 0, due: 12 });
-    await expect(drainOutbox({ batch: 50, maxBatches: 10, budgetMs: 60_000 })).resolves.toEqual({ sent: 111, failed: 1 });
-    expect(mocks.deliver).toHaveBeenCalledTimes(3);
-    expect(mocks.deliver).toHaveBeenCalledWith(50);
+  it("sends the default 20 a minute over one pooled connection, about a second apart", async () => {
+    const clock = fakeClock();
+    const queue = fakeQueue(100);
+    await expect(drainOutbox({ counter: null, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 20, failed: 0 });
+    expect(queue.remaining).toBe(80);
+    expect(mocks.pooled).toHaveBeenCalledTimes(1);
+    expect(mocks.deliver).toHaveBeenCalledWith(20, expect.objectContaining({ reserve: expect.any(Function) }));
+    // 19 gaps of one second between 20 sends.
+    expect(clock.t).toBe(19_000);
   });
 
-  it("stops when the time budget is spent, leaving the rest for the next pass", async () => {
-    let clock = 0;
-    mocks.deliver.mockImplementation(async () => {
-      clock += 15_000;
-      return { sent: 50, failed: 0, due: 50 };
-    });
-    await expect(drainOutbox({ batch: 50, maxBatches: 10, budgetMs: 40_000, now: () => clock })).resolves.toEqual({ sent: 150, failed: 0 });
-    expect(mocks.deliver).toHaveBeenCalledTimes(3);
+  it("reads the configured rate each pass and spreads it over the minute", async () => {
+    mocks.rate.mockResolvedValue({ perMinute: 45, source: "database" });
+    const clock = fakeClock();
+    fakeQueue(100);
+    // Below 60 a minute, sends are one second apart: the 40-second pass fits 40 of the 45.
+    await expect(drainOutbox({ counter: null, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 40, failed: 0 });
+    expect(mocks.rate).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops when the queue is empty", async () => {
+    const clock = fakeClock();
+    const queue = fakeQueue(7);
+    await expect(drainOutbox({ perMinute: 240, counter: null, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 7, failed: 0 });
+    expect(queue.remaining).toBe(0);
+    expect(mocks.deliver).toHaveBeenCalledTimes(1);
+  });
+
+  it("never sends more than the per-minute rate, however long the pass", async () => {
+    const clock = fakeClock();
+    fakeQueue(1_000);
+    await expect(drainOutbox({ perMinute: 30, counter: null, budgetMs: 60_000, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 30, failed: 0 });
+  });
+
+  it("stops at the time budget, leaving the rest for the next pass", async () => {
+    const clock = fakeClock();
+    const queue = fakeQueue(1_000);
+    // 240 a minute is 250 ms apart: a 40-second pass sends 160.
+    await expect(drainOutbox({ perMinute: 240, counter: null, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 160, failed: 0 });
+    expect(queue.remaining).toBe(840);
+    expect(clock.t).toBeLessThan(OUTBOX_DRAIN_BUDGET_MS);
+  });
+
+  it("stops the pass at an SMTP login or connection failure", async () => {
+    mocks.deliver.mockResolvedValue({ sent: 3, failed: 1, due: 20, stopped: "connection" });
+    await expect(drainOutbox({ perMinute: 240, counter: null })).resolves.toEqual({ sent: 3, failed: 1 });
+    expect(mocks.deliver).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off after a batch in which every send failed (mail server down)", async () => {
+    mocks.deliver.mockResolvedValue({ sent: 0, failed: 20, due: 20, stopped: null });
+    await expect(drainOutbox({ perMinute: 20, counter: null })).resolves.toEqual({ sent: 0, failed: 20 });
+    expect(mocks.deliver).toHaveBeenCalledTimes(1);
   });
 
   it("keeps draining past batches that contained dropped messages", async () => {
     mocks.deliver
-      .mockResolvedValueOnce({ sent: 44, failed: 0, due: 50 })
-      .mockResolvedValueOnce({ sent: 0, failed: 0, due: 50 })
-      .mockResolvedValueOnce({ sent: 7, failed: 0, due: 7 });
-    await expect(drainOutbox({ batch: 50, maxBatches: 10, budgetMs: 60_000 })).resolves.toEqual({ sent: 51, failed: 0 });
+      .mockResolvedValueOnce({ sent: 15, failed: 0, due: 20, stopped: null })
+      .mockResolvedValueOnce({ sent: 0, failed: 0, due: 20, stopped: null })
+      .mockResolvedValueOnce({ sent: 4, failed: 0, due: 4, stopped: null });
+    await expect(drainOutbox({ perMinute: 20, counter: null })).resolves.toEqual({ sent: 19, failed: 0 });
     expect(mocks.deliver).toHaveBeenCalledTimes(3);
   });
 
-  it("backs off after a batch in which every send failed (mail server down)", async () => {
-    mocks.deliver.mockResolvedValue({ sent: 0, failed: 50, due: 50 });
-    await expect(drainOutbox({ batch: 50, maxBatches: 10, budgetMs: 60_000 })).resolves.toEqual({ sent: 0, failed: 50 });
-    expect(mocks.deliver).toHaveBeenCalledTimes(1);
+  it("keeps the total under the rate across replicas sharing one counter", async () => {
+    const counter = sharedCounter();
+    const clock = fakeClock(5 * 60_000);
+    const queue = fakeQueue(1_000);
+    const replicas = await Promise.all([1, 2, 3].map(() => drainOutbox({ perMinute: 50, counter, now: clock.now, sleep: async () => undefined })));
+    const total = replicas.reduce((sum, result) => sum + result.sent, 0);
+    expect(total).toBe(50);
+    expect(queue.sent).toBe(50);
+    expect(counter.store.get("yuyu:outbox:sent:5")).toBeGreaterThanOrEqual(50);
   });
 
-  it("stops after the batch limit even when more mail is due", async () => {
-    mocks.deliver.mockResolvedValue({ sent: 50, failed: 0, due: 50 });
-    await expect(drainOutbox({ batch: 50, maxBatches: 2, budgetMs: 60_000 })).resolves.toEqual({ sent: 100, failed: 0 });
-    expect(mocks.deliver).toHaveBeenCalledTimes(2);
+  it("falls back to at most 20 a minute in this process when the shared counter fails", async () => {
+    const failing: SendCounter = { increment: async () => { throw new Error("redis down"); } };
+    const clock = fakeClock();
+    fakeQueue(1_000);
+    await expect(drainOutbox({ perMinute: 240, counter: failing, now: clock.now, sleep: clock.sleep })).resolves.toEqual({ sent: 20, failed: 0 });
   });
 
-  it("sends one gentle batch of 20 per scheduler pass by default", async () => {
-    expect(OUTBOX_DRAIN_BATCH).toBe(20);
-    expect(OUTBOX_DRAIN_MAX_BATCHES).toBe(1);
-    mocks.started.mockResolvedValue(undefined);
-    mocks.success.mockResolvedValue(undefined);
-    mocks.purge.mockResolvedValue({});
-    mocks.webhooks.mockResolvedValue({ delivered: 0, failed: 0 });
-    mocks.deliver.mockResolvedValue({ sent: OUTBOX_DRAIN_BATCH, failed: 0, due: OUTBOX_DRAIN_BATCH });
-    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: OUTBOX_DRAIN_BATCH, failed: 0 });
-    expect(mocks.deliver).toHaveBeenCalledTimes(1);
-    expect(mocks.deliver).toHaveBeenCalledWith(OUTBOX_DRAIN_BATCH);
+  it("at 4 a second, sends 3,000 emails in under 25 minutes with one pass a minute", async () => {
+    const clock = fakeClock();
+    const counter = sharedCounter();
+    // Each send itself takes 30 ms on the pooled connection.
+    const queue = fakeQueue(3_000, { clock, sendMs: 30 });
+    let minutes = 0;
+    while (queue.remaining > 0 && minutes < 60) {
+      clock.t = minutes * 60_000;
+      await drainOutbox({ perMinute: 240, counter, now: clock.now, sleep: clock.sleep });
+      minutes += 1;
+    }
+    expect(queue.remaining).toBe(0);
+    expect(minutes).toBeLessThan(25);
+    for (const used of counter.store.values()) expect(used).toBeLessThanOrEqual(241);
   });
 });

@@ -11,6 +11,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { decryptInstanceConfigSecret, encryptInstanceConfigSecret, InstanceSecretUnreadableError } from "@/lib/instanceConfigSecrets";
 import { invalidateOpsAlertSettings, parseOpsWebhookUrl, reportOpsAlert, sendOpsWebhookTestMessage } from "@/lib/opsAlerts";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { MAX_EMAIL_SEND_RATE_PER_MINUTE, MIN_EMAIL_SEND_RATE_PER_MINUTE } from "@/lib/email/sendRate";
 import {
   HOSTING_CREDIT_DESCRIPTION_MAX,
   HOSTING_CREDIT_NAME_MAX,
@@ -44,6 +45,10 @@ const serviceSettingsSchema = z.object({
   smtpService: optionalText(120), smtpHost: optionalText(253),
   smtpPort: optionalNumber(1, 65535), smtpSecure: z.boolean(),
   smtpUser: optionalText(320), smtpPassword: z.string().max(1024).optional(), smtpAllowUnauthenticated: z.boolean(),
+  emailSendRatePerMinute: z.preprocess(
+    (value) => (value === "" || value === null ? undefined : value),
+    z.coerce.number({ message: "Enter the sending rate as a whole number of emails per minute." }).int("Enter the sending rate as a whole number of emails per minute.").min(MIN_EMAIL_SEND_RATE_PER_MINUTE, `The sending rate must be at least ${MIN_EMAIL_SEND_RATE_PER_MINUTE} a minute.`).max(MAX_EMAIL_SEND_RATE_PER_MINUTE, `The sending rate can be at most ${MAX_EMAIL_SEND_RATE_PER_MINUTE} a minute.`).optional(),
+  ),
   googleClientId: optionalText(320), googleClientSecret: z.string().max(1024).optional(),
   backupProvider: optionalText(80),
   backupLastSuccessAt: z.preprocess((value) => (value === "" || value === null ? undefined : value), z.string().datetime().optional()),
@@ -123,6 +128,8 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
   const data = {
     emailFrom: value.emailFrom ?? null,
     ...smtpData,
+    // Blank falls back to EMAIL_SEND_RATE_PER_MINUTE, then the default (lib/email/sendRate.ts).
+    emailSendRatePerMinute: value.emailSendRatePerMinute ?? null,
     googleClientId: value.googleClientId ?? null,
     backupProvider: value.backupProvider ?? null,
     backupLastSuccessAt: value.backupLastSuccessAt ? new Date(value.backupLastSuccessAt) : null,
@@ -139,6 +146,7 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
       smtpConfigured, smtpPasswordChanged: Boolean(smtpPassword) && keepsPassword,
       googleSsoConfigured: Boolean(value.googleClientId), googleSecretChanged: Boolean(googleClientSecret),
       backupConfigured: Boolean(value.backupProvider),
+      emailSendRatePerMinute: value.emailSendRatePerMinute ?? null,
     },
   });
   revalidatePath("/login");

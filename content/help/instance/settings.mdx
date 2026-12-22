@@ -41,6 +41,8 @@ SMTP is all or nothing. Once a service or host is saved here, every `SMTP_*` env
 
 Tick **Private unauthenticated relay** only for a mail relay on a private network that accepts mail without a login. Without it, a username and password are required.
 
+**Sending rate (emails per minute)** is how many emails Yuyu sends in a minute, in total, from 1 to 600. Leave it blank to use 20, or the value from the server's environment. Yuyu logs in to your mail server once a minute and sends the queued emails over that one connection, so raising the rate doesn't add logins. Stay at 20 with Gmail or Google Workspace, which refuse logins when they arrive too fast. A dedicated email provider usually allows much more; check its sending limits before you raise it. If the mail server refuses the login or can't be reached, Yuyu pauses sending and tries again a minute later, without using up the email's retries.
+
 If the test fails, the message says why, for example that the server rejected the username or password, couldn't be reached, or refused the sender. For what happens to email after it is queued, see [Email delivery](/help/instance/email-delivery).
 
 ## Google sign-in

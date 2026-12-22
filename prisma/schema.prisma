@@ -1751,6 +1751,9 @@ model InstanceSetting {
   smtpUser                    String?
   smtpPasswordEncrypted       String?
   smtpAllowUnauthenticated    Boolean   @default(false)
+  /// Outbox sends per clock minute across all replicas (lib/email/sendRate.ts).
+  /// Null falls back to EMAIL_SEND_RATE_PER_MINUTE, then 20. CHECK keeps 1..600.
+  emailSendRatePerMinute      Int?
   googleClientId              String?
   googleClientSecretEncrypted String?
   backupProvider              String?

@@ -13,6 +13,7 @@ import type { RegistrationFieldDefinition } from "@/components/rsvp/registration
 import { bookGroupPassesAction } from "@/app/actions/group-passes";
 import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
 import { passViewPath } from "@/lib/passPaths";
+import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
 
 export type GroupFormEvent = {
   id: string;
@@ -20,6 +21,9 @@ export type GroupFormEvent = {
   role: "MAIN_ENTRY" | "ACTIVITY";
   /** Pre-formatted in the event's time zone on the server. */
   when: string;
+  /** ISO instants, for the overlap warning. */
+  startDateTime: string;
+  endDateTime: string;
   placesLeft: number | null;
   full: boolean;
 };
@@ -242,6 +246,7 @@ export function GroupRegistrationForm(props: {
             {activities.map(eventOption)}
           </div>
         ) : null}
+        <OverlapWarning activities={activities.filter((event) => chosen.has(event.id))} />
         {problems.events ? <p className="text-caption text-danger-fg">{problems.events}</p> : null}
       </fieldset>
 

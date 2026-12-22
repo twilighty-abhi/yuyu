@@ -10,6 +10,7 @@ import { CheckboxCard } from "@/components/ui/choice";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { manageAddEventsAction, manageCancelEventAction } from "@/app/actions/group-passes";
+import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
 
 export type ManageEvent = {
   eventId: string;
@@ -17,12 +18,15 @@ export type ManageEvent = {
   role: "MAIN_ENTRY" | "ACTIVITY";
   /** Pre-formatted on the server in the event's time zone. */
   when: string;
+  /** ISO instants, for the overlap warning. */
+  startDateTime: string;
+  endDateTime: string;
   status: "CONFIRMED" | "WAITLISTED" | "PENDING_APPROVAL" | "REJECTED";
   checkedInLabel: string | null;
 };
 
 export type ManagePassItem = { id: string; name: string; passHref: string; events: ManageEvent[] };
-export type ManageOpenEvent = { id: string; title: string; when: string; full: boolean };
+export type ManageOpenEvent = { id: string; title: string; role: "MAIN_ENTRY" | "ACTIVITY"; when: string; startDateTime: string; endDateTime: string; full: boolean };
 
 function statusOf(event: ManageEvent): { label: string; tone: ChipTone } {
   if (event.checkedInLabel) return { label: event.checkedInLabel, tone: "success" };
@@ -124,6 +128,13 @@ export function ManageBooking({ token, passes, openEvents }: { token: string; pa
                       description={event.full ? `${event.when} · Full — you'll join the waitlist` : event.when}
                     />
                   ))}
+                  <OverlapWarning
+                    activities={[
+                      ...pass.events.filter((event) => event.role === "ACTIVITY" && event.status !== "REJECTED").map((event) => ({ ...event, id: event.eventId })),
+                      ...addable.filter((event) => event.role === "ACTIVITY" && picked.has(event.id)),
+                    ]}
+                    involving={picked}
+                  />
                   <div className="flex gap-2">
                     <Button variant="primary" size="sm" loading={pending} onClick={() => add(pass)}>Add selected</Button>
                     <Button variant="secondary" size="sm" disabled={pending} onClick={() => { setAddingFor(null); setPicked(new Set()); }}>Close</Button>

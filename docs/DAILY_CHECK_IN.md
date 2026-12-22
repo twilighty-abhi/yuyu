@@ -116,46 +116,83 @@ exactly as before.
 
 ## Surfaces
 
-<!-- Refined as each surface lands; see "Status" below. -->
-
 ### Check-in desk
 
-The desk and organiser lookup take an optional day. A day picker in the desk
-header defaults to today and is remembered per device; a banner warns when
-the chosen day isn't today. Results say which day they apply to, and
-"Already checked in" refers to that day.
+The desk and organiser lookup take an optional `day` (a `YYYY-MM-DD` in the
+desk URL as `?day=`). **Checking in for** with an **Event day** picker sits
+above the scanner: it defaults to today, each device remembers its last
+choice for the event, and a warning stays up while the desk is on a day that
+isn't today. Results name the day ("Checked in · Day 2 · Sun 7 Mar"),
+"Already checked in" refers to that day only, and the counts show the chosen
+day plus **Any day**. **Recent check-ins** and **Undo** work per day; undoing
+a day with no check-in says "This attendee is not checked in on {day}."
 
 ### Door station
 
-The PIN station never accepts a day from the browser: the server always uses
-today's operating day (clamped to the event's days), so a public device can't
-back-date or pre-date entry.
+The PIN station never accepts a day from the browser: a request that sends
+one is refused with 400, and the server always uses today's operating day
+(clamped to the event's days), so a public device can't back-date or
+pre-date entry. Its results and stats are for today.
 
 ### Offline
 
-The offline roster records the event's days and each person's day
-check-ins. A queued check-in carries the day chosen when it was scanned; an
-older queued item without one gets its day from its scan time when it syncs.
-A roster saved before the setting was turned on asks to be downloaded again.
+The offline roster carries the event's days, the roster's own day and each
+person's check-in per day; each row's `checkedInAt` is that day's check-in,
+so an older app only blocks same-day repeats. A queued check-in keeps the
+day the desk was on when it was scanned; an older queued item without one
+gets its day from its scan time when it syncs. Duplicates are removed per
+person and day. A roster saved before the event's check-in changed asks for
+the roster to be downloaded again before going offline.
 
 ### Check-in lists
 
-A list can be tied to one event day (`CheckInList.eventDay`), so "Lunch" can
-become one list per day. On a per-day event, "requires entry check-in" means
-entry on the list's day, or on today for a list without a day.
+`CheckInList.eventDay` ties a list to one day. **Create one for each day**
+in **Manage lists** makes "Lunch · Day 1", "Lunch · Day 2" and so on. On a
+per-day event, **Only after entry check-in** means entry on the list's day,
+or on today for a list without a day.
 
-### Mobile API, live ticket, reports, exports and webhooks
+### Mobile API
 
-Planned per the design: an optional `day` in mobile check-in requests,
-per-day stats and guest check-ins; per-day state on the live ticket; per-day
-report metrics; one CSV column per day; and a `day` on check-in webhooks for
-per-day events only.
+Contract 1.1.0 ([Mobile API](MOBILE_API.md)): an optional `day` in
+check-in, preview, undo, lookup and sync requests (old apps send none and
+get today), the check-in day in results, per-day stats, the event's days on
+the organiser event, and guests' per-day check-ins.
+
+### Live ticket
+
+For per-day events, the ticket status and live-event routes report today's
+check-in and add `day` and `days` (each day's date, number and check-in
+time). Other events return exactly what they did before. Channels stay keyed
+by registration id.
+
+### Reports, exports and APIs
+
+- The post-event report keeps "checked in" as everyone who came on any day
+  and adds a count per day.
+- The attendee CSV keeps **Checked In At** (first entry) and adds one column
+  per day, `Check-in: Day 2 (2027-03-07)`.
+- The machine API attendee list (with attendance) and the personal data
+  export include per-day check-ins for per-day events.
+- **Guests → People** can filter checked in or not checked in for one day
+  (`day=` in the URL and in saved views); a day the event no longer has is
+  ignored.
+
+### Webhooks
+
+`checkin.created` and `checkin.undone` gain `day` (date and number) for
+per-day events only; other events' payloads are unchanged
+([Webhooks](WEBHOOKS.md)).
+
+### Undo snapshots
+
+Deleting a registration or a team keeps its day check-ins in the undo
+snapshot, and restoring brings them back.
 
 ## Status
 
-Built: the days library, the schema, day-aware check-in and undo, the setting
-and the `updateEvent` guard. The surface sections above describe the design;
-see [CHANGELOG](../CHANGELOG.md) for what has shipped.
+Built on `feat/daily-check-in`: the days library, the schema, day-aware
+check-in and undo, the setting and the `updateEvent` guard, and every
+surface above.
 
 ## Security
 
@@ -172,13 +209,20 @@ see [CHANGELOG](../CHANGELOG.md) for what has shipped.
 
 ## Testing
 
-- `tests/unit/check-in-days.test.ts`: operating days, clock changes,
-  midnight-crossing events, day start, the 31-day cap, clamping, invalid time
-  zones.
-- `tests/integration/daily-check-in.db.test.ts`: two devices scanning the
-  same person on the same day, Day 1 and Day 2 both counting, undoing Day 1
-  while Day 2 exists, an undo racing a scan, unchanged rows for events without
-  the setting, the setting's backfill and turn-off rules, and the
-  `updateEvent` guard.
-- `tests/e2e/daily-check-in.spec.ts`: a two-day event checked in on Day 1 and
-  Day 2 at the desk, with an undo on Day 2 leaving Day 1 intact.
+- Unit: `check-in-days` (operating days, clock changes, midnight-crossing
+  events, day start, the 31-day cap, clamping, invalid time zones),
+  `check-in-day-picker` (remembered days, labels, day-start choices, day
+  inputs, per-day list names), `offline-daily-check-in` (stale rosters,
+  today in the event's zone, per-day queue de-duplication, old queue items),
+  and `daily-check-in-surfaces` (webhook payloads, ticket state, the guest
+  day filter).
+- PostgreSQL: `daily-check-in.db.test.ts` (two devices on the same day, Day 1
+  and Day 2, undo races, unchanged rows without the setting, the setting's
+  rules and the `updateEvent` guard), `daily-check-in-desk.db.test.ts` (desk
+  check-in, picked days, lookup, Recent and undo per day, and the station
+  never taking a day), `daily-check-in-mobile.db.test.ts` (per-day roster and
+  sync, the mobile fields), and `daily-check-in-surfaces.db.test.ts`
+  (webhooks, ticket, report, CSV columns, guest filter, machine API, export
+  and undo snapshots).
+- Browser: `tests/e2e/daily-check-in.spec.ts`, a group pass holder checked in
+  on Day 1 and Day 2 at the desk, with an undo on Day 2 leaving Day 1 intact.

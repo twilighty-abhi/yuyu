@@ -654,13 +654,14 @@ paths:
               additionalProperties: false
               description: Exactly one of `rawInput` or `rsvpId`.
               properties:
-                rawInput: { type: string, maxLength: 2048, description: QR payload, ticket URL or typed code. }
+                rawInput: { type: string, maxLength: 2048, description: "QR payload, ticket URL or typed code. An event-group pass QR resolves to this event's registration for that pass." }
                 rsvpId: { type: string }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CheckInPreviewResponse" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`NOT_REGISTERED`: a valid event-group pass that isn't registered for this event.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in:
@@ -685,7 +686,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "409": { description: "`NEEDS_FORCE` (retry with `force: true`) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: "`NEEDS_FORCE` (retry with `force: true`), `NOT_REGISTERED` (an event-group pass that isn't registered for this event) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/undo:
@@ -1098,7 +1099,7 @@ components:
           additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, INTERNAL_ERROR] }
+            code: { type: string, enum: [INVALID_REQUEST, UNAUTHENTICATED, MFA_REQUIRED, EMAIL_VERIFICATION_REQUIRED, FORBIDDEN, NOT_FOUND, CONFLICT, NEEDS_FORCE, RATE_LIMITED, TEAM_REQUIRED, PASS_REQUIRED, TEAM_MEMBER, TEAM_INCOMPLETE, CAPACITY_FULL, JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE, NOT_REGISTERED, INTERNAL_ERROR] }
             message: { type: string, description: UI-safe text. }
             fieldErrors: { type: object, additionalProperties: { type: array, items: { type: string } } }
 
@@ -1624,6 +1625,7 @@ components:
           required: [ticketToken, checkInDetails, registrationDetails]
           properties:
             ticketToken: { type: string, description: Bearer capability; never log or persist outside the encrypted offline store. }
+            passScanCode: { type: string, description: "Event-group pass QR for a pass registration (match scans against it as well as ticketToken); omitted otherwise. Bearer value: same handling as ticketToken." }
             checkInDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
             registrationDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
 
@@ -1633,6 +1635,7 @@ components:
       required: [generatedAt, rows]
       properties:
         generatedAt: { $ref: "#/components/schemas/DateTime" }
+        isGrouped: { type: boolean, enum: [true], description: "Present (true) only when the event is in an event group, so pass QR codes can match rows; omitted otherwise. A pass-shaped code that matches no row at a grouped event should be checked online." }
         rows: { type: array, items: { $ref: "#/components/schemas/RosterRow" } }
 
     SyncResult:

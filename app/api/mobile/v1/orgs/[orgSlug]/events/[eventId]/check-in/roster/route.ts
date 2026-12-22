@@ -10,6 +10,8 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
   if (!result.data) return mobileError("INTERNAL_ERROR");
   return mobileOk(rosterDtoSchema.parse({
     generatedAt: result.data.generatedAt,
+    // Only for events in a group, so other rosters are unchanged.
+    ...(result.data.isGrouped ? { isGrouped: true } : {}),
     rows: result.data.rows.map((row) => ({
       rsvpId: row.rsvpId,
       displayName: row.displayName,
@@ -20,6 +22,7 @@ export const GET = eventRoute("GET /api/mobile/v1/orgs/:orgSlug/events/:eventId/
       isGuest: row.isGuest ?? false,
       ...(row.teamName ? { teamName: row.teamName } : {}),
       ticketToken: row.ticketToken,
+      ...(row.passScanCode ? { passScanCode: row.passScanCode } : {}),
       checkInDetails: row.checkInDetails,
       registrationDetails: row.registrationDetails.map(({ label, value }) => ({ label, value })),
     })),

@@ -27,16 +27,13 @@ What ships now:
 - Rules that keep a grouped event compatible with the group, and the
   `PASS_REQUIRED` refusal for registrations that bypass the group.
 
-Not built yet (see [Planned](#planned)): **scanning passes**, and therefore
-**publishing**. Groups **cannot be published** yet (`EventGroup.isPublished`
-stays false and no screen changes it), so the public group page and
-lost-pass form answer "not found" to everyone except the organisation's
-owners and admins, who see an unpublished group as a preview and can
-register on it to try the flow (`bookGroupPassesAction` in
-`app/actions/group-passes.ts`). The lost-pass form works only for published
-groups. Nobody can be
-given a QR code the check-in desk can't read yet. Registering several people
-in one booking also comes later: a booking holds exactly one person for now.
+Pass scanning and publishing are built (see [Scanning](#scanning) and
+[Publishing](#publishing)). Until a group is published, the public group page
+and lost-pass form answer "not found" to everyone except the organisation's
+owners and admins, who see an unpublished group as a preview and can register
+on it to try the flow, and an event in a group **accepts no registrations
+outside the group**. Registering several people in one booking comes later: a
+booking holds exactly one person for now.
 
 ## Main entry and activities
 
@@ -343,7 +340,7 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 
 | Model / field | Meaning |
 | --- | --- |
-| `EventGroup` | One group: organisation, title, `slug` (unique per organisation), description, cover, start/end, time zone, location, map link, `isPublished` (false until passes ship), and the four settings above. Cascades from `Organisation`. |
+| `EventGroup` | One group: organisation, title, `slug` (unique per organisation), description, cover, start/end, time zone, location, map link, `isPublished` (set by publishing), and the four settings above. Cascades from `Organisation`. |
 | `EventGroupField` | A group question: the `EventRegistrationField` columns (key unique per group, label, type, required, sort order, options, help text, placeholder, settings) plus `askPer`. Cascades from the group. |
 | `Event.eventGroupId` | The group, or null for every other event. `ON DELETE NO ACTION`: deleting a group detaches its events first. |
 | `Event.groupRole` | `MAIN_ENTRY` or `ACTIVITY`; set exactly when `eventGroupId` is. |
@@ -384,6 +381,64 @@ change on the same event. All of them lock the same `Event` row:
 Locks are always taken group first, then events in id order, so these paths
 never deadlock with each other.
 
+## Publishing
+
+Owners and admins publish or unpublish a group from its page
+(`setEventGroupPublished` in `lib/core/eventGroups.ts`). Publishing needs at
+least one **open** event in the group (published, website released, not
+ended, sign-ups not closed: the same rule as the public page), so the page
+never opens with nothing to register for. When **Activities need a main-entry
+event** is on, at least one open main-entry event is needed too.
+Unpublishing closes the group page, new bookings and lost-pass requests
+(which only work on published groups): existing passes keep scanning at
+every event they are registered for, and their manage links keep working.
+
+Offline check-in: a cancelled registration is not in the offline roster, so
+a pass whose registration for this event was cancelled shows "This pass isn't
+in the offline roster" offline, where the online desk shows the cancellation.
+A roster records whether the event is in a group (`isGrouped`), so offline
+pass codes at events outside any group are answered like unknown tickets.
+
+## Scanning
+
+Every place that reads a ticket code uses one resolver,
+`lib/core/passScan.ts`:
+
+1. The scanned value is first tried as an ordinary RSVP ticket token, so
+   existing tickets behave exactly as before.
+2. Otherwise, if it has the pass scan-code shape (`yyp_` plus 160 random
+   bits), it is looked up as a `Pass.scanCode` whose group is this event's
+   group (and so the same organisation).
+3. The pass resolves to this event's own registration for that pass, which
+   then goes through the normal status gate and `commitCheckInProjection`.
+   The check-in is recorded for this event only; the person's registrations
+   at other events of the group are untouched, and a second scan answers
+   "Already checked in".
+4. A valid pass of this group with no registration for this event answers
+   **Not registered for this event** (`NOT_REGISTERED`; 409 on the mobile
+   API and the PIN station).
+5. An unknown code, and a pass from another group or organisation, get the
+   same answer as an unknown ticket, so a scan never reveals whether a pass
+   exists elsewhere. Events outside any group never resolve passes.
+
+Where it applies:
+
+| Surface | Where |
+| --- | --- |
+| Check-in desk and mobile API scan/preview | `resolveRsvpForToken` in `lib/core/checkin.ts` |
+| PIN venue station | `previewToken` in `app/api/check-in/station/route.ts` |
+| Food, swag and other check-in lists | `checkInToListForUser` in `lib/core/checkinLists.ts` |
+| Offline roster | `downloadOfflineCheckInRosterForUser` adds `passScanCode` to pass registrations; `matchOfflineAttendee` in `lib/offline-checkin.client.ts` matches it |
+| Printed badges | the desk result's `checkInQrToken` is the pass scan code for a pass registration (`badgeQrValue`) |
+
+Offline rosters saved before this change carry no pass codes (and no
+`version`); scanning a pass against one asks the operator to refresh the
+roster instead of saying the ticket is unknown. The mobile roster DTO gains
+an optional `passScanCode`, handled like `ticketToken`.
+
+The scan code is a bearer value for staff check-in only: it never opens a
+page, and it is never logged, audited, or sent to analytics or webhooks.
+
 ## Audit
 
 Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
@@ -391,17 +446,14 @@ Actions are recorded without personal data: `EVENT_GROUP_CREATED`,
 the number of detached events), `EVENT_GROUP_EVENT_ADDED` and
 `EVENT_GROUP_ROLE_CHANGED` (event id and role), `EVENT_GROUP_EVENT_REMOVED`,
 `EVENT_GROUP_FIELD_CREATED`, `EVENT_GROUP_FIELD_UPDATED`,
-`EVENT_GROUP_FIELD_DELETED` and `EVENT_GROUP_FIELDS_REORDERED`.
+`EVENT_GROUP_FIELD_DELETED`, `EVENT_GROUP_FIELDS_REORDERED`,
+`EVENT_GROUP_PUBLISHED` and `EVENT_GROUP_UNPUBLISHED`.
 
 ## Planned
 
 These parts are designed but not built. Until they ship, this page is the
 only promise.
 
-- **Scanning passes.** The desk, the door station, check-in lists, offline
-  check-in, the mobile API and badges will read pass QR codes as well as
-  tickets. A scan checks the person in to that event only; each event keeps
-  its own check-in record. Groups become publishable only then.
 - **Registering others.** With **People per booking** above 1, one contact
   will register several people (such as their children), each with their own
   pass, QR code, events and check-in history.
@@ -422,6 +474,12 @@ only promise.
   emails, lost passes, the pass and manage pages) and
   `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
   slugs, guest edits, Undo, feedback, attendance confirmation).
+- PostgreSQL: `tests/integration/pass-scan.db.test.ts` (one pass at three
+  events, already checked in, `NOT_REGISTERED`, other groups and
+  organisations, old tickets, PIN station, lists, offline roster, badges,
+  publishing).
+- Unit: `tests/unit/offline-pass-match.test.ts` (offline roster matching,
+  including rosters saved before pass codes).
 - End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
   `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
   a waitlist for one full activity, cancelling from the manage link).

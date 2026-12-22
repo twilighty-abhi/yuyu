@@ -35,6 +35,7 @@ export type ActionResult<T = void> =
  * - TEAM_INCOMPLETE: approving a team below the event's minimum team size.
  * - CAPACITY_FULL: approving or promoting a team with no free unit.
  * - JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE: judge-side refusals (JudgingRefusalCode in lib/core/judging.ts).
+ * - NOT_REGISTERED: a valid event-group pass scanned at an event of its group it isn't registered for.
  */
 export type ActionErrorCode =
   | "TEAM_REQUIRED"
@@ -44,7 +45,8 @@ export type ActionErrorCode =
   | "CAPACITY_FULL"
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
-  | "NOT_VISIBLE";
+  | "NOT_VISIBLE"
+  | "NOT_REGISTERED";
 
 export async function createOrganisation(
   input: unknown,

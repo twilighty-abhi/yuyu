@@ -36,6 +36,8 @@ limits, emails and audit behaviour are identical.
   (429, with `Retry-After`), `TEAM_REQUIRED` (409, `POST /rsvp` on an event
   that registers teams only), `PASS_REQUIRED` (409, `POST /rsvp` on an event
   in an event group, which registers only through the group's web page),
+  `NOT_REGISTERED` (409, check-in scan or preview of a valid event-group pass
+  that isn't registered for this event; see `docs/EVENT_GROUPS.md`),
   `INTERNAL_ERROR` (500).
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
@@ -419,7 +421,7 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "rows": [Guest & { "ticketToken", "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`)
+- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "passScanCode"?, "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)

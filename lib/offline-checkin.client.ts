@@ -1,4 +1,5 @@
 import type { AttendanceState } from "@/lib/attendanceCheck";
+import { isScanCodeShape } from "@/lib/passPaths";
 
 export type OfflineAttendee = {
   rsvpId: string;
@@ -14,14 +15,55 @@ export type OfflineAttendee = {
   teamName?: string | null;
   /** Attendance confirmation reply badge; null when never asked. */
   attendance?: AttendanceState | null;
+  /** Event-group pass QR (docs/EVENT_GROUPS.md). Bearer value: keep only in this offline store. */
+  passScanCode?: string | null;
 };
+
+/** Rosters saved from this version on carry `passScanCode` for pass registrations. */
+export const OFFLINE_ROSTER_VERSION = 2;
 
 export type OfflineRoster = {
   eventId: string;
   generatedAt: string;
   expiresAt: string;
   rows: OfflineAttendee[];
+  /** Missing on rosters saved before pass scanning: those can't match pass QR codes. */
+  version?: number;
+  /**
+   * Whether the event is in an event group. Missing on rosters saved before
+   * this field existed; those ask for a refresh when a pass QR isn't found.
+   */
+  isGrouped?: boolean;
 };
+
+export type OfflineMatch =
+  | { kind: "found"; attendee: OfflineAttendee }
+  /** A pass QR scanned against a roster saved before pass codes were included: refresh it. */
+  | { kind: "stale-roster" }
+  /**
+   * A pass QR of a grouped event that this roster doesn't hold. The roster
+   * can't tell this group's passes from others', so the operator checks
+   * online, which answers exactly (lib/core/passScan.ts).
+   */
+  | { kind: "pass-not-in-roster" }
+  | { kind: "not-found" };
+
+/**
+ * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
+ * token first, then an event-group pass scan code. Pure, so it is unit tested.
+ */
+export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version" | "isGrouped">, token: string): OfflineMatch {
+  const byTicket = roster.rows.find((row) => row.ticketToken === token);
+  if (byTicket) return { kind: "found", attendee: byTicket };
+  if (!isScanCodeShape(token)) return { kind: "not-found" };
+  const byPass = roster.rows.find((row) => row.passScanCode != null && row.passScanCode === token);
+  if (byPass) return { kind: "found", attendee: byPass };
+  // Events outside any group never accept pass codes: the same answer as an unknown ticket.
+  if (roster.isGrouped === false) return { kind: "not-found" };
+  // Saved before pass codes or before `isGrouped`: only a refresh can tell.
+  if (roster.isGrouped === undefined || (roster.version ?? 1) < OFFLINE_ROSTER_VERSION) return { kind: "stale-roster" };
+  return { kind: "pass-not-in-roster" };
+}
 
 export type PendingOfflineCheckIn = {
   id: string;

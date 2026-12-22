@@ -7,10 +7,11 @@ import { requireOrgRole } from "@/lib/permissions";
 import { getEventGroupForOrganiser, listGroupCandidates } from "@/lib/core/eventGroups";
 import { formatDayTime } from "@/lib/format/datetime";
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
-import { Callout, DangerZone, PageHeader } from "@/components/ui/display";
+import { DangerZone, PageHeader } from "@/components/ui/display";
 import { EventGroupDetailsForm } from "@/components/event-groups/EventGroupDetailsForm";
 import { GroupEventsManager } from "@/components/event-groups/GroupEventsManager";
 import { DeleteEventGroupButton } from "@/components/event-groups/DeleteEventGroupButton";
+import { PublishEventGroupButton } from "@/components/event-groups/PublishEventGroupButton";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
@@ -36,13 +37,17 @@ export default async function EventGroupPage({ params }: Props) {
           Event groups
         </Link>
         <PageHeader title={group.title} description="One registration for several events. Each event keeps its own places, waitlist, guest list and check-in." />
-        <Callout tone="info" role="status">
-          Registration opens once the group is published. Publishing is not available yet. You can{" "}
-          <Link href={groupPagePath(organisation.slug, group.slug)} className="font-semibold underline underline-offset-4">
-            preview the group page
-          </Link>
-          , which only owners and admins can see for now.
-        </Callout>
+        <div className="flex flex-col gap-3 rounded-lg border border-line bg-subtle p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-body-ui text-ink" role="status">
+            {group.isPublished
+              ? "Published: people can register on the group page. Each person's pass QR checks them in at each event they registered for."
+              : "Not published: registration opens once you publish the group. Publish at least one of its events first."}{" "}
+            <Link href={groupPagePath(organisation.slug, group.slug)} className="font-semibold underline underline-offset-4">
+              {group.isPublished ? "Open the group page" : "Preview the group page"}
+            </Link>
+          </p>
+          <PublishEventGroupButton organisationSlug={organisation.slug} groupId={group.id} isPublished={group.isPublished} />
+        </div>
       </div>
 
       <EventGroupDetailsForm

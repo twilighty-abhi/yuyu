@@ -25,7 +25,7 @@ export const judgingStatusSchema = z.enum(["NOT_STARTED", "OPEN", "CLOSED"]);
 export const mobileErrorCodeSchema = z.enum([
   "INVALID_REQUEST", "UNAUTHENTICATED", "MFA_REQUIRED", "EMAIL_VERIFICATION_REQUIRED", "FORBIDDEN", "NOT_FOUND", "CONFLICT",
   "NEEDS_FORCE", "RATE_LIMITED", "TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED",
-  "INCOMPLETE_SCORES", "NOT_VISIBLE", "INTERNAL_ERROR",
+  "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "INTERNAL_ERROR",
 ]);
 
 export const errorEnvelopeSchema = z.object({
@@ -328,8 +328,12 @@ export const checkInStatsDtoSchema = z.object({
 
 export const rosterDtoSchema = z.object({
   generatedAt: iso,
+  /** True when the event is in an event group (pass QR codes can match); omitted otherwise. */
+  isGrouped: z.literal(true).optional(),
   rows: z.array(guestSchema.extend({
     ticketToken: z.string(),
+    /** Event-group pass QR for a pass registration; omitted otherwise. */
+    passScanCode: z.string().optional(),
     checkInDetails: z.array(detailSchema),
     registrationDetails: z.array(detailSchema),
   }).strict()),

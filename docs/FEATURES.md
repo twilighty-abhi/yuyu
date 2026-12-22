@@ -126,7 +126,7 @@ One-off events can list their organising team. The design contract is [Event cre
 
 ## Event groups
 
-Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). Groups can't be published until pass scanning ships, so for now the public group page and registration are visible only to the organisation's owners and admins, as a preview.
+Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). Until an owner or admin publishes a group, its public page and registration are visible only to them, as a preview.
 
 - Owners and admins create, edit and delete groups from **Event groups** in the dashboard sidebar (`/dashboard/:orgSlug/groups`): title, description, dates, time zone, location and map link.
 - Each event in a group is **Main entry** (a day or gate) or **Activity** (a workshop, talk or contest), and keeps its own places, waitlist, guest list and check-in.

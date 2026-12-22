@@ -7,14 +7,14 @@ Check rollout status:
   kubectl rollout status deployment/{{ include "yuyu.fullname" . }} --namespace {{ .Release.Namespace }}
 {{- if and .Values.ingress.enabled (not .Values.ingress.tls) }}
 
-WARNING: the Ingress is enabled without a `tls` entry. Unless TLS ends at a load
-balancer in front of the ingress controller, the site is served over plain HTTP.
-Yuyu requires an HTTPS origin in production (AUTH_URL, NEXT_PUBLIC_BASE_URL).
+The Ingress has no `tls` entry (ingress.tlsTerminatedUpstream=true): make sure
+the load balancer in front of the ingress controller serves HTTPS. Yuyu requires
+an HTTPS origin in production (AUTH_URL, NEXT_PUBLIC_BASE_URL).
 {{- end }}
 {{- if not .Values.readOnlyRootFilesystem.enabled }}
 
-The application container's root filesystem is writable (the chart default).
-See "Pod hardening" in the chart README for readOnlyRootFilesystem.enabled.
+The application container's root filesystem is writable
+(readOnlyRootFilesystem.enabled=false). See "Pod hardening" in the chart README.
 {{- end }}
 {{- if not .Values.networkPolicy.enabled }}
 

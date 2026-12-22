@@ -55,12 +55,10 @@ securityContext:
     drop: ["ALL"]
 
 # Mount the container's root filesystem read-only and give the application
-# emptyDir volumes for the paths it writes to. Off by default: the list below
-# comes from reading the Dockerfile and the Next.js server code, and has not
-# been confirmed on a running image. Try it in staging before production.
-# See "Pod hardening" in the chart README.
+# emptyDir volumes for the paths it writes to. See "Pod hardening" in the chart
+# README; set enabled=false only if a path turns out to need writing.
 readOnlyRootFilesystem:
-  enabled: false
+  enabled: true
   writablePaths:
     # Next.js image optimiser and fetch cache.
     - name: next-cache
@@ -76,7 +74,27 @@ readOnlyRootFilesystem:
 # MFA_ENCRYPTION_KEY; keep that key stable, because it decrypts the
 # SMTP/Google/alert-webhook secrets saved in Super admin -> Settings. The
 # migration Job reads only the keys listed under `migration.secretKeys`.
+#
+# Two values in that Secret depend on the cluster:
+# - TRUSTED_PROXY_IP_HEADER names the header that carries the client address for
+#   rate limits. It must be one that the outermost proxy you trust overwrites;
+#   a header the client can set freely lets anyone pick a new rate-limit bucket
+#   per request. ingress-nginx with its defaults overwrites both X-Real-IP and
+#   X-Forwarded-For, so `x-real-ip` fits; with `use-forwarded-headers` or
+#   `compute-full-forwarded-for` enabled it passes the client's values on, and
+#   the load balancer in front must overwrite them. Traefik keeps and appends to
+#   X-Forwarded-For for peers listed in `forwardedHeaders.trustedIPs`. Behind
+#   Cloudflare use `cf-connecting-ip`, and accept origin traffic from Cloudflare
+#   only. See "Client address" in the chart README.
+# - DATABASE_URL should set Prisma's pool per pod, for example
+#   `...&connection_limit=10&pool_timeout=20`. Keep replicas x connection_limit
+#   (plus the migration Job) below the database's connection limit.
 existingSecret: yuyu-runtime
+
+# libuv thread pool size for the application container (sharp image rendering,
+# bcrypt, zlib, DNS). The image already sets 16; this keeps the value explicit
+# for images built from older Dockerfiles. Empty leaves the image's value.
+uvThreadpoolSize: "16"
 
 service:
   type: ClusterIP
@@ -86,6 +104,10 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
+  # Yuyu needs an HTTPS origin. With the Ingress enabled the chart refuses to
+  # render without a `tls` entry unless this is true, which says that TLS ends
+  # at a load balancer in front of the ingress controller.
+  tlsTerminatedUpstream: false
   hosts:
     - host: events.example.com
       paths:

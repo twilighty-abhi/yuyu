@@ -43,6 +43,10 @@ spec:
               value: "3000"
             - name: HOSTNAME
               value: 0.0.0.0
+            {{- with .Values.uvThreadpoolSize }}
+            - name: UV_THREADPOOL_SIZE
+              value: {{ . | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ required "existingSecret is required" .Values.existingSecret }}

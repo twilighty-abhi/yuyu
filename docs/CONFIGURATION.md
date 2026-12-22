@@ -46,6 +46,16 @@ with `&sslcert=/path/ca.pem` added when the database uses a private certificate 
 
 Two cases need no verified certificate: a Unix socket (`?host=/var/run/postgresql`, no TLS at all) and a loopback host (`localhost`, `127.0.0.1`, `[::1]`; still `sslmode=require`), because nothing on the network sits between the application and a server on the same host. If a provider's certificate cannot be verified, `DATABASE_TLS_ALLOW_UNVERIFIED=1` accepts `sslmode=require` alone and warns on every start; an attacker on the network path can then impersonate the database.
 
+### Database connection pool
+
+Each application process keeps its own Prisma connection pool. Without `connection_limit` in `DATABASE_URL` it opens up to `2 × CPUs + 1` connections, and a request waits at most `pool_timeout` seconds (default 10) for a free one. Set both explicitly in production, for example:
+
+```env
+DATABASE_URL="postgresql://USER:PASSWORD@db.example.com:5432/yuyu?sslmode=require&sslaccept=strict&connection_limit=10&pool_timeout=20"
+```
+
+Size it for the whole deployment: `replicas × connection_limit`, plus one connection for a migration job and whatever backups or other clients use, must stay below the database's `max_connections`. A burst of registrations for one popular event serialises on that event's rows; a pool that is too small for the burst makes requests wait for a connection rather than for the database. The Helm chart's values describe the same setting.
+
 `npm run db:backup` and `npm run db:restore` use the PostgreSQL client tools and translate the same URL for them: `sslaccept=strict` becomes `PGSSLMODE=verify-full` and `sslcert` becomes the root certificate. Without `sslcert` they ask for the system trust store, which needs PostgreSQL client 16 or newer.
 
 ### Deployment example: `events.example.com`

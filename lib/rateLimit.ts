@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
+import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
 
 export type Bucket =
   | "global"
@@ -13,6 +14,7 @@ export type Bucket =
   | "passwordReset"
   | "rsvp"
   | "rsvpIp"
+  | "rsvpIpDaily"
   | "rsvpEmail"
   | "passManageLinkIp"
   | "passManageLinkEmail"
@@ -62,6 +64,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // office or venue network puts many people behind one IP, and tight per
   // email, which is what actually stops one person flooding an event.
   rsvpIp: { max: 100, windowMs: 60_000 },
+  // Guest sign-ups (an email typed on the form) per address per day: a busy
+  // venue stays well under it, a script mailing strangers does not.
+  rsvpIpDaily: { max: 1000, windowMs: 24 * 60 * 60_000 },
+  // Per mailbox (`+tag` and Gmail dots ignored, lib/mailboxKey.ts).
   rsvpEmail: { max: 10, windowMs: 60_000 },
   // Event-group manage-link emails (lost pass, repeat registration): strict
   // per email, because each one goes to that inbox and rotates its link, and
@@ -359,7 +365,10 @@ export function rateLimitSubject(value: string) {
  */
 export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
   const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
-  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(email)));
+  // Per mailbox, so `name+1@…`, `name+2@…` (and Gmail dot variants) share one
+  // limit; and a daily cap per address on guest sign-ups.
+  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
+  if (email && looksLikeEmailAddress(email)) checks.push(checkRateLimitById("rsvpIpDaily", `ip:${ip}`));
   const results = await Promise.all(checks);
   return results.every(Boolean);
 }

@@ -234,8 +234,9 @@ test("a leader creates a team through the public form and sees the confirmation"
   await dialog.getByRole("textbox", { name: /^Name/ }).fill(leader.name);
   await dialog.getByRole("textbox", { name: /^Email/ }).fill(leader.email);
   await dialog.getByRole("button", { name: "Register", exact: true }).click();
-  // A new leader's dialog stays open on the done message: the team page link is emailed.
-  await expect(dialog.getByText(/Your team is registered\. Check your email for your team page link/)).toBeVisible();
+  // A new leader's dialog stays open on the done message: the ticket and team page link are emailed.
+  await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/for a new team, your team page link/)).toBeVisible();
   // The places count behind the dialog updates without a reload.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -299,7 +300,8 @@ test("a second person joins the team through the join link", async ({ browser })
   await page.getByRole("textbox", { name: /^Name/ }).fill(member.name);
   await page.getByRole("textbox", { name: /^Email/ }).fill(member.email);
   await page.getByRole("button", { name: "Register", exact: true }).click();
-  await expect(page.getByText(`You’re on ${teamName}.`, { exact: false })).toBeVisible();
+  // A guest is told to check their email; the database shows the team.
+  await expect(page.getByText("Check your email.", { exact: true })).toBeVisible();
 
   const rsvps = await prisma.rSVP.findMany({ where: { eventId }, select: { guestEmail: true, status: true, team: { select: { name: true } } }, orderBy: { createdAt: "asc" } });
   expect(rsvps).toEqual([

@@ -6,10 +6,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const identity = vi.hoisted(() => ({ id: "", email: "" }));
 const cookieSet = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, checkSignInRateLimit: async () => ({ limited: false, accountLimitTripped: false }) }));
 vi.mock("@/lib/permissions", () => ({
   requireAuth: async () => ({ user: identity }),
-  requireSuperAdmin: async () => ({ user: identity }),
+  requireSuperAdmin: async () => ({ user: identity, authenticatedAt: Date.now() }),
 }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => true }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ set: cookieSet }) }));

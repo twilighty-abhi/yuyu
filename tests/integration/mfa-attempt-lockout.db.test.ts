@@ -11,10 +11,10 @@ const identity = vi.hoisted(() => ({ id: "", email: "" }));
 const cookieSet = vi.hoisted(() => vi.fn());
 // The request rate limiter is switched off on purpose: this suite proves the
 // per-account count holds without it.
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, checkSignInRateLimit: async () => ({ limited: false, accountLimitTripped: false }) }));
 vi.mock("@/lib/permissions", () => ({
   requireAuth: async () => ({ user: identity }),
-  requireSuperAdmin: async () => ({ user: identity }),
+  requireSuperAdmin: async () => ({ user: identity, authenticatedAt: Date.now() }),
 }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => true }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ set: cookieSet }) }));

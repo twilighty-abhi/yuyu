@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 const identity = vi.hoisted(() => ({ id: "", email: "" }));
 const recent = vi.hoisted(() => ({ value: true }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, checkSignInRateLimit: async () => ({ limited: false, accountLimitTripped: false }) }));
 vi.mock("@/lib/permissions", () => ({ requireAuth: async () => ({ user: identity }) }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => recent.value }));
 

@@ -93,6 +93,10 @@ export async function removeGroupPersonalData(ctx: OrganiserGroupContext, groupI
         SELECT "id" FROM "EventGroup" WHERE "id" = ${groupId} AND "organisationId" = ${ctx.organisationId} FOR UPDATE
       `;
       if (locked.length === 0) throw new Refusal(NOT_FOUND);
+      // Group first, then its events in id order (docs/EVENT_GROUPS.md,
+      // "Locking"): an end-date change (updateEvent holds the Event row FOR
+      // UPDATE) either commits before this check or waits until we are done.
+      await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "eventGroupId" = ${groupId} ORDER BY "id" FOR SHARE`;
       const end = await groupEnd(tx, ctx.organisationId, groupId);
       if (!end) throw new Refusal(NOT_FOUND);
       if (end.endsAt.getTime() > now.getTime()) throw new Refusal(GROUP_NOT_ENDED);

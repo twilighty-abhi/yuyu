@@ -404,7 +404,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
         teamId = team.id;
       } else if (snapshot.data.status === RsvpStatus.CONFIRMED) {
         const target = snapshot.data.eventId ? { eventId: snapshot.data.eventId } : { eventInstanceId: snapshot.data.eventInstanceId! };
-        if (!(await hasCapacityToRestoreConfirmedRsvp(tx, target))) return null;
+        if (!(await hasCapacityToRestoreConfirmedRsvp(tx, target, { walkIn: Boolean(snapshot.data.passId && snapshot.data.isWalkIn) }))) return null;
       }
       const created = await tx.rSVP.create({
         data: {

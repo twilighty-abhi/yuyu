@@ -21,7 +21,7 @@ Vitest, and Playwright. Deployment supports Docker standalone output and the Hel
 The product currently includes organisations and member roles, event
 collaborators with per-event grants, public/private events and RRULE-based
 series, event groups (one-off events grouped as main entry or activities
-under shared settings and questions; passes to follow), event websites (programme, speakers, sponsors), custom RSVP forms and
+under shared settings and questions, with one pass per person, walk-ins and fast scan), event websites (programme, speakers, sponsors), custom RSVP forms and
 waitlists, team registration (team units for capacity, whole-team approval),
 hackathon submissions with judges, rubric scoring, awards and published
 results, event crew, organiser-sent attendance confirmation, event short

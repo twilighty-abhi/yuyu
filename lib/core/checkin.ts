@@ -18,6 +18,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
+import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
 import {
@@ -124,6 +125,19 @@ function attendeeLabel(r: {
   return email ?? "Guest";
 }
 
+const deskRsvpInclude = {
+  user: { select: { name: true, email: true } },
+  team: { select: { name: true } },
+  crewMember: { select: { foodPreference: true } },
+  attendanceCheck: { select: { response: true } },
+  answers: { include: { field: { select: { key: true, label: true } } } },
+  event: { select: { id: true, organisationId: true, slug: true } },
+  eventInstance: {
+    include: { series: { select: { organisationId: true } } },
+  },
+  pass: { select: { scanCode: true } },
+} satisfies Prisma.RSVPInclude;
+
 async function resolveRsvpForToken(
   actorUserId: string | null,
   organisationSlug: string,
@@ -138,20 +152,18 @@ async function resolveRsvpForToken(
     return { ok: false as const, error: "Could not read a ticket code from that input." };
   }
 
-  const rsvp = await prisma.rSVP.findFirst({
+  let rsvp = await prisma.rSVP.findFirst({
     where: { checkInToken: token },
-    include: {
-      user: { select: { name: true, email: true } },
-      team: { select: { name: true } },
-      crewMember: { select: { foodPreference: true } },
-      attendanceCheck: { select: { response: true } },
-      answers: { include: { field: { select: { key: true, label: true } } } },
-      event: { select: { id: true, organisationId: true, slug: true } },
-      eventInstance: {
-        include: { series: { select: { organisationId: true } } },
-      },
-    },
+    include: deskRsvpInclude,
   });
+
+  if (!rsvp) {
+    // Not a ticket: an event-group pass QR (lib/core/passScan.ts) resolves to
+    // this event's own registration for that pass, or to nothing.
+    const scanned = await resolvePassScanCode(ctx.event, token);
+    if (scanned.kind === "not-registered") return { ok: false as const, error: NOT_REGISTERED_MESSAGE, code: "NOT_REGISTERED" as const };
+    if (scanned.kind === "registered") rsvp = await prisma.rSVP.findUnique({ where: { id: scanned.rsvpId }, include: deskRsvpInclude });
+  }
 
   if (!rsvp) {
     return { ok: false as const, error: "No matching ticket found." };
@@ -188,7 +200,7 @@ export async function previewCheckInByTokenForUser(
 
   const { organisationSlug, eventId, rawInput, force } = parsed.data;
   const resolved = await resolveRsvpForToken(actorUserId, organisationSlug, eventId, rawInput);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
+  if (!resolved.ok) return resolved.code ? { ok: false, error: resolved.error, code: resolved.code } : { ok: false, error: resolved.error };
 
   const { rsvp } = resolved;
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
@@ -202,7 +214,7 @@ export async function previewCheckInByTokenForUser(
       status: rsvp.status,
       alreadyCheckedIn: Boolean(rsvp.checkedInAt),
       checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
-      checkInQrToken: rsvp.checkInToken,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
@@ -229,7 +241,7 @@ export async function checkInByTokenForUser(
 
   const { organisationSlug, eventId, rawInput, force } = parsed.data;
   const resolved = await resolveRsvpForToken(actorUserId, organisationSlug, eventId, rawInput);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
+  if (!resolved.ok) return resolved.code ? { ok: false, error: resolved.error, code: resolved.code } : { ok: false, error: resolved.error };
   const { ctx, rsvp } = resolved;
 
   const gate = gateCheckInForStatus(rsvp.status, Boolean(force));
@@ -257,7 +269,7 @@ export async function checkInByTokenForUser(
         status: rsvp.status,
         alreadyCheckedIn: true,
         checkedInAt: rsvp.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
+        checkInQrToken: badgeQrValue(rsvp),
         checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
         registrationDetails: getRegistrationDetails(rsvp.answers),
         teamName: rsvp.team?.name ?? null,
@@ -290,7 +302,7 @@ export async function checkInByTokenForUser(
         status: rsvp.status,
         alreadyCheckedIn: true,
         checkedInAt: committed.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
+        checkInQrToken: badgeQrValue(rsvp),
         checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
         registrationDetails: getRegistrationDetails(rsvp.answers),
         teamName: rsvp.team?.name ?? null,
@@ -315,7 +327,7 @@ export async function checkInByTokenForUser(
       status: rsvp.status,
       alreadyCheckedIn: false,
       checkedInAt: now.toISOString(),
-      checkInQrToken: rsvp.checkInToken,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
@@ -389,6 +401,8 @@ export type LookupRow = {
 
 export type OfflineCheckInRosterRow = LookupRow & {
   ticketToken: string;
+  /** Event-group pass QR for a pass registration (lib/core/passScan.ts); null otherwise. Bearer value. */
+  passScanCode: string | null;
   checkInDetails: CheckInDetail[];
   registrationDetails: RegistrationDetail[];
 };
@@ -412,15 +426,16 @@ export async function downloadOfflineCheckInRosterForUser(
   const rosterStatuses: RsvpStatus[] = ["CONFIRMED", "WAITLISTED", "PENDING_APPROVAL"];
   const [rsvps, answers] = await Promise.all([
     prisma.$queryRaw<
-      Array<{ id: string; checkInToken: string; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
+      Array<{ id: string; checkInToken: string; passScanCode: string | null; guestName: string | null; guestEmail: string | null; status: RsvpStatus; checkedInAt: Date | null; createdAt: Date; userId: string | null; userName: string | null; userEmail: string | null; teamName: string | null; attendanceResponse: AttendanceResponse | null; attendanceAsked: boolean }>
     >`
-      SELECT r."id", r."checkInToken", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
+      SELECT r."id", r."checkInToken", p."scanCode" AS "passScanCode", r."guestName", r."guestEmail", r."status", r."checkedInAt", r."createdAt", r."userId",
         u."name" AS "userName", u."email" AS "userEmail", t."name" AS "teamName",
         ac."response" AS "attendanceResponse", (ac."id" IS NOT NULL) AS "attendanceAsked"
       FROM "RSVP" r
       LEFT JOIN "User" u ON u."id" = r."userId"
       LEFT JOIN "Team" t ON t."id" = r."teamId"
       LEFT JOIN "AttendanceCheck" ac ON ac."rsvpId" = r."id"
+      LEFT JOIN "Pass" p ON p."id" = r."passId"
       WHERE r."eventId" = ${ctx.event.id} AND r."status"::text IN (${Prisma.join(rosterStatuses)})
       ORDER BY r."createdAt" DESC`,
     prisma.rsvpAnswer.findMany({
@@ -446,6 +461,7 @@ export async function downloadOfflineCheckInRosterForUser(
         return {
           rsvpId: r.id,
           ticketToken: r.checkInToken,
+          passScanCode: r.passScanCode,
           displayName: attendeeLabel({ user, guestName: r.guestName, guestEmail: r.guestEmail }),
           email: user?.email ?? r.guestEmail,
           status: r.status,
@@ -624,6 +640,7 @@ export async function previewCheckInByRsvpIdForUser(
       crewMember: { select: { foodPreference: true } },
       attendanceCheck: { select: { response: true } },
       answers: { include: { field: { select: { key: true, label: true } } } },
+      pass: { select: { scanCode: true } },
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -637,7 +654,7 @@ export async function previewCheckInByRsvpIdForUser(
       status: rsvp.status,
       alreadyCheckedIn: Boolean(rsvp.checkedInAt),
       checkedInAt: rsvp.checkedInAt?.toISOString() ?? null,
-      checkInQrToken: rsvp.checkInToken,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
@@ -677,6 +694,7 @@ export async function checkInByRsvpIdForUser(
       answers: { include: { field: { select: { key: true, label: true } } } },
       event: { select: { slug: true } },
       eventInstance: { select: { id: true } },
+      pass: { select: { scanCode: true } },
     },
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
@@ -703,7 +721,7 @@ export async function checkInByRsvpIdForUser(
         status: rsvp.status,
         alreadyCheckedIn: true,
         checkedInAt: rsvp.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
+        checkInQrToken: badgeQrValue(rsvp),
         checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
         registrationDetails: getRegistrationDetails(rsvp.answers),
         teamName: rsvp.team?.name ?? null,
@@ -736,7 +754,7 @@ export async function checkInByRsvpIdForUser(
         status: rsvp.status,
         alreadyCheckedIn: true,
         checkedInAt: committed.checkedInAt.toISOString(),
-        checkInQrToken: rsvp.checkInToken,
+        checkInQrToken: badgeQrValue(rsvp),
         checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
         registrationDetails: getRegistrationDetails(rsvp.answers),
         teamName: rsvp.team?.name ?? null,
@@ -761,7 +779,7 @@ export async function checkInByRsvpIdForUser(
       status: rsvp.status,
       alreadyCheckedIn: false,
       checkedInAt: now.toISOString(),
-      checkInQrToken: rsvp.checkInToken,
+      checkInQrToken: badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,

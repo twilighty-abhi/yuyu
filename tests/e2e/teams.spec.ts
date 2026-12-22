@@ -236,7 +236,7 @@ test("a leader creates a team through the public form and sees the confirmation"
   await dialog.getByRole("button", { name: "Register", exact: true }).click();
   // A new leader's dialog stays open on the done message: the ticket and team page link are emailed.
   await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/for a new team, your team page link/)).toBeVisible();
+  await expect(dialog.getByText(/emailed the next step to/)).toBeVisible();
   // The places count behind the dialog updates without a reload.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

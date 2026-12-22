@@ -636,7 +636,8 @@ describe.sequential("hackathon judging integration", () => {
     expect(await prisma.judgeReview.count({ where: { submissionId: ownSubmission } })).toBe(0);
 
     // With per-judge assignment, unassigned submissions are hidden and unscorable.
-    await openWindow(ctx, { judgesSeeAll: false });
+    // Opening judging closed the window, so the settings keep a closing time in the past.
+    await setWindow(ctx, new Date(Date.now() - HOUR), new Date(Date.now() - 60_000), { judgesSeeAll: false });
     expect((await listSubmissionsForJudge(judge.ctx))?.submissions).toEqual([]);
     expect(await saveJudgeScores(judge.ctx, { submissionId: fairSubmission, scores: [{ criterionId: c, score: 4 }] })).toMatchObject({ ok: false });
     expect(await assignJudge(ctx, { judgeUserId: judge.userId, submissionId: fairSubmission })).toMatchObject({ ok: true });
@@ -680,12 +681,15 @@ describe.sequential("hackathon judging integration", () => {
     expect(await saveJudgeScores(judge.ctx, { submissionId, scores: [{ criterionId: c, score: 2.5 }] })).toMatchObject({ ok: false });
     expect(await score(3)).toEqual({ ok: true, data: { scored: 1, total: 1 } });
 
-    // Drafts and withdrawn projects are not judged.
-    expect(await withdrawSubmission(auth)).toMatchObject({ ok: true });
+    // Entrants can't change a project once judging is open.
+    expect(await withdrawSubmission(auth)).toMatchObject({ ok: false });
+    expect(await saveSubmissionDraft(auth, content)).toMatchObject({ ok: false });
+    // Drafts and withdrawn projects are not judged (states set directly, as entrants can no longer reach them now).
+    await prisma.submission.update({ where: { id: submissionId }, data: { status: SubmissionStatus.WITHDRAWN, submittedAt: null } });
     expect(await score(4)).toMatchObject({ ok: false, error: "Submission not found." });
-    expect(await saveSubmissionDraft(auth, content)).toMatchObject({ ok: true, data: { status: SubmissionStatus.DRAFT } });
+    await prisma.submission.update({ where: { id: submissionId }, data: { status: SubmissionStatus.DRAFT } });
     expect(await score(4)).toMatchObject({ ok: false });
-    expect(await submitSubmission(auth, content)).toMatchObject({ ok: true });
+    await prisma.submission.update({ where: { id: submissionId }, data: { status: SubmissionStatus.SUBMITTED, submittedAt: new Date() } });
     expect(await score(4)).toMatchObject({ ok: true });
 
     // Disqualified projects are not judged either; reinstating restores them.
@@ -990,6 +994,10 @@ describe.sequential("hackathon judging integration", () => {
     const submissionId = await submissionIdFor({ teamId });
     const c = await criterion(ctx, { name: "Impact", weight: 1, maxScore: 10 });
     const judge = await createJudge(event, "undo-judge");
+    // A solo project too, submitted before judging opens.
+    const solo = await register(event, "solo-undo");
+    expect(await submitSubmission(await soloAuth(solo.rsvpId, event.id), { title: "Solo undo" })).toMatchObject({ ok: true });
+    const soloSubmission = await submissionIdFor({ rsvpId: solo.rsvpId });
     await setJudgingStatus(ctx, JudgingStatus.OPEN);
     expect(await saveJudgeScores(judge.ctx, { submissionId, scores: [{ criterionId: c, score: 7 }] })).toMatchObject({ ok: true });
     expect(await submitJudgeReview(judge.ctx, { submissionId, comment: "Solid" })).toMatchObject({ ok: true });
@@ -1008,9 +1016,6 @@ describe.sequential("hackathon judging integration", () => {
     expect((await loadJudgingResults(ctx))?.rows[0]).toMatchObject({ submissionId, score: 70, judgesCounted: 1 });
 
     // A solo registration's project survives a delete and undo too (new RSVP id).
-    const solo = await register(event, "solo-undo");
-    expect(await submitSubmission(await soloAuth(solo.rsvpId, event.id), { title: "Solo undo" })).toMatchObject({ ok: true });
-    const soloSubmission = await submissionIdFor({ rsvpId: solo.rsvpId });
     const removed = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: solo.rsvpId });
     if (!removed.ok || !removed.data) throw new Error("rsvp delete failed");
     expect(await prisma.submission.count({ where: { id: soloSubmission } })).toBe(0);
@@ -1048,9 +1053,12 @@ describe.sequential("hackathon judging integration", () => {
     }
     const restore = (undoId: string) => restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId });
 
-    // Current format: both the judging record and the list records come back.
-    await setJudgingStatus(ctx, JudgingStatus.OPEN);
+    // Every project is submitted before judging opens.
     const full = await teamWithEverything(`Snapshot full ${suffix}`);
+    const olderTeams = [await teamWithEverything(`Snapshot teams ${suffix}`), await teamWithEverything(`Snapshot judging ${suffix}`)];
+    await setJudgingStatus(ctx, JudgingStatus.OPEN);
+
+    // Current format: both the judging record and the list records come back.
     expect(await saveJudgeScores(judge.ctx, { submissionId: full.submissionId, scores: [{ criterionId: c, score: 6 }] })).toMatchObject({ ok: true });
     const undoId = await deleteTeam(full.teamId);
     const payload = (await prisma.rsvpDeletionUndo.findUniqueOrThrow({ where: { id: undoId } })).payload as { submission?: unknown; rsvps: Array<{ listCheckIns?: unknown[] }> };
@@ -1063,8 +1071,8 @@ describe.sequential("hackathon judging integration", () => {
 
     // Older formats still restore: team registration's (no project, no list
     // records) and the judging branch's (project, no list records).
-    for (const keepSubmission of [false, true]) {
-      const older = await teamWithEverything(`Snapshot ${keepSubmission ? "judging" : "teams"} ${suffix}`);
+    for (const [index, keepSubmission] of [false, true].entries()) {
+      const older = olderTeams[index]!;
       const id = await deleteTeam(older.teamId);
       const row = await prisma.rsvpDeletionUndo.findUniqueOrThrow({ where: { id } });
       const legacy = structuredClone(row.payload) as Record<string, unknown> & { rsvps: Array<Record<string, unknown>> };

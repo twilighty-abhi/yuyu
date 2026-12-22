@@ -10,6 +10,7 @@ import { RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
+import { competitionRecordRemovalRefusalTx } from "@/lib/core/submissionLifecycle";
 
 const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(256) }).strict();
 
@@ -103,6 +104,11 @@ export async function cancelRsvpForUser(
     const current = await tx.rSVP.findUnique({ where: { id: rsvp.id } });
     if (!current) return { error: "RSVP not found." };
     if (current.checkedInAt) return { error: "Cannot cancel — you have already checked in." };
+    if (current.eventId) {
+      // After judging starts, a cancellation must not erase a project in the competition (docs/HACKATHON.md).
+      const locked = await competitionRecordRemovalRefusalTx(tx, { eventId: current.eventId, teamId: current.teamId, rsvpId: current.id, leavingRsvpId: current.id });
+      if (locked) return { error: locked };
+    }
     let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };
     await tx.rSVP.delete({ where: { id: current.id } });

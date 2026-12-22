@@ -151,6 +151,9 @@ describe.sequential("judging core integration", () => {
     const soloAuth = await resolveEntrantBySubmissionLink((linkMessage.payload as { token: string }).token);
     expect(soloAuth).toMatchObject({ kind: "solo-link", rsvpId: solo.id });
     expect(await submitSubmission(soloAuth!, { title: "Solo" })).toMatchObject({ ok: true });
+    // Withdrawn while the window is open; then re-submitted.
+    expect(await withdrawSubmission(soloAuth!)).toMatchObject({ ok: true });
+    expect(await submitSubmission(soloAuth!, { title: "Solo again" })).toMatchObject({ ok: true });
     // A forged link for the same RSVP id does not resolve.
     expect(await resolveEntrantBySubmissionLink("x".repeat(43))).toBeNull();
 
@@ -167,6 +170,9 @@ describe.sequential("judging core integration", () => {
     expect(await saveJudgeScores(judge!, { submissionId: submission.id, scores: [{ criterionId: criterion.data.id, score: 4 }] })).toMatchObject({ ok: false, error: "Judging is not open." });
     expect(await setJudgingStatus(ctx, JudgingStatus.OPEN)).toMatchObject({ ok: true });
     expect(await createJudgingCriterion(ctx, { name: "Late", weight: 1, maxScore: 5 })).toMatchObject({ ok: false });
+    // Opening judging closed the window and locked the projects.
+    expect(await submitSubmission(auth, { ...content, title: "Swapped" })).toMatchObject({ ok: false });
+    expect(await withdrawSubmission(soloAuth!)).toMatchObject({ ok: false });
     expect(await saveJudgeScores(judge!, { submissionId: submission.id, scores: [{ criterionId: criterion.data.id, score: 6 }] })).toMatchObject({ ok: false });
 
     // Concurrent writes of the same score stay one row.
@@ -179,10 +185,6 @@ describe.sequential("judging core integration", () => {
     const workspace = await listSubmissionsForJudge(judge!);
     expect(workspace?.submissions).toHaveLength(2);
     expect(JSON.stringify(workspace)).not.toMatch(/@example\.test|checkInToken|Nice/);
-
-    // Withdrawn while the window is open; then re-submitted.
-    expect(await withdrawSubmission(soloAuth!)).toMatchObject({ ok: true });
-    expect(await submitSubmission(soloAuth!, { title: "Solo again" })).toMatchObject({ ok: true });
 
     // Organiser results: 4/5 = 80.
     const results = await loadJudgingResults(ctx);
@@ -214,9 +216,9 @@ describe.sequential("judging core integration", () => {
     expect(await prisma.outboxMessage.count({ where: { kind: "results-published", status: "PENDING", payload: { path: ["eventId"], equals: event.id } } })).toBe(0);
     expect(await loadPublicResults(event.id)).toBeNull();
 
-    // Gallery waits for the window to close.
-    expect(await loadProjectGallery(event.id)).toBeNull();
-    expect((await loadProjectGallery(event.id, new Date(Date.now() + 2 * HOUR)))?.projects.map((p) => p.title)).toEqual(["Byte Me 2"]);
+    // Gallery waits for the window to close, which opening judging did.
+    expect(await loadProjectGallery(event.id, new Date(Date.now() - 2 * HOUR))).toBeNull();
+    expect((await loadProjectGallery(event.id))?.projects.map((p) => p.title)).toEqual(["Byte Me 2"]);
   });
 
   it("refuses non-confirmed entrants, cross-event ids, and conflicts of interest", async () => {

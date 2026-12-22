@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Prisma, SubmissionStatus } from "@prisma/client";
+import { JudgingStatus, Prisma, SubmissionStatus } from "@prisma/client";
 import { z } from "zod";
 
 /**
@@ -51,6 +51,37 @@ export async function retireSoloSubmissionForTeamTx(
   }
   await tx.submissionLink.deleteMany({ where: { rsvpId: params.rsvpId } });
   return { ok: true };
+}
+
+/**
+ * Entrant-side removals that would delete a project in the competition
+ * record are refused once judging has started or results are published
+ * (docs/HACKATHON.md): a team disbanding, a solo entrant cancelling, or the
+ * last member of a team leaving. Deleting the project would cascade its
+ * scores, reviews and award places with no undo; organisers keep their own
+ * removal paths, which take an undo snapshot. A team member who isn't the
+ * last one can still leave: the team and its project stay.
+ *
+ * Call inside the removal's transaction, after the Event row lock. Returns the
+ * refusal message, or null when the removal may go ahead.
+ */
+export async function competitionRecordRemovalRefusalTx(
+  tx: Prisma.TransactionClient,
+  params: { eventId: string; teamId: string | null; rsvpId: string | null; leavingRsvpId?: string },
+): Promise<string | null> {
+  const event = await tx.event.findUnique({ where: { id: params.eventId }, select: { judgingStatus: true, resultsPublishedAt: true } });
+  if (!event || (event.judgingStatus === JudgingStatus.NOT_STARTED && !event.resultsPublishedAt)) return null;
+  if (params.teamId && params.leavingRsvpId) {
+    const others = await tx.rSVP.count({ where: { teamId: params.teamId, eventId: params.eventId, id: { not: params.leavingRsvpId } } });
+    if (others > 0) return null;
+  }
+  const entrant = params.teamId ? { teamId: params.teamId } : params.rsvpId ? { rsvpId: params.rsvpId } : null;
+  if (!entrant) return null;
+  const project = await tx.submission.findFirst({
+    where: { eventId: params.eventId, ...entrant, status: { in: [SubmissionStatus.SUBMITTED, SubmissionStatus.DISQUALIFIED] } },
+    select: { id: true },
+  });
+  return project ? "Judging has started and this entry's project is part of the competition, so it can't be removed now. Contact the organisers." : null;
 }
 
 // ---------------------------------------------------------------------------

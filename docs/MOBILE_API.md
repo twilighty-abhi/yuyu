@@ -34,7 +34,9 @@ limits, emails and audit behaviour are identical.
   what the caller can see, including other organisations'), `CONFLICT` (409),
   `NEEDS_FORCE` (409, check-in status override available), `RATE_LIMITED`
   (429, with `Retry-After`), `TEAM_REQUIRED` (409, `POST /rsvp` on an event
-  that registers teams only), `INTERNAL_ERROR` (500).
+  that registers teams only), `NOT_REGISTERED` (409, check-in scan or preview
+  of a valid event-group pass that isn't registered for this event; see
+  `docs/EVENT_GROUPS.md`), `INTERNAL_ERROR` (500).
 - Team and judging refusals carry their own codes so the app can react
   without parsing messages:
   - `TEAM_MEMBER` (409): an individual approve, reject, promote or re-accept
@@ -411,7 +413,7 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "rows": [Guest & { "ticketToken", "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`)
+- `GET …/check-in/roster` → `{ "generatedAt", "rows": [Guest & { "ticketToken", "passScanCode"?, "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)

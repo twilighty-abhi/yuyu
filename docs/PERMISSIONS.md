@@ -59,6 +59,7 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 | Overview: "See how it went" (ended) | Analytics visibility | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: list, filters, ticket links | `loadAttendeesFirstPage` / `loadAttendeesPage` only for `canManageRegistrations` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: attendance confirmation badge, note, filter and counts; CSV attendance columns | same list query and attendee CSV route: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Guests · People (events in a group): **Booked by**, **Minor** and **Walk-in** chips, booking and guardian details, the **Any answer** filter; CSV pass, group-question and **Walk-in** columns | same list query and attendee CSV route: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: approve, decline, give spot, add, edit, remove, undo remove | `lib/core/rsvpLifecycle.ts`, `lib/core/rsvpAdmin.ts`: `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · People: undo check-in | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | — | — | — | Yes |
 | Guests · Teams (TEAM events): list, approve, decline, give spot, rename, move member, delete and undo | `app/actions/team-admin.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
@@ -74,6 +75,10 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 | Emails: Attendance confirmation card (preview, ask guests, ask newly confirmed guests, remind people who haven't replied, release-on-decline switch)⁴ | `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, exactly as broadcasts) | Yes | — | — | — | — | — | — | — | — |
 | Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, the same rule as sending) | Yes | — | — | — | — | — | — | — | — |
 | Check-in: desk, counts, ID cards | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk (events in a group that take walk-ins): **Add walk-in**, **Add over capacity**, confirm a waitlisted pass; fast scan's walk-in admission | `admitWalkIn` in `lib/core/walkInEntry.ts` via `lib/core/checkin.ts`: `CHECK_IN` (the PIN station only with the switches below) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk (events in a group): **Check in all** for one booking | `checkInBookingForUser` in `lib/core/checkin.ts`: `CHECK_IN` (signed-in desk only) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in settings (events in a group): **Entry** and **Places held for walk-ins** | `setEntryModeForUser` in `lib/core/walkInSettings.ts`: organisation owner/admin | Yes | — | — | — | — | — | — | — | — |
+| Check-in settings (events in a group): **Door station can add walk-ins** and **…when full** | `setStationWalkInsForUser` in `lib/core/walkInSettings.ts`: organisation owner/admin | Yes | — | — | — | — | — | — | — | — |
 | Check-in desk: attendance confirmation badge on a looked-up guest (no note) | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: check-in lists card, list switcher, scan/search into a list, undo, list guest view | `lib/core/checkinLists.ts` (`checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`): `CHECK_IN` (`canCheckInToLists`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in: Manage lists (create, rename, reorder, archive, restore, requires entry check-in) | `lib/core/checkinLists.ts` (`createCheckInListForUser`, `updateCheckInListForUser`, `reorderCheckInListsForUser`): `EDIT_DETAILS` (`canManageCheckInLists`) | Yes | — | Yes² | — | — | — | — | — | Yes |
@@ -168,6 +173,9 @@ collaborator grant reaches.
 | Add, edit, delete endpoint; rotate secret; enable/disable | `app/actions/webhooks.ts`: `canManageWebhooks` (`lib/permissions.ts`), `webhookManage` rate limit, audited | Yes | Yes | — | — |
 | Send test, Redeliver, delivery log | `app/actions/webhooks.ts`: `canManageWebhooks`, `webhookTest` rate limit | Yes | Yes | — | — |
 | Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |
+| Event groups: cover image upload | `uploadEventCoverImage` (`canCreateEvent`, `upload` rate limit), then `updateEventGroupAction` | Yes | Yes | — | — |
+| Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
+| Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents`, `action` rate limit, audited with counts only | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id
 from another organisation is "not found" (a 404 page, or the action error

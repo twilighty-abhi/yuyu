@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventPrivacyType, EventStatus, MembershipRole, RsvpStatus } from "@prisma/client";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const stationCookie = vi.hoisted(() => ({ value: "" }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
@@ -74,6 +74,16 @@ beforeAll(async () => {
   organisationId = (await prisma.organisation.create({ data: { name: `Daily desk ${suffix}`, slug: orgSlug, memberships: { create: { userId: ownerId, role: MembershipRole.OWNER } } } })).id;
 });
 
+/** Moves only the clock (Date), so a check-in for Day 2 isn't a future day. Timers stay real for the database. */
+function clockAt(iso: string) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(iso));
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 afterAll(async () => {
   await prisma.organisation.deleteMany({ where: { id: organisationId } });
   await prisma.user.deleteMany({ where: { id: ownerId } });
@@ -100,6 +110,7 @@ describe("desk on an event with per-day check-in", () => {
   it("checks a guest in once per day, defaulting to today and accepting a picked day", async () => {
     const event = await createEvent();
     const rsvp = await register(event.id);
+    clockAt("2035-03-06T12:00:00Z");
 
     const day1 = await checkInByTokenForUser(ownerId, { ...target(event.id), rawInput: rsvp.checkInToken });
     expect(day1.ok).toBe(true);
@@ -113,6 +124,11 @@ describe("desk on an event with per-day check-in", () => {
     const previewDay2 = await previewCheckInByTokenForUser(ownerId, { ...target(event.id), rawInput: rsvp.checkInToken, day: DAY2 });
     expect(previewDay2.ok && previewDay2.data).toMatchObject({ alreadyCheckedIn: false, checkedInAt: null, firstCheckedInAt: firstAt, checkInDay: { date: DAY2, number: 2 } });
 
+    // Day 2 hasn't started yet: a check-in for it is refused, a preview is not.
+    expect(await checkInByRsvpIdForUser(ownerId, { ...target(event.id), rsvpId: rsvp.id, day: DAY2 })).toEqual({ ok: false, error: "You can't check in for a future day." });
+    expect(await checkInByTokenForUser(ownerId, { ...target(event.id), rawInput: rsvp.checkInToken, day: DAY2 })).toEqual({ ok: false, error: "You can't check in for a future day." });
+
+    clockAt("2035-03-07T12:00:00Z");
     const day2 = await checkInByRsvpIdForUser(ownerId, { ...target(event.id), rsvpId: rsvp.id, day: DAY2 });
     expect(day2.ok && day2.data).toMatchObject({ alreadyCheckedIn: false, firstCheckedInAt: firstAt, checkInDay: { date: DAY2 } });
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: rsvp.id } })).toBe(2);
@@ -134,6 +150,7 @@ describe("desk on an event with per-day check-in", () => {
 
   it("looks guests up, lists Recent and undoes per day without touching other days", async () => {
     const event = await createEvent();
+    clockAt("2035-03-07T12:00:00Z");
     const both = await register(event.id, "Searchable Both");
     const onlyDay1 = await register(event.id, "Searchable One");
     await checkInByRsvpIdForUser(ownerId, { ...target(event.id), rsvpId: both.id, day: DAY1 });
@@ -216,6 +233,7 @@ describe("check-in lists on an event with per-day check-in", () => {
     expect(day1List.ok && day1List.data).toMatchObject({ alreadyCheckedIn: false });
     expect(day1List.ok && day1List.data!.entryCheckedInAt).not.toBeNull();
 
+    clockAt("2035-03-07T12:00:00Z");
     await checkInByRsvpIdForUser(ownerId, { ...target(event.id), rsvpId: guest.id, day: DAY2 });
     expect((await checkInToListForUser(ownerId, { ...target(event.id), listId: day2List.id, rsvpId: guest.id })).ok).toBe(true);
 

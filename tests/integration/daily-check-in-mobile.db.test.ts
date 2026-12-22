@@ -188,13 +188,26 @@ describe("mobile API per-day fields", () => {
   });
 
   it("checks a guest in on a chosen day and answers for that day", async () => {
-    const response = await checkIn(post(`${base(ids.daily)}/check-in`, { rsvpId: ids.cy, day: days[2]!.date }), at(ids.daily));
+    const future = await checkIn(post(`${base(ids.daily)}/check-in`, { rsvpId: ids.cy, day: days[2]!.date }), at(ids.daily));
+    expect(future.status).toBe(409);
+    expect((await future.json()).error).toMatchObject({ code: "CONFLICT", message: "You can't check in for a future day." });
+    const response = await checkIn(post(`${base(ids.daily)}/check-in`, { rsvpId: ids.cy, day: days[1]!.date }), at(ids.daily));
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.data).toMatchObject({ rsvpId: ids.cy, alreadyCheckedIn: false, checkInDay: { date: days[2]!.date, number: 3 } });
+    expect(body.data).toMatchObject({ rsvpId: ids.cy, alreadyCheckedIn: false, checkInDay: { date: days[1]!.date, number: 2 } });
     expect(body.data.firstCheckedInAt).toEqual(expect.any(String));
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: ids.cy } })).toBe(2);
     const refused = await checkIn(post(`${base(ids.daily)}/check-in`, { rsvpId: ids.cy, day: "2001-01-01" }), at(ids.daily));
     expect(refused.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("refuses an offline check-in queued for a day after its scan", async () => {
+    const result = await syncOfflineCheckInsForUser(ids.owner, {
+      organisationSlug: orgSlug,
+      eventId: ids.daily,
+      checkIns: [{ rsvpId: ids.cy, clientMutationId: "m-cy-future", checkedInAt: new Date(now.getTime() - 60_000).toISOString(), day: days[2]!.date }],
+    });
+    expect(result.ok && result.data!.failed).toEqual([{ rsvpId: ids.cy, clientMutationId: "m-cy-future", day: days[2]!.date, error: "You can't check in for a future day." }]);
+    expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: ids.cy, day: new Date(`${days[2]!.date}T00:00:00Z`) } })).toBe(0);
   });
 });

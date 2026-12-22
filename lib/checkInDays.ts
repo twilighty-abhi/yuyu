@@ -176,6 +176,17 @@ export function resolveCheckInDay(
   return day ? { ok: true, day } : { ok: false, error: "Pick a day of this event." };
 }
 
+export const FUTURE_CHECK_IN_DAY = "You can't check in for a future day.";
+
+/**
+ * Whether `date` is after today's operating day (clamped like
+ * `currentCheckInDay`, so Day 1 is open for early arrivals). Check-ins for a
+ * day that hasn't started are refused; viewing, searching and undoing aren't.
+ */
+export function isFutureCheckInDay(event: CheckInDayEvent, date: CheckInDayDate, now: Date = new Date()): boolean {
+  return date > currentCheckInDay(event, now).date;
+}
+
 /** `YYYY-MM-DD` ⇄ the UTC-midnight `Date` Prisma uses for a `@db.Date` column. */
 export function checkInDayToDbDate(date: CheckInDayDate): Date {
   return new Date(`${date}T00:00:00.000Z`);

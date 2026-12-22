@@ -18,7 +18,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/checkInMutations";
-import { checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, type CheckInDay } from "@/lib/checkInDays";
+import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
@@ -352,6 +352,7 @@ export async function checkInByTokenForUser(
 
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
   return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
 }
 
@@ -596,6 +597,11 @@ export async function syncOfflineCheckInsForUser(
           continue;
         }
         day = checkIn.day;
+        // Judged against the scan time, so a queue synced days later still counts.
+        if (isFutureCheckInDay(ctx.event, day, new Date(checkIn.checkedInAt))) {
+          failed.push({ rsvpId: checkIn.rsvpId, clientMutationId: checkIn.clientMutationId, day, error: FUTURE_CHECK_IN_DAY });
+          continue;
+        }
       } else {
         day = checkInDayForInstant(ctx.event, checkIn.checkedInAt).date;
       }
@@ -829,6 +835,7 @@ export async function checkInByRsvpIdForUser(
 
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
   return commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online");
 }
 

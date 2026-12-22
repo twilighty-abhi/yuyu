@@ -44,7 +44,10 @@ export async function saveLegalPage(input: unknown): Promise<ActionResult> {
   const session = await requireSuperAdminMfa();
   if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
   const parsed = saveSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: `The page text can be at most ${LEGAL_BODY_MAX.toLocaleString("en-GB")} characters.` };
+  if (!parsed.success) {
+    const tooLong = parsed.error.issues.some((issue) => issue.path[0] === "body" && issue.code === "too_big");
+    return { ok: false, error: tooLong ? `The page text can be at most ${LEGAL_BODY_MAX.toLocaleString("en-GB")} characters.` : "Invalid legal page." };
+  }
   const { page, keepDate = false } = parsed.data;
   const checked = checkLegalBody(parsed.data.body);
   if (!checked.ok) return { ok: false, error: checked.error };

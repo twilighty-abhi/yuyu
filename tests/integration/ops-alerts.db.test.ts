@@ -28,7 +28,8 @@ import { POST as reportClientError } from "@/app/api/client-errors/route";
 const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
 // Per-run client addresses (IPv6 documentation prefix), so the per-IP
 // limiter's Redis counters from an earlier run within the minute don't apply.
-const runIp = (n: number) => `2001:db8:${n.toString(16)}::${suffix.slice(0, 4)}:${suffix.slice(4, 8)}:${suffix.slice(8, 12)}`;
+// The run part sits inside the /64, because IPv6 clients are limited per /64.
+const runIp = (n: number) => `2001:db8:${suffix.slice(0, 4)}:${n.toString(16)}::${suffix.slice(4, 8)}`;
 const SMTP_USER = "relay-user@example.test";
 const SMTP_PASSWORD = `app-password-${suffix}`;
 

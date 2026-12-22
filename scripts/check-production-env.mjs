@@ -69,6 +69,16 @@ if (!["cf-connecting-ip", "x-forwarded-for", "x-real-ip"].includes(process.env.T
   console.error("TRUSTED_PROXY_IP_HEADER must be cf-connecting-ip, x-forwarded-for, or x-real-ip.");
   process.exit(1);
 }
+// The client address is the X-Forwarded-For entry TRUSTED_PROXY_HOPS places
+// from the right (lib/clientIp.ts, docs/CONFIGURATION.md "Client address behind proxies").
+const trustedProxyHops = process.env.TRUSTED_PROXY_HOPS?.trim() ?? "";
+if (trustedProxyHops && !/^(?:[1-9]|10)$/.test(trustedProxyHops)) {
+  console.error("TRUSTED_PROXY_HOPS must be a whole number from 1 to 10: the number of trusted proxies that append to X-Forwarded-For.");
+  process.exit(1);
+}
+if (process.env.TRUSTED_PROXY_IP_HEADER === "x-forwarded-for" && !trustedProxyHops) {
+  console.warn("WARNING: TRUSTED_PROXY_HOPS is not set, so the last X-Forwarded-For entry (one proxy) is used. Behind a CDN or a second proxy every visitor would share one rate-limit identity; see docs/CONFIGURATION.md and run its forged-header check after deploying.");
+}
 
 try {
   const authUrl = new URL(process.env.AUTH_URL);

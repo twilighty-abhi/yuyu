@@ -30,7 +30,16 @@ const nextConfig: NextConfig = {
   },
   poweredByHeader: false,
   allowedDevOrigins,
+  // The app never uses next/image, so the `/_next/image` optimizer (a
+  // server-side fetch-and-resize endpoint) is turned off and answers 404.
+  images: { unoptimized: true },
   experimental: {
+    // proxy.ts makes Next buffer each request body so the route can read it
+    // again. Bodies above this are cut off, not refused: keep it above the
+    // largest body any route accepts (the 6 MB Server Action limit below;
+    // route handlers cap their own JSON far lower) and below Next's 10 MB
+    // default, so one request cannot make the server hold more.
+    proxyClientMaxBodySize: "7mb",
     serverActions: {
       // The default is same-origin only. Configure this explicitly when a
       // trusted CDN/reverse proxy terminates requests on another hostname.
@@ -57,11 +66,20 @@ const nextConfig: NextConfig = {
             : []),
         ],
       },
-      // These downloads are bearer capabilities. The catch-all policy above
-      // is intentionally overridden here so their URLs never leave the page
-      // in a Referer header.
+      // Frame protection that does not depend on proxy.ts running for a
+      // request. proxy.ts also sends it, with the CSP's frame-ancestors; only
+      // the public embed route may be framed (by ALLOWED_EMBED_ORIGINS).
       {
-        source: "/api/ticket/:token/download",
+        source: "/:path((?!embed/).*)",
+        headers: [{ key: "X-Frame-Options", value: "DENY" }],
+      },
+      // The ticket routes are bearer capabilities: the download, the status
+      // read and the live stream all carry the ticket token in the path. The
+      // catch-all policy above also replaces a `Referrer-Policy` that a route
+      // handler sets itself, so it is overridden here for everything below
+      // the token, and for certificates.
+      {
+        source: "/api/ticket/:token/:path*",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       {

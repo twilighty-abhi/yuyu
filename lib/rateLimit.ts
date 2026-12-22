@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
 import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
+import { rateLimitAddress, resolveClientIp } from "@/lib/clientIp";
 
 export type Bucket =
   | "global"
@@ -35,6 +36,9 @@ export type Bucket =
   | "checkinStationPin"
   | "checkinStationPinFailures"
   | "search"
+  | "page"
+  | "pageVerified"
+  | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
   | "dataExport"
@@ -114,6 +118,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // and already-unlocked devices are not affected.
   checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
   search: { max: 60, windowMs: 60_000 },
+  // proxy.ts: anonymous page and share-image renders per client address
+  // (verified sessions and stations are exempt), and the router's own
+  // prefetches, which Next answers without rendering the page body.
+  page: { max: 240, windowMs: 60_000 },
+  pageVerified: { max: 1200, windowMs: 60_000 },
+  pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
@@ -192,67 +202,20 @@ function keyFor(bucket: Bucket, id: string) {
   return `ratelimit:${bucket}:${id}`;
 }
 
+/**
+ * The client address for per-address limits: what a trusted proxy wrote,
+ * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
+ * (lib/clientIp.ts). A client cannot choose it.
+ */
 export function getClientIp(request: NextRequest): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  if (isTrustedProxyHeader(configuredHeader)) return readConfiguredIp(request.headers, configuredHeader);
-  return "unknown";
+  return resolveClientIp(request.headers);
 }
 
 export function getClientIpFromHeaders(headers: Headers): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  return isTrustedProxyHeader(configuredHeader) ? readConfiguredIp(headers, configuredHeader) : "unknown";
+  return resolveClientIp(headers);
 }
 
-function isTrustedProxyHeader(value: string | undefined): value is "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip" {
-  return value === "cf-connecting-ip" || value === "x-forwarded-for" || value === "x-real-ip";
-}
-
-function readConfiguredIp(headers: Headers, header: "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip") {
-  const value = headers.get(header)?.trim();
-  if (!value) return "unknown";
-  return rateLimitAddress(header === "x-forwarded-for" ? value.split(",")[0]?.trim() || "unknown" : value);
-}
-
-/**
- * The rate-limit subject for a client address. IPv4 is used as is. An IPv6
- * client usually controls a whole /64 (one home or phone network), so it is
- * grouped by that prefix; otherwise one client could rotate through millions
- * of addresses to dodge every per-IP limit. IPv4-mapped IPv6 counts as IPv4.
- * Anything unparseable is returned unchanged.
- */
-export function rateLimitAddress(value: string): string {
-  const groups = expandIpv6(value);
-  if (!groups) return value;
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-    return [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff].join(".");
-  }
-  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
-}
-
-/** Parse an IPv6 address (optionally with a zone or embedded IPv4) into eight 16-bit groups. */
-function expandIpv6(raw: string): number[] | null {
-  let value = raw.trim();
-  if (value.startsWith("[") && value.includes("]")) value = value.slice(1, value.indexOf("]"));
-  value = value.split("%")[0] ?? "";
-  if (!value.includes(":") || !/^[0-9a-fA-F:.]+$/.test(value)) return null;
-  let tail: number[] = [];
-  const ipv4 = value.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (ipv4) {
-    const octets = ipv4[2]!.split(".").map(Number);
-    if (octets.some((o) => o > 255)) return null;
-    tail = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
-    value = ipv4[1]!.endsWith("::") ? ipv4[1]! : ipv4[1]!.slice(0, -1);
-  }
-  const halves = value.split("::");
-  if (halves.length > 2) return null;
-  const parse = (part: string) => (part ? part.split(":") : []).map((g) => (/^[0-9a-fA-F]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
-  const head = parse(halves[0]!);
-  const rest = halves.length === 2 ? parse(halves[1]!) : [];
-  if ([...head, ...rest].some(Number.isNaN)) return null;
-  const known = head.length + rest.length + tail.length;
-  if (halves.length === 1 ? known !== 8 : known > 7) return null;
-  return [...head, ...Array<number>(8 - known).fill(0), ...rest, ...tail];
-}
+export { rateLimitAddress };
 
 function incrementMemory(bucket: Bucket, id: string): number {
   const k = keyFor(bucket, id);
@@ -276,20 +239,30 @@ function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
   return incrementMemory(bucket, id) <= limits[bucket].max;
 }
 
+/**
+ * `memoryWhenUnavailable`: when Redis is missing or failing, count in this
+ * process instead of refusing. Only for limits whose refusal would take a
+ * public read path down with Redis (proxy.ts page renders); security limits
+ * such as sign-in keep failing closed.
+ */
+export type RateLimitOptions = { memoryWhenUnavailable?: boolean };
+
 /** Returns true if the request is allowed; false if rate limited. */
 export async function checkRateLimit(
   request: NextRequest,
   bucket: Bucket,
+  options: RateLimitOptions = {},
 ): Promise<boolean> {
-  return checkRateLimitById(bucket, getClientIp(request));
+  return checkRateLimitById(bucket, getClientIp(request), options);
 }
 
 /** Check a bucket using a privacy-safe, caller-provided subject key. */
-export async function checkRateLimitById(bucket: Bucket, id: string): Promise<boolean> {
+export async function checkRateLimitById(bucket: Bucket, id: string, options: RateLimitOptions = {}): Promise<boolean> {
   const redis = getRedisClient();
-  
+  const failClosed = process.env.NODE_ENV === "production" && !allowTestMemoryFallback() && !options.memoryWhenUnavailable;
+
   if (!redis) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -299,7 +272,7 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
   // While ioredis is between reconnect attempts, answer at once instead of
   // queueing behind the backoff (production fails closed, as below).
   if (UNAVAILABLE_STATES.has(redis.status)) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -315,9 +288,35 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
     return Number(count) <= max;
   } catch {
     console.warn("[rateLimit] Redis check failed");
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
+}
+
+const PAGE_REFUSAL_REPORT_MS = 5 * 60_000;
+const pageRefusals = { count: 0, shared: 0, reportedAt: Number.NEGATIVE_INFINITY };
+
+/**
+ * Note that proxy.ts refused an anonymous page render. The first refusal
+ * logs a warning (which reaches the operator alert channel when warnings are
+ * enabled) and later ones are summed into at most one line per five minutes
+ * per process, so a flood of refusals cannot flood the log. No address is
+ * logged. Refusals from the shared `unknown`/`invalid` identity usually mean
+ * a wrong TRUSTED_PROXY_IP_HEADER or TRUSTED_PROXY_HOPS (every visitor looks
+ * the same), not one heavy client. Returns whether a line was written.
+ */
+export function notePageLimitRefusal(clientAddress: string, now = Date.now()): boolean {
+  pageRefusals.count += 1;
+  if (clientAddress === "unknown" || clientAddress === "invalid") pageRefusals.shared += 1;
+  if (now - pageRefusals.reportedAt < PAGE_REFUSAL_REPORT_MS) return false;
+  const shared = pageRefusals.shared > 0
+    ? ` ${pageRefusals.shared} came from the shared "unknown"/"invalid" client identity: check TRUSTED_PROXY_IP_HEADER and TRUSTED_PROXY_HOPS (docs/CONFIGURATION.md, "Client address behind proxies").`
+    : " If real visitors share one address (a large NAT or proxy), check TRUSTED_PROXY_HOPS.";
+  console.warn(`[rateLimit] The anonymous page limit refused ${pageRefusals.count} request(s) in this process since the last report.${shared}`);
+  pageRefusals.count = 0;
+  pageRefusals.shared = 0;
+  pageRefusals.reportedAt = now;
+  return true;
 }
 
 /**

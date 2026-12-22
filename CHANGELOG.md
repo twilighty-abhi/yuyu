@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases are not yet tagged in git, so there are no compare links.
 
+## [Unreleased] — after the 2026-10-27 release
+
+### Changed
+
+- **Sign-up and check-in rate limits for busy networks.** Public sign-ups (the event page, `POST /api/rsvp`, the mobile RSVP route and crew sign-up links) now allow 100 a minute per client address (`rsvpIp`, was 10, and the proxy no longer counts `POST /api/rsvp` a second time) while keeping 10 a minute per email (`rsvpEmail`), so a school, office or venue network can register many people at once while one email still can't flood an event. Check-in desks are limited per signed-in operator (`checkinUser`) and PIN stations per unlocked device (`checkinStation`, using a random device id now carried in the signed station proof) instead of per venue IP. In `proxy.ts`, requests with a verified session or station proof get per-user/device `action`/`global` buckets under a wider per-IP ceiling; forged or unverifiable credentials stay on the per-IP limits. See `docs/SECURITY.md`. Unit suites `tests/unit/registration-rate-limit.test.ts`, `tests/unit/rate-limit-identity.test.ts` and `tests/unit/proxy-rate-limits.test.ts`.
+
 ## [Unreleased] — production release 2026-10-27
 
 The first production deploy since the 1.0.0 release (production `bf7a04d`, 2026-10-21): the latest `main` (after the release-gate fixes in #27 and #29), about 125 commits and 13 migrations. Releases are named by date; `package.json` stays at version 0.1.0. Read the [upgrade notes](#upgrade-notes) at the end of this section and the [runbook for upgrading from `bf7a04d`](docs/PRODUCTION_RELEASE.md#upgrading-from-production-bf7a04d) before deploying.

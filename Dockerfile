@@ -17,8 +17,9 @@ COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:
 # `node scripts/verify-production-schema.mjs` (schema contract) and
 # `node scripts/check-instance-secrets.mjs` (MFA_ENCRYPTION_KEY can decrypt the
-# Super admin -> Settings secrets already in the database).
-COPY scripts/verify-production-schema.mjs scripts/check-instance-secrets.mjs ./scripts/
+# Super admin -> Settings secrets already in the database), and the one-off
+# `node scripts/clear-invalid-upload-urls.mjs` (docs/PRODUCTION_RELEASE.md).
+COPY scripts/verify-production-schema.mjs scripts/check-instance-secrets.mjs scripts/clear-invalid-upload-urls.mjs ./scripts/
 CMD ["npx", "prisma", "migrate", "deploy"]
 
 # Stage 2: Rebuild the source code

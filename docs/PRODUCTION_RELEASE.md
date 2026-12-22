@@ -542,3 +542,27 @@ and its rollback note.
   issues certificates to every confirmed guest again. The previous release
   also shows certificate links on screen for an e-mail typed on the form
   again (the behaviour this release removes). The column can stay.
+
+### Upload URL clean-up
+
+Image fields now accept only the plain delivery path of an upload. Values
+saved before this release may still hold an older shape (dot segments, a
+query string, percent-encoding). Once, after deploying, report them and then
+clear them with the migrator image and the application's environment:
+
+```bash
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs          # report only
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs --apply  # clear them
+```
+
+On Kubernetes, run the same command in a one-off pod from the migrator image
+with the release's environment, for example
+`kubectl run yuyu-upload-urls --rm -it --restart=Never --image=<migrator image> --overrides='<pod spec with the release env>' -- node scripts/clear-invalid-upload-urls.mjs`.
+The report prints row ids only. `--apply` refuses to run without
+`NEXT_PUBLIC_BASE_URL` and stops without clearing anything when more than 10%
+of a column would be cleared; check those rows by hand and add `--force` only
+if they really are invalid. A cleared image simply disappears from its page.

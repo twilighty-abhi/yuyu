@@ -221,8 +221,30 @@ try {
     ...(passConstraints.some((row) => row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]),
     ...["RSVP_eventId_passId_key", "Pass_scanCode_key", "Pass_viewToken_key", "PassBooking_manageTokenHash_key", "PassBooking_eventGroupId_contactEmail_key"].filter((name) => !passIndexNames.has(name)),
   );
+  // Hashed organisation invite links and co-organiser grant age (20270103000700_org_invite_token_hash).
+  const [inviteColumns, inviteConstraints, inviteIndexes, rawInviteTokens] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name IN ('OrganisationInvite', 'EventCollaborator')
+    `,
+    prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'OrganisationInvite_token_hash_shape'`,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'OrganisationInvite_tokenHash_key'`,
+    prisma.$queryRaw`SELECT count(*)::int AS count FROM "OrganisationInvite" WHERE "token" NOT LIKE 'hashed:%'`,
+  ]);
+  const inviteColumnNames = new Set(inviteColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  missing.push(
+    ...["OrganisationInvite.tokenHash", "EventCollaborator.updatedAt"].filter((column) => !inviteColumnNames.has(column)),
+    ...(inviteConstraints.length > 0 ? [] : ["OrganisationInvite_token_hash_shape"]),
+    ...(inviteIndexes.length > 0 ? [] : ["OrganisationInvite_tokenHash_key"]),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
+  }
+  // Invite links an old replica stored raw during a rolling deploy (docs/PRODUCTION_RELEASE.md).
+  const rawInviteCount = rawInviteTokens[0]?.count ?? 0;
+  if (rawInviteCount > 0) {
+    console.warn(`Warning: ${rawInviteCount} organisation invite link(s) are stored unhashed; re-run the hashing UPDATE from 20270103000700_org_invite_token_hash once every replica runs the new release.`);
   }
   console.log("Database schema contract passed.");
 } finally {

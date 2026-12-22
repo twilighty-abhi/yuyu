@@ -2,8 +2,8 @@ import "server-only";
 
 import { prisma } from "@/lib/db";
 import { hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
-import { retireCollaboratorInvites, type CollaboratorTarget } from "@/lib/memberInviteCleanup";
-import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
+import { lockUserRow, retireCollaboratorInvites, type CollaboratorTarget } from "@/lib/memberInviteCleanup";
+import { resolveOrganisationInviteId } from "@/lib/organisationInviteToken";
 
 export type InviteAcceptance =
   | { ok: true; href: string }
@@ -11,10 +11,11 @@ export type InviteAcceptance =
 
 export async function acceptOrganisationInviteToken(token: string, userId: string): Promise<InviteAcceptance> {
   return prisma.$transaction(async (tx) => {
-    const invite = await tx.organisationInvite.findUnique({
-      where: { tokenHash: hashOrganisationInviteToken(token) },
+    const inviteId = await resolveOrganisationInviteId(tx, token);
+    const invite = inviteId ? await tx.organisationInvite.findUnique({
+      where: { id: inviteId },
       select: { id: true, role: true, organisationId: true, usedAt: true, expiresAt: true, organisation: { select: { slug: true } } },
-    });
+    }) : null;
     const now = new Date();
     if (!invite || invite.usedAt || (invite.expiresAt && invite.expiresAt <= now)) return { ok: false, reason: "unavailable" };
     const claim = await tx.organisationInvite.updateMany({
@@ -35,6 +36,8 @@ export async function acceptOrganisationInviteToken(token: string, userId: strin
 export async function acceptEventCollaboratorInviteToken(token: string, user: { id: string; email: string }): Promise<InviteAcceptance> {
   const tokenHash = hashEventCollaboratorToken(token);
   return prisma.$transaction(async (tx) => {
+    // Serialises with removal and leaving (lockUserRow), so a grant cannot outlive them.
+    await lockUserRow(tx, user.id);
     const invite = await tx.eventCollaboratorInvite.findUnique({
       where: { tokenHash },
       select: {

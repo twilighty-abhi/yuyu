@@ -13,7 +13,7 @@ import { removeMember, updateMemberRole } from "@/app/actions/membership";
 import { leaveOrganisation } from "@/app/actions/account-organisations";
 import { acceptEventCollaboratorInviteToken, acceptOrganisationInviteToken } from "@/lib/inviteAcceptance";
 import { createEventCollaboratorToken, hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
-import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
+import { hashOrganisationInviteToken, organisationInviteTokenPlaceholder } from "@/lib/organisationInviteToken";
 import { canAccessEvent, canManageRegistrationsFor, canViewEventDashboard } from "@/lib/eventAccess";
 
 /*
@@ -75,7 +75,7 @@ describe.sequential("access ends with removal from the organisation", () => {
 
   it("a removed admin cannot re-join with an invite link they created, nor activate a co-organiser invite they created", async () => {
     const orgToken = `removal_${suffix}_org_invite_token`;
-    await prisma.organisationInvite.create({ data: { organisationId, tokenHash: hashOrganisationInviteToken(orgToken), role: "MEMBER", createdByUserId: adminId, expiresAt: new Date(Date.now() + 7 * 86_400_000) } });
+    await prisma.organisationInvite.create({ data: { organisationId, tokenHash: hashOrganisationInviteToken(orgToken), token: organisationInviteTokenPlaceholder(), role: "MEMBER", createdByUserId: adminId, expiresAt: new Date(Date.now() + 7 * 86_400_000) } });
     const collaboratorToken = createEventCollaboratorToken();
     await prisma.eventCollaboratorInvite.create({
       data: { eventId, email: altEmail, tokenHash: hashEventCollaboratorToken(collaboratorToken), permissions: [EventPermission.MANAGE_REGISTRATIONS], createdByUserId: adminId, expiresAt: new Date(Date.now() + 7 * 86_400_000) },
@@ -97,7 +97,7 @@ describe.sequential("access ends with removal from the organisation", () => {
     try {
       await prisma.membership.create({ data: { userId: second.id, organisationId, role: "ADMIN" } });
       const token = `removal_${suffix}_org_invite_token_2`;
-      await prisma.organisationInvite.create({ data: { organisationId, tokenHash: hashOrganisationInviteToken(token), role: "MEMBER", createdByUserId: second.id, expiresAt: new Date(Date.now() + 7 * 86_400_000) } });
+      await prisma.organisationInvite.create({ data: { organisationId, tokenHash: hashOrganisationInviteToken(token), token: organisationInviteTokenPlaceholder(), role: "MEMBER", createdByUserId: second.id, expiresAt: new Date(Date.now() + 7 * 86_400_000) } });
       identity.id = ownerId;
       await expect(updateMemberRole({ organisationSlug: orgSlug, targetUserId: second.id, role: "MEMBER" })).resolves.toEqual({ ok: true });
       await expect(prisma.organisationInvite.count({ where: { organisationId, createdByUserId: second.id, usedAt: null } })).resolves.toBe(0);

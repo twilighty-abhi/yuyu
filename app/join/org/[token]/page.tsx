@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
+import { resolveOrganisationInviteId } from "@/lib/organisationInviteToken";
 import { AcceptInviteButton } from "@/components/invites/AcceptInviteButton";
 import { Chip, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
@@ -16,8 +16,9 @@ export default async function JoinOrganisationPage({ params }: { params: Promise
   const joinUrl = `/join/org/${encodeURIComponent(token)}`;
   if (!session?.user?.id) redirect(`/login?callbackUrl=${encodeURIComponent(joinUrl)}`);
   // Malformed tokens never reach the database; stored invites are looked up by digest.
-  const invite = /^[A-Za-z0-9_-]{20,256}$/.test(token) ? await prisma.organisationInvite.findUnique({
-    where: { tokenHash: hashOrganisationInviteToken(token) },
+  const inviteId = await resolveOrganisationInviteId(prisma, token);
+  const invite = inviteId ? await prisma.organisationInvite.findUnique({
+    where: { id: inviteId },
     select: { usedAt: true, expiresAt: true, role: true, organisation: { select: { name: true, logoUrl: true } } },
   }) : null;
   if (!invite || invite.usedAt || (invite.expiresAt && invite.expiresAt <= new Date())) {

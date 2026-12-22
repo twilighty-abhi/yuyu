@@ -528,9 +528,12 @@ and its rollback note.
 
 - **What it changes.** Organisation invite links are stored only as a
   SHA-256 digest: the migration adds `OrganisationInvite.tokenHash` (unique,
-  with the `OrganisationInvite_token_hash_shape` CHECK), hashes every stored
-  `OrganisationInvite.token` into it, sets the raw `token` to `NULL` and makes
-  that column nullable. It also adds `EventCollaborator.updatedAt` (existing
+  with the `OrganisationInvite_token_hash_shape` CHECK) and hashes every
+  stored `OrganisationInvite.token` into it. The raw `token` column stays
+  `NOT NULL` for the previous release's Prisma client, but now holds only a
+  placeholder (`hashed:<id>`; new invites get `hashed:<uuid>`), which
+  contains `:` and so can never be a link token. A later release drops the
+  column. The migration also adds `EventCollaborator.updatedAt` (existing
   rows take their `createdAt`), which co-organiser invite acceptance compares
   with the invite's age. Links already sent keep working with the new
   release, but an admin can no longer copy an existing link from the Members
@@ -540,11 +543,27 @@ and its rollback note.
   EXCLUSIVE until commit. Both tables are small and neither is used by
   registration or check-in; invite acceptance and the Members page wait for
   it, typically well under a second.
-- **Rollback.** An image-only rollback starts, but the previous release looks
-  invite links up by the raw token, which is gone, so every open
-  organisation invite link answers "Invite unavailable" and its Members page
-  shows open links with broken URLs. Revoke them and create new ones after
-  the rollback. Links created by the previous release while both releases
-  run (rolling deploy) are stored raw and are not found by the new release;
-  re-create those too. The new columns are ignored by the previous release.
-  Co-organiser grants and invites are unaffected.
+- **During a rolling deploy.** Old replicas keep working on the migrated
+  schema. An invite link they create meanwhile is stored raw; the new
+  release still accepts it once (it looks the raw value up, then hashes and
+  clears it). To hash any such leftovers straight away, re-run the
+  migration's idempotent `UPDATE` once every replica runs the new release:
+
+  ```sql
+  UPDATE "OrganisationInvite"
+  SET "tokenHash" = encode(sha256(convert_to("token", 'UTF8')), 'hex'),
+      "token" = 'hashed:' || "id"
+  WHERE "tokenHash" IS NULL AND "token" NOT LIKE 'hashed:%';
+  ```
+
+  `npm run db:verify` warns while unhashed invite links remain.
+- **After the upgrade.** The previous release showed the newest open link
+  to every admin, so a person who was an admin then may still hold a link
+  someone else created. Revoking open links that predate the upgrade
+  (Members, **Open links**) closes that.
+- **Rollback.** An image-only rollback keeps working: the previous release
+  reads the placeholder without error. Open links created before the
+  rollback no longer work on it (it looks up raw tokens, and its accept
+  action refuses the placeholder's `:`), and its Members page shows a
+  placeholder URL for them: revoke them and create new links. Co-organiser
+  grants and invites are unaffected; the new columns are ignored.

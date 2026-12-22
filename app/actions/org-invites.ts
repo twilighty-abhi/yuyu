@@ -9,7 +9,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
-import { createOrganisationInviteToken, hashOrganisationInviteToken } from "@/lib/organisationInviteToken";
+import { createOrganisationInviteToken, hashOrganisationInviteToken, organisationInviteTokenPlaceholder } from "@/lib/organisationInviteToken";
 
 export async function createOrgInvite(input: unknown): Promise<
   ActionResult<{ token: string; inviteId: string }>
@@ -54,6 +54,7 @@ export async function createOrgInvite(input: unknown): Promise<
         data: {
           organisationId: org.id,
           tokenHash: hashOrganisationInviteToken(token),
+          token: organisationInviteTokenPlaceholder(),
           role: "MEMBER",
           createdByUserId: session.user.id,
           expiresAt,

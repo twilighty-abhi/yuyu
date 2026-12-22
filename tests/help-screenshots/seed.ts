@@ -219,7 +219,7 @@ export async function seedHelpScreens(prisma: PrismaClient) {
   await prisma.organisation.update({ where: { id: org.id }, data: { logoUrl: assetUrl(logoKey) } });
   await prisma.organisationInvite.create({
     // Only a digest is stored; the Members page lists the open link without its URL.
-    data: { organisationId: org.id, tokenHash: sha256(token()), role: MembershipRole.MEMBER, createdByUserId: owner.id, expiresAt: new Date(now + 6 * DAY) },
+    data: { organisationId: org.id, tokenHash: sha256(token()), token: `hashed:${crypto.randomUUID()}`, role: MembershipRole.MEMBER, createdByUserId: owner.id, expiresAt: new Date(now + 6 * DAY) },
   });
 
   const other = await prisma.organisation.create({

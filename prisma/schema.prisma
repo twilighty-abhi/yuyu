@@ -383,8 +383,8 @@ model ApiCredential {
 model OrganisationInvite {
   id              String         @id @default(cuid())
   organisationId  String
-  /// Legacy raw token: emptied by 20270103000700_org_invite_token_hash and never written since.
-  token           String?        @unique
+  /// Legacy column, dropped in a later release: always the placeholder "hashed:<id>", never a usable link.
+  token           String         @unique
   /// SHA-256 hex digest of the link token (lib/organisationInviteToken.ts).
   tokenHash       String?        @unique
   role            MembershipRole @default(MEMBER)

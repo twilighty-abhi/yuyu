@@ -22,6 +22,7 @@ import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { FUTURE_CHECK_IN_DAY, checkInDayForInstant, checkInDayFromDbDate, currentCheckInDay, eventCheckInDays, isCheckInDayDate, isFutureCheckInDay, type CheckInDay } from "@/lib/checkInDays";
 import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { isScanCodeShape } from "@/lib/passPaths";
 import { z } from "zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
 import { dayCheckInTime, dayCheckInTimes, deskCheckInDay } from "@/lib/checkInDayState";
@@ -170,8 +171,14 @@ async function resolveRsvpForToken(
   rawInput: string,
 ) {
   const ctx = await requireOrgMemberForEvent(actorUserId, organisationSlug, eventId);
-  if (!ctx.ok) return { ok: false as const, error: ctx.error };
+  if (!ctx.ok) return { ok: false as const, error: ctx.error, code: undefined };
+  return resolveRsvpForTokenInContext(ctx, rawInput);
+}
 
+type DeskContext = Extract<Awaited<ReturnType<typeof requireOrgMemberForEvent>>, { ok: true }>;
+
+/** `resolveRsvpForToken` for a caller that already passed the access and rate-limit checks. */
+async function resolveRsvpForTokenInContext(ctx: DeskContext, rawInput: string) {
   const token = parseCheckInPayload(rawInput);
   if (!token) {
     return { ok: false as const, error: "Could not read a ticket code from that input." };
@@ -480,9 +487,11 @@ export async function admitWalkInForUser(actorUserId: string | null, input: unkn
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  const day = resolvedDay.day;
+  return admitWalkInInContext(ctx, token, resolvedDay.day, Boolean(parsed.data.overrideCapacity));
+}
 
-  const outcome = await admitWalkIn(ctx.event.id, token, { kind: "desk", userId: ctx.actorUserId }, { overrideCapacity: Boolean(parsed.data.overrideCapacity), day: day?.date ?? null, source: "online" });
+async function admitWalkInInContext(ctx: DeskContext, token: string, day: CheckInDay | null, overrideCapacity: boolean): Promise<ActionResult<WalkInResultData>> {
+  const outcome = await admitWalkIn(ctx.event.id, token, { kind: "desk", userId: ctx.actorUserId }, { overrideCapacity, day: day?.date ?? null, source: "online" });
   switch (outcome.state) {
     case "full":
       return { ok: false, error: walkInFullMessage(outcome.placesTaken, outcome.capacity), code: "CAPACITY_FULL" };
@@ -980,4 +989,54 @@ export async function loadRecentCheckInsForUser(actorUserId: string | null, inpu
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   return { ok: true, data: await listRecentCheckIns(ctx.event.id, parsed.data.cursor ?? null, resolvedDay.day?.date ?? null) };
+}
+
+/* ---------- Fast scan (docs/EVENT_GROUPS.md, "Fast scan mode") ---------- */
+
+const fastScanSchema = z
+  .object({
+    organisationSlug: z.string().trim().min(1).max(120),
+    eventId: z.string().trim().min(1).max(128),
+    rawInput: z.string().trim().min(1).max(2048),
+    day: checkInDayInputSchema,
+  })
+  .strict();
+
+/**
+ * One scan, no confirm tap: the desk's fast scan mode. A ticket, or a pass
+ * registered here, is checked in exactly as a confirmed preview would be
+ * (never with the waitlist override). At an event that takes walk-ins a pass
+ * code goes through `admitWalkIn`, which also adds a walk-in or confirms a
+ * waitlisted pass while there is room; it never overrides capacity. Errors
+ * keep their codes (CAPACITY_FULL, NOT_REGISTERED) so the desk can show
+ * the right result.
+ */
+export async function fastScanForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<WalkInResultData>> {
+  const parsed = fastScanSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
+  const ctx = await requireOrgMemberForEvent(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
+  if (!ctx.ok) return { ok: false, error: ctx.error };
+  const token = parseCheckInPayload(parsed.data.rawInput);
+  if (!token) return { ok: false, error: "Could not read a ticket code from that input." };
+  const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
+  if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
+  if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
+  const day = resolvedDay.day;
+
+  // A pass at an event that takes walk-ins: admitWalkIn handles every case
+  // (registered, waitlisted, not registered) under the Event lock.
+  if (allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
+    const admitted = await admitWalkInInContext(ctx, token, day, false);
+    // Not this group's pass: fall through to the ordinary answer below.
+    if (admitted.ok || admitted.error !== "No matching ticket found.") return admitted;
+  }
+
+  const resolved = await resolveRsvpForTokenInContext(ctx, parsed.data.rawInput);
+  if (!resolved.ok) return resolved.code ? { ok: false, error: resolved.error, code: resolved.code } : { ok: false, error: resolved.error };
+  const { rsvp } = resolved;
+  const gate = gateCheckInForStatus(rsvp.status, false);
+  if (!gate.ok) return { ok: false, error: gate.reason, ...(gate.blocked ? {} : { needsForce: true }) };
+  const committed = await commitDeskCheckIn(ctx, rsvp, day, false, "online");
+  if (!committed.ok) return committed;
+  return { ok: true, data: { ...committed.data!, walkIn: null, placesTaken: null, capacity: ctx.event.capacity } };
 }

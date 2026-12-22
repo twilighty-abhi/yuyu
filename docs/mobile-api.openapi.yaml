@@ -286,7 +286,7 @@ paths:
     post:
       tags: [Public]
       summary: Register for an event (same body and rules as POST /api/rsvp)
-      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`; when the group is published the message ends with the group page's address, also given as `PublicEvent.event.eventGroup.url` (1.3.0).
+      description: A guest (no bearer) always gets `rsvpId` "" and `ticketToken` null; the ticket is emailed, and an address that is already registered or belongs to an account gets the same answer without a second registration. On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`; when the group is published the message ends with the group page's address, also given as `PublicEvent.event.eventGroup.url` (1.3.0).
       security: [{}, { bearerAuth: [] }]
       requestBody:
         required: true

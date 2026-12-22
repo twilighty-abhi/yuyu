@@ -27,7 +27,7 @@ vi.mock("@/lib/db", () => {
   return { prisma: client };
 });
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 
 import { prisma } from "@/lib/db";

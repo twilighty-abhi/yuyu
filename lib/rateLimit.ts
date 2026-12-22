@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
@@ -11,6 +12,8 @@ export type Bucket =
   | "emailVerification"
   | "passwordReset"
   | "rsvp"
+  | "rsvpIp"
+  | "rsvpEmail"
   | "feedback"
   | "upload"
   | "invite"
@@ -18,6 +21,11 @@ export type Bucket =
   | "broadcastTest"
   | "broadcastDraft"
   | "checkin"
+  | "checkinUser"
+  | "checkinStation"
+  | "globalVerified"
+  | "actionVerified"
+  | "verifiedIp"
   | "checkinStationPin"
   | "search"
   | "apiRead"
@@ -44,7 +52,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   signup: { max: 5, windowMs: 60 * 60_000 },
   emailVerification: { max: 5, windowMs: 60 * 60_000 },
   passwordReset: { max: 5, windowMs: 60 * 60_000 },
+  // Organiser attendee updates and cancelling by ticket link (per user or token, and per IP).
   rsvp: { max: 10, windowMs: 60_000 },
+  // Public sign-ups (web form, POST /api/rsvp, mobile RSVP, crew link, and
+  // event-group bookings): generous per address, because a school, college,
+  // office or venue network puts many people behind one IP, and tight per
+  // email, which is what actually stops one person flooding an event.
+  rsvpIp: { max: 100, windowMs: 60_000 },
+  rsvpEmail: { max: 10, windowMs: 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.
@@ -57,6 +72,17 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // typing stops, so a steady writer stays well under this.
   broadcastDraft: { max: 60, windowMs: 60_000 },
   checkin: { max: 180, windowMs: 60_000 },
+  // Event-day check-in (docs/SECURITY.md, "Rate limits"): a signed-in desk is
+  // limited per user and an unlocked PIN station per device, never by the
+  // venue IP that every gate device shares.
+  checkinUser: { max: 300, windowMs: 60_000 },
+  checkinStation: { max: 300, windowMs: 60_000 },
+  // proxy.ts: requests that carry a verified session or station proof are
+  // limited per user/device instead of the per-IP `global`/`action` buckets,
+  // under a per-IP ceiling ten times the anonymous one.
+  globalVerified: { max: 600, windowMs: 60_000 },
+  actionVerified: { max: 360, windowMs: 60_000 },
+  verifiedIp: { max: 3000, windowMs: 60_000 },
   checkinStationPin: { max: 5, windowMs: 60_000 },
   search: { max: 60, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
@@ -213,4 +239,22 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
     if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
     return checkRateLimitMemory(bucket, id);
   }
+}
+
+/** A privacy-safe rate-limit subject for an email or account value (never stored raw in Redis). */
+export function rateLimitSubject(value: string) {
+  return `subject:${crypto.createHash("sha256").update(value.trim().toLowerCase()).digest("hex").slice(0, 32)}`;
+}
+
+/**
+ * Public sign-up limits (docs/SECURITY.md): `rsvpIp` per client address and
+ * `rsvpEmail` per normalised email. Every public registration path uses this,
+ * so one network can register many different people while one email can't
+ * flood an event. Returns true if allowed.
+ */
+export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
+  const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
+  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(email)));
+  const results = await Promise.all(checks);
+  return results.every(Boolean);
 }

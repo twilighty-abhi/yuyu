@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 const identity = vi.hoisted(() => ({ id: "", email: "" }));
 vi.mock("@/lib/permissions", () => ({ requireAuth: async () => ({ user: identity }) }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => true }));
-vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/outbox", () => ({ enqueuePasswordReset: vi.fn() }));
 import { confirmPasswordReset } from "@/app/actions/password-reset";

@@ -31,6 +31,8 @@ import {
 import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
 import {
   getOfflineRoster,
+  matchOfflineAttendee,
+  OFFLINE_ROSTER_VERSION,
   getPendingOfflineCheckIns,
   queueOfflineCheckIn,
   removeOfflineRoster,
@@ -232,6 +234,7 @@ export function EventCheckInClient(props: {
       const roster: OfflineRoster = {
         eventId,
         ...res.data!,
+        version: OFFLINE_ROSTER_VERSION,
         // Attendee data and bearer ticket tokens must not persist on a shared
         // device beyond the event-day operational window.
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
@@ -336,7 +339,7 @@ export function EventCheckInClient(props: {
       status: attendee.status,
       alreadyCheckedIn: false,
       checkedInAt,
-      checkInQrToken: attendee.ticketToken,
+      checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
       checkInDetails: attendee.checkInDetails ?? [],
       registrationDetails: attendee.registrationDetails ?? [],
       teamName: attendee.teamName ?? null,
@@ -350,7 +353,7 @@ export function EventCheckInClient(props: {
       status: attendee.status,
       alreadyCheckedIn: false,
       checkedInAt,
-      checkInQrToken: attendee.ticketToken,
+      checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
       checkInDetails: attendee.checkInDetails ?? [],
       registrationDetails: attendee.registrationDetails ?? [],
       teamName: attendee.teamName ?? null,
@@ -371,11 +374,19 @@ export function EventCheckInClient(props: {
             return;
           }
           const token = parseCheckInPayload(text);
-          const attendee = roster.rows.find((row) => row.ticketToken === token);
-          if (!attendee) {
-            showToast("This ticket is not in the offline roster.", "error");
+          const match = matchOfflineAttendee(roster, token);
+          if (match.kind !== "found") {
+            showToast(
+              match.kind === "stale-roster"
+                ? "This pass QR isn't in the roster saved on this device. Connect and select Refresh roster."
+                : match.kind === "pass-not-registered"
+                  ? "Not registered for this event."
+                  : "This ticket is not in the offline roster.",
+              "error",
+            );
             return;
           }
+          const attendee = match.attendee;
           const gate = gateCheckInForStatus(attendee.status as RsvpStatus, override);
           setScanPreview({
             rsvpId: attendee.rsvpId,
@@ -384,7 +395,7 @@ export function EventCheckInClient(props: {
             status: attendee.status,
             alreadyCheckedIn: Boolean(attendee.checkedInAt),
             checkedInAt: attendee.checkedInAt,
-            checkInQrToken: attendee.ticketToken,
+            checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
             checkInDetails: attendee.checkInDetails ?? [],
             registrationDetails: attendee.registrationDetails ?? [],
             teamName: attendee.teamName ?? null,
@@ -551,7 +562,7 @@ export function EventCheckInClient(props: {
           status: attendee.status,
           alreadyCheckedIn: false,
           checkedInAt: null,
-          checkInQrToken: attendee.ticketToken,
+          checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
           checkInDetails: attendee.checkInDetails ?? [],
           registrationDetails: attendee.registrationDetails ?? [],
           teamName: attendee.teamName ?? null,

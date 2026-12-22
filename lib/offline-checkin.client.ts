@@ -1,4 +1,5 @@
 import type { AttendanceState } from "@/lib/attendanceCheck";
+import { isScanCodeShape } from "@/lib/passTokens";
 
 export type OfflineAttendee = {
   rsvpId: string;
@@ -14,14 +15,42 @@ export type OfflineAttendee = {
   teamName?: string | null;
   /** Attendance confirmation reply badge; null when never asked. */
   attendance?: AttendanceState | null;
+  /** Event-group pass QR (docs/EVENT_GROUPS.md). Bearer value: keep only in this offline store. */
+  passScanCode?: string | null;
 };
+
+/** Rosters saved from this version on carry `passScanCode` for pass registrations. */
+export const OFFLINE_ROSTER_VERSION = 2;
 
 export type OfflineRoster = {
   eventId: string;
   generatedAt: string;
   expiresAt: string;
   rows: OfflineAttendee[];
+  /** Missing on rosters saved before pass scanning: those can't match pass QR codes. */
+  version?: number;
 };
+
+export type OfflineMatch =
+  | { kind: "found"; attendee: OfflineAttendee }
+  /** A pass QR scanned against a roster saved before pass codes were included: refresh it. */
+  | { kind: "stale-roster" }
+  /** A pass QR that isn't registered for this event (as far as this roster knows). */
+  | { kind: "pass-not-registered" }
+  | { kind: "not-found" };
+
+/**
+ * Finds the attendee for a scanned code in an offline roster: an RSVP ticket
+ * token first, then an event-group pass scan code. Pure, so it is unit tested.
+ */
+export function matchOfflineAttendee(roster: Pick<OfflineRoster, "rows" | "version">, token: string): OfflineMatch {
+  const byTicket = roster.rows.find((row) => row.ticketToken === token);
+  if (byTicket) return { kind: "found", attendee: byTicket };
+  if (!isScanCodeShape(token)) return { kind: "not-found" };
+  const byPass = roster.rows.find((row) => row.passScanCode != null && row.passScanCode === token);
+  if (byPass) return { kind: "found", attendee: byPass };
+  return (roster.version ?? 1) < OFFLINE_ROSTER_VERSION ? { kind: "stale-roster" } : { kind: "pass-not-registered" };
+}
 
 export type PendingOfflineCheckIn = {
   id: string;

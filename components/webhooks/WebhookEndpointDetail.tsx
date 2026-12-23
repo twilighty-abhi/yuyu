@@ -8,6 +8,7 @@ import { Callout, Card, Chip, EmptyState } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import {
   deleteWebhookEndpoint,
   redeliverWebhook,
@@ -54,7 +55,7 @@ const STATUS_CHIP: Record<WebhookDetailDelivery["status"], { label: string; tone
   PROCESSING: { label: "Sending", tone: "neutral" },
 };
 
-type ActionOutcome = { ok: true; data?: unknown } | { ok: false; error: string };
+type ActionOutcome = { ok: true; data?: unknown } | { ok: false; error: string; reauthRequired?: boolean };
 
 export function WebhookEndpointDetail(props: {
   organisationSlug: string;
@@ -64,6 +65,7 @@ export function WebhookEndpointDetail(props: {
 }) {
   const router = useRouter();
   const { showToast } = useToast();
+  const showActionError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [secret, setSecret] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -84,7 +86,7 @@ export function WebhookEndpointDetail(props: {
   function run(operation: () => Promise<ActionOutcome>, success: string, after?: (result: ActionOutcome) => void) {
     startTransition(async () => {
       const result = await operation();
-      if (!result.ok) return showToast(result.error, "error");
+      if (!result.ok) return showActionError(result);
       after?.(result);
       showToast(success, "success");
       router.refresh();
@@ -106,7 +108,11 @@ export function WebhookEndpointDetail(props: {
           setEditError(null);
           startTransition(async () => {
             const result = await updateWebhookEndpoint({ ...base, ...values });
-            if (!result.ok) return setEditError(result.error);
+            if (!result.ok) {
+              // A changed URL or event list needs a fresh sign-in; the toast offers one.
+              if (result.reauthRequired) showActionError(result);
+              return setEditError(result.error);
+            }
             setEditOpen(false);
             showToast("Webhook endpoint saved", "success");
             router.refresh();
@@ -116,7 +122,7 @@ export function WebhookEndpointDetail(props: {
 
       {endpoint.state === "auto_disabled" ? (
         <Callout tone="danger" title="Turned off automatically">
-          Yuyu stopped sending to this endpoint after {props.autoDisableAfter} failed deliveries in a row{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""}. Fix the receiver, send a test, then turn it back on.
+          Yuyu stopped sending to this endpoint after {props.autoDisableAfter} failed or slow deliveries in a row{endpoint.disabledLabel ? ` (${endpoint.disabledLabel})` : ""}. Fix the receiver (deliveries marked “Slow reply” took more than 5 seconds to answer), send a test, then turn it back on.
         </Callout>
       ) : null}
 
@@ -129,7 +135,7 @@ export function WebhookEndpointDetail(props: {
           {endpoint.description ? <p className="text-body-ui text-ink-secondary">{endpoint.description}</p> : null}
           <p className="text-caption text-ink-muted">
             Last success {endpoint.lastSuccessLabel ?? "never"} · Last failure {endpoint.lastFailureLabel ?? "never"}
-            {endpoint.consecutiveFailures > 0 ? ` · ${endpoint.consecutiveFailures} failed in a row` : ""}
+            {endpoint.consecutiveFailures > 0 ? ` · ${endpoint.consecutiveFailures} failed or slow in a row` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

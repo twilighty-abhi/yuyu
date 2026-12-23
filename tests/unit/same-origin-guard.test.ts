@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/rsvpCore", () => ({ submitRsvpCore: mocks.submitRsvp }));
 vi.mock("@/lib/feedback", () => ({ submitFeedback: mocks.submitFeedback }));
-vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.7", checkRateLimitById: mocks.limit, checkRegistrationRateLimit: mocks.limit, hasRateLimitRoom: mocks.limit, recordRateLimitHit: vi.fn() }));
+vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.7", checkRateLimitById: mocks.limit, checkRegistrationRateLimit: mocks.limit, registrationRateLimit: async (...args: unknown[]) => ((await mocks.limit(...args)) ? { ok: true } : { ok: false, window: "minute", message: "Too many registration attempts. Please try again shortly.", retryAfterSeconds: 60 }), hasRateLimitRoom: mocks.limit, recordRateLimitHit: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findFirst: mocks.eventFind } } }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.reportOpsAlert, sanitizeAlertPath: (path: string) => path }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));

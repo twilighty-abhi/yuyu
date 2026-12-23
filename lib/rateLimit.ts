@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
+import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
 import { rateLimitAddress, resolveClientIp } from "@/lib/clientIp";
 
 export type Bucket =
@@ -16,6 +17,7 @@ export type Bucket =
   | "passwordReset"
   | "rsvp"
   | "rsvpIp"
+  | "rsvpIpDaily"
   | "rsvpEmail"
   | "groupBookingPlacesIp"
   | "passManageLinkIp"
@@ -81,6 +83,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // office or venue network puts many people behind one IP, and tight per
   // email, which is what actually stops one person flooding an event.
   rsvpIp: { max: 100, windowMs: 60_000 },
+  // Guest sign-ups (an email typed on the form) per address per day: a busy
+  // venue stays well under it, a script mailing strangers does not.
+  rsvpIpDaily: { max: 1000, windowMs: 24 * 60 * 60_000 },
+  // Per mailbox (`+tag` and Gmail dots ignored, lib/mailboxKey.ts).
   rsvpEmail: { max: 10, windowMs: 60_000 },
   // Event-group bookings, weighted by the registrations each one creates
   // (people x events, at most 40 a booking): about fifteen full-size family
@@ -419,10 +425,45 @@ export function rateLimitSubject(value: string) {
  * flood an event. Returns true if allowed.
  */
 export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
+  return (await registrationRateLimit(ip, email)).ok;
+}
+
+/** What a refused sign-up tells the person: the per-minute limits pass quickly, the daily cap does not. */
+export const REGISTRATION_MINUTE_LIMIT_MESSAGE = "Too many registration attempts. Please try again shortly.";
+export const REGISTRATION_DAILY_LIMIT_MESSAGE = "Too many registrations from this network today. Please try again later, or ask the organiser to add you.";
+
+export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "day"; message: string; retryAfterSeconds: number };
+
+/**
+ * As checkRegistrationRateLimit, saying which limit refused. Per mailbox, so
+ * `name+1@…`, `name+2@…` (and Gmail dot variants) share one limit; then a
+ * daily cap per address on guest sign-ups, used only when the per-minute
+ * limits allowed the request.
+ */
+export async function registrationRateLimit(ip: string, email: string | null | undefined): Promise<RegistrationLimit> {
   const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
-  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(email)));
-  const results = await Promise.all(checks);
-  return results.every(Boolean);
+  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
+  if (!(await Promise.all(checks)).every(Boolean)) return { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
+  if (email && looksLikeEmailAddress(email) && !(await checkRateLimitById("rsvpIpDaily", `ip:${ip}`))) {
+    return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", `ip:${ip}`) };
+  }
+  return { ok: true };
+}
+
+/** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
+async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+  const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
+  const redis = getRedisClient();
+  if (redis && !UNAVAILABLE_STATES.has(redis.status)) {
+    try {
+      const ttl = await redis.pttl(keyFor(bucket, id));
+      if (ttl > 0) return Math.min(windowSeconds, Math.ceil(ttl / 1000));
+    } catch {
+      // Fall back to the window below.
+    }
+  }
+  const entry = memoryStore.get(keyFor(bucket, id));
+  return entry && entry.resetAt > Date.now() ? Math.min(windowSeconds, Math.ceil((entry.resetAt - Date.now()) / 1000)) : windowSeconds;
 }
 
 /**

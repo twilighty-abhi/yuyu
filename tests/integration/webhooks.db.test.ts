@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import { EventPermission, EventPrivacyType, EventStatus, MembershipRole, WebhookDeliveryStatus } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const identity = vi.hoisted(() => ({ id: "" }));
-vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
+// `signedInAt`: when the session last completed sign-in (lib/reauth.ts); recent unless a test says otherwise.
+const identity = vi.hoisted(() => ({ id: "", signedInAt: null as number | null }));
+vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id }, authenticatedAt: identity.signedInAt ?? Date.now() } : null) }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
@@ -408,7 +409,13 @@ describe.sequential("organisation webhooks", () => {
     for (const url of [receiverUrl, "https://127.0.0.1/hook", "https://localhost/hook", "https://[::ffff:127.0.0.1]/hook", "https://2130706433/hook", "https://169.254.169.254/latest", "https://hooks.example.test:9000/x"]) {
       await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url, eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false });
     }
-    await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: "https://rebind.example.test/hook", eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/private or reserved/) });
+    // One answer for a private and an unknown host, so the form is no DNS oracle (Y-70).
+    const privateHost = await createWebhookEndpoint({ organisationSlug: orgSlug, url: "https://rebind.example.test/hook", eventTypes: ["checkin.created"] });
+    setWebhookResolverForTests(async () => { throw Object.assign(new Error("not found"), { code: "ENOTFOUND" }); });
+    const unknownHost = await createWebhookEndpoint({ organisationSlug: orgSlug, url: "https://typo.example.test/hook", eventTypes: ["checkin.created"] });
+    expect(privateHost).toEqual({ ok: false, error: "Use a public host name that resolves to a public address." });
+    expect(unknownHost).toEqual(privateHost);
+    setWebhookResolverForTests(async (host) => (host === "rebind.example.test" ? [{ address: "127.0.0.1", family: 4 }] : [{ address: "93.184.216.34", family: 4 }]));
     await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId, url: "https://rebind.example.test/hook", eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false });
     await expect(prisma.webhookEndpoint.count({ where: { organisationId: orgId } })).resolves.toBe(1);
   });
@@ -426,6 +433,28 @@ describe.sequential("organisation webhooks", () => {
     expect(outcome).toMatchObject({ ok: false, statusCode: null, error: expect.stringMatching(/^Blocked/) });
     expect(received).toHaveLength(0);
     await prisma.webhookEndpoint.delete({ where: { id: rebinding.id } });
+  });
+
+  it("needs a recent sign-in to add, retarget, re-key or re-enable an endpoint, not to describe or turn it off", async () => {
+    as(adminId);
+    identity.signedInAt = Date.now() - 60 * 60_000;
+    try {
+      const refused = { ok: false, reauthRequired: true, error: expect.stringMatching(/sign in again/) };
+      const before = await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: endpointId }, select: { url: true, eventTypes: true, secretEncrypted: true, enabled: true } });
+      await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: receiverUrl, eventTypes: ["checkin.created"] })).resolves.toMatchObject(refused);
+      await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId, url: `${receiverUrl}?moved=1`, eventTypes: before.eventTypes })).resolves.toMatchObject(refused);
+      await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId, url: before.url, eventTypes: ["checkin.created"] })).resolves.toMatchObject(refused);
+      await expect(rotateWebhookSecret({ organisationSlug: orgSlug, endpointId })).resolves.toMatchObject(refused);
+      await expect(updateWebhookEndpoint({ organisationSlug: orgSlug, endpointId, url: before.url, description: `Renamed ${suffix}`, eventTypes: before.eventTypes })).resolves.toEqual({ ok: true });
+      await expect(setWebhookEndpointEnabled({ organisationSlug: orgSlug, endpointId, enabled: false })).resolves.toEqual({ ok: true });
+      await expect(setWebhookEndpointEnabled({ organisationSlug: orgSlug, endpointId, enabled: true })).resolves.toMatchObject(refused);
+      const after = await prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: endpointId }, select: { url: true, eventTypes: true, secretEncrypted: true, enabled: true, description: true } });
+      expect(after).toMatchObject({ url: before.url, eventTypes: before.eventTypes, secretEncrypted: before.secretEncrypted, enabled: false, description: `Renamed ${suffix}` });
+      await expect(prisma.webhookEndpoint.count({ where: { organisationId: orgId } })).resolves.toBe(1);
+    } finally {
+      identity.signedInAt = null;
+    }
+    await expect(setWebhookEndpointEnabled({ organisationSlug: orgSlug, endpointId, enabled: true })).resolves.toEqual({ ok: true });
   });
 
   it("caps an organisation at 10 endpoints", async () => {

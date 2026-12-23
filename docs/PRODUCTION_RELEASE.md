@@ -576,3 +576,44 @@ and its rollback note.
   show the built-in text again (the privacy page with its saved privacy
   settings) and the saved text is ignored. The columns can stay; rolling
   forward shows the saved text again.
+
+### `20270103000500_outbox_organisation`
+
+- **What it adds.** Nullable `OutboxMessage.organisationId` and two indexes
+  (`organisationId`; `status, kind, createdAt`), the new `DeliveryTurn` table
+  (when the email and webhook queues last served each organisation) and
+  `RSVP.guestSelfSignUp` (`NOT NULL DEFAULT false`, no rewrite). The new
+  release records the organisation on every queued email and takes turns
+  between organisations when sending. Rows queued before the migration keep
+  NULL and are sent as one group, as before. Existing registrations keep
+  `guestSelfSignUp = false`. No enum changes.
+- **Locks.** Brief ACCESS EXCLUSIVE locks on `OutboxMessage` and `RSVP`
+  (registration and check-in wait for the `RSVP` one until commit; nothing
+  is rewritten); the two index builds block queueing new email until they
+  finish (normally instant; see
+  [production operations](production-operations.md) for pre-building them
+  concurrently on a large backlog). Run it outside doors-open hours.
+- **Rollback.** The previous release never selects the new columns or the
+  table, so an image-only rollback keeps working and sends in its old order.
+  Guest confirmations deferred by the new release keep their later
+  `availableAt` and are sent then. The columns, indexes and table can stay.
+- **Optional backfill.** Pending rows queued before the deploy share one
+  group. To restore their per-organisation order, run after the deploy:
+
+  ```sql
+  UPDATE "OutboxMessage" m SET "organisationId" = COALESCE(e."organisationId", s."organisationId")
+  FROM "RSVP" r LEFT JOIN "Event" e ON e."id" = r."eventId"
+    LEFT JOIN "EventInstance" i ON i."id" = r."eventInstanceId" LEFT JOIN "EventSeries" s ON s."id" = i."eventSeriesId"
+  WHERE m."status" = 'PENDING' AND m."organisationId" IS NULL AND r."checkInToken" = m."payload"->>'checkInToken';
+  ```
+
+### `20270103000600_broadcast_idempotency`
+
+- **What it adds.** Nullable `EventBroadcast.idempotencyKey` with a unique
+  index on (`eventId`, `createdByUserId`, `idempotencyKey`). No enum changes;
+  existing broadcasts keep NULL.
+- **Locks.** Brief ACCESS EXCLUSIVE lock on `EventBroadcast` and one index
+  build over it.
+- **Rollback.** The previous release never sets or reads the key, so an
+  image-only rollback keeps working (without double-send protection). The
+  column can stay.

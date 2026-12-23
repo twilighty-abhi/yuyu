@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db";
 import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
 import {
   isValidAttendeeName,
+  isValidStoredAttendeeName,
   manualRsvpSchema,
   rsvpGuestSchema,
   rsvpLoggedInSchema,
@@ -19,7 +20,7 @@ import {
 } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
-import { enqueueRegistrationSignIn, enqueueRsvpConfirmation, enqueueTeamCreated } from "@/lib/outbox";
+import { enqueueRegistrationSignIn, enqueueRsvpConfirmation, enqueueTeamCreated, guestTicketEmailDelayed } from "@/lib/outbox";
 import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
 import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
@@ -198,6 +199,9 @@ async function reserveRsvp(params: {
   /** Site-relative public page of the event or date, for the "sign in to register" notice. */
   eventPath: string;
 }) {
+  // A guest's own sign-up (no account, not an organiser's manual add): its
+  // confirmation waits behind the organisation's other mail (lib/outbox.ts).
+  const guestInitiated = !params.data.userId && params.enforceOpen !== false;
   const reservation = await prisma.$transaction(async (tx) => {
     let capacity = params.capacity;
     let privacyType = params.privacyType;
@@ -246,7 +250,7 @@ async function reserveRsvp(params: {
       // form is no mailer; the caller's answer is the same either way.
       const targetId = "eventId" in params.target ? params.target.eventId : params.target.eventInstanceId;
       if (!(await checkRateLimitById("registrationNotice", `${targetId}:${rateLimitSubject(params.person.email)}`))) {
-        return { id: null, checkInToken: null, status, teamId: null, created: false as const };
+        return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
       }
       if (existing) {
         // The address gets its own ticket again; a declined registration gets nothing.
@@ -256,9 +260,13 @@ async function reserveRsvp(params: {
       } else {
         await enqueueRegistrationSignIn(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, eventPath: params.eventPath });
       }
-      return { id: null, checkInToken: null, status, teamId: null, created: false as const };
+      return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
     };
     const duplicate = Boolean(existing || accountHolder);
+    // A flooded event spreads out guests' ticket emails (lib/outbox.ts). The
+    // form says so; the answer is the same whether or not this address is
+    // already registered, so it reveals nothing about the address.
+    const ticketEmailDelayed = guestInitiated ? await guestTicketEmailDelayed(tx, params.target) : false;
 
     const intent = params.team;
     if (!teamEvent) {
@@ -278,7 +286,7 @@ async function reserveRsvp(params: {
       });
       if (duplicate) return answerDuplicate(status);
       const rsvp = await tx.rSVP.create({
-        data: { ...params.data, status },
+        data: { ...params.data, status, guestSelfSignUp: guestInitiated },
         select: { id: true, checkInToken: true },
       });
       await enqueueRsvpConfirmation(tx, {
@@ -286,9 +294,10 @@ async function reserveRsvp(params: {
         eventTitle: params.notification.eventTitle,
         status,
         checkInToken: rsvp.checkInToken,
+        ...(guestInitiated ? { guestInitiated } : {}),
       });
       await params.afterCreate?.(tx, rsvp.id);
-      return { ...rsvp, status, teamId: null as string | null, created: true as const };
+      return { ...rsvp, status, teamId: null as string | null, created: true as const, emailDelayed: ticketEmailDelayed };
     }
 
     // TEAM event (docs/TEAMS.md): capacity counts units, still under the
@@ -330,7 +339,7 @@ async function reserveRsvp(params: {
       team = { id: joined.id, name: joined.name };
     }
     const rsvp = await tx.rSVP.create({
-      data: { ...params.data, status, teamId: team?.id ?? null },
+      data: { ...params.data, status, teamId: team?.id ?? null, guestSelfSignUp: guestInitiated },
       select: { id: true, checkInToken: true },
     });
     if (team && newTeamManageToken) {
@@ -343,6 +352,7 @@ async function reserveRsvp(params: {
       status,
       checkInToken: rsvp.checkInToken,
       ...(team ? { teamName: team.name } : {}),
+      ...(guestInitiated ? { guestInitiated } : {}),
     });
     if (intent?.mode === "solo" && intent.seeker && teamEvent.soloPolicy === SoloPolicy.SOLO_WITH_MATCHING) {
       await tx.teamSeekerProfile.create({
@@ -350,7 +360,7 @@ async function reserveRsvp(params: {
       });
     }
     await params.afterCreate?.(tx, rsvp.id);
-    return { ...rsvp, status, teamId: team?.id ?? null, created: true as const };
+    return { ...rsvp, status, teamId: team?.id ?? null, created: true as const, emailDelayed: ticketEmailDelayed };
   }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
     // A burst of sign-ups queues on the event row lock; one that cannot get a
     // connection or finish in time gets a "try again", never a server error.
@@ -579,6 +589,8 @@ export type RsvpCoreResult = {
    */
   ticketToken: string | null;
   teamId?: string | null;
+  /** A guest's ticket email on a flooded event is spread out (lib/outbox.ts); the form says it may take a while. */
+  emailDelayed?: boolean;
 };
 
 /**
@@ -682,7 +694,7 @@ export async function submitRsvpCore(
       if (!existingName && !submittedName) {
         return { ok: false, error: "Name is required." };
       }
-      if (!isValidAttendeeName(submittedName || existingName)) {
+      if (!(submittedName ? isValidAttendeeName(submittedName) : isValidStoredAttendeeName(existingName))) {
         return { ok: false, error: "Enter a valid name." };
       }
 
@@ -740,7 +752,7 @@ export async function submitRsvpCore(
 
       return {
         ok: true,
-        data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId },
+        data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
       };
     } catch (e: unknown) {
       if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
@@ -874,7 +886,7 @@ export async function submitRsvpCore(
 
     return {
       ok: true,
-      data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId },
+      data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
@@ -1063,7 +1075,7 @@ async function submitInstanceRsvp(params: {
       if (!existingName && !submittedName) {
         return { ok: false, error: "Name is required." };
       }
-      if (!isValidAttendeeName(submittedName || existingName)) {
+      if (!(submittedName ? isValidAttendeeName(submittedName) : isValidStoredAttendeeName(existingName))) {
         return { ok: false, error: "Enter a valid name." };
       }
 
@@ -1116,7 +1128,7 @@ async function submitInstanceRsvp(params: {
 
     return {
       ok: true,
-      data: { status: reservation.status, ticketToken: reservation.checkInToken },
+      data: { status: reservation.status, ticketToken: reservation.checkInToken, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };

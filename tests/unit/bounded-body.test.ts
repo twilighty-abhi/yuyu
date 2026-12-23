@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/rsvpCore", () => ({ submitRsvpCore: mocks.submitRsvp }));
 vi.mock("@/lib/feedback", () => ({ submitFeedback: mocks.submitFeedback }));
-vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.7", checkRateLimitById: mocks.limit, checkRegistrationRateLimit: mocks.limit, hasRateLimitRoom: mocks.limit, recordRateLimitHit: vi.fn() }));
+vi.mock("@/lib/rateLimit", () => ({ getClientIpFromHeaders: () => "203.0.113.7", checkRateLimitById: mocks.limit, checkRegistrationRateLimit: mocks.limit, registrationRateLimit: async (...args: unknown[]) => ((await mocks.limit(...args)) ? { ok: true } : { ok: false, window: "minute", message: "Too many registration attempts. Please try again shortly.", retryAfterSeconds: 60 }), hasRateLimitRoom: mocks.limit, recordRateLimitHit: vi.fn() }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findFirst: mocks.eventFind } } }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.reportOpsAlert, sanitizeAlertPath: (path: string) => path }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
@@ -151,7 +151,9 @@ describe("other public JSON handlers", () => {
     expect(response.status).toBe(204);
     expect(state.pulled).toBeLessThanOrEqual(6);
     expect(mocks.reportOpsAlert).not.toHaveBeenCalled();
-    await clientErrorPost(post("/api/client-errors", JSON.stringify({ boundary: "route", message: "boom" })));
+    // A browser's same-origin fetch also sends its Origin (the route requires it).
+    const origin = process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL).origin : "https://events.example.test";
+    await clientErrorPost(post("/api/client-errors", JSON.stringify({ boundary: "route", message: "boom" }), { ...json, origin }));
     expect(mocks.reportOpsAlert).toHaveBeenCalledTimes(1);
   });
 

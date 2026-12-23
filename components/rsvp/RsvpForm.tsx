@@ -21,12 +21,12 @@ async function postRsvp(body: unknown) {
     credentials: "include",
     body: JSON.stringify(body),
   });
-  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus } } = {};
+  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean } } = {};
   try {
     data = (await res.json()) as {
       ok?: boolean;
       error?: string;
-      data?: { ticketToken?: string; status?: RsvpStatus };
+      data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean };
     };
   } catch {
     /* empty */
@@ -48,6 +48,7 @@ async function postRsvp(body: unknown) {
       ok: true as const,
       ticketToken: data.data?.ticketToken ?? "",
       status: data.data?.status ?? null,
+      emailDelayed: data.data?.emailDelayed === true,
     };
   }
   return {
@@ -103,6 +104,8 @@ export function RsvpForm(props: {
   const [rsvpStatus, setRsvpStatus] = useState<RsvpStatus | null>(null);
   const [ticketToken, setTicketToken] = useState("");
   const [registeredAs, setRegisteredAs] = useState<"create" | "join" | "solo" | null>(null);
+  // Many guests registered for this event in the last hour: their ticket emails are spread out (lib/outbox.ts).
+  const [emailDelayed, setEmailDelayed] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -153,6 +156,7 @@ export function RsvpForm(props: {
       if (!res.ok) setError(res.error);
       else {
         setRegisteredAs(teamIntent?.mode ?? null);
+        setEmailDelayed(res.emailDelayed);
         saveSuccessfulRsvp({ ticketToken: res.ticketToken, status: res.status }, teamIntent?.mode ?? null);
       }
     });
@@ -194,9 +198,18 @@ export function RsvpForm(props: {
       <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
         <CheckCircle2 aria-hidden className="yy-success-in size-8" />
         <p className="text-body font-semibold">Check your email.</p>
-        <p className="text-body-ui">
-          We’ve emailed the next step to {guestEmail.trim()}. If it doesn’t arrive in a few minutes, check your spam folder.
-        </p>
+        {emailDelayed ? (
+          // Many guests registered for this event in the last hour: their
+          // ticket emails are spread out (lib/outbox.ts), up to shortly before
+          // the event starts. Every address gets this same answer.
+          <p className="text-body-ui">
+            We’ve emailed the next step to {guestEmail.trim()}. Lots of people are registering right now, so it may take a while to arrive; it will arrive before the event starts. Check your spam folder too.
+          </p>
+        ) : (
+          <p className="text-body-ui">
+            We’ve emailed the next step to {guestEmail.trim()}. If it doesn’t arrive in a few minutes, check your spam folder.
+          </p>
+        )}
       </div>
     );
   }

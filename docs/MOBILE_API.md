@@ -580,7 +580,7 @@ check-ins. History sources: `mobile-scan` (by `rawInput`), `mobile-manual` (by
   (server-rendered with example values and absolute image URLs; show it in a
   web view with JavaScript disabled).
 - `POST …/broadcasts/test` `{ "subject", "body", "design" }` → `{ "to" }` (the caller's own verified inbox).
-- `POST …/broadcasts` `{ "statuses", "attendance", "subject", "body", "design" }` → `201` `{ "broadcastId", "recipientCount" }`.
+- `POST …/broadcasts` `{ "statuses", "attendance", "subject", "body", "design" }` → `201` `{ "broadcastId", "recipientCount" }`. Contract 1.5.0: send an `Idempotency-Key` header (8–100 of `A-Z a-z 0-9 - _`, a new one per message sent); a retry with the same key and message returns the broadcast already queued instead of emailing everyone twice, and the same key with a different message is `409 CONFLICT`. A malformed key is `400 INVALID_REQUEST`.
 
 `design` is one of `classic`, `minimal`, `accent`, `photo`, `letter` (default
 `classic`). Bodies are sanitised on the server with `sanitizeBroadcastHtml`;

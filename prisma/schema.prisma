@@ -739,10 +739,15 @@ model EventBroadcast {
   design          String                    @default("classic")
   recipientCount  Int                       @default(0)
   createdAt       DateTime                  @default(now())
+  /// Client-chosen key for one press of Send (the composer, or the mobile
+  /// `Idempotency-Key` header): a repeated submission returns this broadcast
+  /// instead of emailing the audience again. Null for older broadcasts.
+  idempotencyKey  String?
 
   event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
+  @@unique([eventId, createdByUserId, idempotencyKey])
   @@index([eventId, createdAt])
 }
 
@@ -1170,6 +1175,10 @@ model RSVP {
   /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
   /// check-in deletes it, which frees the place.
   isWalkIn        Boolean    @default(false)
+  /// A guest's own sign-up on a public form (no account, not added by an
+  /// organiser, not a pass or crew registration). Counted per event and hour
+  /// to spread confirmation emails of a flooded event (lib/outbox.ts).
+  guestSelfSignUp Boolean    @default(false)
   createdAt       DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1763,9 +1772,31 @@ model OutboxMessage {
   sentAt      DateTime?
   lastError   String?
   createdAt   DateTime     @default(now())
+  /// The organisation whose event or booking the message is about, set by the
+  /// enqueue helpers in lib/outbox.ts; null for account mail (password reset,
+  /// verification) and older rows. Delivery takes turns between organisations
+  /// so one organisation's backlog cannot hold back another's (docs/DECISIONS.md).
+  /// Not a foreign key: queue rows are transient and must not lock Organisation.
+  organisationId String?
 
   @@index([status, availableAt])
   @@index([createdAt])
+  @@index([status, kind, createdAt])
+  @@index([organisationId])
+}
+
+/// When a delivery queue last served an organisation (lib/outbox.ts,
+/// lib/webhooks/delivery.ts). Organisations with due work take turns in order
+/// of this time, so with more organisations than one batch holds, each is
+/// still served within a bounded number of batches. `queue` is "email" or
+/// "webhook"; `organisationId` is "" for email without an organisation. No
+/// foreign key: one tiny row per organisation that ever had mail.
+model DeliveryTurn {
+  queue          String
+  organisationId String
+  lastServedAt   DateTime
+
+  @@id([queue, organisationId])
 }
 
 /// One-row operational state for externally scheduled work. This is separate

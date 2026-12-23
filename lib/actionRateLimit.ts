@@ -5,8 +5,8 @@ import { headers } from "next/headers";
 import {
   checkRateLimitById,
   checkPassManageLinkRateLimit,
-  checkRegistrationRateLimit,
   getClientIpFromHeaders,
+  registrationRateLimit,
   recordRateLimitHit,
   type Bucket,
 } from "@/lib/rateLimit";
@@ -29,10 +29,14 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
   return checks.some((allowed) => !allowed);
 }
 
-/** Public sign-up limits for a Server Action: `rsvpIp` per client address and `rsvpEmail` per email. */
-export async function isRegistrationRateLimited(email?: string | null) {
-  const ip = getClientIpFromHeaders(await headers());
-  return !(await checkRegistrationRateLimit(ip, email));
+/**
+ * Public sign-up limits for a Server Action: `rsvpIp` per client address,
+ * `rsvpEmail` per mailbox and the daily `rsvpIpDaily` cap. False when
+ * allowed, otherwise the message to show (the daily cap says it lasts the day).
+ */
+export async function isRegistrationRateLimited(email?: string | null): Promise<string | false> {
+  const limit = await registrationRateLimit(getClientIpFromHeaders(await headers()), email);
+  return limit.ok ? false : limit.message;
 }
 
 /** Event-group manage-link emails: `passManageLinkIp` per client address and `passManageLinkEmail` per email. */

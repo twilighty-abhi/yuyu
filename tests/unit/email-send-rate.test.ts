@@ -17,6 +17,8 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     instanceSetting: { findUnique: mocks.instanceSetting },
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
+    // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
+    $queryRaw: async () => [],
   },
 }));
 vi.mock("@/lib/email", () => ({ sendEventInvitation: mocks.invite }));
@@ -177,13 +179,28 @@ describe("outbox batch on an SMTP login failure", () => {
     expect(mocks.alert).toHaveBeenCalledWith(expect.objectContaining({ level: "warning", title: expect.stringContaining("paused") }));
   });
 
-  it("asks the budget before each claim and stops without claiming when it is spent", async () => {
+  it("asks the budget after each successful claim and hands the message back when it is spent", async () => {
     mocks.findMany.mockResolvedValueOnce([message("m1"), message("m2"), message("m3")]).mockResolvedValue([]);
     mocks.invite.mockResolvedValue(undefined);
     const reserve = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const result = await deliverOutboxBatchWithCount(20, { reserve });
     expect(result).toMatchObject({ sent: 1, stopped: "budget", due: 3 });
     expect(reserve).toHaveBeenCalledTimes(2);
-    expect(mocks.updateMany.mock.calls.some(([args]) => args?.where?.id === "m2")).toBe(false);
+    // m2 was claimed, then returned exactly as it was; m3 was never touched.
+    const m2 = mocks.updateMany.mock.calls.filter(([args]) => args?.where?.id === "m2").map(([args]) => args.data);
+    expect(m2).toEqual([
+      expect.objectContaining({ status: OutboxStatus.PROCESSING }),
+      { status: OutboxStatus.PENDING, lockedAt: null, attempts: message("m2").attempts },
+    ]);
+    expect(mocks.updateMany.mock.calls.some(([args]) => args?.where?.id === "m3")).toBe(false);
+  });
+
+  it("uses no budget for a message another worker claimed first", async () => {
+    mocks.findMany.mockResolvedValueOnce([message("m1")]).mockResolvedValue([]);
+    mocks.updateMany.mockImplementation(async ({ where }: { where: { id?: string } }) => ({ count: where.id === "m1" ? 0 : 1 }));
+    const reserve = vi.fn().mockResolvedValue(true);
+    await expect(deliverOutboxBatchWithCount(20, { reserve })).resolves.toMatchObject({ sent: 0, failed: 0, due: 1 });
+    expect(reserve).not.toHaveBeenCalled();
+    expect(mocks.invite).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,8 @@
+import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { z } from "@/lib/zod";
-import { containsNulCharacter, isNulCharacterDatabaseError, NUL_CHARACTER_MESSAGE } from "@/lib/nulCharacter";
+import { containsNulCharacter, NUL_CHARACTER_MESSAGE } from "@/lib/nulCharacter";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 import { isInvalidTextInputNoise } from "@/lib/opsAlerts";
 import { createOrganisationSchema, rsvpGuestSchema } from "@/lib/validators";
 
@@ -40,6 +42,13 @@ describe("@/lib/zod", () => {
     expect(z.string().trim().parse("  Anaïs 李  ")).toBe("Anaïs 李");
   });
 
+  it("refuses a NUL in z.url() and anywhere inside z.any()", () => {
+    expect(z.url().safeParse(`https://example.test/a${NUL}`).success).toBe(false);
+    expect(z.url().safeParse("https://example.test/a").success).toBe(true);
+    expect(z.any().safeParse({ a: [`x${NUL}`] }).success).toBe(false);
+    expect(z.any().safeParse({ a: ["x\ty"] }).success).toBe(true);
+  });
+
   it("refuses a NUL anywhere inside z.unknown() and record keys", () => {
     const answers = z.record(z.string(), z.unknown());
     expect(answers.safeParse({ note: `x${NUL}` }).success).toBe(false);
@@ -57,27 +66,38 @@ describe("@/lib/zod", () => {
   });
 });
 
+const clientVersion = "6.19.3";
+const rawError = (sqlState: string) =>
+  new Prisma.PrismaClientKnownRequestError(`Raw query failed. Code: \`${sqlState}\`.`, { code: "P2010", clientVersion, meta: { code: sqlState } });
+const engineText = (sqlState: string) =>
+  `Invalid \`prisma.organisation.findUnique()\` invocation:\n\nError occurred during query execution:\nConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "${sqlState}", message: "invalid byte sequence", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })`;
+const engineError = (sqlState: string) => new Prisma.PrismaClientUnknownRequestError(engineText(sqlState), { clientVersion });
+
 describe("isNulCharacterDatabaseError", () => {
-  it("matches Prisma's raw-query and engine errors for SQLSTATE 22021 and 22P05", () => {
-    expect(isNulCharacterDatabaseError({ code: "P2010", meta: { code: "22021" } })).toBe(true);
-    expect(isNulCharacterDatabaseError({ code: "P2010", meta: { code: "22P05" } })).toBe(true);
-    const engine = new Error('Invalid `prisma.organisation.findUnique()` invocation:\n\nError occurred during query execution:\nConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "22021", message: "invalid byte sequence for encoding \\"UTF8\\": 0x00", severity: "ERROR", detail: None, column: None, hint: None }), transient: false })');
-    expect(isNulCharacterDatabaseError(engine)).toBe(true);
-    expect(isNulCharacterDatabaseError(new Error("wrapped", { cause: engine }))).toBe(true);
+  it("matches Prisma's raw-query and engine errors by SQLSTATE 22021 and 22P05", () => {
+    expect(isNulCharacterDatabaseError(rawError("22021"))).toBe(true);
+    expect(isNulCharacterDatabaseError(rawError("22P05"))).toBe(true);
+    expect(isNulCharacterDatabaseError(engineError("22021"))).toBe(true);
+    expect(isNulCharacterDatabaseError(new Error("wrapped", { cause: engineError("22P05") }))).toBe(true);
   });
 
-  it("does not match other database or application errors", () => {
-    expect(isNulCharacterDatabaseError({ code: "P2010", meta: { code: "23505" } })).toBe(false);
-    expect(isNulCharacterDatabaseError({ code: "P2002" })).toBe(false);
-    expect(isNulCharacterDatabaseError(new Error('PostgresError { code: "57014", message: "canceling statement" }'))).toBe(false);
+  it("does not match other SQLSTATEs, error classes or look-alike text", () => {
+    expect(isNulCharacterDatabaseError(rawError("23505"))).toBe(false);
+    expect(isNulCharacterDatabaseError(engineError("57014"))).toBe(false);
+    expect(isNulCharacterDatabaseError(new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion }))).toBe(false);
+    // Errors that echo request values into their text never match, whatever the text says.
+    expect(isNulCharacterDatabaseError(new Prisma.PrismaClientValidationError(engineText("22021"), { clientVersion }))).toBe(false);
+    expect(isNulCharacterDatabaseError(new Error(engineText("22021")))).toBe(false);
+    expect(isNulCharacterDatabaseError({ code: "P2010", meta: { code: "22021" } })).toBe(false);
     expect(isNulCharacterDatabaseError(null)).toBe(false);
     expect(isNulCharacterDatabaseError("22021")).toBe(false);
   });
 
-  it("keeps the refusal out of operational alerts", () => {
-    expect(isInvalidTextInputNoise([new Error("x", { cause: { code: "P2010", meta: { code: "22021" } } })])).toBe(true);
+  it("keeps an uncaught refusal out of operational alerts", () => {
+    expect(isInvalidTextInputNoise([new Error("x", { cause: rawError("22021") })])).toBe(true);
+    expect(isInvalidTextInputNoise([engineError("22021")])).toBe(true);
     // A log line's text alone never suppresses an alert.
-    expect(isInvalidTextInputNoise(['⨯ PostgresError { code: "22021", message: "invalid byte sequence" }'])).toBe(false);
+    expect(isInvalidTextInputNoise([engineText("22021")])).toBe(false);
     expect(isInvalidTextInputNoise([new Error("read ECONNRESET")])).toBe(false);
   });
 });

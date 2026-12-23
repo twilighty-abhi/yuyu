@@ -39,10 +39,12 @@ import { prisma } from "@/lib/db";
 import { generateApiCredential } from "@/lib/api/v1/credentials";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { mobileRoute } from "@/lib/mobile/route";
-import { isNulCharacterDatabaseError, NUL_CHARACTER_MESSAGE } from "@/lib/nulCharacter";
+import { NUL_CHARACTER_MESSAGE } from "@/lib/nulCharacter";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 import { isInvalidTextInputNoise } from "@/lib/opsAlerts";
-import { createOrganisation, updateOrganisation } from "@/app/actions/org";
-import { createEvent, updateEvent } from "@/app/actions/event";
+import { checkSlugAvailability, createOrganisation, updateOrganisation } from "@/app/actions/org";
+import { createEvent, updateEvent, uploadEventCoverImage } from "@/app/actions/event";
+import { uploadEventPageLogo, uploadOrganisationLogo } from "@/app/actions/media";
 import { saveEventBroadcastDraft, sendEventBroadcast } from "@/app/actions/broadcasts";
 import { joinCrew } from "@/app/actions/crew";
 import { renameTeamAction } from "@/app/actions/teams";
@@ -218,6 +220,20 @@ describe.sequential("NUL characters in free-text input", () => {
       await expectRefused(() => asOwner(() => createOrganisation({ name: "Org", slug: `nul-new-${suffix}`, description: `About${NUL}`, logoUrl: "" })));
       await expectRefused(() => asOwner(() => updateOrganisation({ organisationSlug: orgSlug, name: `Renamed${NUL}`, description: "", logoUrl: "" })));
       await expectRefused(() => asOwner(() => updateOrganisation({ organisationSlug: `${orgSlug}${NUL}`, name: "Renamed", description: "", logoUrl: "" })));
+    });
+
+    it("refuses a NUL in the organisation or event an image upload targets, and in a slug check", async () => {
+      const upload = (fields: Record<string, string>) => {
+        const form = new FormData();
+        for (const [name, value] of Object.entries(fields)) form.set(name, value);
+        form.set("file", new File([new Uint8Array([1, 2, 3])], "logo.png", { type: "image/png" }));
+        return form;
+      };
+      expectNulFieldError(await asOwner(() => uploadOrganisationLogo(upload({ organisationSlug: `${orgSlug}${NUL}` }))), "organisationSlug");
+      expectNulFieldError(await asOwner(() => uploadEventPageLogo(upload({ organisationSlug: orgSlug, eventId: `${ids.event}${NUL}` }))), "eventId");
+      expectNulFieldError(await asOwner(() => uploadEventCoverImage(upload({ organisationSlug: `${orgSlug}${NUL}` }))), "organisationSlug");
+      await expect(asOwner(() => checkSlugAvailability(`${orgSlug}${NUL}`))).resolves.toBe(false);
+      await expect(asOwner(() => checkSlugAvailability(`nul-free-${suffix}`))).resolves.toBe(true);
     });
 
     it("refuses a NUL in event titles and descriptions", async () => {

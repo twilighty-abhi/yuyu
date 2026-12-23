@@ -854,3 +854,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   runs, and the counts made before stay. Counters still waiting in Redis
   (`yuyu:pa:*`) expire after three days.
 
+### `20270113000100_broadcast_delivery_counts`
+
+- **What it adds.** Per-broadcast delivery counts ([Features](FEATURES.md),
+  "Email reach"): nullable `EventBroadcast.deliveredCount`, `failedCount`
+  and `skippedCount` with the CHECK `EventBroadcast_delivery_counts_shape`
+  (all three null or all three set, none negative). Existing broadcasts keep
+  NULL and show "Delivery not tracked"; broadcasts sent by the new release
+  start at 0. No enum changes and no existing row changes. The campaign tags
+  on broadcast links need no schema change (they reuse `EventTrafficSource`).
+- **Locks.** `ALTER TABLE "EventBroadcast"` takes a brief ACCESS EXCLUSIVE
+  lock on a small table written only when an organiser sends (no default, so
+  no rewrite). The CHECK is added `NOT VALID` and then validated under SHARE
+  UPDATE EXCLUSIVE, which does not block reads or writes; every existing row
+  is NULL. `npm run db:verify` checks the columns and that the CHECK is
+  validated.
+- **Rolling update.** While both releases run, a message the previous
+  release's worker finishes is not counted, so a broadcast sent during the
+  overlap can show fewer delivered than it had (its counts then add up to
+  less than its recipients; the Emails tab shows "sending" only for messages
+  still in the queue). Broadcasts the previous release creates have no counts.
+- **Rollback.** The previous release never selects the columns, so an
+  image-only rollback keeps working; messages it sends are simply not
+  counted, and its new broadcasts are untracked. To remove the columns:
+
+  ```sql
+  ALTER TABLE "EventBroadcast" DROP CONSTRAINT "EventBroadcast_delivery_counts_shape",
+    DROP COLUMN "deliveredCount", DROP COLUMN "failedCount", DROP COLUMN "skippedCount";
+  ```
+

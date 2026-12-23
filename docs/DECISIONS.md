@@ -4,6 +4,37 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-24: Broadcast reach: delivery counts, utm tags on own links only, no tracking pixels
+
+**Decision.** Each organiser broadcast keeps three counts on `EventBroadcast`
+(`deliveredCount`, `failedCount`, `skippedCount`). The outbox worker adds to
+exactly one of them in the transaction that finishes a recipient's message,
+and only when its claim-checked update or delete changed the row, so a retry,
+a second replica or a claim lost to stale-claim recovery never counts twice;
+the super-admin retry takes a requeued failure back out. To show what an email
+brought, a sent broadcast's links to the event page and programme (and the
+event-page fallback of `{{ticketLink}}`) carry
+`utm_source=yuyu&utm_medium=email&utm_campaign=b-<broadcast id>`, and the
+existing page-visit sources do the counting.
+
+**Never.** No open pixel, no click redirect, no per-recipient tracking. No
+utm values on ticket, pass, feedback, certificate, manage or any other
+capability link (analytics values must never travel with a secret, and those
+pages are not counted anyway), none on links the organiser typed into the
+message or to other sites, and none in test sends.
+
+**Why.** Organisers asked whether their emails arrived and whether they
+worked. Outbox rows are deleted after 30 days and dropped recipients are
+deleted at once, so only durable counts can answer the first. Opens are not
+measured: pixels track people, and Apple Mail Privacy Protection makes them
+meaningless anyway. The visit counts are daily totals per campaign, so a
+sign-up is never tied to a recipient.
+
+**Revisit** only with a consented, per-recipient model and a retention policy,
+or if a bulk kind other than `event-broadcast` gains a broadcast row (it would
+need the same finish-and-count path, and must stay out of
+`OUTBOX_KINDS_ADDED_AFTER_1_0` unless that requeue also reverses the count).
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

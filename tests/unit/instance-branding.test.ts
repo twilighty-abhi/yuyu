@@ -190,7 +190,8 @@ describe("email branding", () => {
     expect(emailBrandHeader()).toContain('src="https://events.example.test/brand/email-lockup.png"');
     expect(emailBrandHeader()).toContain('alt="Yuyu"');
     expect(emailFooterHtml()).toContain("This email was sent by Yuyu Events.");
-    expect(emailFooterHtml()).toContain("Yuyu. All rights reserved.");
+    expect(emailFooterHtml()).toContain("Yuyu is free software under the GNU AGPL v3.0 only.");
+    expect(emailFooterHtml()).not.toContain("All rights reserved");
     expect(emailSenderName()).toBe("Yuyu Events");
   });
 

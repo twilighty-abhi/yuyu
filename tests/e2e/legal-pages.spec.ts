@@ -174,7 +174,7 @@ test("a super-admin edits the terms, the public page shows them, and a reset res
 
   await publicPage.goto("/terms");
   await expect(publicPage.getByRole("heading", { name: "Free events only" })).toBeVisible();
-  await expect(publicPage.getByText("Last updated 15 October 2026")).toBeVisible();
+  await expect(publicPage.getByText("Last updated 23 December 2026")).toBeVisible();
   await expect(publicPage.getByRole("heading", { name: heading })).toHaveCount(0);
 
   expect(errors).toEqual([]);

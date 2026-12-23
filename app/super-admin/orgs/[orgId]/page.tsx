@@ -189,7 +189,7 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
             ) : (
               events.map((e) => (
                 <TR key={e.id}>
-                  <TD className="font-semibold">{e.title}</TD>
+                  <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{e.title}</span></TD>
                   <TD><StatusValue status={e.status} /></TD>
                   <TD><Chip size="sm" tone="outline">{e.privacyType}</Chip></TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{e.startDateTime.toLocaleString()}</TD>
@@ -220,7 +220,7 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
             ) : (
               series.map((s) => (
                 <TR key={s.id}>
-                  <TD className="font-semibold">{s.title}</TD>
+                  <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{s.title}</span></TD>
                   <TD><StatusValue status={s.status} /></TD>
                   <TD><Chip size="sm" tone="outline">{s.privacyType}</Chip></TD>
                   <TD className="text-right tabular-nums">{s._count.instances}</TD>
@@ -255,7 +255,7 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
                   <TD className="whitespace-nowrap text-ink-secondary">{i.createdAt.toLocaleString()}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.expiresAt ? i.expiresAt.toLocaleString() : "—"}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.usedAt ? i.usedAt.toLocaleString() : "—"}</TD>
-                  <TD className="font-mono text-sm">{i.createdBy.email ?? "—"}</TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{i.createdBy.email ?? "—"}</span></TD>
                   <TD className="font-mono text-sm">{i.usedBy?.email ?? "—"}</TD>
                 </TR>
               ))
@@ -284,7 +284,7 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
                 const lastUsed = client.credentials.reduce<Date | null>((latest, credential) => (credential.lastUsedAt && (!latest || credential.lastUsedAt > latest) ? credential.lastUsedAt : latest), null);
                 return (
                   <TR key={client.id}>
-                    <TD className="font-semibold">{client.name}</TD>
+                    <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{client.name}</span></TD>
                     <TD><Chip size="sm" tone={client.status === "ACTIVE" ? "success" : "neutral"}>{client.status === "ACTIVE" ? "Active" : "Disabled"}</Chip></TD>
                     <TD>
                       <span className="flex flex-wrap gap-1">

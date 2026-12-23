@@ -86,7 +86,7 @@ export default async function SuperAdminInvitesPage() {
                   <TD className="whitespace-nowrap text-ink-secondary">{i.createdAt.toLocaleString()}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.expiresAt ? i.expiresAt.toLocaleString() : "—"}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.usedAt ? i.usedAt.toLocaleString() : "—"}</TD>
-                  <TD className="font-mono text-sm">{i.createdBy.email ?? "—"}</TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{i.createdBy.email ?? "—"}</span></TD>
                   <TD className="font-mono text-sm">{i.usedBy?.email ?? "—"}</TD>
                 </TR>
               ))
@@ -111,9 +111,9 @@ export default async function SuperAdminInvitesPage() {
             ) : (
               eventInvites.map((i) => (
                 <TR key={i.id}>
-                  <TD className="font-semibold">{i.event.title}</TD>
+                  <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{i.event.title}</span></TD>
                   <TD><NameCell href={`/super-admin/orgs/${i.event.organisation.id}`} name={i.event.organisation.name} /></TD>
-                  <TD className="font-mono text-sm">{i.email}</TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{i.email}</span></TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.createdAt.toLocaleString()}</TD>
                 </TR>
               ))
@@ -138,9 +138,9 @@ export default async function SuperAdminInvitesPage() {
             ) : (
               seriesInvites.map((i) => (
                 <TR key={i.id}>
-                  <TD className="font-semibold">{i.series.title}</TD>
+                  <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{i.series.title}</span></TD>
                   <TD><NameCell href={`/super-admin/orgs/${i.series.organisation.id}`} name={i.series.organisation.name} /></TD>
-                  <TD className="font-mono text-sm">{i.email}</TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{i.email}</span></TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.createdAt.toLocaleString()}</TD>
                 </TR>
               ))

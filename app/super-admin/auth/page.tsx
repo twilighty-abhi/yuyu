@@ -72,7 +72,7 @@ export default async function SuperAdminAuthPage() {
                 <TD>{a.provider}</TD>
                 <TD>{a.type}</TD>
                 <TD className="font-mono text-sm [overflow-wrap:anywhere]">{a.providerAccountId}</TD>
-                <TD className="font-mono text-sm">{a.user.email ?? a.user.id}</TD>
+                <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{a.user.email ?? a.user.id}</span></TD>
               </TR>
             ))}
           </TBody>
@@ -91,7 +91,7 @@ export default async function SuperAdminAuthPage() {
           <TBody>
             {sessions.map((s) => (
               <TR key={s.id}>
-                <TD className="font-mono text-sm">{s.user.email ?? s.user.id}</TD>
+                <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{s.user.email ?? s.user.id}</span></TD>
                 <TD className="whitespace-nowrap text-ink-secondary">{s.expires.toLocaleString()}</TD>
                 <TD className="font-mono text-sm [overflow-wrap:anywhere]">{s.id}</TD>
               </TR>

@@ -66,7 +66,7 @@ export default async function SuperAdminOrgsPage({ searchParams }: Props) {
           ) : (
             orgs.map((o) => (
               <TR key={o.id}>
-                <TD className="font-semibold">{o.name}</TD>
+                <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{o.name}</span></TD>
                 <TD className="font-mono text-sm">{o.slug}</TD>
                 <TD className="text-right tabular-nums">{o._count.memberships}</TD>
                 <TD className="text-right tabular-nums">{o._count.events}</TD>

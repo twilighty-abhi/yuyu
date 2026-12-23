@@ -54,8 +54,8 @@ function AccountMenu({ user }: { user: SuperAdminUser }) {
       >
         <Avatar name={user.name ?? user.email} src={user.image} size="sm" />
       </MenuTrigger>
-      <MenuContent align="end" className="min-w-[232px]">
-        <MenuLabel>{name}</MenuLabel>
+      <MenuContent align="end" className="min-w-[232px] max-w-[min(20rem,calc(100vw-1rem))]">
+        <MenuLabel><span className="block truncate" title={name}>{name}</span></MenuLabel>
         <MenuItem asChild icon={<UserRound />}>
           <Link href="/account">Account settings</Link>
         </MenuItem>
@@ -88,9 +88,11 @@ export function SuperAdminTopBar({ user }: { user: SuperAdminUser }) {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas/95 backdrop-blur-md">
       <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center gap-3 px-4 sm:px-6">
-        <YuyuWordmark href="/super-admin" />
-        <span aria-hidden className="h-5 w-px bg-line" />
-        <span className="truncate text-label text-ink">Super admin</span>
+        <span className="flex shrink-0">
+          <YuyuWordmark href="/super-admin" />
+        </span>
+        <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
+        <span className="min-w-0 truncate text-label text-ink">Super admin</span>
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <Link
             href="/dashboard"

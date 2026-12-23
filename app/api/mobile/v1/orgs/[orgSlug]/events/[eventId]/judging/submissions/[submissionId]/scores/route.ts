@@ -1,5 +1,5 @@
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { saveJudgeScores, submitJudgeReview } from "@/lib/core/judging";
 import { myReviewStatus } from "@/lib/mobile/dto";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody, zodFieldErrors } from "@/lib/mobile/http";

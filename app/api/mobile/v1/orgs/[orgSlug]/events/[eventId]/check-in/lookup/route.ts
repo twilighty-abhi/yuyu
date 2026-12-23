@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { lookupAttendeesForCheckInForUser } from "@/lib/core/checkin";
 import { lookupRowToGuest } from "@/lib/mobile/checkIn";
 import { eventRoute } from "@/lib/mobile/eventRoute";

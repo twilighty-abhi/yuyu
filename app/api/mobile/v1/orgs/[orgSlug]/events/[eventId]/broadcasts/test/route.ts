@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { sendEventBroadcastTestForUser } from "@/lib/core/broadcasts";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";

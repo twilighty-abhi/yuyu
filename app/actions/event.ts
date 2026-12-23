@@ -20,6 +20,7 @@ import {
   deleteEventSchema,
   normalizedTeamSettings,
   updateEventSchema,
+  uploadTargetSchema,
   updateEventSlugSchema,
 } from "@/lib/validators";
 import { countConfirmedForCapacity } from "@/lib/teamUnits";
@@ -29,7 +30,7 @@ import { getPublicUrl, uploadFile } from "@/lib/storage";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { recordAuditEvent } from "@/lib/audit";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
@@ -57,9 +58,9 @@ export async function uploadEventCoverImage(
     return { ok: false, error: "Too many uploads. Please try again later." };
   }
 
-  const organisationSlug = String(
-    formData.get("organisationSlug") ?? "",
-  ).trim();
+  const target = uploadTargetSchema.safeParse({ organisationSlug: formData.get("organisationSlug") ?? "", eventId: "" });
+  if (!target.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(target.error) };
+  const organisationSlug = target.data.organisationSlug;
   const file = formData.get("file");
   if (!organisationSlug || !(file instanceof File)) {
     return { ok: false, error: "Choose an image to upload." };

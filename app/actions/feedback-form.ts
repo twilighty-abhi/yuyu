@@ -2,7 +2,7 @@
 
 import { RegistrationFieldType } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { prisma } from "@/lib/db";
 import { getMembership, isOrgAdmin, requireOrgRole } from "@/lib/permissions";

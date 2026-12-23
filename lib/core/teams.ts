@@ -10,7 +10,7 @@ import {
   TeamJoinRequestDirection,
   TeamJoinRequestStatus,
 } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import type { ActionErrorCode, ActionResult } from "@/app/actions/org";

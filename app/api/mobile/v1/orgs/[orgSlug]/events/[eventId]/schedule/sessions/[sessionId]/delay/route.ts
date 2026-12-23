@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { setEventSessionDelayForUser } from "@/lib/core/eventProgramme";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileOk, parseJsonBody } from "@/lib/mobile/http";

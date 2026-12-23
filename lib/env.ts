@@ -1,9 +1,10 @@
 import "server-only";
 
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
 import { isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
+import { parseSourceCodeUrl } from "@/lib/openSource";
 
 const secret = z.string().min(32, "must be at least 32 characters");
 
@@ -77,6 +78,10 @@ export const envSchema = z.object({
   BACKUP_LAST_SUCCESS_AT: z.preprocess((value) => value === "" ? undefined : value, z.string().datetime().optional()),
   BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().max(3650).optional(),
   OUTBOX_RETENTION_DAYS: z.coerce.number().int().positive().max(365).optional(),
+  // The footers' "Source code" link (AGPL-3.0 section 13; lib/openSource.ts). Unset: the official repository.
+  SOURCE_CODE_URL: z.string().refine((value) => parseSourceCodeUrl(value) !== null, {
+    message: "must be an absolute https:// URL without credentials",
+  }).optional(),
 });
 
 /**

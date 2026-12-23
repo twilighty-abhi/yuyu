@@ -27,7 +27,7 @@ import { listEntryTimes } from "@/lib/checkInDayState";
 import { commitListCheckIn, commitUndoListCheckIn } from "@/lib/checkInListMutations";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { LIST_ROSTER_FILTERS, loadCheckInListRosterPage, type ListRosterPage } from "@/lib/eventDashboard/checkInLists";
 
 /*

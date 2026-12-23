@@ -1,6 +1,6 @@
 import "server-only";
 
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import type { IssuedMobileSession } from "@/lib/mobileAuth";
 import { mobileUserSelect, toUserDto } from "@/lib/mobile/dto";

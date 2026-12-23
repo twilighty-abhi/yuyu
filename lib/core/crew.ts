@@ -2,7 +2,7 @@ import "server-only";
 
 import crypto from "node:crypto";
 import { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { enqueueRsvpConfirmation } from "@/lib/outbox";
 import { hasPlainUploadPath, isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";

@@ -35,7 +35,11 @@ RUN npm ci --omit=dev --omit=optional
 # A small, purpose-built target for CI/CD or Helm pre-upgrade migration Jobs.
 # Build and publish this target separately from the application runtime image.
 FROM migrator-deps AS migrator
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/twilighty-abhi/yuyu"
 WORKDIR /app
+# The AGPL text travels with every published image.
+COPY LICENSE ./LICENSE
 COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:
 # `node scripts/verify-production-schema.mjs` (schema contract) and
@@ -68,6 +72,8 @@ RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_AC
 
 # Stage 3: Production runner
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runner
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/twilighty-abhi/yuyu"
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -93,6 +99,8 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+# The AGPL text travels with every published image.
+COPY LICENSE ./LICENSE
 
 # Next's standalone trace may include dotenv files when a build is performed
 # from a developer checkout. Secrets belong only in the runtime environment.

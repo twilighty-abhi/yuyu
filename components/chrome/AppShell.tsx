@@ -10,6 +10,7 @@ import {
   CalendarDays,
   ChevronsUpDown,
   CircleHelp,
+  CodeXml,
   Home,
   Layers,
   LogOut,
@@ -34,6 +35,7 @@ import { Avatar, OrgLogo } from "@/components/ui/display";
 import { IconButton } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tooltip } from "@/components/ui/menu";
 import { YuyuWordmark } from "./SiteHeader";
+import { useSourceCodeUrl } from "./SourceCodeLink";
 
 const roleLabel: Record<ShellOrganisation["role"], string> = {
   OWNER: "Owner",
@@ -113,6 +115,7 @@ function PendingBadge({ count, collapsed }: { count: number; collapsed: boolean 
 function AccountMenu({ user, collapsed, onNavigate }: { user: ShellUser; collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname() ?? "";
   const { mode, toggleColorMode } = useAppColorMode();
+  const sourceCodeUrl = useSourceCodeUrl();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const name = user.name ?? user.email ?? "Account";
   return (
@@ -144,6 +147,9 @@ function AccountMenu({ user, collapsed, onNavigate }: { user: ShellUser; collaps
         </MenuItem>
         <MenuItem asChild icon={<CircleHelp />}>
           <Link href="/help" onClick={onNavigate}>Help and guide</Link>
+        </MenuItem>
+        <MenuItem asChild icon={<CodeXml />}>
+          <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer" onClick={onNavigate}>Source code</a>
         </MenuItem>
         <MenuItem
           icon={mode === "dark" ? <Sun /> : <Moon />}

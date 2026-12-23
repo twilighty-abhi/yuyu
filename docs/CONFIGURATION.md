@@ -257,6 +257,29 @@ the files are simply never removed, and the server logs
 
 The bucket must remain private. Existing database-backed assets can be moved with `npm run storage:migrate` after S3 is configured.
 
+## Source code link
+
+| Variable | Production | Purpose |
+| --- | --- | --- |
+| `SOURCE_CODE_URL` | Required if you run a modified Yuyu | Where this instance's source code is published. It is the target of the **Source code** link in the site footer, the event footer and the dashboard account menu. Unset, the link goes to the official repository (`https://github.com/twilighty-abhi/yuyu`) |
+
+Yuyu is licensed under the GNU Affero General Public License v3.0 only
+(`AGPL-3.0-only`, see `LICENSE`). Section 13 of that licence requires anyone
+who runs a **modified** version as a network service to offer its users the
+corresponding source code of that version. An unmodified deployment can leave
+`SOURCE_CODE_URL` unset; an operator who changes the code sets it to the public
+repository or archive that holds their version. The value must be an absolute
+`https://` URL without credentials; a production server refuses to start with
+any other value. It is an ordinary runtime variable read by the root layout on
+each request (`lib/openSource.ts`), never build-visible, so a change needs only
+a restart, not a rebuild. In the Helm chart, put it in the runtime Secret with
+the other variables.
+
+The built-in terms of use name the licence. A terms text saved under
+**Legal pages** is never changed by an upgrade, so an operator who saved their
+own copy of the older built-in wording ("published under its open-source
+licence") may want to name the AGPL-3.0 there too.
+
 ## Operational metadata
 
 | Variable | Production | Purpose |

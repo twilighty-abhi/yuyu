@@ -4,7 +4,8 @@ import { EventPermission, JudgingStatus, Prisma, SubmissionStatus } from "@prism
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isOrgAdmin } from "@/lib/permissions";
-import { conflictKeysFor, judgeWorkOnSubmitted, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingResult } from "@/lib/core/judging";
+import { conflictKeysFor, judgeWorkOnSubmitted, judgingPanelFor, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingPanel, type JudgingResult } from "@/lib/core/judging";
+import { cachedJudgingAggregate, invalidateJudgingAggregates, judgingKeyDigest } from "@/lib/judgingCache";
 import { entrantDisplayName } from "@/lib/judgingDto";
 import { judgeWeightedPercent } from "@/lib/judgingScore";
 import { pairKey, planAutoAssignment, type AssignmentPair, type AutoAssignMode } from "@/lib/judgingAssignment";
@@ -110,7 +111,7 @@ export async function setReviewsPerProject(ctx: JudgingOrganiserContext, input: 
     if (!parsed.success) return fail("Choose between 1 and 20 judges per project.", { reviewsPerProject: ["Choose between 1 and 20 judges per project."] });
     value = parsed.data;
   }
-  return prisma.$transaction(async (tx): Promise<JudgingResult<{ reviewsPerProject: number | null }>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<{ reviewsPerProject: number | null }>> => {
     const event = await lockOpsEvent(tx, ctx);
     if (!event) return fail(EVENT_NOT_FOUND);
     if (event.reviewsPerProject === value) return ok({ reviewsPerProject: value });
@@ -126,6 +127,8 @@ export async function setReviewsPerProject(ctx: JudgingOrganiserContext, input: 
     });
     return ok({ reviewsPerProject: value });
   });
+  if (result.ok) await invalidateJudgingAggregates(ctx.eventId);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -293,7 +296,7 @@ export async function applyAutoAssignment(ctx: JudgingOrganiserContext, input: u
   const parsed = parseAutoAssign(input);
   if (!parsed.ok) return parsed;
   if (!parsed.data.fingerprint) return fail(PLAN_CHANGED);
-  return prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx): Promise<JudgingResult<AutoAssignAppliedDto>> => {
       const event = await lockOpsEvent(tx, ctx);
       if (!event) return fail(EVENT_NOT_FOUND);
@@ -336,6 +339,8 @@ export async function applyAutoAssignment(ctx: JudgingOrganiserContext, input: u
     },
     { timeout: 30_000, maxWait: 10_000 },
   );
+  if (result.ok) await invalidateJudgingAggregates(ctx.eventId);
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +420,13 @@ type ProgressModel = {
   stale: ProgressStaleRow[];
 };
 
+/**
+ * The cached part of the model: everything but the clock. `inProgress` holds
+ * every review in progress, oldest save first; which of them are stale
+ * depends on the time of the request.
+ */
+type ProgressBase = Omit<ProgressModel, "stale"> & { inProgress: Array<ProgressStaleRow & { lastSavedAtMs: number }> };
+
 export type ProgressSectionPage<T> = NumberedPage<T>;
 
 export type JudgingProgressDto = {
@@ -436,24 +448,21 @@ export type JudgingProgressSectionDto =
  * projects, judges and reviews, as the results table is). Counted reviews,
  * conflicts of interest and eligibility follow `loadJudgingResults`.
  */
-async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Promise<ProgressModel | null> {
-  const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: opsEventSelect });
-  if (!event) return null;
+async function computeProgressBase(event: OpsEvent, panel: { eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys> }): Promise<ProgressBase> {
+  const { eligible, conflicts } = panel;
   const submittedOnly = { eventId: event.id, status: SubmissionStatus.SUBMITTED };
-  const [projects, criteria, eligible, pairs, assignments] = await Promise.all([
+  const [projects, criteria, pairs, assignments] = await Promise.all([
     prisma.submission.findMany({
       where: submittedOnly,
       select: { id: true, title: true, teamId: true, rsvpId: true, team: { select: { name: true } }, rsvp: { select: { guestName: true, user: { select: { name: true } } } } },
       orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
     }),
     prisma.judgingCriterion.findMany({ where: { eventId: event.id }, select: { id: true, weight: true, maxScore: true }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] }),
-    listEligibleJudges(ctx),
     // One row per (judge, project) with work, scores aggregated in SQL.
     judgeWorkOnSubmitted(prisma, event.id, { withScores: true }),
     prisma.judgeAssignment.findMany({ where: { eventId: event.id, submission: submittedOnly }, select: { submissionId: true, judgeUserId: true } }),
   ]);
   const judgeById = new Map<string, EligibleJudgeDto>(eligible.map((judge) => [judge.userId, judge]));
-  const conflicts: Map<string, ConflictKeys> = await conflictKeysFor(prisma, event.id, [...judgeById.keys()]);
   const conflicted = conflictedPairs(projects, conflicts);
   const projectById = new Map(projects.map((row) => [row.id, row]));
   // A pair counts only when the judge can still judge the event and has no conflict with that entrant.
@@ -575,8 +584,7 @@ async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Prom
   }
   judgeRows.sort((a, b) => a.completion - b.completion || a.name.localeCompare(b.name) || (a.userId < b.userId ? -1 : 1));
 
-  const stale: ProgressStaleRow[] = [...startedPairs.values()]
-    .filter((entry) => isStaleReview(entry.lastSavedAt, now))
+  const inProgress = [...startedPairs.values()]
     .sort((a, b) => a.lastSavedAt.getTime() - b.lastSavedAt.getTime() || (a.submissionId < b.submissionId ? -1 : 1) || (a.judgeUserId < b.judgeUserId ? -1 : 1))
     .map((entry) => ({
       submissionId: entry.submissionId,
@@ -586,6 +594,7 @@ async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Prom
       scored: entry.scored,
       criteria: criteria.length,
       lastSavedAt: entry.lastSavedAt.toISOString(),
+      lastSavedAtMs: entry.lastSavedAt.getTime(),
     }));
 
   return {
@@ -603,13 +612,38 @@ async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Prom
     belowTarget,
     judges: judgeRows,
     outliers,
-    stale,
+    inProgress,
   };
 }
 
+/**
+ * The Progress model, from the judging aggregate cache (lib/judgingCache.ts).
+ * The organisation and event are checked on every call, before the cache;
+ * stale reviews are picked against `now` per request.
+ */
+async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date, given?: JudgingPanel | null): Promise<ProgressModel | null> {
+  const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: opsEventSelect });
+  if (!event) return null;
+  const panel = await judgingPanelFor(ctx, event.id, given);
+  const base = await cachedJudgingAggregate({
+    kind: "progress",
+    eventId: event.id,
+    key: judgingKeyDigest([event.judgingStatus, event.judgesSeeAll, event.reviewsPerProject, panel.digest]),
+    compute: () => computeProgressBase(event, panel),
+  });
+  const { inProgress, ...model } = base;
+  // Oldest first, so the stale reviews are a prefix.
+  const stale: ProgressStaleRow[] = [];
+  for (const { lastSavedAtMs, ...row } of inProgress) {
+    if (!isStaleReview(new Date(lastSavedAtMs), now)) break;
+    stale.push(row);
+  }
+  return { ...model, stale };
+}
+
 /** The Progress tab: the summary and the first page of every list. Null when the event is gone. */
-export async function loadJudgingProgress(ctx: JudgingOrganiserContext, now: Date = new Date()): Promise<JudgingProgressDto | null> {
-  const model = await buildProgressModel(ctx, now);
+export async function loadJudgingProgress(ctx: JudgingOrganiserContext, now: Date = new Date(), options: { panel?: JudgingPanel | null } = {}): Promise<JudgingProgressDto | null> {
+  const model = await buildProgressModel(ctx, now, options.panel);
   if (!model) return null;
   return {
     summary: model.summary,

@@ -9,7 +9,7 @@
 - PostgreSQL and Prisma ORM
 - Auth.js with Prisma persistence
 - Tailwind CSS, Radix UI primitives and lucide icons (`components/ui/*`), framer-motion for animation, and self-hosted Fontsource fonts
-- Redis for distributed rate limiting and realtime ticket check-in pub/sub
+- Redis for distributed rate limiting, realtime ticket check-in pub/sub, and invalidating the cached judging aggregates on every replica
 - S3-compatible private object storage
 - Nodemailer-backed transactional email
 - sharp for image processing and certificate rendering, pdf-lib for post-event reports, and jose for mobile Google ID-token verification

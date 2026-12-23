@@ -1,8 +1,5 @@
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
-import { judgingOrganiserContext, loadJudgingDashboard } from "@/lib/eventDashboard/judging";
-import { listEligibleJudges } from "@/lib/core/judging";
-import { loadJudgingProgress } from "@/lib/core/judgingOps";
-import type { JudgingOrganiserContext } from "@/lib/judgingAccess";
+import { loadJudgingTab } from "@/lib/eventDashboard/judging";
 import {
   DISQUALIFY_REASON_MAX_LENGTH,
   EVENT_AWARD_NAME_MAX_LENGTH,
@@ -38,12 +35,6 @@ const LIMITS: JudgingLimits = {
   disqualifyReason: DISQUALIFY_REASON_MAX_LENGTH,
 };
 
-/** Judging → Progress: the summary and first pages, plus who can be picked for automatic assignment. */
-async function loadProgressTab(organiser: JudgingOrganiserContext, now: Date) {
-  const [data, judges] = await Promise.all([loadJudgingProgress(organiser, now), listEligibleJudges(organiser)]);
-  return data ? { data, judges } : null;
-}
-
 /**
  * The event dashboard's Judging tab (docs/HACKATHON.md). Organisation owners
  * and admins (`canManageJudging`, the same check as the organiser RSVP
@@ -57,12 +48,8 @@ export async function JudgingPanel({ ctx }: { ctx: EventDashboardContext }) {
     return permissions.canJudge ? <JudgeWorkspace ctx={ctx} /> : <NoPermission>You do not have permission to manage judging for this event.</NoPermission>;
   }
 
-  const organiser = judgingOrganiserContext(ctx);
-  const [data, progress, savedViews] = await Promise.all([
-    loadJudgingDashboard(ctx),
-    organiser ? loadProgressTab(organiser, ctx.now) : null,
-    loadSavedViewsForDashboard(ctx),
-  ]);
+  // The dashboard data, Progress, and who can be picked for automatic assignment (lib/eventDashboard/judging.ts).
+  const [{ data, progress }, savedViews] = await Promise.all([loadJudgingTab(ctx), loadSavedViewsForDashboard(ctx)]);
   if (!data) return <NoPermission>You do not have permission to manage judging for this event.</NoPermission>;
   const { scope, settings } = data;
   const frozen = settings.judgingStatus !== "NOT_STARTED";

@@ -333,7 +333,10 @@ projects, then shown as numbered pages of 25 per list
 (`loadJudgingProgressPage`, re-checked as an organiser on every call, on the
 `search` rate-limit bucket). A *counted* review is the same as in Results:
 submitted, by someone who can still judge the event, with no conflict of
-interest. Rules are pure functions in `lib/judgingProgress.ts`.
+interest. Rules are pure functions in `lib/judgingProgress.ts`. The Progress
+model, the Results ranking and the Judges list are cached per event and
+recomputed after any judging write (see
+[Performance](PERFORMANCE.md#judging-aggregate-cache)).
 
 - **Summary**: projects at target, review coverage (counted reviews, each
   project capped at the target, over projects × target), outlier and stale

@@ -36,6 +36,7 @@ import { asResultsPublishedPayload, enqueueResultsPublished, enqueueSubmissionLi
 import { announcementCoversPublication, sendResultsAnnouncementRefusal, shouldEmailOnPublish, shouldQueueSubmissionReceipt } from "@/lib/hackathonEmails";
 import { generateSubmissionLinkToken, hashSubmissionLinkToken, isSubmissionTokenShape } from "@/lib/submissionToken";
 import { computeJudgingResultsFromReviews, type CountedReview, type CriterionAverage } from "@/lib/judgingScore";
+import { cachedJudgingAggregate, invalidateJudgingAggregates, judgingKeyDigest } from "@/lib/judgingCache";
 import { decodeTimeCursor, encodeTimeCursor } from "@/lib/keysetCursor";
 import {
   AWARD_CANDIDATES_PAGE_SIZE,
@@ -180,6 +181,16 @@ function fail(error: string, fieldErrors?: Record<string, string[]>): { ok: fals
 
 function invalid(error: Parameters<typeof flattenZodErrors>[0]) {
   return fail("Check the highlighted fields.", flattenZodErrors(error));
+}
+
+/**
+ * After a committed judging write: the cached organiser aggregates of the
+ * event (lib/judgingCache.ts) are recomputed on their next read, on every
+ * replica. Only successful writes change anything.
+ */
+async function invalidatedAfter<R extends { ok: boolean }>(eventId: string, result: R): Promise<R> {
+  if (result.ok) await invalidateJudgingAggregates(eventId);
+  return result;
 }
 
 function isId(value: unknown): value is string {
@@ -400,7 +411,7 @@ async function writeSubmission(
   const parsed = submissionContentSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
   try {
-    return await prisma.$transaction(async (tx): Promise<JudgingResult<{ submissionId: string; status: SubmissionStatus; receiptQueued: boolean }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<JudgingResult<{ submissionId: string; status: SubmissionStatus; receiptQueued: boolean }>> => {
       const event = await lockEventShared(tx, auth.eventId);
       if (!event) return fail(EVENT_NOT_FOUND);
       await lockEntrantRow(tx, auth);
@@ -445,6 +456,7 @@ async function writeSubmission(
       // The entrant is told about the email only when one was really queued.
       return ok({ submissionId: saved.id, status: saved.status, receiptQueued });
     });
+    return await invalidatedAfter(auth.eventId, result);
   } catch (error) {
     // A concurrent first save for the same entrant, or the team/RSVP was
     // removed mid-flight. Never report internals.
@@ -471,7 +483,7 @@ export function submitSubmission(auth: EntrantAuth, input: unknown) {
  * hasn't started. Withdrawn projects can be re-submitted.
  */
 export async function withdrawSubmission(auth: EntrantAuth): Promise<JudgingResult<{ status: SubmissionStatus }>> {
-  return prisma.$transaction(async (tx): Promise<JudgingResult<{ status: SubmissionStatus }>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<{ status: SubmissionStatus }>> => {
     const event = await lockEventShared(tx, auth.eventId);
     if (!event) return fail(EVENT_NOT_FOUND);
     await lockEntrantRow(tx, auth);
@@ -493,6 +505,7 @@ export async function withdrawSubmission(auth: EntrantAuth): Promise<JudgingResu
     await tx.eventAwardWinner.deleteMany({ where: { submissionId: existing.id } });
     return ok({ status: SubmissionStatus.WITHDRAWN });
   });
+  return invalidatedAfter(auth.eventId, result);
 }
 
 /**
@@ -629,7 +642,7 @@ export function submissionsLockedOnReason(event: { submissionsEnabled: boolean; 
 export async function updateJudgingSettings(ctx: JudgingOrganiserContext, input: unknown): Promise<JudgingResult<JudgingSettingsDto>> {
   const parsed = judgingSettingsSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
-  return prisma.$transaction(async (tx): Promise<JudgingResult<JudgingSettingsDto>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<JudgingSettingsDto>> => {
     const event = await lockEventForOrganiser(tx, ctx);
     if (!event) return fail(EVENT_NOT_FOUND);
     const locked = parsed.data.submissionsEnabled ? null : submissionsLockedOnReason(event);
@@ -672,15 +685,17 @@ export async function updateJudgingSettings(ctx: JudgingOrganiserContext, input:
     });
     return ok(settingsDto(updated));
   });
+  return invalidatedAfter(ctx.eventId, result);
 }
 
 async function withRubricLock<T>(ctx: JudgingOrganiserContext, run: (tx: Prisma.TransactionClient, event: JudgingEvent) => Promise<JudgingResult<T>>): Promise<JudgingResult<T>> {
-  return prisma.$transaction(async (tx): Promise<JudgingResult<T>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<T>> => {
     const event = await lockEventForOrganiser(tx, ctx);
     if (!event) return fail(EVENT_NOT_FOUND);
     if (event.judgingStatus !== JudgingStatus.NOT_STARTED) return fail(RUBRIC_FROZEN);
     return run(tx, event);
   });
+  return invalidatedAfter(ctx.eventId, result);
 }
 
 /**
@@ -764,12 +779,14 @@ function sameIdSet(current: string[], next: string[]) {
   return current.every((id) => wanted.has(id));
 }
 
+/** Organiser write under the Event lock; the event's cached judging aggregates are invalidated once it commits. */
 async function withOrganiserLock<T>(ctx: JudgingOrganiserContext, run: (tx: Prisma.TransactionClient, event: JudgingEvent) => Promise<JudgingResult<T>>): Promise<JudgingResult<T>> {
-  return prisma.$transaction(async (tx): Promise<JudgingResult<T>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<T>> => {
     const event = await lockEventForOrganiser(tx, ctx);
     if (!event) return fail(EVENT_NOT_FOUND);
     return run(tx, event);
   });
+  return invalidatedAfter(ctx.eventId, result);
 }
 
 export async function createEventAward(ctx: JudgingOrganiserContext, input: unknown): Promise<JudgingResult<{ id: string }>> {
@@ -973,17 +990,16 @@ export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: str
   }
   if (judgeByEmail.size > 0) {
     const emails = [...judgeByEmail.keys()];
-    const guestRows = await tx.rSVP.findMany({
-      where: {
-        eventId,
-        userId: null,
-        OR: [
-          { attendeeKey: { in: emails.map((email) => `guest:${email}`) } },
-          ...emails.map((email) => ({ guestEmail: { equals: email, mode: "insensitive" as const } })),
-        ],
-      },
-      select: { id: true, teamId: true, attendeeKey: true, guestEmail: true, createdAt: true },
-    });
+    // One equality per row against the lower-cased judge emails (a hash
+    // lookup), not one case-insensitive pattern per judge: on a large event
+    // that was every row of the event times every judge. Rows are matched to
+    // a judge exactly below, as before.
+    const guestRows = await tx.$queryRaw<Array<{ id: string; teamId: string | null; attendeeKey: string; guestEmail: string | null; createdAt: Date }>>`
+      SELECT "id", "teamId", "attendeeKey", "guestEmail", "createdAt"
+      FROM "RSVP"
+      WHERE "eventId" = ${eventId}
+        AND "userId" IS NULL
+        AND ("attendeeKey" = ANY(${emails.map((email) => `guest:${email}`)}::text[]) OR lower("guestEmail") = ANY(${emails}::text[]))`;
     for (const row of guestRows) {
       const byKey = row.attendeeKey.startsWith("guest:") ? judgeByEmail.get(row.attendeeKey.slice("guest:".length)) : undefined;
       addEmailOnly(byKey, row);
@@ -1604,7 +1620,7 @@ export async function saveJudgeScores(ctx: JudgeContext, input: unknown): Promis
   const parsed = judgeScoresSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
   const { submissionId, scores } = parsed.data;
-  return prisma.$transaction(async (tx): Promise<JudgingResult<{ scored: number; total: number }>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<{ scored: number; total: number }>> => {
     const target = await lockedJudgeTarget(tx, ctx, submissionId);
     if (!target.ok) return target;
     const criteria = await criteriaFor(tx, target.data.event.id);
@@ -1624,6 +1640,7 @@ export async function saveJudgeScores(ctx: JudgeContext, input: unknown): Promis
     const scored = await tx.judgeScore.count({ where: { submissionId, judgeUserId: ctx.userId, criterionId: { in: criteria.map((c) => c.id) } } });
     return ok({ scored, total: criteria.length });
   });
+  return invalidatedAfter(ctx.eventId, result);
 }
 
 /**
@@ -1635,7 +1652,7 @@ export async function submitJudgeReview(ctx: JudgeContext, input: unknown): Prom
   const parsed = judgeReviewSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
   const { submissionId, comment, submit } = parsed.data;
-  return prisma.$transaction(async (tx): Promise<JudgingResult<{ submitted: boolean }>> => {
+  const result = await prisma.$transaction(async (tx): Promise<JudgingResult<{ submitted: boolean }>> => {
     const target = await lockedJudgeTarget(tx, ctx, submissionId);
     if (!target.ok) return target;
     if (submit) {
@@ -1655,6 +1672,7 @@ export async function submitJudgeReview(ctx: JudgeContext, input: unknown): Prom
     const review = await tx.judgeReview.findUnique({ where: { submissionId_judgeUserId: { submissionId, judgeUserId: ctx.userId } }, select: { submittedAt: true } });
     return ok({ submitted: Boolean(review?.submittedAt) });
   });
+  return invalidatedAfter(ctx.eventId, result);
 }
 
 // ---------------------------------------------------------------------------
@@ -1936,10 +1954,46 @@ async function submittedReviewScores(client: Prisma.TransactionClient, eventId: 
   return pairs.filter((pair) => pair.submittedAt != null).map((pair) => ({ submissionId: pair.submissionId, judgeUserId: pair.judgeUserId, scores: pair.scores, submittedAt: pair.submittedAt }));
 }
 
-export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization } = {}): Promise<JudgingResultsDto | null> {
-  const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { ...judgingEventSelect, scoreNormalization: true } });
-  if (!event) return null;
-  const [criteria, submissions, reviews, eligible] = await Promise.all([
+/**
+ * Who may judge the event and each judge's conflicts of interest, read fresh
+ * on every call (the aggregates below are cached; these decide what counts in
+ * them, and follow memberships, grants and registrations that no judging
+ * write touches), with a digest of both for the cache key.
+ */
+export type JudgingPanel = { organisationId: string; eventId: string; eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys>; digest: string };
+
+export async function judgingPanel(ctx: JudgingOrganiserContext, eventId: string): Promise<JudgingPanel> {
+  const eligible = await listEligibleJudges(ctx);
+  const conflicts = await conflictKeysFor(prisma, eventId, eligible.map((judge) => judge.userId));
+  const digest = judgingKeyDigest([
+    eligible.map((judge) => [judge.userId, judge.name, judge.email, judge.kind]),
+    [...conflicts].map(([userId, keys]) => [
+      userId,
+      [...keys.rsvpIds].sort(),
+      [...keys.teamIds].sort(),
+      [...(keys.emailOnlySince ?? new Map<string, Date>())].map(([entrant, since]) => [entrant, since.getTime()]).sort(),
+    ]),
+  ]);
+  return { organisationId: ctx.organisationId, eventId, eligible, conflicts, digest };
+}
+
+/**
+ * The panel a caller already read in this request (the Judging tab reads it
+ * once for all its loaders), or a fresh one. A panel of another event or
+ * organisation is never used.
+ */
+export function judgingPanelFor(ctx: JudgingOrganiserContext, eventId: string, given?: JudgingPanel | null): Promise<JudgingPanel> {
+  return given && given.eventId === eventId && given.organisationId === ctx.organisationId ? Promise.resolve(given) : judgingPanel(ctx, eventId);
+}
+
+type JudgingResultsEvent = Pick<JudgingEvent, "id" | "judgingStatus" | "resultsPublishedAt">;
+
+async function computeJudgingResults(
+  event: JudgingResultsEvent,
+  method: ScoreNormalization,
+  panel: { eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys> },
+): Promise<JudgingResultsDto> {
+  const [criteria, submissions, reviews] = await Promise.all([
     criteriaFor(prisma, event.id),
     prisma.submission.findMany({
       where: { eventId: event.id, status: { in: [SubmissionStatus.SUBMITTED, SubmissionStatus.DISQUALIFIED] } },
@@ -1947,13 +2001,10 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
       orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
     }),
     submittedReviewScores(prisma, event.id),
-    listEligibleJudges(ctx),
   ]);
   const submitted = submissions.filter((row) => row.status === SubmissionStatus.SUBMITTED);
   const byId = new Map(submissions.map((row) => [row.id, row]));
-  const eligibleIds = new Set(eligible.map((judge) => judge.userId));
-  const reviewAuthorIds = [...new Set(reviews.map((review) => review.judgeUserId))];
-  const authorConflicts = await conflictKeysFor(prisma, event.id, reviewAuthorIds);
+  const eligibleIds = new Set(panel.eligible.map((judge) => judge.userId));
   // Only reviews that may count: submitted, of a SUBMITTED project (both
   // checked in SQL above), by someone who can still judge this event, with no
   // conflict of interest now. A revoked JUDGE grant or a judge who later
@@ -1965,15 +2016,12 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   const submittedReviews = reviews.filter((review) => {
     const row = byId.get(review.submissionId);
     if (row?.status !== SubmissionStatus.SUBMITTED || !eligibleIds.has(review.judgeUserId)) return false;
-    const keys = authorConflicts.get(review.judgeUserId);
+    const keys = panel.conflicts.get(review.judgeUserId);
     if (!hasConflictOfInterest(row, keys)) return true;
     if (!reviewCountsDespiteConflict(row, keys, review.submittedAt)) return false;
     lateConflictReviewKeys.push(`${review.submissionId}\u0000${review.judgeUserId}`);
     return true;
   });
-  // The saved method ranks, unless the caller names one (the Results CSV
-  // passes the method the organiser's table is showing).
-  const method = options.method ?? event.scoreNormalization;
   const results = computeJudgingResultsFromReviews({ submissionIds: submitted.map((row) => row.id), criteria, reviews: submittedReviews, method });
   const rows: ResultRowDto[] = [
     ...results.map((result) => {
@@ -2000,6 +2048,29 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   return { judgingStatus: event.judgingStatus, resultsPublishedAt: event.resultsPublishedAt, scoreNormalization: method, criteria, rows, countedReviewKeys, lateConflictReviewKeys };
 }
 
+/**
+ * The ranking, served from the judging aggregate cache (lib/judgingCache.ts)
+ * unless `fresh` is set (the CSV export, a record of the moment). The
+ * organisation and event are checked here on every call, before the cache.
+ * The result is shared between requests: never mutate it.
+ */
+export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization; fresh?: boolean; panel?: JudgingPanel | null } = {}): Promise<JudgingResultsDto | null> {
+  const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { ...judgingEventSelect, scoreNormalization: true } });
+  if (!event) return null;
+  const panel = await judgingPanelFor(ctx, event.id, options.panel);
+  // The saved method ranks, unless the caller names one (the Results CSV
+  // passes the method the organiser's table is showing).
+  const method = options.method ?? event.scoreNormalization;
+  const compute = () => computeJudgingResults(event, method, panel);
+  if (options.fresh) return compute();
+  return cachedJudgingAggregate({
+    kind: `results:${method}`,
+    eventId: event.id,
+    key: judgingKeyDigest([event.judgingStatus, event.resultsPublishedAt?.getTime() ?? null, panel.digest]),
+    compute,
+  });
+}
+
 export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
   criteria: JudgingCriterionDto[];
   scoreNormalization: ScoreNormalization;
@@ -2020,10 +2091,10 @@ export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
  * project first, so a rank (and a tie) is the same on every page and in
  * every search; a search only filters which ranked rows are shown.
  */
-export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input: unknown = {}): Promise<JudgingResultsPageDto | null> {
+export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input: unknown = {}, options: { panel?: JudgingPanel | null } = {}): Promise<JudgingResultsPageDto | null> {
   const parsed = judgingResultsQuerySchema.safeParse(input);
   if (!parsed.success) return null;
-  const results = await loadJudgingResults(ctx);
+  const results = await loadJudgingResults(ctx, { panel: options.panel });
   if (!results) return null;
   const { query, page, scored } = parsed.data;
   const matching = results.rows.filter((row) => matchesScoreFilter(row, scored) && (!query || matchesProjectQuery(row, query)));
@@ -2081,12 +2152,17 @@ function countBy(rows: Array<{ judgeUserId: string; _count: { _all: number } }>)
  * SUBMITTED project, and not such an entrant's. Organisers show "not judging
  * yet" (visible null) until they review, score, or are assigned.
  */
-export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<JudgeProgressRowDto[] | null> {
+export async function loadJudgeProgress(ctx: JudgingOrganiserContext, options: { panel?: JudgingPanel | null } = {}): Promise<JudgeProgressRowDto[] | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { id: true, judgesSeeAll: true } });
   if (!event) return null;
+  const panel = await judgingPanelFor(ctx, event.id, options.panel);
+  return cachedJudgingAggregate({ kind: "judges", eventId: event.id, key: judgingKeyDigest([event.judgesSeeAll, panel.digest]), compute: () => computeJudgeProgress(event, panel) });
+}
+
+async function computeJudgeProgress(event: { id: string; judgesSeeAll: boolean }, panel: { eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys> }): Promise<JudgeProgressRowDto[]> {
+  const { eligible } = panel;
   const submittedOnly = { eventId: event.id, status: SubmissionStatus.SUBMITTED };
-  const [eligible, reviewAuthors, scorers, assignedAll, assignedSubmitted, countedReviews, submittedCount] = await Promise.all([
-    listEligibleJudges(ctx),
+  const [reviewAuthors, scorers, assignedAll, assignedSubmitted, countedReviews, submittedCount] = await Promise.all([
     prisma.judgeReview.groupBy({ by: ["judgeUserId"], where: { submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
     prisma.judgeScore.groupBy({ by: ["judgeUserId"], where: { submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
     prisma.judgeAssignment.groupBy({ by: ["judgeUserId"], where: { eventId: event.id, submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
@@ -2101,7 +2177,8 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
 
   // Conflicts of interest are rare and small (a judge's own registrations),
   // so the SUBMITTED projects they touch are read row by row.
-  const conflicts = await conflictKeysFor(prisma, event.id, [...counted]);
+  // Each judge's conflicts are their own (`conflictKeysFor`), so the panel's, read for every eligible judge, serve.
+  const conflicts = new Map([...counted].map((userId) => [userId, panel.conflicts.get(userId) ?? { rsvpIds: new Set<string>(), teamIds: new Set<string>() }]));
   const teamIds = [...conflicts.values()].flatMap((keys) => [...keys.teamIds]);
   const rsvpIds = [...conflicts.values()].flatMap((keys) => [...keys.rsvpIds]);
   const conflicted =
@@ -2177,7 +2254,7 @@ export async function planJudgingResultsExport(
 ): Promise<(CsvExportPlan & { rows: number; method: ScoreNormalization }) | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { id: true, timezone: true } });
   if (!event) return null;
-  const results = await loadJudgingResults(ctx, { method: view.method });
+  const results = await loadJudgingResults(ctx, { method: view.method, fresh: true });
   if (!results) return null;
   const query = view.query?.trim() ?? "";
   const scored = view.scored ?? "all";

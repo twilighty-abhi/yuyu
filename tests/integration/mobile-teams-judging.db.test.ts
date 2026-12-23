@@ -22,6 +22,8 @@ vi.mock("@/lib/actionRateLimit", () => ({
 }));
 
 import { prisma } from "@/lib/db";
+import { loadJudgingResults } from "@/lib/core/judging";
+import { resetJudgingCache } from "@/lib/judgingCache";
 import { POST as login } from "@/app/api/mobile/v1/auth/login/route";
 import { GET as me } from "@/app/api/mobile/v1/me/route";
 import { GET as myRegistrations } from "@/app/api/mobile/v1/me/registrations/route";
@@ -323,6 +325,14 @@ describe.sequential("mobile teams and judging", () => {
     const outOfRange = await judgeScores(request("/x", tokens.judge, { method: "PUT", body: { scores: [{ criterionId: ids.c2, score: 9 }] } }), at({ submissionId: ids.s1 }));
     await expect(outOfRange.json()).resolves.toMatchObject({ error: { code: "INVALID_REQUEST" } });
 
+    // The organiser's cached ranking (lib/judgingCache.ts) is warm before the judge submits from the app
+    // (this event is below the production project threshold, so caching is switched on for it).
+    resetJudgingCache(undefined, { minProjects: 0 });
+    const organiser = { userId: users.owner, organisationId: ids.orgA, orgSlug: slugs.orgA, eventId: ids.event, eventSlug: (await prisma.event.findUniqueOrThrow({ where: { id: ids.event } })).slug };
+    const judgeCounted = async () => (await loadJudgingResults(organiser))?.countedReviewKeys.includes(`${ids.s1}\u0000${users.judge}`);
+    expect(await judgeCounted()).toBe(false);
+    expect(await judgeCounted()).toBe(false);
+
     const incomplete = await judgeReview(request("/x", tokens.judge, { method: "POST", body: {} }), at({ submissionId: ids.s1 }));
     expect(incomplete.status).toBe(409);
     await expect(incomplete.json()).resolves.toMatchObject({ error: { code: "INCOMPLETE_SCORES" } });
@@ -334,6 +344,9 @@ describe.sequential("mobile teams and judging", () => {
     expect(detail.data.mySubmittedAt).not.toBeNull();
     expect(detail.data.myScores).toEqual(expect.arrayContaining([{ criterionId: ids.c1, score: 9 }, { criterionId: ids.c2, score: 4 }]));
     expect(JSON.stringify(detail)).not.toContain(OWNER_COMMENT);
+    // The submission through the mobile API reached the organiser's ranking at once.
+    expect(await judgeCounted()).toBe(true);
+    resetJudgingCache();
 
     const next = await (await judgeNext(request("/x", tokens.judge), at())).json();
     expect(next.data.next.submission.id).not.toBe(ids.s1);

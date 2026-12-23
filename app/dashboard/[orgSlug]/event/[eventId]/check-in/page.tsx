@@ -51,7 +51,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
   const header = (
     <EventManageHeader
       back={{ href: `/dashboard/${organisation.slug}/event/${event.id}`, label: "Back to event" }}
-      event={{ title: event.title, status: event.status, privacyType: event.privacyType, startDateTime: event.startDateTime, timezone: event.timezone, accentColor: event.page?.accentColor }}
+      event={{ title: event.title, status: event.status, privacyType: event.privacyType, startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: event.timezone, checkInDayStartMinute: event.checkInDayStartMinute, accentColor: event.page?.accentColor }}
     />
   );
 

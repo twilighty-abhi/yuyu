@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Chip, DateBlock } from "@/components/ui/display";
 import { DotMeter, meterDots } from "@/components/dashboard/home/DotCharts";
-import { formatDateBlock, formatRelativeDay, formatTimeRange, formatDayShort } from "@/lib/format/datetime";
+import { formatDate, formatDateBlock, formatTimeRange, formatDayShort } from "@/lib/format/datetime";
+import { eventRelativeDay } from "@/lib/eventRelativeDay";
 import { accentStyle, getAccentTokens } from "@/lib/theme/accent";
 import { cn } from "@/lib/cn";
 
@@ -30,17 +31,21 @@ export function EventManageHeader({
   stats,
 }: {
   back: { href: string; label: string };
-  event: { title: string; status: string; privacyType: string; startDateTime: Date; endDateTime?: Date; timezone: string; location?: string; isOnline?: boolean; accentColor?: string | null };
+  event: { title: string; status: string; privacyType: string; startDateTime: Date; endDateTime?: Date; timezone: string; checkInDayStartMinute?: number | null; location?: string; isOnline?: boolean; accentColor?: string | null };
   actions?: ReactNode;
   stats?: EventHeaderStat[];
 }) {
   const dateBlock = formatDateBlock(event.startDateTime, event.timezone);
   const chip = statusChip(event.status);
   const isDraft = event.status === "DRAFT";
-  const relative = formatRelativeDay(event.startDateTime, event.timezone);
-  const when = event.endDateTime
-    ? `${formatDayShort(event.startDateTime, event.timezone)} · ${formatTimeRange(event.startDateTime, event.endDateTime, event.timezone)}`
-    : formatDayShort(event.startDateTime, event.timezone);
+  // "Today" on every day of a running event, in its time zone and operating day (lib/eventRelativeDay.ts).
+  const relative = eventRelativeDay(event);
+  // A range across days already names both days; a same-day range needs the day first.
+  const when = !event.endDateTime
+    ? formatDayShort(event.startDateTime, event.timezone)
+    : formatDate(event.startDateTime, event.timezone) === formatDate(event.endDateTime, event.timezone)
+      ? `${formatDayShort(event.startDateTime, event.timezone)} · ${formatTimeRange(event.startDateTime, event.endDateTime, event.timezone)}`
+      : formatTimeRange(event.startDateTime, event.endDateTime, event.timezone);
   const where = event.isOnline ? "Online" : event.location;
   const accent = getAccentTokens(event.accentColor, "light")["--yy-accent"];
   return (

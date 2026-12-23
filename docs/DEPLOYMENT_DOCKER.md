@@ -235,6 +235,26 @@ docker run -d \
   registry.example.com/yuyu:${YUYU_VERSION}
 ```
 
+### If the new release refuses to start
+
+A production server checks its configuration when it starts (`lib/env.ts`,
+the same rules as `npm run production:check`). When the check fails, the
+process prints one `Invalid production environment configuration (N problems)`
+message that lists every problem, then exits with status 1. Docker shows the
+container restarting (`--restart unless-stopped`) or exited, `docker logs yuyu`
+shows the list, and `/api/health` does not answer, so the release is plainly not
+running; it does not sit "Up" answering 500 to every request. The messages name
+variables, never their values. To recover:
+
+1. Read the whole list with `docker logs yuyu 2>&1 | grep -A20 "Invalid production environment"`.
+2. Fix every item in the environment file. `npm run production:check` from a
+   checkout of the same commit lists the same problems without starting a
+   server.
+3. Start the container again. While you fix it, you can bring back
+   `yuyu-previous` (`docker stop yuyu && docker start yuyu-previous`) if the
+   migration you ran is safe for the previous release (see the rollback notes in
+   [Production release](PRODUCTION_RELEASE.md)).
+
 Remove `yuyu-previous` only after the new release is healthy. Reverting the
 application image does not reverse a database migration; migrations must be
 reviewed for backward compatibility and restored from a verified backup when a

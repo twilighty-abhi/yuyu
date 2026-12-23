@@ -93,7 +93,7 @@ export function operatingDayOf(instant: Date | string, timeZone: string, dayStar
  * would otherwise get a phantom Day 1 on the previous date; scans before the
  * day-start on that first date still clamp to Day 1.
  */
-function firstAndLast(event: CheckInDayEvent): { first: CheckInDayDate; last: CheckInDayDate } {
+export function eventOperatingDayRange(event: CheckInDayEvent): { first: CheckInDayDate; last: CheckInDayDate } {
   const startOperating = operatingDayOf(event.startDateTime, event.timezone, event.checkInDayStartMinute);
   const startLocal = localDateOf(localParts(new Date(event.startDateTime), event.timezone));
   const first = startLocal > startOperating ? startLocal : startOperating;
@@ -104,7 +104,7 @@ function firstAndLast(event: CheckInDayEvent): { first: CheckInDayDate; last: Ch
 
 /** How many operating days the event spans, uncapped. */
 export function eventDayCount(event: CheckInDayEvent): number {
-  const { first, last } = firstAndLast(event);
+  const { first, last } = eventOperatingDayRange(event);
   return daysBetween(first, last) + 1;
 }
 
@@ -119,7 +119,7 @@ export function checkInDayLabel(number: number, date: CheckInDayDate): string {
 
 /** The event's operating days in order, at most MAX_CHECK_IN_DAYS. */
 export function eventCheckInDays(event: CheckInDayEvent): CheckInDay[] {
-  const { first } = firstAndLast(event);
+  const { first } = eventOperatingDayRange(event);
   const count = Math.min(MAX_CHECK_IN_DAYS, eventDayCount(event));
   return Array.from({ length: count }, (_, index) => {
     const date = addCheckInDays(first, index);

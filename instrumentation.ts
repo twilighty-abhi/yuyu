@@ -2,8 +2,10 @@ import type { Instrumentation } from "next";
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { validateRuntimeEnvironment, announceRelaxedTransport } = await import("@/lib/env");
-    validateRuntimeEnvironment();
+    const { enforceRuntimeEnvironment, announceRelaxedTransport } = await import("@/lib/env");
+    // A refused production configuration logs every problem and exits with
+    // status 1, rather than leaving a server that answers 500 to everything.
+    enforceRuntimeEnvironment();
     const { installOpsAlertForwarding, reportOpsAlert } = await import("@/lib/opsAlerts");
     installOpsAlertForwarding();
     announceRelaxedTransport();

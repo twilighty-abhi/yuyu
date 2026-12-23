@@ -11,7 +11,7 @@ import { GITHUB_URL } from "@/lib/openSource";
  */
 const SourceCodeUrlContext = createContext<string>(GITHUB_URL);
 
-export function SourceCodeUrlProvider({ value, children }: { value: string; children: ReactNode }) {
+export function SourceCodeUrlProvider({ value, children }: { value: string; children?: ReactNode }) {
   return <SourceCodeUrlContext.Provider value={value}>{children}</SourceCodeUrlContext.Provider>;
 }
 

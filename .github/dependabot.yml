@@ -41,6 +41,14 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # @types/node follows the Node major that production runs (the
+      # Dockerfile base image and `node-version` in the workflows), so a newer
+      # major would type-check APIs the runtime does not have. Change it by
+      # hand together with the Node major.
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
 
   # Actions are pinned to commit SHAs with the release in a comment; Dependabot
   # updates both.

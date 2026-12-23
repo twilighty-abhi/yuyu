@@ -4,6 +4,49 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-24: Organisation analytics leave crew out, read periods two ways, and use the events' time zone
+
+Organisation analytics gained custom periods, comparisons and event and
+people filters (`lib/orgAnalytics/*`). Four choices were made on purpose:
+
+- **Crew are left out of every number by default**, with a `crew=include`
+  filter. Before, "Going" included crew while fill and repeat attendance did
+  not, so the cards disagreed. Crew are the organiser's own team, so leaving
+  them out is the honest default; the page says so under the key numbers.
+  Existing totals drop by the number of crew tickets. Repeat attendance
+  always leaves crew out.
+- **Two readings of a period** (`basis`):
+
+  | Metric | `held` (default): events held in the period | `activity`: activity in the period |
+  | --- | --- | --- |
+  | Events | Events and series dates that started in it | Events with a registration made or a check-in in it |
+  | Registrations, going | All registrations of those events, whenever made | Registrations made in it, at any event (coming ones too) |
+  | Checked in | Confirmed and checked in at those events | Check-ins in it (the earliest day for per-day check-in) |
+  | Turnout, no-shows, fill | At finished events; fill per event | Not shown: a mixed cohort would mislead |
+  | Feedback | Responses to those events, and the rate vs checked in | Responses submitted in it; no rate |
+  | Repeat, new vs returning, timing | Registrations of those events | Registrations made in it |
+
+  Event-date and registration-date reports answer different questions
+  ("how did our events do" vs "how busy were we"), and mixing them in one
+  number made neither trustworthy.
+- **The default zone is the organisation's most common event zone**, with
+  a `tz` override written to links only when it differs. UTC (the old
+  behaviour) put evening events on the wrong day for most organisations;
+  the viewer's browser zone would give two admins different numbers for the
+  same link. Page visits stay in UTC days because they are stored that way.
+- **No pre-aggregated rollup table and no date-picker library.** Live SQL
+  aggregation over the capped row set (2,000 events and 2,000 series dates),
+  with indexes, one REPEATABLE READ snapshot and an 8-second statement
+  timeout, fits self-hosted scale and honours any people filter; a rollup
+  could not. Native date inputs are accessible and localised without a new
+  dependency. Saved personal views (a nullable `SavedView.eventId` and a new
+  surface value) are left for a later change; built-in presets and Copy link
+  cover the need without a migration.
+
+Revisit the rollup only if a tab's p95 exceeds about 1.5 s on real data.
+Waitlist-to-place conversion and cancellations are not shown because the
+data does not record them; do not ship a proxy labelled as conversion.
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

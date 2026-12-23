@@ -81,7 +81,8 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, ip: "198.51.10
     await dialog.getByRole("button", { name: "Register me and 2 children" }).click();
 
     await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible({ timeout: 60_000 });
-    await expect(dialog.getByText("Your ticket and your 2 children's tickets are in one email.")).toBeVisible();
+    // The same words whether or not the address was already registered: the email says what was issued.
+    await expect(dialog.getByText("If you added children, the email says which tickets were issued.")).toBeVisible();
     // A guest's tickets go only to the email address.
     await expect(dialog.getByRole("link", { name: /View ticket/ })).toHaveCount(0);
 

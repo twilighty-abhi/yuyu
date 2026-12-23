@@ -43,10 +43,10 @@ describe("registering children (docs/FEATURES.md)", () => {
     expect(childRegistrationSchema.safeParse({ children: [{ name: "Ki\u0000ran" }] }).success).toBe(false);
   });
 
-  it("passes children's tickets on only to a signed-in parent", () => {
+  it("passes children's tickets on only to a signed-in parent; a guest's answer never mentions children", () => {
     const data = { status: "CONFIRMED" as const, ticketToken: "t", teamId: null, children: [{ name: "Kiran", ticketToken: "k" }] };
     expect(publicRsvpResult(data, { signedIn: true })?.children).toEqual([{ name: "Kiran", ticketToken: "k" }]);
-    expect(publicRsvpResult(data, { signedIn: false })?.children).toEqual([{ name: "Kiran", ticketToken: null }]);
+    expect(publicRsvpResult(data, { signedIn: false })).not.toHaveProperty("children");
     expect(publicRsvpResult({ status: "CONFIRMED", ticketToken: null }, { signedIn: false })).not.toHaveProperty("children");
   });
 

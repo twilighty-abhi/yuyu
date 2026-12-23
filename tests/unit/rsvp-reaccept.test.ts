@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
     organisation: { findUnique: vi.fn() },
     event: { findFirst: vi.fn() },
     eventInstance: { findFirst: vi.fn() },
-    rSVP: { findFirst: vi.fn() },
+    // findUnique: the family lookup (lib/familyUnits.ts); no family here.
+    rSVP: { findFirst: vi.fn(), findUnique: vi.fn().mockResolvedValue(null) },
   },
   canManageRegistrationsFor: vi.fn(),
   isActionRateLimited: vi.fn(),

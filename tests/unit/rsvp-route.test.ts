@@ -33,7 +33,8 @@ describe("public RSVP route", () => {
     expect(daily.status).toBe(429);
     expect(daily.headers.get("retry-after")).toBe("40000");
     await expect(daily.json()).resolves.toMatchObject({ error: "Too many registrations from this network today." });
-    expect(mocks.limit).toHaveBeenCalledWith("203.0.113.7", "guest@example.test");
+    // One place: no children in the request (each child would count as another).
+    expect(mocks.limit).toHaveBeenCalledWith("203.0.113.7", "guest@example.test", 1);
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 

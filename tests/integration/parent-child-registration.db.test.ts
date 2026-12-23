@@ -14,7 +14,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
 import { submitRsvpCore } from "@/lib/rsvpCore";
-import { deleteRsvpForUser, updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
+import { deleteRsvpForUser, restoreRsvpForUser, updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
+import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { listAttendeesPage } from "@/lib/eventDashboard/attendees";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { POST as rsvpPost } from "@/app/api/rsvp/route";
@@ -111,7 +112,7 @@ describe.sequential("parents registering their children on a single event", () =
     expect(alone).toEqual({ status: 200, body: { ok: true, data: { status: "CONFIRMED", ticketToken: null, teamId: null } } });
   });
 
-  it("registers a guest parent and two children: own tickets, parent's email and answers, one email, no tickets on screen", async () => {
+  it("registers a guest parent and two children: own tickets, the parent's email, consent recorded per child, no copied answers, one email, nothing about children on screen", async () => {
     const event = await createEvent({ capacity: 10 });
     const form = await prisma.eventRegistrationForm.create({ data: { eventId: event.id } });
     const phone = await prisma.eventRegistrationField.create({ data: { formId: form.id, key: "phone", label: "Phone", type: RegistrationFieldType.TEXT, required: true } });
@@ -119,7 +120,8 @@ describe.sequential("parents registering their children on a single event", () =
     const answer = await post(body(event, email, ["Kiran Parent", "Meera Parent"], { answers: { phone: "0123" } }));
     expect(answer).toEqual({
       status: 200,
-      body: { ok: true, data: { status: "CONFIRMED", ticketToken: null, teamId: null, children: [{ name: "Kiran Parent", ticketToken: null }, { name: "Meera Parent", ticketToken: null }] } },
+      // The guest answer is the same as without children (and for an address already registered).
+      body: { ok: true, data: { status: "CONFIRMED", ticketToken: null, teamId: null } },
     });
     const rows = await rowsOf(event);
     expect(rows).toHaveLength(3);
@@ -130,8 +132,14 @@ describe.sequential("parents registering their children on a single event", () =
       ["Meera Parent", `child:${parent.id}:2`, email, RsvpStatus.CONFIRMED, false],
     ]);
     expect(new Set(rows.map((row) => row.checkInToken)).size).toBe(3);
-    // The parent's answers are saved with each child's registration.
-    expect(await prisma.rsvpAnswer.count({ where: { fieldId: phone.id, valueText: "0123" } })).toBe(3);
+    // The parent's answers stay the parent's: never copied onto a child.
+    expect(await prisma.rsvpAnswer.count({ where: { fieldId: phone.id, valueText: "0123" } })).toBe(1);
+    expect(await prisma.rsvpAnswer.count({ where: { rsvpId: { in: children.map((row) => row.id) } } })).toBe(0);
+    // Each child records who consented, when and to which wording.
+    for (const child of children) {
+      expect(child).toMatchObject({ guardianName: "Priya Parent", guardianEmail: email, guardianConsentVersion: GUARDIAN_CONSENT_VERSION });
+      expect(child.guardianConsentAt).toBeInstanceOf(Date);
+    }
     // One confirmation email for the whole registration, listing both children's tickets.
     const emails = await prisma.outboxMessage.findMany({ where: { kind: "rsvp-confirmation", payload: { path: ["to"], equals: email } } });
     expect(emails).toHaveLength(1);
@@ -140,19 +148,29 @@ describe.sequential("parents registering their children on a single event", () =
     // Guests · People: each child shows who registered them.
     const page = await listAttendeesPage({ kind: "event", eventId: event.id, organisationId }, {}, { origin: "https://events.example.test", teamMode: false });
     const kiran = page.rows.find((row) => row.guestName === "Kiran Parent")!;
-    expect(kiran.childOf).toEqual({ name: "Priya Parent" });
-    expect(kiran.answers[0]).toEqual({ label: "Parent or guardian", value: `Priya Parent (${email})` });
-    expect(page.rows.find((row) => row.guestName === "Priya Parent")!.childOf).toBeNull();
+    expect(kiran.childOf).toMatchObject({ name: "Priya Parent", email });
+    expect(kiran.answers.map((answer) => answer.label)).toEqual(expect.arrayContaining(["Parent or guardian", "Guardian consent"]));
+    const priya = page.rows.find((row) => row.guestName === "Priya Parent")!;
+    expect(priya.childOf).toBeNull();
+    expect(priya.family?.children.map((child) => child.name)).toEqual(["Kiran Parent", "Meera Parent"]);
   });
 
-  it("answers an address that is already registered exactly like a new one, and creates nothing", async () => {
+  it("answers an address that is already registered exactly like a new one, creates nothing, and its email says the children were not added", async () => {
     const event = await createEvent();
     const email = fresh("again");
-    const first = await post(body(event, email, ["Kid Again"]));
-    const again = await post(body(event, email.toUpperCase(), ["Kid Again"]));
+    const first = await post(body(event, email, undefined));
+    const again = await post(body(event, email.toUpperCase(), ["Kid Again", "Kid Two"]));
     expect(again).toEqual(first);
-    expect(first.body.data).toMatchObject({ children: [{ name: "Kid Again", ticketToken: null }] });
-    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(2);
+    expect(again.body.data).not.toHaveProperty("children");
+    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
+    const notices = await prisma.outboxMessage.findMany({ where: { kind: "rsvp-confirmation", payload: { path: ["to"], equals: email } }, orderBy: { createdAt: "asc" } });
+    expect((notices.at(-1)!.payload as { childrenNotAdded?: number }).childrenNotAdded).toBe(2);
+    // A signed-in parent already registered is told plainly that the children were not added.
+    const signedEvent = await createEvent();
+    await submitRsvpCore({ orgSlug, eventSlug: signedEvent.slug, name: "", answers: {} }, { userId: parentUserId });
+    const repeat = await submitRsvpCore({ orgSlug, eventSlug: signedEvent.slug, name: "", answers: {} }, { userId: parentUserId, children: { children: [{ name: "Late Kid" }], guardianConsent: true } });
+    expect(repeat).toMatchObject({ ok: false, error: expect.stringContaining("Your children were not added") });
+    expect(await prisma.rSVP.count({ where: { eventId: signedEvent.id } })).toBe(1);
   });
 
   it("never splits a registration: too few places refuses it before saving, a full event waitlists everyone", async () => {
@@ -167,7 +185,7 @@ describe.sequential("parents registering their children on a single event", () =
     expect(await prisma.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED } })).toBe(3);
 
     const waiting = await post(body(event, fresh("waiting"), ["Kid D", "Kid E"]));
-    expect(waiting.body).toMatchObject({ ok: true, data: { status: "WAITLISTED", children: [{ name: "Kid D" }, { name: "Kid E" }] } });
+    expect(waiting.body).toMatchObject({ ok: true, data: { status: "WAITLISTED" } });
     expect(await prisma.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.WAITLISTED } })).toBe(3);
   });
 
@@ -188,16 +206,17 @@ describe.sequential("parents registering their children on a single event", () =
 
   it("checks the limit, the names and the consent, saving nothing", async () => {
     const event = await createEvent({ maxChildren: 2 });
-    const email = fresh("rules");
-    expect((await post(body(event, email, ["A Kid", "B Kid", "C Kid"]))).body).toEqual({ ok: false, error: "Register at most 2 children with you." });
-    expect((await post(body(event, email, ["  priya   PARENT "]))).body).toEqual({ ok: false, error: "priya   PARENT is your name. Add each child with their own name." });
-    expect((await post(body(event, email, ["Same Kid", "same kid"]))).body).toEqual({ ok: false, error: "same kid is in this registration twice. Each child needs their own name." });
-    expect((await post(body(event, email, ["A Kid"], { guardianConsent: false }))).body).toEqual({ ok: false, error: CHILD_CONSENT_REQUIRED });
+    // A new address each time: every place in a request counts against the per-email limit.
+    const nextEmail = () => fresh("rules");
+    expect((await post(body(event, nextEmail(), ["A Kid", "B Kid", "C Kid"]))).body).toEqual({ ok: false, error: "Register at most 2 children with you." });
+    expect((await post(body(event, nextEmail(), ["  priya   PARENT "]))).body).toEqual({ ok: false, error: "priya   PARENT is your name. Add each child with their own name." });
+    expect((await post(body(event, nextEmail(), ["Same Kid", "same kid"]))).body).toEqual({ ok: false, error: "same kid is in this registration twice. Each child needs their own name." });
+    expect((await post(body(event, nextEmail(), ["A Kid"], { guardianConsent: false }))).body).toEqual({ ok: false, error: CHILD_CONSENT_REQUIRED });
     // More than ten, a NUL byte, or a link in a name is refused by the route's schema.
-    expect((await post(body(event, email, Array.from({ length: 11 }, (_, index) => `Kid ${index}`)))).status).toBe(400);
-    expect((await post(body(event, email, ["Bad\u0000Kid"]))).status).toBe(400);
-    expect((await post(body(event, email, ["www.example.com"]))).status).toBe(400);
-    expect((await post({ ...body(event, email, undefined), children: "Kid" })).status).toBe(400);
+    expect((await post(body(event, nextEmail(), Array.from({ length: 11 }, (_, index) => `Kid ${index}`)))).status).toBe(400);
+    expect((await post(body(event, nextEmail(), ["Bad\u0000Kid"]))).status).toBe(400);
+    expect((await post(body(event, nextEmail(), ["www.example.com"]))).status).toBe(400);
+    expect((await post({ ...body(event, nextEmail(), undefined), children: "Kid" })).status).toBe(400);
     expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(0);
   });
 
@@ -220,7 +239,7 @@ describe.sequential("parents registering their children on a single event", () =
     expect((await rowsOf(event)).map((row) => row.status)).toEqual([RsvpStatus.PENDING_APPROVAL, RsvpStatus.PENDING_APPROVAL, RsvpStatus.PENDING_APPROVAL]);
   });
 
-  it("gives a signed-in parent the children's tickets, and keeps children when the parent's registration goes", async () => {
+  it("gives a signed-in parent the children's tickets; organiser edits keep the child's key; removing the parent removes the family after confirming, and Undo brings it back", async () => {
     const event = await createEvent();
     const result = await submitRsvpCore({ orgSlug, eventSlug: event.slug, name: "", answers: {} }, { userId: parentUserId, children: { children: [{ name: "Signed Kid" }], guardianConsent: true } });
     expect(result).toMatchObject({ ok: true, data: { status: "CONFIRMED", children: [{ name: "Signed Kid" }] } });
@@ -232,11 +251,22 @@ describe.sequential("parents registering their children on a single event", () =
     expect(await updateRsvpRegistrationForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: kid.id, name: "Signed Kiddo", guestEmail: parentAccountEmail, answers: {} })).toEqual({ ok: true });
     expect(await prisma.rSVP.findUniqueOrThrow({ where: { id: kid.id } })).toMatchObject({ guestName: "Signed Kiddo", attendeeKey: kid.attendeeKey });
 
-    // The parent's registration is removed: the child's stays, and the parent may register again.
+    // Removing the parent needs the organiser to confirm the whole family.
     const parent = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, userId: parentUserId } });
-    expect(await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: parent.id })).toMatchObject({ ok: true });
-    expect(await prisma.rSVP.findUniqueOrThrow({ where: { id: kid.id } })).toMatchObject({ guardianRsvpId: null, status: RsvpStatus.CONFIRMED });
-    expect(await submitRsvpCore({ orgSlug, eventSlug: event.slug, name: "", answers: {} }, { userId: parentUserId })).toMatchObject({ ok: true });
+    expect(await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: parent.id })).toMatchObject({ ok: false, code: "HAS_CHILDREN", error: expect.stringContaining("Signed Kiddo") });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(2);
+    const removed = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: parent.id, withChildren: true });
+    expect(removed).toMatchObject({ ok: true });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(0);
+    if (!removed.ok) throw new Error("expected removal");
+    // Undo restores the whole family, the child linked to the restored parent with its consent record.
+    expect(await restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: removed.data!.undoId })).toEqual({ ok: true });
+    const restoredParent = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, userId: parentUserId } });
+    const restoredKid = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: kid.checkInToken } });
+    expect(restoredKid).toMatchObject({ guardianRsvpId: restoredParent.id, guestName: "Signed Kiddo", guardianEmail: parentAccountEmail, guardianConsentVersion: GUARDIAN_CONSENT_VERSION });
+    // A single child can be removed on its own.
+    expect(await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: restoredKid.id })).toMatchObject({ ok: true });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
   });
 
   it("keeps the child key rule in the database", async () => {

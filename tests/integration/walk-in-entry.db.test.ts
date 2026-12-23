@@ -19,6 +19,7 @@ vi.mock("@/lib/rateLimit", async (importOriginal) => ({
 }));
 
 import { prisma } from "@/lib/db";
+import { currentCheckInDay } from "@/lib/checkInDays";
 import { generateScanCode, generateViewToken } from "@/lib/passTokens";
 import { admitWalkInForUser, checkInByTokenForUser, downloadOfflineCheckInRosterForUser, previewCheckInByTokenForUser, previewWalkInForUser, undoCheckInForUser } from "@/lib/core/checkin";
 import { admitWalkIn } from "@/lib/core/walkInEntry";
@@ -305,10 +306,12 @@ describe("walk-ins with separate check-in for each day", () => {
   it("checks a walk-in in for today only, and removes it when today's check-in is undone", async () => {
     const event = await makeEvent("daily");
     const start = new Date(Date.now() - 26 * 60 * 60 * 1000);
-    await prisma.event.update({ where: { id: event.id }, data: { dailyCheckIn: true, startDateTime: start, endDateTime: new Date(Date.now() + 26 * 60 * 60 * 1000) } });
+    const updated = await prisma.event.update({ where: { id: event.id }, data: { dailyCheckIn: true, startDateTime: start, endDateTime: new Date(Date.now() + 26 * 60 * 60 * 1000) } });
     const pass = await makePass(groupId, "Nia Daily");
     const added = await admitWalkInForUser(ownerId, desk(event.id, pass.scanCode));
-    expect(added.ok && added.data).toMatchObject({ walkIn: "added", checkInDay: { number: 2 } });
+    // Today's number depends on the hour (day 1 starts on the start's calendar
+    // date, operating days at 04:00), so it is read from the same helper.
+    expect(added.ok && added.data).toMatchObject({ walkIn: "added", checkInDay: { number: currentCheckInDay(updated).number } });
     const rsvpId = added.ok ? added.data!.rsvpId : "";
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId } })).toBe(1);
     const day = added.ok ? added.data!.checkInDay!.date : "";

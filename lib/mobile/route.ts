@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { requireMobileUser, optionalMobileUser, type MobileAuthContext } from "@/lib/mobileAuth";
 import { mobileError } from "@/lib/mobile/http";
-import { isNulCharacterDatabaseError } from "@/lib/nulCharacter";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { checkRateLimitById } from "@/lib/rateLimit";
 

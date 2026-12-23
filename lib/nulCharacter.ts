@@ -5,13 +5,17 @@
  *
  * - every `z.string()` and `z.unknown()` from `@/lib/zod` refuses it with a
  *   normal validation error, before any query runs;
- * - `isNulCharacterDatabaseError` recognises the database refusal for a value
- *   that reached a query without schema validation, so route handlers answer
- *   400 instead of 500 and no operational alert is raised for it.
+ * - `isNulCharacterDatabaseError` (lib/nulCharacterDatabase.ts, server only)
+ *   recognises the database refusal of a value that reached a query without
+ *   schema validation, so the route wrappers answer 400 instead of 500 and an
+ *   uncaught refusal raises no operational alert.
  *
  * Other control characters are unaffected here: newlines and tabs are valid in
  * multi-line text, and fields that refuse them do so in their own schemas.
  * Values are refused, never stripped, so stored text is what the client sent.
+ *
+ * This module has no server dependencies: client components import schemas
+ * built on `@/lib/zod`.
  */
 
 export const NUL_CHARACTER_MESSAGE = "Contains a character that is not allowed. Remove it and try again.";
@@ -46,28 +50,6 @@ export function containsNulCharacter(value: unknown): boolean {
         stack.push(entry);
       }
     }
-  }
-  return false;
-}
-
-/** SQLSTATEs PostgreSQL raises for a NUL in a text parameter or a jsonb value. */
-const NUL_SQLSTATES = new Set(["22021", "22P05"]);
-/** Prisma's engine message for a non-raw query: `PostgresError { code: "22021", ... }`. */
-const ENGINE_SQLSTATE = /PostgresError \{ code: "(22021|22P05)"/;
-
-/**
- * Whether a thrown error is PostgreSQL refusing a NUL character (or another
- * byte sequence it cannot store) in query input. Matches Prisma's raw-query
- * error (`P2010` with `meta.code`) and its engine error for model queries,
- * following `cause` a few levels.
- */
-export function isNulCharacterDatabaseError(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
-    const candidate = current as { code?: unknown; meta?: { code?: unknown }; message?: unknown; cause?: unknown };
-    if (candidate.code === "P2010" && typeof candidate.meta?.code === "string" && NUL_SQLSTATES.has(candidate.meta.code)) return true;
-    if (typeof candidate.message === "string" && ENGINE_SQLSTATE.test(candidate.message)) return true;
-    current = candidate.cause;
   }
   return false;
 }

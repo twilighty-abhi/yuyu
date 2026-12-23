@@ -6,7 +6,7 @@ import { inspect } from "node:util";
 import { prisma } from "@/lib/db";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
-import { isNulCharacterDatabaseError } from "@/lib/nulCharacter";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 import { describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
 
 /**

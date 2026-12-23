@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isNulCharacterDatabaseError } from "@/lib/nulCharacter";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 
 export type ApiRouteStats = {
   routeId: string;

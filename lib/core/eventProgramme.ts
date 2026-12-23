@@ -2,7 +2,7 @@ import "server-only";
 
 import { EventPermission } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";

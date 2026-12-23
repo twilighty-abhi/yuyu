@@ -1,7 +1,7 @@
 import "server-only";
 
 import { JudgingStatus, Prisma, SubmissionStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 /**
  * Submission rows that follow their entrant's registration (docs/HACKATHON.md).

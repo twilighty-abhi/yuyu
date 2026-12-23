@@ -1,6 +1,6 @@
 import { BroadcastAttendanceFilter, EventPrivacyType, EventStatus, RegistrationMode, RsvpStatus, SoloPolicy } from "@prisma/client";
 import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
 import { isReservedEventSlug } from "@/lib/slug";
 import { isSupportedRecurrenceRule } from "@/lib/recurrence";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { completeGoogleSignIn, evaluateGoogleSignIn, getMobileGoogleConfig, verifyGoogleIdToken } from "@/lib/googleSignIn";
 import { issueMobileSession } from "@/lib/mobileAuth";
 import { mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";

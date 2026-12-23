@@ -16,6 +16,22 @@ const eslintConfig = defineConfig([
     "test-results/**",
     "next-env.d.ts",
   ]),
+  {
+    // Application schemas use the project's Zod entry point, whose string()
+    // and unknown() refuse U+0000 (PostgreSQL cannot store it); see
+    // lib/nulCharacter.ts. Type-only imports from "zod" are fine.
+    files: ["app/**/*.{ts,tsx}", "components/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}", "proxy.ts"],
+    ignores: ["lib/zod/**"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: [{ name: "zod", message: 'Import { z } from "@/lib/zod" instead.', allowTypeImports: true }],
+          patterns: [{ group: ["zod/*"], message: 'Import { z } from "@/lib/zod" instead.', allowTypeImports: true }],
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

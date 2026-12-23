@@ -2,7 +2,7 @@ import "server-only";
 
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { checkSignInRateLimit } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { knownDeviceCookieName, knownDeviceUserId } from "@/lib/knownDevice";

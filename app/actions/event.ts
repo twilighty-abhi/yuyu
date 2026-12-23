@@ -29,7 +29,7 @@ import { getPublicUrl, uploadFile } from "@/lib/storage";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { recordAuditEvent } from "@/lib/audit";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";

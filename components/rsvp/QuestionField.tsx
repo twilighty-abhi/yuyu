@@ -382,7 +382,7 @@ export function RegistrationQuestions({ controller, className }: { controller: R
   const [initiallyVisible] = useState(() => new Set(visible));
   if (fields.length === 0) return null;
   return (
-    <div className={cn("flex flex-col gap-3.5", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-3.5 wrap-anywhere", className)}>
       {fields.map((field) =>
         visible.has(field.key) ? (
           <div

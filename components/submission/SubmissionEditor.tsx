@@ -150,7 +150,7 @@ export function SubmissionEditor({ submissionRef, view, variant }: { submissionR
       {variant === "page" ? (
         <>
           <p className="text-overline text-ink-muted">{view.isTeam ? `Team project · ${view.entrantName}` : "Your project"}</p>
-          <h1 id={headingId} className="break-words font-display text-[30px] font-extrabold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
+          <h1 id={headingId} className="wrap-anywhere font-display text-[30px] font-extrabold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">
             {view.eventTitle}
           </h1>
         </>
@@ -295,8 +295,8 @@ function ProjectReadOnly({ submission }: { submission: NonNullable<SubmissionEdi
   ].filter((link): link is { href: string; label: string } => link !== null);
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-line bg-subtle p-4">
-      <p className="break-words text-label text-ink">{submission.title}</p>
-      {submission.summary ? <p className="whitespace-pre-wrap break-words text-body-ui text-ink-secondary">{submission.summary}</p> : null}
+      <p className="wrap-anywhere text-label text-ink">{submission.title}</p>
+      {submission.summary ? <p className="whitespace-pre-wrap wrap-anywhere text-body-ui text-ink-secondary">{submission.summary}</p> : null}
       {links.length ? (
         <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1" aria-label="Project links">
           {links.map((link) => <ProjectLink key={link.label} href={link.href} label={link.label} />)}

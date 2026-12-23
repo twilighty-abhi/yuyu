@@ -43,7 +43,7 @@ export function CheckboxField({
   return (
     <div className={cn("flex items-start gap-3", className)}>
       <Checkbox id={controlId} aria-describedby={description ? `${controlId}-desc` : undefined} className="mt-0.5" {...props} />
-      <label htmlFor={controlId} className="min-w-0 cursor-pointer select-none text-body-ui text-ink">
+      <label htmlFor={controlId} className="min-w-0 cursor-pointer select-none wrap-anywhere text-body-ui text-ink">
         {label}
         {description ? <span id={`${controlId}-desc`} className="block text-caption text-ink-muted">{description}</span> : null}
       </label>
@@ -70,7 +70,7 @@ export function CheckboxCard({
       )}
     >
       <Checkbox id={controlId} className="mt-0.5" {...props} />
-      <span className="min-w-0">
+      <span className="min-w-0 wrap-anywhere">
         <span className="block text-label text-ink">{label}</span>
         {description ? <span className="block text-caption text-ink-muted">{description}</span> : null}
       </span>
@@ -114,7 +114,7 @@ export function Radio({
       >
         <RadioGroupPrimitive.Indicator className="block size-2.5 rounded-full bg-primary" />
       </RadioGroupPrimitive.Item>
-      <label htmlFor={controlId} className="min-w-0 cursor-pointer select-none text-body-ui text-ink">
+      <label htmlFor={controlId} className="min-w-0 cursor-pointer select-none wrap-anywhere text-body-ui text-ink">
         {label}
         {description ? <span className="block text-caption text-ink-muted">{description}</span> : null}
       </label>
@@ -133,8 +133,8 @@ export function RadioCard({ value, label, description, disabled, className }: { 
         className,
       )}
     >
-      <span className="break-words text-[17px] font-bold leading-tight text-ink">{label}</span>
-      {description ? <span className="text-caption text-ink-muted">{description}</span> : null}
+      <span className="wrap-anywhere text-[17px] font-bold leading-tight text-ink">{label}</span>
+      {description ? <span className="wrap-anywhere text-caption text-ink-muted">{description}</span> : null}
     </RadioGroupPrimitive.Item>
   );
 }
@@ -171,7 +171,7 @@ export function SwitchRow({
   const controlId = id ?? generatedId;
   return (
     <div className={cn("flex items-center justify-between gap-4", className)}>
-      <label htmlFor={controlId} className="min-w-0 flex-1 cursor-pointer select-none">
+      <label htmlFor={controlId} className="min-w-0 flex-1 cursor-pointer select-none wrap-anywhere">
         <span className="block text-label text-ink">{label}</span>
         {description ? <span className="block text-caption text-ink-muted">{description}</span> : null}
       </label>

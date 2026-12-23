@@ -368,7 +368,7 @@ export function TicketSeekerPanel(props: {
       ) : profile ? (
         <div className="flex flex-col gap-3">
           <div className="min-w-0">
-            <p className="break-words text-body-ui text-ink">{profile.headline}</p>
+            <p className="wrap-anywhere text-body-ui text-ink">{profile.headline}</p>
             {profile.skills.length ? (
               <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Your skills">
                 {profile.skills.map((skill) => <li key={skill}><Chip tone="outline" size="sm">{skill}</Chip></li>)}
@@ -500,7 +500,7 @@ export function TicketSeekerPanel(props: {
                   <Avatar name={seeker.displayName} size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-label text-ink">{seeker.displayName}</p>
-                    <p className="break-words text-sm text-ink-secondary">{seeker.headline}</p>
+                    <p className="wrap-anywhere text-sm text-ink-secondary">{seeker.headline}</p>
                     {seeker.skills.length ? (
                       <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Skills">
                         {seeker.skills.map((skill) => <li key={skill}><Chip tone="outline" size="sm">{skill}</Chip></li>)}

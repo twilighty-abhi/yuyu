@@ -114,7 +114,7 @@ export default async function TeamJoinPage({ params }: Props) {
           {access.preview && event.status !== EventStatus.PUBLISHED ? <Chip tone="warning" size="sm">Draft preview</Chip> : null}
           {event.status === EventStatus.CANCELLED ? <Chip tone="danger" size="sm">Cancelled</Chip> : null}
         </div>
-        <h1 className="text-display-l break-words text-ink">{event.title}</h1>
+        <h1 className="text-display-l wrap-anywhere text-ink">{event.title}</h1>
         <div className="flex items-center gap-4">
           <DateBlock month={dateBlock.month} day={dateBlock.day} />
           <div>

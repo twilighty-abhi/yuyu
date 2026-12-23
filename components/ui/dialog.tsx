@@ -21,7 +21,7 @@ export const DialogContent = forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-canvas text-ink shadow-float focus:outline-none data-[state=open]:animate-[yy-dialog-in_240ms_cubic-bezier(0.2,0.8,0.2,1)]",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-canvas text-ink wrap-anywhere shadow-float focus:outline-none data-[state=open]:animate-[yy-dialog-in_240ms_cubic-bezier(0.2,0.8,0.2,1)]",
           size === "sm" && "max-w-[480px]",
           size === "md" && "max-w-[640px]",
           size === "lg" && "max-w-[860px]",

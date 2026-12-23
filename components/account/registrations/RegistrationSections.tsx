@@ -31,11 +31,11 @@ function DiscoverAction() {
 function RegistrationItem({ row, past }: { row: AccountRegistrationRow; past: boolean }) {
   return (
     <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-start">
-      <div className="flex min-w-0 flex-1 gap-3.5">
+      <div className="flex min-w-0 flex-1 items-start gap-3.5">
         <DateBlock month={row.dateBlock.month} day={row.dateBlock.day} tone={past ? "ink" : "accent"} size="sm" />
         <div className="min-w-0 flex-1">
-          <p className="break-words text-label text-ink">{row.title}</p>
-          <p className="truncate text-sm text-ink-secondary">{row.organisationName}</p>
+          <p className="wrap-anywhere text-label text-ink">{row.title}</p>
+          <p title={row.organisationName} className="truncate text-sm text-ink-secondary">{row.organisationName}</p>
           <p className="mt-1 text-sm text-ink-muted">
             <span className="whitespace-nowrap">{row.dateLabel}</span>
             <span aria-hidden> · </span>
@@ -44,7 +44,7 @@ function RegistrationItem({ row, past }: { row: AccountRegistrationRow; past: bo
           {row.isOnline || row.location ? (
             <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-ink-muted">
               {row.isOnline ? <Globe aria-hidden className="size-3.5 shrink-0" /> : <MapPin aria-hidden className="size-3.5 shrink-0" />}
-              <span className="truncate">{row.isOnline ? "Online" : row.location}</span>
+              <span title={row.isOnline ? undefined : row.location ?? undefined} className="truncate">{row.isOnline ? "Online" : row.location}</span>
             </p>
           ) : null}
           {row.team ? (
@@ -136,8 +136,8 @@ export function CertificateList({ rows, footer }: { rows: AccountCertificateRow[
               <Award className="size-[18px]" />
             </span>
             <div className="min-w-0">
-              <p className="break-words text-label text-ink">{row.title}</p>
-              <p className="truncate text-sm text-ink-muted">{row.organisationName} · Issued {row.issuedLabel}</p>
+              <p className="wrap-anywhere text-label text-ink">{row.title}</p>
+              <p title={row.organisationName} className="truncate text-sm text-ink-muted">{row.organisationName} · Issued {row.issuedLabel}</p>
             </div>
           </div>
           <div className="pl-12 sm:pl-0">

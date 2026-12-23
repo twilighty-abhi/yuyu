@@ -23,7 +23,7 @@ export default async function InstanceSchedulePage({ params }: { params: Promise
   return (
     <div style={accentStyle(INK_ACCENT)} className="yy-accent-scope mx-auto flex w-full max-w-[720px] flex-col gap-6">
       <Breadcrumb items={[{ label: org.name, href: `/${org.slug}` }, { label: instance.series.title, href: `/${org.slug}/i/${instance.id}` }, { label: "Running order" }]} />
-      <h1 className="text-display-m break-words text-ink">{instance.series.title} schedule</h1>
+      <h1 className="text-display-m wrap-anywhere text-ink">{instance.series.title} schedule</h1>
       {items.length > 0 ? <LiveSchedule items={items} timeZone={instance.series.timezone} /> : null}
     </div>
   );

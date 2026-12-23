@@ -42,7 +42,7 @@ export default async function CrewJoinPage({ params }: Props) {
         <div>
           <Chip tone="accent" size="sm" icon={<UsersRound aria-hidden className="size-3.5" />}>Crew sign-up</Chip>
         </div>
-        <h1 className="text-display-m break-words text-ink">
+        <h1 className="text-display-m wrap-anywhere text-ink">
           Join the crew for {page.eventTitle}
         </h1>
         <p className="text-body-l text-ink-secondary">by <span className="font-semibold text-ink">{page.organisationName}</span></p>

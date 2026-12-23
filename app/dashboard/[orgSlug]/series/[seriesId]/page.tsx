@@ -18,6 +18,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
 import { listAttendeesPage } from "@/lib/eventDashboard/attendees";
 import { loadSeriesOccurrenceStats } from "@/lib/eventDashboard/analytics";
 import { occurrenceTurnout, type OccurrenceStats } from "@/components/event-dashboard/analytics/metrics";
+import { leadDaysLabel } from "@/components/event-dashboard/analytics/timing";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Manage event series", robots: { index: false, follow: false } };
@@ -146,7 +147,7 @@ export default async function SeriesManagePage({ params }: Props) {
         <section aria-labelledby="series-dates-title" className="flex flex-col gap-3">
           <div>
             <h2 id="series-dates-title" className="text-h4 text-ink">How each date went</h2>
-            <p className="text-caption text-ink-muted">The latest finished dates, then the next ones. Turnout is the share of people going who were checked in.</p>
+            <p className="text-caption text-ink-muted">The latest finished dates, then the next ones. Turnout is the share of people going who were checked in. Signed up ahead is the middle time between signing up and the start (current registrations only).</p>
           </div>
           <Table label="How each date went">
             <THead>
@@ -156,6 +157,7 @@ export default async function SeriesManagePage({ params }: Props) {
                 <TH className="text-right">Waitlist</TH>
                 <TH className="text-right">Checked in</TH>
                 <TH className="text-right">Turnout</TH>
+                <TH className="text-right">Signed up ahead</TH>
               </tr>
             </THead>
             <TBody>
@@ -169,6 +171,7 @@ export default async function SeriesManagePage({ params }: Props) {
                   <TD className="text-right tabular-nums">{row.waitlisted}</TD>
                   <TD className="text-right tabular-nums">{ended || row.checkedIn > 0 ? row.checkedIn : "—"}</TD>
                   <TD className="text-right tabular-nums">{occurrenceTurnout(row, ended)}</TD>
+                  <TD className="text-right tabular-nums">{row.medianLeadDays != null ? leadDaysLabel(row.medianLeadDays) : "—"}</TD>
                 </TR>
               ))}
             </TBody>

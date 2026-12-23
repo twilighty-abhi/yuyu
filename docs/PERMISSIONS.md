@@ -107,7 +107,9 @@ Grants and invites follow changes to the people behind them:
 | Check-in: Export attendance | attendee CSV route | Yes | — | — | —¹ | — | — | — | — | Yes |
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |
-| Analytics: numbers (key numbers, funnel, sign-ups, at the door, check-in list progress, attendance replies, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
+| Feedback: response summary (response rate, responses per day, rating and choice counts, latest written answers) | page render; `canViewFeedbackResponses`: admin; answers only, never joined to registrations (`lib/eventDashboard/feedback.ts`) | Yes | — | — | — | — | — | — | — | — |
+| Analytics: numbers (key numbers, funnel, sign-ups, sign-up heatmap, lead time and pace estimate, at the door, check-in list progress, attendance replies and reply times, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`, `lib/eventDashboard/timing.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
+| Analytics: compared with your other events (titles and counts of the organisation's other events) | page render; `permissions.isAdmin` (owner/admin), every query scoped by the organisation id (`lib/eventDashboard/benchmarks.ts`); a collaborator's grant covers this event only, so they don't see it | Yes | — | — | — | — | — | — | — | — |
 | Analytics: page visits (views, visitors, sources, sign-ups during a visit) | page render; `canViewAnalytics`; daily counts only (`lib/pageAnalytics/read.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin | Yes | — | — | — | — | — | — | — | — |
@@ -190,6 +192,7 @@ series grant never reaches a standalone event.
 | Invites | `addSeriesInvite`, `removeSeriesInvite`: `MANAGE_INVITATIONS` on the series | Yes | — | — | Yes | — | — |
 | Schedule items | `app/actions/schedule.ts`: `PUBLISH_AND_SCHEDULE` on the series | Yes | — | — | — | Yes | — |
 | Attendees (first occurrence): approve, decline, give spot, edit, remove | RSVP cores: `MANAGE_REGISTRATIONS` on the series | Yes | — | Yes | — | — | — |
+| How each date went (going, waitlist, checked in, turnout, signed up ahead) | page render; `canManageRegistrations` on the series; counts only, kept to the series (`loadSeriesOccurrenceStats`, `loadSeriesLeadTimes`) | Yes | — | Yes | — | — | — |
 | Occurrence report PDFs | `GET /api/reports/instance/:id`: admin | Yes | — | — | — | — | — |
 
 ## Dashboard home and organisation overview

@@ -119,10 +119,10 @@ test("an owner sees the group's analytics, counts only", async ({ browser }) => 
   const section = page.getByTestId("group-analytics");
   await expect(section.getByRole("heading", { name: "How the group is going" })).toBeVisible();
 
-  // 7 bookings, 11 passes, 1 walk-in.
+  // 7 bookings, 12 passes (six singles, a parent and five children), 1 walk-in.
   const keyNumber = (label: string) => section.locator("dl > div").filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) }).locator("dd").first();
   await expect(keyNumber("Bookings")).toHaveText("7");
-  await expect(keyNumber("Passes")).toHaveText("11");
+  await expect(keyNumber("Passes")).toHaveText("12");
   await expect(keyNumber("Walk-ins")).toHaveText("1");
 
   await expect(section.getByRole("heading", { name: "From pass to activity" })).toBeVisible();
@@ -134,10 +134,10 @@ test("an owner sees the group's analytics, counts only", async ({ browser }) => 
   await expect(people.locator("dd").first()).toHaveText("5");
 
   const table = section.getByRole("region", { name: "Each event in the group" });
-  await expect(table.getByRole("row", { name: new RegExp(mainTitle) })).toContainText("11 / 100");
+  await expect(table.getByRole("row", { name: new RegExp(mainTitle) })).toContainText("12 / 100");
   // Three single bookings plus one walk-in on the activity.
   await expect(table.getByRole("row", { name: new RegExp(activityTitle) })).toContainText("4 / 8");
-  await expect(section.getByRole("region", { name: "Check-ins per day" })).toBeVisible();
+  await expect(section.locator('[role="region"][aria-label="Check-ins per day"]')).toBeVisible();
 
   const html = await page.content();
   for (const secret of secrets) expect(html).not.toContain(secret);

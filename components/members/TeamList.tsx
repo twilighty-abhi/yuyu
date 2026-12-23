@@ -88,6 +88,7 @@ export function TeamList({
                         role={row.role}
                         actorRole={actorRole}
                         memberName={row.name ?? row.email ?? undefined}
+                        coOrganiserRoles={row.coOrganiserRoles ?? 0}
                       />
                     </div>
                   </li>

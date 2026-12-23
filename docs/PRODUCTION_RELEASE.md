@@ -618,6 +618,93 @@ and its rollback note.
   image-only rollback keeps working (without double-send protection). The
   column can stay.
 
+### `20270103000700_org_invite_token_hash`
+
+- **What it changes.** Organisation invite links are stored only as a
+  SHA-256 digest: the migration adds `OrganisationInvite.tokenHash` (unique,
+  with the `OrganisationInvite_token_hash_shape` CHECK) and hashes every
+  stored `OrganisationInvite.token` into it. The raw `token` column stays
+  `NOT NULL` for the previous release's Prisma client, but now holds only a
+  placeholder (`hashed:<id>`; new invites get `hashed:<uuid>`), which
+  contains `:` and so can never be a link token. A later release drops the
+  column. The migration also adds `EventCollaborator.updatedAt` (existing
+  rows take their `createdAt`), which co-organiser invite acceptance compares
+  with the invite's age. Links already sent keep working with the new
+  release, but an admin can no longer copy an existing link from the Members
+  page: a link is shown once, when it is created.
+- **Locks.** `ALTER TABLE` and one `UPDATE` of every row on
+  `OrganisationInvite` and on `EventCollaborator`, each under ACCESS
+  EXCLUSIVE until commit. Both tables are small and neither is used by
+  registration or check-in; invite acceptance and the Members page wait for
+  it, typically well under a second.
+- **During a rolling deploy.** Old replicas keep working on the migrated
+  schema. An invite link they create meanwhile is stored raw; the new
+  release still accepts it once (it looks the raw value up, then hashes and
+  clears it). To hash any such leftovers straight away, re-run the
+  migration's idempotent `UPDATE` once every replica runs the new release:
+
+  ```sql
+  UPDATE "OrganisationInvite"
+  SET "tokenHash" = encode(sha256(convert_to("token", 'UTF8')), 'hex'),
+      "token" = 'hashed:' || "id"
+  WHERE "tokenHash" IS NULL AND "token" NOT LIKE 'hashed:%';
+  ```
+
+  `npm run db:verify` warns while unhashed invite links remain.
+- **After the upgrade.** The previous release showed the newest open link
+  to every admin, so a person who was an admin then may still hold a link
+  someone else created. Revoking open links that predate the upgrade
+  (Members, **Open links**) closes that.
+- **Rollback.** An image-only rollback keeps working: the previous release
+  reads the placeholder without error. Open links created before the
+  rollback no longer work on it (it looks up raw tokens, and its accept
+  action refuses the placeholder's `:`), and its Members page shows a
+  placeholder URL for them: revoke them and create new links. Co-organiser
+  grants and invites are unaffected; the new columns are ignored.
+
+### `20270103000800_feedback_certificate_rules`
+
+- **What it adds.** `EventFeedbackForm.certificateRequiresCheckIn` (default
+  `false`): the organiser switch "Certificates only for guests who checked
+  in". No enum changes, no constraints, and no existing row changes: every
+  form keeps issuing certificates to confirmed guests until an organiser
+  turns the switch on. The Prisma-side default of
+  `EventFeedbackResponse.certificateToken` is also dropped; it never existed
+  in the database, so it needs no SQL.
+- **Locks.** `ALTER TABLE "EventFeedbackForm"` takes a brief ACCESS EXCLUSIVE
+  lock on that table only (not a registration or check-in table). The
+  constant default is stored without a rewrite; the migration is effectively
+  instant.
+- **Rollback.** The previous release's Prisma client never selects the new
+  column, so an image-only rollback keeps working; it ignores the switch and
+  issues certificates to every confirmed guest again. The previous release
+  also shows certificate links on screen for an e-mail typed on the form
+  again (the behaviour this release removes). The column can stay.
+
+### Upload URL clean-up
+
+Image fields now accept only the plain delivery path of an upload. Values
+saved before this release may still hold an older shape (dot segments, a
+query string, percent-encoding). Once, after deploying, report them and then
+clear them with the migrator image and the application's environment:
+
+```bash
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs          # report only
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs --apply  # clear them
+```
+
+On Kubernetes, run the same command in a one-off pod from the migrator image
+with the release's environment, for example
+`kubectl run yuyu-upload-urls --rm -it --restart=Never --image=<migrator image> --overrides='<pod spec with the release env>' -- node scripts/clear-invalid-upload-urls.mjs`.
+The report prints row ids only. `--apply` refuses to run without
+`NEXT_PUBLIC_BASE_URL` and stops without clearing anything when more than 10%
+of a column would be cleared; check those rows by hand and add `--force` only
+if they really are invalid. A cleared image simply disappears from its page.
+
 ### `20270103000900_series_schedule_delay_occurrence`
 
 - **What it adds.** Nullable `EventScheduleItem.delayInstanceId`: the

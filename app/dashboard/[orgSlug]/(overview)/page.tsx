@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { canManageEvents, canManageMembers, isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
 import { getOrgDashboard, roleLabel, type OrgEventView } from "@/lib/orgDashboard";
+import { loadAttendeeScope } from "@/lib/dashboardHome";
 import { CreateEventDialog } from "@/components/event/CreateEventDialog";
 import { CreateSeriesDialog } from "@/components/series/CreateSeriesDialog";
 import { PageHeader } from "@/components/ui/display";
@@ -97,6 +98,8 @@ export default async function OrgDashboardPage({
   const data = await getOrgDashboard({
     organisation: { id: organisation.id, slug: organisation.slug, logoUrl: profile.logoUrl, description: profile.description },
     canManage: manage,
+    // Attendee numbers and names follow the event dashboard rule, not membership alone.
+    scope: await loadAttendeeScope(access.userId, [{ role: membership.role, organisationId: organisation.id }]),
     view: query.view,
     query: query.q,
     pages: query.pages,

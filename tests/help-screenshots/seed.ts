@@ -218,8 +218,8 @@ export async function seedHelpScreens(prisma: PrismaClient) {
   const logoKey = await storeImage(prisma, org.id, "organisation-logos", logoSvg("#0f766e", "R"), 256, 256);
   await prisma.organisation.update({ where: { id: org.id }, data: { logoUrl: assetUrl(logoKey) } });
   await prisma.organisationInvite.create({
-    // An obviously fake link, since it shows (truncated) on the Members page.
-    data: { organisationId: org.id, token: "example-invite-link", role: MembershipRole.MEMBER, createdByUserId: owner.id, expiresAt: new Date(now + 6 * DAY) },
+    // Only a digest is stored; the Members page lists the open link without its URL.
+    data: { organisationId: org.id, tokenHash: sha256(token()), token: `hashed:${crypto.randomUUID()}`, role: MembershipRole.MEMBER, createdByUserId: owner.id, expiresAt: new Date(now + 6 * DAY) },
   });
 
   const other = await prisma.organisation.create({
@@ -548,6 +548,8 @@ export async function seedHelpScreens(prisma: PrismaClient) {
       data: {
         formId: feedbackForm.id,
         rsvpId: pastRsvps.filter((rsvp) => rsvp.checkedIn)[index]!.id,
+        // A linked response always carries an explicit token (no schema default).
+        certificateToken: crypto.randomBytes(32).toString("hex"),
         certificateTemplate,
         submittedAt: new Date(pastStart.getTime() + (1 + index) * DAY),
         answers: {

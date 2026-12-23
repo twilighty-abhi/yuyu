@@ -109,8 +109,10 @@ export async function deleteCrewMember(input: unknown): Promise<ActionResult> {
 export async function reorderCrewMember(input: unknown): Promise<ActionResult> {
   const g = await gate(input, memberTargetSchema.extend({ direction: z.union([z.literal(-1), z.literal(1)]) }));
   if (!g.ok) return g;
-  const result = await moveCrewMember(g.crew, g.data!.memberId as string, g.data!.direction as -1 | 1);
+  const memberId = g.data!.memberId as string;
+  const result = await moveCrewMember(g.crew, memberId, g.data!.direction as -1 | 1);
   if (!result.ok) return result;
+  await audit(g.event, "EVENT_CREW_MEMBER_MOVED", memberId);
   revalidate(g.event);
   return { ok: true };
 }
@@ -135,7 +137,7 @@ export async function manageCrewJoinLink(input: unknown): Promise<ActionResult<{
 async function storeCrewPhoto(file: File, organisationId: string): Promise<ActionResult<{ url: string }>> {
   if (file.size === 0 || file.size > MAX_CREW_PHOTO_BYTES) return { ok: false, error: "Crew photos must be 5 MB or smaller." };
   try {
-    const derivative = await createSafeWebpDerivative(file, { width: 1200, height: 1200, fit: "cover", position: "attention" });
+    const derivative = await createSafeWebpDerivative(file, { width: 1200, height: 1200, fit: "cover", position: "attention", withoutEnlargement: true });
     if ("error" in derivative) return { ok: false, error: derivative.error };
     const key = `organisations/${organisationId}/${CREW_PHOTO_CATEGORY}/${crypto.randomUUID()}.webp`;
     await uploadFile({ key, body: derivative.body, contentType: "image/webp", organisationId });
@@ -167,6 +169,7 @@ export async function uploadCrewPhotoWithLink(formData: FormData): Promise<Actio
   const token = formData.get("token");
   const file = formData.get("file");
   if (!isCrewJoinTokenShape(token) || !(file instanceof File)) return { ok: false, error: "Choose a photo to upload." };
+  // isActionRateLimited keys the `upload` bucket by client IP and by this token.
   if (await isActionRateLimited("upload", token)) return { ok: false, error: "Too many uploads. Please try again later." };
   const page = await loadCrewJoinPage(token);
   if (!page?.open) return { ok: false, error: "This crew link is no longer valid. Ask the organisers for a new one." };

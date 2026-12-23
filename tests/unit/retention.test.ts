@@ -12,7 +12,10 @@ const mocks = vi.hoisted(() => ({
   mobileSession: vi.fn(),
   mobileRefreshTokenHistory: vi.fn(),
   webhookDelivery: vi.fn(),
+  sweep: vi.fn(),
 }));
+
+vi.mock("@/lib/uploadCleanup", () => ({ sweepOrphanUploads: mocks.sweep }));
 
 vi.mock("@/lib/db", () => ({ prisma: {
   $transaction: mocks.transaction,
@@ -39,6 +42,7 @@ describe("operational retention", () => {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
+    mocks.sweep.mockResolvedValue(2);
   });
 
   afterEach(() => {
@@ -59,7 +63,10 @@ describe("operational retention", () => {
       mobileRefreshTokens: 1,
       mobileSessions: 1,
       webhookDeliveries: 1,
+      orphanUploads: 2,
     });
+    // Unused uploads are swept in the same pass (hourly inside lib/uploadCleanup.ts).
+    expect(mocks.sweep).toHaveBeenCalledWith(now);
     expect(mocks.orgInvite).toHaveBeenCalledWith({ where: { usedAt: null, expiresAt: { lt: now } } });
     expect(mocks.collaboratorInvite).toHaveBeenCalledWith({ where: { usedAt: null, expiresAt: { lt: now } } });
     expect(mocks.outbox).toHaveBeenNthCalledWith(1, { where: { status: OutboxStatus.SENT, sentAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
@@ -71,5 +78,10 @@ describe("operational retention", () => {
     ] } });
     // Webhook delivery history is kept for 30 days whatever OUTBOX_RETENTION_DAYS says; live leases are never purged.
     expect(mocks.webhookDelivery).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") }, status: { not: "PROCESSING" } } });
+  });
+
+  it("never fails the retention pass when the upload sweep fails", async () => {
+    mocks.sweep.mockRejectedValue(new Error("storage down"));
+    await expect(purgeExpiredOperationalData(new Date("2030-03-01T00:00:00.000Z"))).resolves.toMatchObject({ orphanUploads: 0 });
   });
 });

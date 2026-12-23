@@ -25,6 +25,7 @@ import {
   setEventSessionDelayForUser,
 } from "@/lib/core/eventProgramme";
 import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 
 const http = z
   .string()
@@ -209,6 +210,7 @@ export async function saveEventPage(input: unknown): Promise<ActionResult> {
     !isOrganisationUploadUrl(parsed.data.logoUrl, c.org.id, "event-page-logos")
   )
     return fail("Choose an uploaded event page logo.");
+  const previousLogoUrl = (await prisma.eventPage.findUnique({ where: { eventId: c.event.id }, select: { logoUrl: true } }))?.logoUrl ?? null;
   await prisma.$transaction(async (tx) => {
     const page = await tx.eventPage.upsert({
       where: { eventId: c.event.id },
@@ -235,6 +237,8 @@ export async function saveEventPage(input: unknown): Promise<ActionResult> {
         update: { isVisible: section.isVisible, sortOrder: section.sortOrder },
       });
   });
+  // Replaced or removed images stop being served (lib/uploadCleanup.ts).
+  await releaseUploads([previousLogoUrl], [parsed.data.logoUrl || null]);
   await recordAuditEvent({
     action: "EVENT_PAGE_UPDATED",
     actorUserId: c.session.user.id,
@@ -371,6 +375,7 @@ export async function saveSpeaker(input: unknown): Promise<ActionResult> {
     visibility: parsed.data.visibility,
     sortOrder: parsed.data.sortOrder,
   };
+  const previousPhotoUrl = parsed.data.id ? (await prisma.eventSpeaker.findFirst({ where: { id: parsed.data.id, eventId: c.event.id }, select: { photoUrl: true } }))?.photoUrl ?? null : null;
   if (parsed.data.id)
     await prisma.eventSpeaker.updateMany({
       where: { id: parsed.data.id, eventId: c.event.id },
@@ -380,6 +385,7 @@ export async function saveSpeaker(input: unknown): Promise<ActionResult> {
     await prisma.eventSpeaker.create({
       data: { eventId: c.event.id, ...data },
     });
+  await releaseUploads([previousPhotoUrl], [data.photoUrl]);
   await recordAuditEvent({
     action: parsed.data.id ? "EVENT_SPEAKER_UPDATED" : "EVENT_SPEAKER_CREATED",
     actorUserId: c.session.user.id,
@@ -416,6 +422,7 @@ export async function saveSponsor(input: unknown): Promise<ActionResult> {
     visibility: parsed.data.visibility,
     sortOrder: parsed.data.sortOrder,
   };
+  const previousLogoUrl = parsed.data.id ? (await prisma.eventSponsor.findFirst({ where: { id: parsed.data.id, eventId: c.event.id }, select: { logoUrl: true } }))?.logoUrl ?? null : null;
   if (parsed.data.id)
     await prisma.eventSponsor.updateMany({
       where: { id: parsed.data.id, eventId: c.event.id },
@@ -425,6 +432,7 @@ export async function saveSponsor(input: unknown): Promise<ActionResult> {
     await prisma.eventSponsor.create({
       data: { eventId: c.event.id, ...data },
     });
+  await releaseUploads([previousLogoUrl], [data.logoUrl]);
   await recordAuditEvent({
     action: parsed.data.id ? "EVENT_SPONSOR_UPDATED" : "EVENT_SPONSOR_CREATED",
     actorUserId: c.session.user.id,
@@ -806,10 +814,16 @@ export async function deleteWebsiteContent(
   const where = { id: parsed.data.id, eventId: c.event.id };
   if (parsed.data.kind === "highlight")
     await prisma.eventHighlight.deleteMany({ where });
-  if (parsed.data.kind === "speaker")
+  if (parsed.data.kind === "speaker") {
+    const removed = await prisma.eventSpeaker.findFirst({ where, select: { photoUrl: true } });
     await prisma.eventSpeaker.deleteMany({ where });
-  if (parsed.data.kind === "sponsor")
+    await releaseUploads([removed?.photoUrl]);
+  }
+  if (parsed.data.kind === "sponsor") {
+    const removed = await prisma.eventSponsor.findFirst({ where, select: { logoUrl: true } });
     await prisma.eventSponsor.deleteMany({ where });
+    await releaseUploads([removed?.logoUrl]);
+  }
   if (parsed.data.kind === "resource")
     await prisma.eventResource.deleteMany({ where });
   if (parsed.data.kind === "faq") await prisma.eventFaq.deleteMany({ where });

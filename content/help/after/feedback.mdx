@@ -63,12 +63,14 @@ Yuyu never sends the feedback link by itself. Opening the form doesn't email any
 
 The form is only available while the event is live. Turn the switch back to **Closed** to stop taking responses.
 
+The feedback link opens for the same people as the event page. For an invite-only event, a guest has to be signed in with the invited email address, or open their **personal feedback link**; anyone else sees "page not found". Each confirmed guest's ticket page has a **Give feedback** button with their personal link while the form is open, and `{{feedbackUrl}}` in an email from the **Emails** tab is each confirmed guest's personal link.
+
 ## Anonymous or verified
 
 What respondents are asked depends on whether you offer certificates:
 
 - **Certificates off.** Feedback is anonymous. Nobody is asked for an email address, and responses aren't linked to a registration. People can respond more than once.
-- **Certificates on.** Respondents enter the **Email you registered with**, which must match a confirmed registration for the event. After sending, they can download a certificate with their name on it. See [The certificate designer](/help/after/certificates).
+- **Certificates on.** A guest who opens their personal feedback link, or is signed in with the account they registered with, gets the certificate on the thank-you screen, and their response is linked to their registration. Anyone else enters the **Email you registered with**. Every address gets the same answer, so the form never reveals who registered: the response is stored without a name, and if the address belongs to a confirmed registration, that address is emailed a link to get the certificate. See [The certificate designer](/help/after/certificates).
 
 Choose anonymous feedback if honest answers matter most, and certificates if you want to reward people for coming.
 

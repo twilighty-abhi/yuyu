@@ -1,18 +1,29 @@
+const UPLOAD_PREFIX = "/api/uploads/";
+
+/**
+ * The delivery path of an upload and nothing else: plain key segments with an
+ * optional file extension. Dot segments, a query string, a fragment, percent
+ * encoding and backslashes are refused, because a browser resolves
+ * "/api/uploads/x/../../exports/account" to a different application route.
+ */
+const UPLOAD_PATH = /^\/api\/uploads\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*(?:\.[A-Za-z0-9]+)?$/;
+
+/** The site-relative delivery path for a stored upload URL, or null. */
+function uploadPath(value: string): string | null {
+  if (value.startsWith("/")) return UPLOAD_PATH.test(value) ? value : null;
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/$/, "");
+  if (!baseUrl || !value.startsWith(`${baseUrl}/`)) return null;
+  const path = value.slice(baseUrl.length);
+  return UPLOAD_PATH.test(path) ? path : null;
+}
+
 /** True only for application-controlled upload delivery URLs. */
 export function isUploadedImageUrl(value: string) {
-  if (/^\/api\/uploads\/.+/.test(value)) return true;
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/$/, "");
-  return Boolean(baseUrl && value.startsWith(`${baseUrl}/api/uploads/`));
+  return uploadPath(value) !== null;
 }
 
 export function uploadKeyFromUrl(value: string) {
-  try {
-    const pathname = value.startsWith("/") ? value : new URL(value).pathname;
-    const prefix = "/api/uploads/";
-    return pathname.startsWith(prefix) ? pathname.slice(prefix.length) : null;
-  } catch {
-    return null;
-  }
+  return uploadPath(value)?.slice(UPLOAD_PREFIX.length) ?? null;
 }
 
 export function isOrganisationUploadUrl(

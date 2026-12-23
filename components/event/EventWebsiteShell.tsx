@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight, ChevronDown, LayoutGrid, MapPin, Trophy, Video } from "lucide-react";
 import { accentStyle } from "@/lib/theme/accent";
+import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { formatDateBlock, formatDayLong, formatTime, formatTimeRange, formatTimeZoneName } from "@/lib/format/datetime";
 import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
@@ -140,7 +141,8 @@ export function EventWebsiteShell(p: Props) {
   const primaryTrackId = [...p.sessions].sort((a, b) => a.trackSortOrder - b.trackSortOrder)[0]?.trackId;
   const sessions = [...p.sessions].sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime() || a.trackSortOrder - b.trackSortOrder);
   const mapQuery = p.venue ? mapSearchQuery(p.venue.location, p.venue.mapLinkUrl) : null;
-  const mapHref = p.venue?.mapLinkUrl || (mapQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}` : null);
+  // Stored links are checked again at render (defence in depth for old rows): http(s) only.
+  const mapHref = safeHttpUrl(p.venue?.mapLinkUrl) || (mapQuery ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}` : null);
   const countLabel = [
     p.sessions.length > 0 ? `${p.sessions.length} ${p.sessions.length === 1 ? "session" : "sessions"}` : null,
     p.speakers.length > 0 ? `${p.speakers.length} ${p.speakers.length === 1 ? "speaker" : "speakers"}` : null,
@@ -334,10 +336,11 @@ export function EventWebsiteShell(p: Props) {
                       <span className="shrink-0 text-caption text-ink-muted">{TIER_LABELS[sponsor.tier] ?? sponsor.tier.replaceAll("_", " ")}</span>
                     </>
                   );
+                  const sponsorHref = safeHttpUrl(sponsor.websiteUrl);
                   return (
                     <li key={sponsor.id}>
-                      {sponsor.websiteUrl ? (
-                        <a href={sponsor.websiteUrl} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
+                      {sponsorHref ? (
+                        <a href={sponsorHref} target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">{body}</a>
                       ) : (
                         <div className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5">{body}</div>
                       )}
@@ -354,7 +357,8 @@ export function EventWebsiteShell(p: Props) {
                 <iframe
                   title={`Map for ${p.venue.location || "event venue"}`}
                   loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
+                  // The page URL of an unlisted event is a secret: send Google the origin only.
+                  referrerPolicy="strict-origin-when-cross-origin"
                   src={`https://maps.google.com/maps?q=${encodeURIComponent(mapQuery)}&output=embed`}
                   className="h-[240px] w-full rounded-xl border border-line bg-muted sm:h-[260px]"
                 />
@@ -395,9 +399,11 @@ export function EventWebsiteShell(p: Props) {
             <section id="resources" aria-labelledby="resources-title" className="scroll-mt-6">
               <h2 id="resources-title" className="mb-3 text-h2 text-ink">Resources</h2>
               <ul className="divide-y divide-line border-y border-line">
-                {p.resources.map((resource) => (
+                {p.resources.map((resource) => {
+                  const href = safeHttpUrl(resource.href);
+                  return href ? (
                   <li key={resource.id}>
-                    <a href={resource.href} target="_blank" rel="noreferrer" className="flex items-start justify-between gap-4 py-3.5">
+                    <a href={href} target="_blank" rel="noreferrer" className="flex items-start justify-between gap-4 py-3.5">
                       <span className="min-w-0">
                         <span className="block text-[15px] font-bold text-ink">{resource.title}</span>
                         {resource.description ? <span className="block text-sm text-ink-muted">{resource.description}</span> : null}
@@ -405,7 +411,8 @@ export function EventWebsiteShell(p: Props) {
                       <ArrowUpRight aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-muted" />
                     </a>
                   </li>
-                ))}
+                  ) : null;
+                })}
               </ul>
             </section>
           ) : null}
@@ -421,9 +428,9 @@ export function EventWebsiteShell(p: Props) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
                         <p className="min-w-0 break-words text-[15px] font-bold text-ink">{member.name}</p>
-                        {member.linkedinUrl ? (
+                        {safeHttpUrl(member.linkedinUrl) ? (
                           <a
-                            href={member.linkedinUrl}
+                            href={safeHttpUrl(member.linkedinUrl)!}
                             target="_blank"
                             rel="noopener noreferrer nofollow ugc"
                             aria-label={`${member.name} on LinkedIn`}

@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   membershipFindUnique: vi.fn(),
   membershipCount: vi.fn(),
   membershipDeleteMany: vi.fn(),
+  orgInviteDeleteMany: vi.fn(),
+  collaboratorInviteDeleteMany: vi.fn(),
+  collaboratorDeleteMany: vi.fn(),
+  userFindUnique: vi.fn(),
   transaction: vi.fn(),
 }));
 
@@ -33,6 +37,10 @@ const tx = {
     count: mocks.membershipCount,
     deleteMany: mocks.membershipDeleteMany,
   },
+  organisationInvite: { deleteMany: mocks.orgInviteDeleteMany },
+  eventCollaboratorInvite: { deleteMany: mocks.collaboratorInviteDeleteMany },
+  eventCollaborator: { deleteMany: mocks.collaboratorDeleteMany },
+  user: { findUnique: mocks.userFindUnique },
 };
 
 beforeEach(() => {
@@ -42,6 +50,10 @@ beforeEach(() => {
   mocks.orgFindUnique.mockResolvedValue({ id: "org_1", slug: "acme" });
   mocks.transaction.mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
   mocks.queryRaw.mockResolvedValue([{ id: "org_1" }]);
+  mocks.orgInviteDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.collaboratorInviteDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.collaboratorDeleteMany.mockResolvedValue({ count: 0 });
+  mocks.userFindUnique.mockResolvedValue({ email: "leaver@example.test" });
   mocks.membershipFindUnique.mockResolvedValue({ id: "membership_1", role: "MEMBER" });
   mocks.membershipCount.mockResolvedValue(1);
   mocks.membershipDeleteMany.mockResolvedValue({ count: 1 });
@@ -87,7 +99,7 @@ describe("leaveOrganisation", () => {
     mocks.membershipFindUnique.mockResolvedValue({ id: "membership_1", role: "OWNER" });
     mocks.membershipCount.mockResolvedValue(1);
     const result = await leaveOrganisation({ organisationSlug: "acme" });
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Transfer ownership or delete the organisation first") });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("delete it in its settings") });
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
     expect(mocks.membershipCount).toHaveBeenCalledWith({ where: { organisationId: "org_1", role: "OWNER" } });
@@ -123,11 +135,20 @@ describe("leaveOrganisation", () => {
       organisationId: "org_1",
       targetType: "membership",
       targetId: "membership_1",
-      metadata: { role: "MEMBER" },
+      metadata: { role: "MEMBER", invitesRevoked: 0, coOrganiserGrantsRemoved: 0 },
       client: tx,
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/account/organisations");
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/dashboard/acme");
+  });
+
+  it("ends the leaver's co-organiser grants on the organisation's events and series in the same transaction", async () => {
+    mocks.collaboratorDeleteMany.mockResolvedValue({ count: 2 });
+    await expect(leaveOrganisation({ organisationSlug: "acme" })).resolves.toEqual({ ok: true });
+    expect(mocks.collaboratorDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "user_1", OR: [{ event: { organisationId: "org_1" } }, { series: { organisationId: "org_1" } }] },
+    });
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ coOrganiserGrantsRemoved: 2 }), client: tx }));
   });
 
   it("ignores any extra target identifiers in the input", async () => {

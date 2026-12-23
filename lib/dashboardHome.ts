@@ -5,13 +5,33 @@ import { prisma } from "@/lib/db";
 import { isOrgAdmin } from "@/lib/permissions";
 import { getAccentTokens } from "@/lib/theme/accent";
 import { teamUnitNoun, teamUnitShortNoun } from "@/lib/teamCapacityDisplay";
+import {
+  buildAttendeeScope,
+  checkInRsvpWhere,
+  hasCheckInScope,
+  hasEventRegistrationScope,
+  hasRegistrationScope,
+  registrationEventWhere,
+  registrationRsvpWhere,
+  seesEventCheckIns,
+  seesEventRegistrations,
+  seesSeriesRegistrations,
+  type AttendeeScope,
+  type ScopeMembership,
+} from "@/lib/dashboardAttendeeScope";
 import { dailyCounts, eventFillStatus, forwardDailyCounts, homeSummary, intervalCounts, nowAndNext, toDotLevels, weekOverWeek, type FillStatus } from "@/lib/dashboardHomeMetrics";
 
 /*
- * Data for the dashboard home. Everything is scoped to organisations the
- * person belongs to (any role), the same scope the page always had; things
- * that ask for action (approvals, drafts, check-in) only come from
- * organisations they manage (OWNER/ADMIN). Guest emails are never returned.
+ * Data for the dashboard home. Events are listed for every organisation the
+ * person belongs to (any role). Attendee data is narrower and follows the
+ * event dashboard (docs/PERMISSIONS.md, lib/dashboardAttendeeScope.ts):
+ * registration numbers, sign-up activity and attendee names need OWNER/ADMIN
+ * or the MANAGE_REGISTRATIONS grant on that event or series, check-in data
+ * also opens to the CHECK_IN grant, and feedback authors are OWNER/ADMIN
+ * only. A plain member without a grant gets titles, dates and the programme,
+ * no numbers and no names. Things that ask for action (approvals, drafts,
+ * check-in links) only come from organisations they manage (OWNER/ADMIN).
+ * Guest emails are never returned.
  */
 
 const DAY_MS = 86_400_000;
@@ -34,7 +54,8 @@ export type HomeEventRow = {
   accent: string;
   isSeries: boolean;
   isDraft: boolean;
-  status: FillStatus;
+  /** Null when the person may not see this event's registration numbers. */
+  status: FillStatus | null;
   fill: { filled: number; total: number } | null;
 };
 
@@ -63,7 +84,8 @@ export type HomeLiveEvent = {
   startDateTime: Date;
   endDateTime: Date;
   started: boolean;
-  confirmed: number;
+  /** Null when the person may not see this event's check-in data; then `checkedIn` is 0 and `arrivals` and `door` are empty. */
+  confirmed: number | null;
   checkedIn: number;
   arrivals: { label: Date; count: number }[];
   door: { key: string; who: string; at: Date }[];
@@ -76,7 +98,8 @@ export type DashboardHome = {
   organisations: HomeOrganisation[];
   adminOrganisations: { slug: string; name: string }[];
   needsYou: { pendingApprovals: number; approvalsHref: string | null; drafts: number; draftHref: string | null } | null;
-  next: (HomeEventRow & { location: string; startDateTime: Date; timezone: string; confirmed: number; capacity: number | null; capacityUnits: { used: number; noun: string } | null; signupsLastDay: number; checkInHref: string | null; recentNames: string[]; publicPath: string | null }) | null;
+  /** `confirmed` is null when the person may not see the event's registration numbers; then there are no sign-up counts or names either. */
+  next: (HomeEventRow & { location: string; startDateTime: Date; timezone: string; confirmed: number | null; capacity: number | null; capacityUnits: { used: number; noun: string } | null; signupsLastDay: number; checkInHref: string | null; recentNames: string[]; publicPath: string | null }) | null;
   stats: HomeStat[];
   upcoming: HomeEventRow[];
   drafts: HomeEventRow[];
@@ -174,9 +197,10 @@ export function countsFor(counts: RsvpCounts, eventId: string): CountTriple {
 /**
  * One event row. `canManage` must reflect the person's role in the event's
  * organisation: without it there is no management link and pending
- * approvals are not revealed.
+ * approvals are not revealed. `showNumbers` must be `seesEventRegistrations`
+ * for this person: without it the row carries no status chip and no fill.
  */
-export function toEventRow(event: EventForRow, counts: RsvpCounts, canManage: boolean): HomeEventRow {
+export function toEventRow(event: EventForRow, counts: RsvpCounts, canManage: boolean, showNumbers: boolean): HomeEventRow {
   const all = countsFor(counts, event.id);
   const tallies = canManage ? all : { ...all, pending: 0 };
   const units = teamUnits(event, counts);
@@ -191,8 +215,8 @@ export function toEventRow(event: EventForRow, counts: RsvpCounts, canManage: bo
     accent: accentOf(event.page?.accentColor),
     isSeries: false,
     isDraft: draft,
-    status: draft ? { label: "Finish & publish", tone: "warning" } : eventFillStatus(tallies, event.capacity, units),
-    fill: !draft && event.capacity ? { filled: units.used, total: event.capacity } : null,
+    status: draft ? { label: "Finish & publish", tone: "warning" } : showNumbers ? eventFillStatus(tallies, event.capacity, units) : null,
+    fill: showNumbers && !draft && event.capacity ? { filled: units.used, total: event.capacity } : null,
   };
 }
 
@@ -204,7 +228,8 @@ export const instanceSelect = {
 
 export type InstanceForRow = Prisma.EventInstanceGetPayload<{ select: typeof instanceSelect }>;
 
-export function toInstanceRow(instance: InstanceForRow, counts: RsvpCounts, canManage: boolean): HomeEventRow {
+/** A series date. `showNumbers` must be `seesSeriesRegistrations` for this person. */
+export function toInstanceRow(instance: InstanceForRow, counts: RsvpCounts, canManage: boolean, showNumbers: boolean): HomeEventRow {
   const all = counts.instance.get(instance.id) ?? EMPTY_COUNTS;
   const tallies = canManage ? all : { ...all, pending: 0 };
   return {
@@ -217,32 +242,39 @@ export function toInstanceRow(instance: InstanceForRow, counts: RsvpCounts, canM
     accent: accentOf(null),
     isSeries: true,
     isDraft: false,
-    status: eventFillStatus(tallies, instance.series.capacity),
-    fill: instance.series.capacity ? { filled: tallies.confirmed, total: instance.series.capacity } : null,
+    status: showNumbers ? eventFillStatus(tallies, instance.series.capacity) : null,
+    fill: showNumbers && instance.series.capacity ? { filled: tallies.confirmed, total: instance.series.capacity } : null,
   };
 }
 
-/** The Next up card for one event. `canManage` must reflect the person's role in its organisation. */
-export async function loadNextUp(event: EventForRow, counts: RsvpCounts, canManage: boolean, now: Date): Promise<NonNullable<DashboardHome["next"]>> {
+/**
+ * The Next up card for one event. `canManage` must reflect the person's role
+ * in its organisation. `showNumbers` must be `seesEventRegistrations` for this
+ * person: without it no registration is read, and the card carries no
+ * counts and no attendee names.
+ */
+export async function loadNextUp(event: EventForRow, counts: RsvpCounts, canManage: boolean, now: Date, showNumbers: boolean): Promise<NonNullable<DashboardHome["next"]>> {
   const dayAgo = new Date(now.getTime() - DAY_MS);
   const [signupsLastDay, recent] = await Promise.all([
-    prisma.rSVP.count({ where: { eventId: event.id, createdAt: { gte: dayAgo } } }),
+    showNumbers ? prisma.rSVP.count({ where: { eventId: event.id, createdAt: { gte: dayAgo } } }) : Promise.resolve(0),
     // Named attendees only: anonymous guests are counted but not shown as avatars.
-    prisma.rSVP.findMany({
-      where: { eventId: event.id, status: "CONFIRMED", OR: [{ guestName: { not: null } }, { user: { name: { not: null } } }] },
-      orderBy: { createdAt: "desc" },
-      take: 4,
-      select: { guestName: true, user: { select: { name: true } } },
-    }),
+    showNumbers
+      ? prisma.rSVP.findMany({
+          where: { eventId: event.id, status: "CONFIRMED", OR: [{ guestName: { not: null } }, { user: { name: { not: null } } }] },
+          orderBy: { createdAt: "desc" },
+          take: 4,
+          select: { guestName: true, user: { select: { name: true } } },
+        })
+      : Promise.resolve([]),
   ]);
   return {
-    ...toEventRow(event, counts, canManage),
+    ...toEventRow(event, counts, canManage, showNumbers),
     location: event.isOnline ? "Online" : event.location,
     startDateTime: event.startDateTime,
     timezone: event.timezone,
-    confirmed: countsFor(counts, event.id).confirmed,
+    confirmed: showNumbers ? countsFor(counts, event.id).confirmed : null,
     capacity: event.capacity,
-    capacityUnits: event.registrationMode === "TEAM" ? { used: counts.units.get(event.id) ?? 0, noun: teamUnitNoun(event.soloPolicy, event.capacity ?? 0) } : null,
+    capacityUnits: showNumbers && event.registrationMode === "TEAM" ? { used: counts.units.get(event.id) ?? 0, noun: teamUnitNoun(event.soloPolicy, event.capacity ?? 0) } : null,
     signupsLastDay,
     checkInHref: canManage ? `/dashboard/${event.organisation.slug}/event/${event.id}/check-in` : null,
     recentNames: recent.map((rsvp) => displayName(rsvp)).filter((name) => name !== "A guest").map(firstName),
@@ -255,15 +287,22 @@ export function liveEventWhere(base: Prisma.EventWhereInput, now: Date): Prisma.
   return { ...base, status: { in: LISTED }, startDateTime: { lte: new Date(now.getTime() + LIVE_LEAD_MS) }, endDateTime: { gte: now } };
 }
 
-/** Event-day panel data for one event. `canManage` must reflect the person's role in its organisation. */
-export async function loadLiveEvent(event: EventForRow, canManage: boolean, now: Date): Promise<HomeLiveEvent> {
+/**
+ * Event-day panel data for one event. `canManage` must reflect the person's
+ * role in its organisation. `showAttendance` must be `seesEventCheckIns` for
+ * this person: without it no registration is read, and the panel carries
+ * the event and the programme only.
+ */
+export async function loadLiveEvent(event: EventForRow, canManage: boolean, now: Date, showAttendance: boolean): Promise<HomeLiveEvent> {
   const start = event.startDateTime;
   const arrivalsStart = new Date(Math.max(start.getTime() - ARRIVAL_BUCKET_MS * 2, Math.min(now.getTime(), event.endDateTime.getTime()) - ARRIVAL_BUCKET_MS * ARRIVAL_BUCKETS));
   const [confirmed, checkedIn, arrivalDates, door, sessions] = await Promise.all([
-    prisma.rSVP.count({ where: { eventId: event.id, status: "CONFIRMED" } }),
-    prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { not: null } } }),
-    prisma.rSVP.findMany({ where: { eventId: event.id, checkedInAt: { gte: arrivalsStart } }, select: { checkedInAt: true }, take: SAMPLE_LIMIT }),
-    prisma.rSVP.findMany({ where: { eventId: event.id, checkedInAt: { not: null } }, orderBy: { checkedInAt: "desc" }, take: 5, select: { id: true, checkedInAt: true, guestName: true, user: { select: { name: true } } } }),
+    showAttendance ? prisma.rSVP.count({ where: { eventId: event.id, status: "CONFIRMED" } }) : Promise.resolve(null),
+    showAttendance ? prisma.rSVP.count({ where: { eventId: event.id, checkedInAt: { not: null } } }) : Promise.resolve(0),
+    showAttendance ? prisma.rSVP.findMany({ where: { eventId: event.id, checkedInAt: { gte: arrivalsStart } }, select: { checkedInAt: true }, take: SAMPLE_LIMIT }) : Promise.resolve([]),
+    showAttendance
+      ? prisma.rSVP.findMany({ where: { eventId: event.id, checkedInAt: { not: null } }, orderBy: { checkedInAt: "desc" }, take: 5, select: { id: true, checkedInAt: true, guestName: true, user: { select: { name: true } } } })
+      : Promise.resolve([]),
     prisma.eventSession.findMany({ where: { eventId: event.id, visibility: { not: "DRAFT" } }, orderBy: { startDateTime: "asc" }, take: 100, select: { id: true, title: true, startDateTime: true, endDateTime: true, delayMinutes: true } }),
   ]);
   const arrivals = intervalCounts(arrivalDates.flatMap((rsvp) => (rsvp.checkedInAt ? [rsvp.checkedInAt] : [])), arrivalsStart, ARRIVAL_BUCKET_MS, ARRIVAL_BUCKETS);
@@ -282,13 +321,34 @@ export async function loadLiveEvent(event: EventForRow, canManage: boolean, now:
     started: start <= now,
     confirmed,
     checkedIn,
-    arrivals: arrivals.map((count, index) => ({ label: new Date(arrivalsStart.getTime() + index * ARRIVAL_BUCKET_MS), count })),
+    arrivals: showAttendance ? arrivals.map((count, index) => ({ label: new Date(arrivalsStart.getTime() + index * ARRIVAL_BUCKET_MS), count })) : [],
     door: door.map((rsvp) => ({ key: rsvp.id, who: displayName(rsvp), at: rsvp.checkedInAt as Date })),
     onStage: {
       now: stage.now ? { title: stage.now.title, start: stage.now.start, end: stage.now.end } : null,
       next: stage.next ? { title: stage.next.title, start: stage.next.start } : null,
     },
   };
+}
+
+/**
+ * The attendee data this person may see in the given organisations: their
+ * role in each, plus their collaborator grants on events and series of the
+ * organisations where they are only a MEMBER (owners and admins need none).
+ */
+export async function loadAttendeeScope(userId: string, memberships: ScopeMembership[]): Promise<AttendeeScope> {
+  const memberOnlyOrgIds = memberships.filter((membership) => !isOrgAdmin(membership.role)).map((membership) => membership.organisationId);
+  const grants = memberOnlyOrgIds.length
+    ? await prisma.eventCollaborator.findMany({
+        where: { userId, OR: [{ event: { organisationId: { in: memberOnlyOrgIds } } }, { series: { organisationId: { in: memberOnlyOrgIds } } }] },
+        select: { eventId: true, eventSeriesId: true, permissions: true },
+      })
+    : [];
+  return buildAttendeeScope(memberships, grants);
+}
+
+/** A stat card for a number this person may not see: no value and no chart. */
+export function withheldStat(label: string, tone: HomeStat["tone"]): HomeStat {
+  return { label, value: "—", hint: "Not shown for your role", levels: [], tone };
 }
 
 export async function getDashboardHome(userId: string, now = new Date()): Promise<DashboardHome> {
@@ -302,9 +362,12 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
   const adminOrganisations = memberships.filter((membership) => isOrgAdmin(membership.role)).map((membership) => ({ slug: membership.organisation.slug, name: membership.organisation.name }));
 
   const memberEvent = { organisationId: { in: orgIds } } satisfies Prisma.EventWhereInput;
-  const memberRsvp = {
-    OR: [{ event: { organisationId: { in: orgIds } } }, { eventInstance: { series: { organisationId: { in: orgIds } } } }],
-  } satisfies Prisma.RSVPWhereInput;
+  // Attendee data is narrower than the event lists: see the header comment.
+  const scope = await loadAttendeeScope(userId, memberships.map((membership) => ({ role: membership.role, organisationId: membership.organisation.id })));
+  const signupRsvp = registrationRsvpWhere(scope);
+  const checkInRsvp = checkInRsvpWhere(scope);
+  const numbersEvent = registrationEventWhere(scope);
+  const adminEvent = { organisationId: { in: adminOrgIds } } satisfies Prisma.EventWhereInput;
   const weekAgo = new Date(now.getTime() - 7 * DAY_MS);
   const twoWeeksAgo = new Date(now.getTime() - 14 * DAY_MS);
   const dayAgo = new Date(now.getTime() - DAY_MS);
@@ -359,26 +422,27 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
       take: 500,
       select: { event: { select: { id: true, organisation: { select: { slug: true } } } }, eventInstance: { select: { series: { select: { id: true, organisation: { select: { slug: true } } } } } } },
     }),
-    prisma.rSVP.findMany({ where: { ...memberRsvp, createdAt: { gte: weekAgo } }, select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: SAMPLE_LIMIT }),
-    prisma.rSVP.count({ where: { ...memberRsvp, createdAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
-    prisma.rSVP.findMany({ where: { ...memberRsvp, checkedInAt: { gte: weekAgo } }, select: { checkedInAt: true }, orderBy: { checkedInAt: "desc" }, take: SAMPLE_LIMIT }),
-    prisma.rSVP.count({ where: { ...memberRsvp, checkedInAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
-    prisma.eventFeedbackResponse.findMany({ where: { submittedAt: { gte: weekAgo }, form: { event: memberEvent } }, select: { submittedAt: true }, orderBy: { submittedAt: "desc" }, take: SAMPLE_LIMIT }),
-    prisma.eventFeedbackResponse.count({ where: { submittedAt: { gte: twoWeeksAgo, lt: weekAgo }, form: { event: memberEvent } } }),
+    prisma.rSVP.findMany({ where: { ...signupRsvp, createdAt: { gte: weekAgo } }, select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: SAMPLE_LIMIT }),
+    prisma.rSVP.count({ where: { ...signupRsvp, createdAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    prisma.rSVP.findMany({ where: { ...checkInRsvp, checkedInAt: { gte: weekAgo } }, select: { checkedInAt: true }, orderBy: { checkedInAt: "desc" }, take: SAMPLE_LIMIT }),
+    prisma.rSVP.count({ where: { ...checkInRsvp, checkedInAt: { gte: twoWeeksAgo, lt: weekAgo } } }),
+    prisma.eventFeedbackResponse.findMany({ where: { submittedAt: { gte: weekAgo }, form: { event: numbersEvent } }, select: { submittedAt: true }, orderBy: { submittedAt: "desc" }, take: SAMPLE_LIMIT }),
+    prisma.eventFeedbackResponse.count({ where: { submittedAt: { gte: twoWeeksAgo, lt: weekAgo }, form: { event: numbersEvent } } }),
     prisma.rSVP.findMany({
-      where: memberRsvp,
+      where: signupRsvp,
       orderBy: { createdAt: "desc" },
       take: 8,
       select: { id: true, status: true, createdAt: true, guestName: true, user: { select: { name: true } }, event: { select: { title: true, timezone: true } }, eventInstance: { select: { series: { select: { title: true, timezone: true } } } } },
     }),
     prisma.rSVP.findMany({
-      where: { ...memberRsvp, checkedInAt: { not: null } },
+      where: { ...checkInRsvp, checkedInAt: { not: null } },
       orderBy: { checkedInAt: "desc" },
       take: 8,
       select: { id: true, checkedInAt: true, guestName: true, user: { select: { name: true } }, event: { select: { title: true, timezone: true } }, eventInstance: { select: { series: { select: { title: true, timezone: true } } } } },
     }),
+    // Who sent feedback is for owners and admins only.
     prisma.eventFeedbackResponse.findMany({
-      where: { form: { event: memberEvent } },
+      where: { form: { event: adminEvent } },
       orderBy: { submittedAt: "desc" },
       take: 8,
       select: { id: true, submittedAt: true, rsvp: { select: { guestName: true, user: { select: { name: true } } } }, form: { select: { event: { select: { title: true, timezone: true } } } } },
@@ -396,24 +460,25 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
     prisma.eventInstance.findMany({ where: { startDateTime: { gte: now, lt: new Date(now.getTime() + 7 * DAY_MS) }, series: { organisationId: { in: orgIds }, status: { in: LISTED } } }, select: { startDateTime: true }, take: 500 }),
   ]);
 
-  // RSVP counts for every event and series date shown in a list.
+  // RSVP counts for the listed events and series dates whose numbers this person may see.
+  const seesInstance = (instance: InstanceForRow) => seesSeriesRegistrations(scope, { id: instance.series.id, organisationId: instance.series.organisationId });
   const counts = await loadRsvpCounts(
-    [...upcomingEvents, ...draftEvents, ...pastEvents].map((event) => event.id),
-    upcomingInstances.map((instance) => instance.id),
+    [...upcomingEvents, ...draftEvents, ...pastEvents].filter((event) => seesEventRegistrations(scope, event)).map((event) => event.id),
+    upcomingInstances.filter(seesInstance).map((instance) => instance.id),
   );
   const manages = (organisationId: string) => adminOrgIds.includes(organisationId);
-  const eventRow = (event: EventForRow) => toEventRow(event, counts, manages(event.organisationId));
+  const eventRow = (event: EventForRow) => toEventRow(event, counts, manages(event.organisationId), seesEventRegistrations(scope, event));
 
-  const upcoming = [...upcomingEvents.map(eventRow), ...upcomingInstances.map((instance) => toInstanceRow(instance, counts, manages(instance.series.organisationId)))]
+  const upcoming = [...upcomingEvents.map(eventRow), ...upcomingInstances.map((instance) => toInstanceRow(instance, counts, manages(instance.series.organisationId), seesInstance(instance)))]
     .sort((a, b) => a.dateBlock.start.getTime() - b.dateBlock.start.getTime())
     .slice(0, LIST_LIMIT);
 
   // Next up: the soonest one-off event (series dates stay in the list).
   const nextEvent = upcomingEvents.find((event) => event.startDateTime > now) ?? null;
-  const next = nextEvent ? await loadNextUp(nextEvent, counts, adminOrgIds.includes(nextEvent.organisationId), now) : null;
+  const next = nextEvent ? await loadNextUp(nextEvent, counts, adminOrgIds.includes(nextEvent.organisationId), now, seesEventRegistrations(scope, nextEvent)) : null;
 
   // Event-day mode.
-  const live = liveCandidate ? await loadLiveEvent(liveCandidate, adminOrgIds.includes(liveCandidate.organisationId), now) : null;
+  const live = liveCandidate ? await loadLiveEvent(liveCandidate, adminOrgIds.includes(liveCandidate.organisationId), now, seesEventCheckIns(scope, liveCandidate)) : null;
 
   // Needs you (managers only).
   const pendingApprovals = pendingRsvps.length;
@@ -444,9 +509,15 @@ export async function getDashboardHome(userId: string, now = new Date()): Promis
       levels: toDotLevels(forwardDailyCounts([...weekAheadEvents, ...weekAheadInstances].map((item) => item.startDateTime), now)),
       tone: "ink",
     },
-    { label: "Sign-ups this week", value: sum(signupsWeek), hint: weekOverWeek(sum(signupsWeek), signupsPrevWeek) ?? "No sign-ups yet", levels: toDotLevels(signupsWeek), tone: "marigold" },
-    { label: "Check-ins this week", value: sum(checkInsWeek), hint: weekOverWeek(sum(checkInsWeek), checkInsPrevWeek) ?? "No check-ins yet", levels: toDotLevels(checkInsWeek), tone: "success" },
-    { label: "Feedback this week", value: sum(feedbackWeek), hint: weekOverWeek(sum(feedbackWeek), feedbackPrevWeek) ?? "No responses yet", levels: toDotLevels(feedbackWeek), tone: "amber" },
+    hasRegistrationScope(scope)
+      ? { label: "Sign-ups this week", value: sum(signupsWeek), hint: weekOverWeek(sum(signupsWeek), signupsPrevWeek) ?? "No sign-ups yet", levels: toDotLevels(signupsWeek), tone: "marigold" }
+      : withheldStat("Sign-ups this week", "marigold"),
+    hasCheckInScope(scope)
+      ? { label: "Check-ins this week", value: sum(checkInsWeek), hint: weekOverWeek(sum(checkInsWeek), checkInsPrevWeek) ?? "No check-ins yet", levels: toDotLevels(checkInsWeek), tone: "success" }
+      : withheldStat("Check-ins this week", "success"),
+    hasEventRegistrationScope(scope)
+      ? { label: "Feedback this week", value: sum(feedbackWeek), hint: weekOverWeek(sum(feedbackWeek), feedbackPrevWeek) ?? "No responses yet", levels: toDotLevels(feedbackWeek), tone: "amber" }
+      : withheldStat("Feedback this week", "amber"),
   ];
 
   // Activity: sign-ups, check-ins and feedback, newest first.

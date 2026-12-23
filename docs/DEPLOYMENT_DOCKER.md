@@ -160,9 +160,11 @@ docker run --rm \
   node scripts/verify-production-schema.mjs
 ```
 
-The migrator image includes `scripts/verify-production-schema.mjs` and
-`scripts/check-instance-secrets.mjs`, so both can run with exactly the
-application's environment file.
+The migrator image includes `scripts/verify-production-schema.mjs`,
+`scripts/check-instance-secrets.mjs` and the one-off
+`scripts/clear-invalid-upload-urls.mjs` (see
+[Production release](PRODUCTION_RELEASE.md#upload-url-clean-up)), so they can
+run with exactly the application's environment file.
 
 Start the application on a loopback-only port when the reverse proxy runs on
 the host:

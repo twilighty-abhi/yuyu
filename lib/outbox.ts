@@ -4,6 +4,7 @@ import { EventStatus, OutboxStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
+import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
 import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
@@ -657,7 +658,7 @@ type BroadcastEvent = {
   organisation: { name: string; slug: string; logoUrl: string | null };
 };
 
-function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string | null; ticketUrl?: string | null }) {
+function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string | null; ticketUrl?: string | null; feedbackTicketToken?: string | null }) {
   const eventUrl = broadcastEventUrl(event.organisation.slug, event.slug);
   return {
     name: recipient.name,
@@ -666,7 +667,12 @@ function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string
     location: event.isOnline ? "Online" : (event.location.trim() || "the venue"),
     eventUrl,
     ticketLink: recipient.ticketUrl ?? eventUrl,
-    feedbackUrl: broadcastFeedbackUrl(event.organisation.slug, event.slug),
+    // A confirmed guest's own feedback link carries their ticket token (already
+    // in this email as the ticket link): it opens invite-only feedback and
+    // issues the certificate without asking for an address.
+    feedbackUrl: recipient.feedbackTicketToken
+      ? `${broadcastFeedbackUrl(event.organisation.slug, event.slug)}?t=${encodeURIComponent(recipient.feedbackTicketToken)}`
+      : broadcastFeedbackUrl(event.organisation.slug, event.slug),
     scheduleUrl: broadcastScheduleUrl(event.organisation.slug, event.slug),
     organisation: event.organisation.name,
   };
@@ -746,7 +752,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1010,6 +1016,13 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           recipientName: link.rsvp.user?.name?.trim() || link.rsvp.guestName?.trim() || undefined,
           messageId: stableMessageId,
         });
+      } else if (message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND) {
+        const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId);
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "drop") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === "results-published") {
         const payload = asResultsPublishedPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1145,6 +1158,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           : {
               name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
               ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
+              feedbackTicketToken: rsvp.status === RsvpStatus.CONFIRMED ? rsvp.checkInToken : null,
             });
         const bodyHtml = renderBroadcastHtml(broadcast.body, variables);
         await sendEventBroadcast({

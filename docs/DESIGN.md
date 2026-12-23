@@ -417,7 +417,7 @@ Phone-first. Heading "You're in, {firstName}!" (display, 34px). Stub card `r-2xl
 
 ### 5.3 Dashboard home & lists
 
-Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every number comes from a real query scoped to the person's memberships.
+Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every number comes from a real query scoped to the person's memberships. Attendee numbers and names are shown per event only to people who may see them on the event dashboard (owners and admins, `MANAGE_REGISTRATIONS`, and `CHECK_IN` for check-in data; see [Permissions](PERMISSIONS.md#dashboard-home-and-organisation-overview)). For anyone else a row has no status chip or meter, Next up and Event day show the event and programme only, a stat card shows "—" with "Not shown for your role", and Activity stays empty.
 
 - **Greeting:** a dot face (Happy normally, Cheering during an event, Sleepy when nothing is planned), a time-of-day greeting in the viewer's timezone, and one sentence built from real numbers ("Demo Summit is tomorrow, and 12 people signed up in the last day.").
 - **Needs you:** one warning callout for pending approvals and drafts, only from organisations the person manages (OWNER/ADMIN). The sidebar shows the same approval count as a badge per organisation.
@@ -436,12 +436,12 @@ Built in `app/dashboard/(home)/page.tsx` from `lib/dashboardHome.ts`; every numb
 - **Stats:** upcoming events, sign-ups over 30 days, turnout (checked in ÷ going over the last five events) and feedback over 30 days. No invented scores.
 - **Events:** link tabs Upcoming (default) / Drafts (managers) / Past, a GET search (`?q=`), "Show more" (`?show=n`), privacy and status chips, a fill meter, and quick Check-in and Copy link actions. Past rows show "34 of 40 came" and feedback. No countdown timers.
 - **Series** (`#series`) with the recurrence in words and the next date; **Team** with member initials, a role breakdown and Invite (owners).
-- **Roles:** members see no management links, check-in or pending-approval counts; rows are not links for them.
+- **Roles:** members see no management links, check-in or pending-approval counts; rows are not links for them. Without a grant they also see no registration, check-in, turnout or feedback numbers and no attendee names, exactly as on the home page.
 - **New organisation:** with no events and no series, a four-step checklist (profile, first event, team, public page) replaces the page.
 
 ### 5.4 Event dashboard tabs
 
-Eight tabs: Overview, Guests (People · Invites), Event page (Details · Page & programme · Registration form), Emails, Check-in, Feedback, Analytics, and Settings. Deep links use `?tab=` and `?sub=`. A ninth tab, **Judging** (between Check-in and Feedback), appears only on events that use hackathon judging ([Hackathon](HACKATHON.md)); until then its on switch sits in Settings, so ordinary events keep eight tabs.
+Eight tabs: Overview, Guests (People · Invites), Event page (Details · Page & programme · Registration form), Emails, Check-in, Feedback, Analytics, and Settings. Deep links use `?tab=` and `?sub=`. Only the active tab is rendered on the server (`lib/eventDashboard/tabs.ts`): a click switches the tab bar at once, shows a skeleton in the panel, and navigates to the new `?tab=` so the server renders that panel. A ninth tab, **Judging** (between Check-in and Feedback), appears only on events that use hackathon judging ([Hackathon](HACKATHON.md)); until then its on switch sits in Settings, so ordinary events keep eight tabs.
 
 - **Overview:** a readiness checklist whose **Publish event** button sets the event Live and releases its public page in one step (`publishEvent`), so the page, sign-ups and short link work at once.
 - **Guests:** every list is paged on the server, never capped in the browser. People: 50 at a time with **Load more**, chip counts for the whole event under the current search, and **Export CSV** / **Export emails** for every match of the filters (disabled, with a reason, when nothing matches). Teams, Judging → Submissions and Judging → Results have the same **Export CSV** (secondary button, download icon) for the view showing. Feedback → individual responses: numbered pages of 25 with the shared pager. Invites: numbered pages of 50 (`PageNumberPager` in `components/ui`, the Discover pager as buttons, shared with Judging → Results) with an email search and "Showing 1–50 of N". Move to team: a searchable radio list of teams with room, 20 at a time with **Show more**. On the check-in desk, "Guests for <list>" pages 100 at a time with server search and chip counts.

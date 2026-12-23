@@ -23,6 +23,8 @@ export const feedbackSettingsSchema = z.object({
   title: z.string().trim().min(1).max(120),
   thankYouMessage: z.string().trim().min(1).max(500),
   certificateEnabled: z.boolean(),
+  /** Certificates only for guests who checked in. Omitted (the mobile app) keeps the saved value. */
+  certificateRequiresCheckIn: z.boolean().optional(),
   certificateTemplate: certificateTemplateInputSchema.nullable().optional(),
 }).strict();
 
@@ -59,7 +61,10 @@ export async function saveFeedbackSettingsWithAccess(access: FeedbackAccess, inp
   if (parsed.data.certificateTemplate && !await certificateImagesAreOwned(parsed.data.certificateTemplate, context.organisation.id)) {
     return { ok: false, error: "Choose certificate images uploaded by this organisation." };
   }
-  const certificateData = parsed.data.certificateTemplate === undefined ? {} : { certificateTemplate: parsed.data.certificateTemplate ?? Prisma.DbNull };
+  const certificateData = {
+    ...(parsed.data.certificateTemplate === undefined ? {} : { certificateTemplate: parsed.data.certificateTemplate ?? Prisma.DbNull }),
+    ...(parsed.data.certificateRequiresCheckIn === undefined ? {} : { certificateRequiresCheckIn: parsed.data.certificateRequiresCheckIn }),
+  };
   const result = await prisma.$transaction(async (tx) => {
     const existing = await tx.eventFeedbackForm.findUnique({ where: { eventId: context.event.id }, select: { id: true } });
     if (existing) await tx.$queryRaw`SELECT "id" FROM "EventFeedbackForm" WHERE "id" = ${existing.id} FOR UPDATE`;
@@ -69,7 +74,7 @@ export async function saveFeedbackSettingsWithAccess(access: FeedbackAccess, inp
       if (fieldCount === 0) return { error: "Add at least one feedback question before opening the form." } as const;
     }
     const saved = await tx.eventFeedbackForm.upsert({ where: { eventId: context.event.id }, create: { eventId: context.event.id, isOpen: parsed.data.isOpen, title: parsed.data.title, thankYouMessage: parsed.data.thankYouMessage, certificateEnabled: parsed.data.certificateEnabled, ...certificateData }, update: { isOpen: parsed.data.isOpen, title: parsed.data.title, thankYouMessage: parsed.data.thankYouMessage, certificateEnabled: parsed.data.certificateEnabled, ...certificateData } });
-    await recordAuditEvent({ action: "FEEDBACK_FORM_UPDATED", actorUserId: context.userId, organisationId: context.organisation.id, targetType: "EventFeedbackForm", targetId: saved.id, metadata: { eventId: context.event.id, isOpen: saved.isOpen, certificateEnabled: saved.certificateEnabled }, client: tx });
+    await recordAuditEvent({ action: "FEEDBACK_FORM_UPDATED", actorUserId: context.userId, organisationId: context.organisation.id, targetType: "EventFeedbackForm", targetId: saved.id, metadata: { eventId: context.event.id, isOpen: saved.isOpen, certificateEnabled: saved.certificateEnabled, certificateRequiresCheckIn: saved.certificateRequiresCheckIn }, client: tx });
     return { form: saved } as const;
   });
   if ("error" in result && typeof result.error === "string") return { ok: false, error: result.error };

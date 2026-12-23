@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { DotFace } from "@/components/brand/DotFace";
-import { ArrowLeft, ArrowUpRight, CalendarPlus, Check, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, CalendarPlus, Check, MessageSquare, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
@@ -121,6 +121,7 @@ export default async function TicketPage({ params }: Props) {
           soloPolicy: true,
           status: true,
           submissionsEnabled: true,
+          feedbackForm: { select: { isOpen: true } },
           page: { select: { accentColor: true, isPublished: true } },
           organisation: { select: { slug: true, name: true } },
         },
@@ -300,6 +301,12 @@ export default async function TicketPage({ params }: Props) {
     submissionSection = <TicketSubmissionCard ticketToken={rsvp.checkInToken} mode={{ kind: "not-live", offline: rsvp.event.status === "HIDDEN" }} />;
   }
 
+  // The guest's personal feedback link: their ticket token opens the form even
+  // for an invite-only event and issues the certificate without an address.
+  const feedbackHref = confirmed && rsvp.event?.status === "PUBLISHED" && rsvp.event.feedbackForm?.isOpen && eventSlug
+    ? `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(eventSlug)}/feedback?t=${encodeURIComponent(rsvp.checkInToken)}`
+    : null;
+
   const ticketMain = (
     <>
       <header className="bg-accent px-6 py-5 text-on-accent">
@@ -402,6 +409,15 @@ export default async function TicketPage({ params }: Props) {
         {teamSection}
 
         {submissionSection}
+
+        {feedbackHref ? (
+          <Button asChild variant="secondary" size="lg" fullWidth>
+            <a href={feedbackHref}>
+              <MessageSquare aria-hidden className="size-[18px]" />
+              Give feedback
+            </a>
+          </Button>
+        ) : null}
 
         {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !isCrew ? (
           <HideAfterLiveCheckIn>

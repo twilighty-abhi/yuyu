@@ -31,6 +31,7 @@ import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { recordAuditEvent } from "@/lib/audit";
 import { z } from "zod";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 
@@ -291,6 +292,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
     return { ok: false, error: "Start time must be now or in the future." };
   }
   if (endDateTime <= startDateTime) return { ok: false, error: "End must be after start." };
+  const previousPageLogoUrl = data.pageLogoUrl === undefined ? null : (await prisma.eventPage.findUnique({ where: { eventId: event.id }, select: { logoUrl: true } }))?.logoUrl ?? null;
   const aboutHtml =
     data.pageAboutHtml !== undefined
       ? sanitizeRichText(data.pageAboutHtml)
@@ -468,6 +470,8 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
     if (data.status !== saved.previousStatus && (data.status === EventStatus.PUBLISHED || data.status === EventStatus.CANCELLED)) {
       emitWebhookEvent({ type: data.status === EventStatus.PUBLISHED ? "event.published" : "event.cancelled", eventId: event.id, previousStatus: saved.previousStatus });
     }
+    // Replaced or removed images stop being served (lib/uploadCleanup.ts).
+    await releaseUploads([event.coverImageUrl, previousPageLogoUrl], [data.coverImageUrl || null, data.pageLogoUrl || null]);
     revalidateEventPaths(org.slug, event.slug, event.id);
     return { ok: true };
   } catch {
@@ -511,20 +515,20 @@ export async function deleteEvent(input: unknown): Promise<ActionResult> {
 
   const slug = event.slug;
   try {
-    await prisma.event.delete({ where: { id: event.id } });
-    await recordAuditEvent({
-      action: "EVENT_DELETED",
-      actorUserId: session.user.id,
-      organisationId: org.id,
-      targetType: "Event",
-      targetId: event.id,
-    });
+    // One batch transaction (no interactive timeout: a large event cascades
+    // many rows), so the audit record exists exactly when the delete happened.
+    await prisma.$transaction([
+      prisma.event.delete({ where: { id: event.id } }),
+      prisma.auditEvent.create({
+        data: { action: "EVENT_DELETED", actorUserId: session.user.id, organisationId: org.id, targetType: "Event", targetId: event.id },
+      }),
+    ]);
     revalidatePath(`/${org.slug}`);
     revalidatePath(`/${org.slug}/${slug}`);
     revalidatePath(`/dashboard/${org.slug}`);
     return { ok: true };
   } catch {
-    console.error("[event] slug update failed");
+    console.error("[event] deletion failed");
     return { ok: false, error: "Could not delete event." };
   }
 }
@@ -596,7 +600,7 @@ export async function updateEventSlug(
     revalidateEventPaths(org.slug, slug, event.id);
     return { ok: true, data: { slug } };
   } catch {
-    console.error("[event] deletion failed");
+    console.error("[event] slug update failed");
     return { ok: false, error: "Could not update event URL." };
   }
 }

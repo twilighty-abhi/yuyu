@@ -9,6 +9,7 @@ import { releaseUploads } from "@/lib/uploadCleanup";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
+import { asksChildren } from "@/lib/childRegistration";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
 
 /**
@@ -274,7 +275,7 @@ export function toGroupFieldRow(field: {
     options: Array.isArray(field.options) ? field.options.filter((value): value is string => typeof value === "string") : [],
     helpText: field.helpText,
     placeholder: field.placeholder,
-    settings: settingsForType(field.type, parseFieldSettings(field.settings)),
+    settings: { ...settingsForType(field.type, parseFieldSettings(field.settings)), ...(asksChildren(field) ? { askChildren: true } : {}) },
     askPer: field.askPer,
   };
 }
@@ -504,6 +505,8 @@ export async function upsertGroupField(ctx: OrganiserGroupContext, groupId: stri
   const { fieldId, label, type, required, helpText, placeholder, askPer } = parsed.data;
   const options = parsed.data.options ?? [];
   const settings = settingsForType(type, parsed.data.settings);
+  // "Also ask children" belongs to "each person" questions only (docs/EVENT_GROUPS.md, "Registering children").
+  if (askPer === GroupQuestionScope.PERSON && parsed.data.settings.askChildren) settings.askChildren = true;
   const meta = fieldTypeMeta(type);
   if (meta.hasOptions && options.length === 0) return fail("Add at least one choice.");
 

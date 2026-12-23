@@ -64,3 +64,67 @@ export function childrenShortOfPlacesMessage(placesLeft: number, children: numbe
   const who = children === 1 ? "you and your child" : `you and your ${children} children`;
   return `${places} left, not enough for ${who}. Register fewer children, or ask the organiser.`;
 }
+
+/** The short note at the top of a form that takes children, so parents see it without opening the full description. */
+export function childrenWelcomeText(limit: number): string {
+  return `You can register your own children in this form (up to ${limit}).`;
+}
+
+/** Shown where the guardian's details would be: the parent's own details are kept for their children. */
+export const GUARDIAN_IS_PARENT_TEXT = "You're recorded as their parent or guardian.";
+
+/* ---------- Event-group questions for children ---------- */
+
+type ScopedQuestion = { key: string; askPer: "PERSON" | "BOOKING"; settings?: unknown };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * An event-group "each person" question is asked of the children a parent
+ * registers only when the organiser ticked "Also ask children"
+ * (`settings.askChildren`, docs/EVENT_GROUPS.md). Off by default, so a
+ * question such as "Which best describes you?" is asked of adults only.
+ * Takes stored settings JSON or parsed settings.
+ */
+export function asksChildren(question: { askPer: string; settings?: unknown }): boolean {
+  return question.askPer === "PERSON" && isRecord(question.settings) && question.settings.askChildren === true;
+}
+
+function showIfKey(settings: unknown): string | null {
+  if (!isRecord(settings) || !isRecord(settings.showIf)) return null;
+  const key = settings.showIf.fieldKey;
+  return typeof key === "string" ? key : null;
+}
+
+/**
+ * The questions a child answers, in order: "each person" questions asked of
+ * children, plus the booking's questions when `withBooking` (the server
+ * validates a child's answers beside them). A question that shows only for
+ * some answers to a question the child is not asked is left out too, so it is
+ * never shown, nor required, without its trigger.
+ */
+export function questionsForChildren<T extends ScopedQuestion>(questions: readonly T[], withBooking = false): T[] {
+  const keys = new Set(questions.map((question) => question.key));
+  const kept = new Set<string>();
+  const result: T[] = [];
+  for (const question of questions) {
+    const asked = question.askPer === "BOOKING" ? withBooking : asksChildren(question);
+    if (!asked) continue;
+    const trigger = showIfKey(question.settings);
+    if (trigger && keys.has(trigger) && !kept.has(trigger)) continue;
+    kept.add(question.key);
+    result.push(question);
+  }
+  return result;
+}
+
+/**
+ * The question whose answer is the parent's phone, kept as the guardian phone
+ * on their children's passes: the first phone question that always shows.
+ * When the group has one, the parent is never asked for their phone again.
+ */
+export function parentPhoneQuestion<T extends { type: string; settings?: unknown }>(questions: readonly T[]): T | null {
+  return questions.find((question) => question.type === "PHONE" && !showIfKey(question.settings)) ?? null;
+}

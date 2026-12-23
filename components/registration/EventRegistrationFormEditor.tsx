@@ -13,7 +13,7 @@ import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuar
 import { deleteEventRegistrationField, reorderEventRegistrationFields, upsertEventRegistrationField } from "@/app/actions/registration-form";
 import { deleteGroupFieldAction, reorderGroupFieldsAction, upsertGroupFieldAction } from "@/app/actions/event-groups";
 import { QUESTION_SCOPE_LABELS } from "@/lib/eventGroupRules";
-import { SegmentedControl } from "@/components/ui/choice";
+import { CheckboxField, SegmentedControl } from "@/components/ui/choice";
 import { fieldTypeMeta, type FieldSettings, type QuestionTemplate } from "@/lib/registrationFields";
 import { AddQuestionPanel } from "./AddQuestionPanel";
 import { FieldTypeIcon } from "./FieldTypeIcon";
@@ -65,6 +65,9 @@ type Editing = {
   /** Event-group questions only; kept beside the draft so the shared builder model is unchanged. */
   askPer: GroupQuestionScope;
   originalAskPer: GroupQuestionScope;
+  /** Event-group "each person" questions only: also ask the children a parent registers (settings.askChildren). */
+  askChildren: boolean;
+  originalAskChildren: boolean;
 };
 
 type SaveExtra = { fieldId?: string; key?: string; askPer?: GroupQuestionScope };
@@ -166,7 +169,7 @@ export function EventRegistrationFormEditor(props: EditorProps) {
   const addButton = useRef<HTMLButtonElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
 
-  const dirty = editing ? !draftsEqual(editing.draft, editing.original) || editing.askPer !== editing.originalAskPer : false;
+  const dirty = editing ? !draftsEqual(editing.draft, editing.original) || editing.askPer !== editing.originalAskPer || editing.askChildren !== editing.originalAskChildren : false;
   useUnsavedChangesGuard(dirty);
 
   useEffect(() => {
@@ -238,14 +241,15 @@ export function EventRegistrationFormEditor(props: EditorProps) {
     if (!confirmDiscard()) return;
     const draft = draftFromField(field);
     const askPer = field.askPer ?? DEFAULT_ASK_PER;
-    setEditing({ id: field.id, draft, original: draft, errors: {}, askPer, originalAskPer: askPer });
+    const askChildren = field.settings.askChildren === true;
+    setEditing({ id: field.id, draft, original: draft, errors: {}, askPer, originalAskPer: askPer, askChildren, originalAskChildren: askChildren });
     setFocusRequest({ target: "label" });
   }
 
   function pickType(type: RegistrationFieldType) {
     if (!confirmDiscard()) return;
     const draft = newDraft(type);
-    setEditing({ id: NEW_ID, draft, original: draft, errors: {}, askPer: DEFAULT_ASK_PER, originalAskPer: DEFAULT_ASK_PER });
+    setEditing({ id: NEW_ID, draft, original: draft, errors: {}, askPer: DEFAULT_ASK_PER, originalAskPer: DEFAULT_ASK_PER, askChildren: false, originalAskChildren: false });
     setAddOpen(false);
     setFocusRequest({ target: "label" });
   }
@@ -267,7 +271,8 @@ export function EventRegistrationFormEditor(props: EditorProps) {
     }
     const current = editing;
     const isNew = current.id === NEW_ID;
-    const question = result.value;
+    // "Also ask children" rides in the settings, for "each person" group questions only.
+    const question = isGroup && current.askPer === "PERSON" && current.askChildren ? { ...result.value, settings: { ...result.value.settings, askChildren: true } } : result.value;
     const askPer = isGroup ? { askPer: current.askPer } : {};
     startTransition(async () => {
       const res = await upsert(question, isNew ? { ...askPer } : { fieldId: current.id, ...askPer });
@@ -467,6 +472,14 @@ export function EventRegistrationFormEditor(props: EditorProps) {
                 options={(["PERSON", "BOOKING"] as const).map((value) => ({ value, label: QUESTION_SCOPE_LABELS[value] }))}
                 className="self-start"
               />
+              {editing.askPer === "PERSON" ? (
+                <CheckboxField
+                  checked={editing.askChildren}
+                  onCheckedChange={(value) => setEditing((current) => (current ? { ...current, askChildren: value === true } : current))}
+                  label="Also ask children"
+                  description="Ask this of children a parent registers too. Leave it off for questions meant for adults, such as their job."
+                />
+              ) : null}
             </div>
           ) : undefined
         }

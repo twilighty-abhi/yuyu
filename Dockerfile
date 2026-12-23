@@ -19,7 +19,10 @@ RUN npm ci
 # Production dependencies only, for the migration image. The Prisma CLI is a
 # production dependency (package.json) because this image runs it against the
 # production database. Everything installed here is what `npm audit --omit=dev`
-# checks in CI; lint, test and build tooling is left out.
+# checks in CI; lint, test and build tooling is left out. `--omit=optional`
+# also leaves out packages that are only optional peers of production
+# packages (TypeScript for Prisma, Playwright for Next.js) and the platform
+# binaries of sharp and Next.js, none of which this image runs.
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS migrator-deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
@@ -27,7 +30,7 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 # `npm ci` runs the Prisma postinstall hook, which needs the schema available.
 COPY prisma/schema.prisma ./prisma/schema.prisma
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --omit=optional
 
 # A small, purpose-built target for CI/CD or Helm pre-upgrade migration Jobs.
 # Build and publish this target separately from the application runtime image.

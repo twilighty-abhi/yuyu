@@ -9,6 +9,8 @@ import { Callout, Chip } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/field";
 import { CheckboxCard, CheckboxField, Radio, RadioGroup } from "@/components/ui/choice";
 import { RegistrationQuestions, focusQuestion, useRegistrationAnswers } from "@/components/rsvp/QuestionField";
+import { PhoneNumberInput } from "@/components/rsvp/PhoneNumberInput";
+import { isValidInternationalPhone, normalizeInternationalPhone, phoneFormatError } from "@/lib/phone";
 import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import { bookGroupPassesAction } from "@/app/actions/group-passes";
@@ -193,8 +195,8 @@ function MinorFields({ question, minorAgeLimit, state, onChange, problems }: {
             </Field>
           </div>
           <div data-question-key="__guardianPhone">
-            <Field label="Parent or guardian's phone" required helperText="Include the country code, like +44 7700 900123." error={problems.guardianPhone}>
-              <Input type="tel" inputMode="tel" value={state.guardianPhone} maxLength={40} autoComplete="off" onChange={(event) => onChange({ guardianPhone: event.target.value })} />
+            <Field label="Parent or guardian's phone" required error={problems.guardianPhone}>
+              <PhoneNumberInput value={state.guardianPhone} fieldLabel="Parent or guardian's phone" autoComplete="off" onChange={(guardianPhone) => onChange({ guardianPhone })} />
             </Field>
           </div>
         </div>
@@ -216,7 +218,9 @@ function minorProblems(state: MinorState, minorAgeLimit: number): PersonProblems
   if (!state.isMinor) next.minor = `Say whether this person is under ${minorAgeLimit}.`;
   if (state.isMinor === "yes") {
     if (!state.guardianName.trim()) next.guardianName = "Enter the parent or guardian's name.";
-    if (!state.guardianPhone.trim()) next.guardianPhone = "Enter the parent or guardian's phone number.";
+    const phone = normalizeInternationalPhone(state.guardianPhone);
+    if (!phone) next.guardianPhone = "Enter the parent or guardian's phone number.";
+    else if (!isValidInternationalPhone(phone)) next.guardianPhone = phoneFormatError(phone);
   }
   return next;
 }
@@ -611,8 +615,8 @@ export function GroupRegistrationForm(props: {
 
           {activeChildren.length > 0 && collectMinorDetails ? (
             <div data-question-key="__parentPhone" className="max-w-sm">
-              <Field label="Your phone number" required error={problems.parentPhone} helperText="Kept as the parent's phone on your children's passes. Include the country code, like +91 98765 43210.">
-                <Input type="tel" inputMode="tel" autoComplete="tel" value={parentPhone} maxLength={40} onChange={(event) => setParentPhone(event.target.value)} />
+              <Field label="Your phone number" required error={problems.parentPhone} helperText="Kept as the parent's phone on your children's passes. Choose your country code, or type the full number starting with +.">
+                <PhoneNumberInput value={parentPhone} fieldLabel="Your phone number" autoComplete="tel-national" onChange={setParentPhone} />
               </Field>
             </div>
           ) : null}

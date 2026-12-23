@@ -531,7 +531,9 @@ export async function bookGroupPasses(
   let parentPhone: string | null = null;
   if (childCount > 0 && group.collectMinorDetails) {
     parentPhone = normalizeInternationalPhone(data.guardianPhone);
-    if (!isValidInternationalPhone(parentPhone)) return fail("Enter your phone number, with the country code, so the organisers can reach you about your children.");
+    if (!isValidInternationalPhone(parentPhone)) {
+      return fail(parentPhone.startsWith("+91") ? "Enter a valid 10-digit Indian mobile number, so the organisers can reach you about your children." : "Enter your phone number, with the country code, so the organisers can reach you about your children.");
+    }
   }
 
   let bookingRows: Array<Record<string, unknown> & { fieldId: string }> = [];
@@ -572,7 +574,9 @@ export async function bookGroupPasses(
       if (isMinor) {
         if (!person.guardianName || !isValidAttendeeName(person.guardianName)) return fail(`Enter the name of ${person.name}'s parent or guardian.`);
         const phone = normalizeInternationalPhone(person.guardianPhone);
-        if (!isValidInternationalPhone(phone)) return fail(`Enter a phone number for ${person.name}'s parent or guardian, with the country code.`);
+        if (!isValidInternationalPhone(phone)) {
+          return fail(phone.startsWith("+91") ? `Enter a valid 10-digit Indian mobile number for ${person.name}'s parent or guardian.` : `Enter a phone number for ${person.name}'s parent or guardian, with the country code.`);
+        }
         guardianName = person.guardianName;
         guardianPhone = phone;
         anyMinor = true;

@@ -28,6 +28,7 @@ import {
 } from "../analytics/AnalyticsSections";
 import { arrivalWindows, attendanceOutcomeSentence, busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
 import { NoPermission } from "./shared";
+import { DoorOpsSection } from "../analytics/DoorOpsSection";
 import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
 import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
@@ -150,6 +151,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
             {timeline ? <TimelineCard timeline={timeline} busiest={busiest} lastWeek={lastWeek} /> : null}
           </div>
           {arrivals && sources ? <ArrivalsCard arrivals={arrivals} sources={sources} days={days} returning={returning} going={counts.confirmed} /> : null}
+          <DoorOpsSection ctx={ctx} />
           {outcome || openLists.length > 0 || teams ? (
             <div className="grid gap-5 lg:grid-cols-2">
               {outcome ? <AttendanceOutcomeCard outcome={outcome} sentence={attendanceOutcomeSentence(outcome, checkInStarted)} /> : null}

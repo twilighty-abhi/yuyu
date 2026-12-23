@@ -308,29 +308,33 @@ ms per call. Matching to a judge is unchanged.
 ### Measurements
 
 `tests/perf/measure.perf.ts` → "event dashboard judging tab" renders the
-organiser Judging tab's server data (`loadJudgingDashboard`, the Progress
-tab and the auto-assignment judge list, as `JudgingPanel` does) on the
-seeded hackathon. "Before" is the same build with `main`'s judging cores
-(commit b770fe66); both ran back to back on the test laptop, twice, while
-it carried other work (load average 6 to 50), so read the ranges rather
-than single numbers. `tests/perf/golden.perf.ts` recorded the judging
-outputs with `main`'s cores and found this branch's identical (ranking
-under both methods, every Progress list, the Judges tab, both
+organiser Judging tab's server data (`loadJudgingTab`, what `JudgingPanel`
+renders; before it existed, the dashboard data, the Progress tab and the
+auto-assignment judge list in parallel) on the seeded hackathon. "Before"
+is the same tree with `main`'s judging files (commit 534aac52); both ran
+back to back, twice, seven runs each, on an otherwise idle developer Mac
+(PostgreSQL 16 and Redis local). `tests/perf/golden.perf.ts` recorded the
+judging outputs with `main`'s files and found this branch's identical
+(ranking under both methods, every Progress list, the Judges tab, both
 auto-assignment previews, all judging CSV rows).
 
 | Scenario | Before (ms) | After (ms) | SQL statements before → after |
 | --- | ---: | ---: | ---: |
-| Judging tab, repeated view | 696–1,840 | 57–77 | 68 → 47 |
-| Judging tab, cache empty on every view | 731–844 | 837–937 | 68 → 73 |
-| Results page 3 ("Load more"), repeated | 393–1,343 | 51–57 | 15 → 9 |
-| Progress outliers page, repeated | 453–718 | 50–64 | 16 → 9 |
-| Results page 1 (ranking) | 446–1,086 | 21–32 | 15 → 9 |
-| Award candidates search | 442–592 | 42–50 | 15 → 9 |
-| Judges tab | 151–214 | 40–47 | 17 → 9 |
-| Progress summary (all lists) | 542–923 | 26–46 | 16 → 9 |
+| Judging tab, repeated view | 213–258 | 11–13 | 68 → 29 |
+| Judging tab, cache empty on every view | 219–275 | 190–232 | 69 → 53 |
+| Results page 3 ("Load more"), repeated | 141–159 | 5–15 | 15 → 9 |
+| Progress outliers page, repeated | 173–195 | 13–16 | 16 → 9 |
+| Results page 1 (ranking) | 139–140 | 5–8 | 15 → 9 |
+| Award candidates search | 142–144 | 14–16 | 15 → 9 |
+| Judges tab | 55–60 | 6–7 | 17 → 9 |
+| Progress summary (all lists) | 166–167 | 6–15 | 16 → 9 |
 
-A view after a write computes the aggregates again, at about the cost of
-the "cache empty" row. While judges are scoring, each saved score
+An earlier run of the same scenarios on the loaded test laptop showed the
+same shape at three to six times these times (repeated Judging tab view
+700–1,840 ms before, 57–77 ms after).
+
+A view after a write computes the aggregates again, at the cost of the
+"cache empty" row, which is now a little below `main`. While judges are scoring, each saved score
 invalidates the event's entries, so the cache helps most between bursts of
 judging and once judging is closed, which is when organisers review
 results; concurrent views during scoring still share one computation.

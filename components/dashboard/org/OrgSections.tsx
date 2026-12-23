@@ -138,7 +138,7 @@ function OrgEventRowItem({ row, now }: { row: OrgEventRow; now: Date }) {
         <span className="truncate text-caption text-ink-muted">{row.isDraft ? `Draft · ${when}` : `${when} · ${row.meta}`}</span>
         <span className="flex flex-wrap gap-1.5">
           <Chip size="sm">{row.privacy}</Chip>
-          {row.outcome ? null : <Chip size="sm" tone={row.status.tone}>{row.status.label}</Chip>}
+          {row.outcome || !row.status ? null : <Chip size="sm" tone={row.status.tone}>{row.status.label}</Chip>}
         </span>
       </span>
     </>
@@ -270,7 +270,7 @@ export function OrgSeriesPanel({ base, series, now, action }: { base: string; se
                 </span>
                 <span className="font-bold text-ink">{card.title}</span>
                 <span className="text-caption text-ink-muted">
-                  {card.next ? `Next: ${formatDayShort(card.next.start, card.next.timezone, now)} · ${formatTime(card.next.start, card.next.timezone)} · ${card.next.going} going` : "No upcoming dates"}
+                  {card.next ? `Next: ${formatDayShort(card.next.start, card.next.timezone, now)} · ${formatTime(card.next.start, card.next.timezone)}${card.next.going == null ? "" : ` · ${card.next.going} going`}` : "No upcoming dates"}
                 </span>
               </Link>
             </li>

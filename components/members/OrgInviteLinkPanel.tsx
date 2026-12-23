@@ -12,7 +12,6 @@ import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 
 export type OrgInviteRow = {
   id: string;
-  token: string;
   /** Pre-formatted on the server ("2 days ago") so it hydrates identically. */
   createdLabel: string;
 };
@@ -23,7 +22,9 @@ function lowerFirst(text: string) {
 
 /**
  * Single-use organisation invite links (OWNER/ADMIN only; the actions
- * re-check the role). Only the newest link's URL is ever rendered.
+ * re-check the role). Only a digest of each link is stored, so a link's URL
+ * is shown once, right after it is created in this browser; open links are
+ * listed by creation time for revoking.
  */
 export function OrgInviteLinkPanel(props: {
   organisationSlug: string;
@@ -36,9 +37,9 @@ export function OrgInviteLinkPanel(props: {
   const [pending, startTransition] = useTransition();
   const { showToast } = useToast();
   const [revokeTarget, setRevokeTarget] = useState<OrgInviteRow | null>(null);
-
-  const latest = invites[0] ?? null;
-  const latestUrl = latest ? `${baseUrl}/join/org/${latest.token}` : "";
+  // The link just created here; it cannot be shown again after a reload.
+  const [fresh, setFresh] = useState<{ id: string; url: string } | null>(null);
+  const latestUrl = fresh && invites.some((invite) => invite.id === fresh.id) ? fresh.url : "";
 
   function createLink() {
     startTransition(async () => {
@@ -48,8 +49,9 @@ export function OrgInviteLinkPanel(props: {
         return;
       }
       const { inviteId, token } = res.data as { inviteId: string; token: string };
-      setInvites((prev) => [{ id: inviteId, token, createdLabel: "Just now" }, ...prev]);
-      showToast("Invite link created", "success");
+      setInvites((prev) => [{ id: inviteId, createdLabel: "Just now" }, ...prev]);
+      setFresh({ id: inviteId, url: `${baseUrl}/join/org/${token}` });
+      showToast("Invite link created. Copy it now: it is shown only once.", "success");
       router.refresh();
     });
   }
@@ -65,15 +67,19 @@ export function OrgInviteLinkPanel(props: {
       </div>
 
       <div className="flex flex-col gap-2">
-        <label htmlFor="org-invite-url" className="text-label text-ink">Newest link</label>
+        <label htmlFor="org-invite-url" className="text-label text-ink">New link</label>
         <input
           id="org-invite-url"
           readOnly
           value={latestUrl}
-          placeholder="No open link yet"
+          aria-describedby="org-invite-url-hint"
+          placeholder={invites.length > 0 ? "Create a new link to copy one" : "No open link yet"}
           onFocus={(event) => event.currentTarget.select()}
           className="block min-h-11 w-full min-w-0 truncate rounded-md border border-line bg-canvas px-3.5 font-mono text-[13px] text-ink-secondary placeholder:font-sans placeholder:text-ink-muted"
         />
+        <p id="org-invite-url-hint" className="text-caption text-ink-muted">
+          A link is shown only once, when you create it. Copy it before you leave this page.
+        </p>
         <div className="flex flex-wrap gap-2">
           {latestUrl ? (
             <>

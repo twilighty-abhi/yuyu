@@ -12,6 +12,7 @@ import { enqueueCollaboratorInvite } from "@/lib/outbox";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
 import type { ActionResult } from "./org";
 
 const permissions = z
@@ -36,6 +37,22 @@ async function requireAdmin(orgSlug: string, userId: string) {
   return membership && isOrgAdmin(membership.role) ? org : null;
 }
 
+type TargetInput = { eventId?: string; eventSeriesId?: string };
+
+/** One collaborator row of this event or series, scoped to the organisation. */
+function collaboratorWhere(input: TargetInput & { collaboratorId: string }, organisationId: string) {
+  return {
+    id: input.collaboratorId,
+    ...(input.eventId
+      ? { eventId: input.eventId, event: { organisationId } }
+      : { eventSeriesId: input.eventSeriesId, series: { organisationId } }),
+  };
+}
+
+function collaboratorTarget(input: TargetInput) {
+  return input.eventId ? { eventId: input.eventId } : { eventSeriesId: input.eventSeriesId! };
+}
+
 export async function createEventCollaboratorInvite(input: unknown): Promise<ActionResult<{ token: string; inviteId: string }>> {
   const session = await auth();
   if (!session?.user?.id) return { ok: false, error: "You must be signed in." };
@@ -51,16 +68,19 @@ export async function createEventCollaboratorInvite(input: unknown): Promise<Act
   const token = createEventCollaboratorToken();
   const origin = await getRequestOrigin();
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000);
-  const invite = await prisma.$transaction(async (tx) => {
+  const inviteTarget = parsed.data.eventId ? { eventId: parsed.data.eventId } : { eventSeriesId: parsed.data.eventSeriesId! };
+  const { invite, superseded } = await prisma.$transaction(async (tx) => {
+    // The newest invite for this email and event replaces any earlier unused one.
+    const superseded = await retireCollaboratorInvites(tx, inviteTarget, parsed.data.email.toLowerCase());
     const created = await tx.eventCollaboratorInvite.create({ data: {
-    ...(parsed.data.eventId ? { eventId: parsed.data.eventId } : { eventSeriesId: parsed.data.eventSeriesId }),
+    ...inviteTarget,
     email: parsed.data.email.toLowerCase(), tokenHash: hashEventCollaboratorToken(token), permissions: parsed.data.permissions,
     createdByUserId: session.user.id, expiresAt,
     } });
     await enqueueCollaboratorInvite(tx, { to: parsed.data.email.toLowerCase(), eventTitle: exists.title, inviteUrl: `${origin}/join/event-collaborator/${token}`, expiresAt: expiresAt.toISOString() });
-    return created;
+    return { invite: created, superseded };
   });
-  await recordAuditEvent({ action: "EVENT_COLLABORATOR_INVITED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaboratorInvite", targetId: invite.id });
+  await recordAuditEvent({ action: "EVENT_COLLABORATOR_INVITED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaboratorInvite", targetId: invite.id, ...(superseded ? { metadata: { invitesSuperseded: superseded } } : {}) });
   startOutboxWorker();
   revalidatePath(`/dashboard/${org.slug}`);
   if (parsed.data.eventId) revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}`);
@@ -74,16 +94,17 @@ export async function revokeEventCollaborator(input: unknown): Promise<ActionRes
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid request." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
-  const deleted = await prisma.eventCollaborator.deleteMany({
-    where: {
-      id: parsed.data.collaboratorId,
-      ...(parsed.data.eventId
-        ? { eventId: parsed.data.eventId, event: { organisationId: org.id } }
-        : { eventSeriesId: parsed.data.eventSeriesId, series: { organisationId: org.id } }),
-    },
+  const where = collaboratorWhere(parsed.data, org.id);
+  const invitesRevoked = await prisma.$transaction(async (tx) => {
+    const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });
+    if (!collaborator) return null;
+    const deleted = await tx.eventCollaborator.deleteMany({ where: { id: collaborator.id } });
+    if (!deleted.count) return null;
+    // An older invite still in their inbox must not hand the access back.
+    return retireCollaboratorInvites(tx, collaboratorTarget(parsed.data), collaborator.user.email);
   });
-  if (!deleted.count) return { ok: false, error: "Collaborator not found." };
-  await recordAuditEvent({ action: "EVENT_COLLABORATOR_REVOKED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaborator", targetId: parsed.data.collaboratorId });
+  if (invitesRevoked === null) return { ok: false, error: "Collaborator not found." };
+  await recordAuditEvent({ action: "EVENT_COLLABORATOR_REVOKED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaborator", targetId: parsed.data.collaboratorId, metadata: { invitesRevoked } });
   if (parsed.data.eventId) revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}`);
   revalidatePath("/dashboard");
   return { ok: true };
@@ -95,17 +116,18 @@ export async function updateEventCollaboratorPermissions(input: unknown): Promis
   if (!session?.user?.id || !parsed.success) return { ok: false, error: "Invalid collaborator permissions." };
   const org = await requireAdmin(parsed.data.organisationSlug, session.user.id);
   if (!org) return { ok: false, error: "You do not have permission." };
-  const updated = await prisma.eventCollaborator.updateMany({
-    where: {
-      id: parsed.data.collaboratorId,
-      ...(parsed.data.eventId
-        ? { eventId: parsed.data.eventId, event: { organisationId: org.id } }
-        : { eventSeriesId: parsed.data.eventSeriesId, series: { organisationId: org.id } }),
-    },
-    data: { permissions: parsed.data.permissions },
+  const where = collaboratorWhere(parsed.data, org.id);
+  const invitesRevoked = await prisma.$transaction(async (tx) => {
+    const collaborator = await tx.eventCollaborator.findFirst({ where, select: { id: true, user: { select: { email: true } } } });
+    if (!collaborator) return null;
+    // updatedAt is set explicitly: acceptance refuses invites older than the last change.
+    const updated = await tx.eventCollaborator.updateMany({ where: { id: collaborator.id }, data: { permissions: parsed.data.permissions, updatedAt: new Date() } });
+    if (!updated.count) return null;
+    // An older, broader invite must not silently undo the change.
+    return retireCollaboratorInvites(tx, collaboratorTarget(parsed.data), collaborator.user.email);
   });
-  if (!updated.count) return { ok: false, error: "Collaborator not found." };
-  await recordAuditEvent({ action: "EVENT_COLLABORATOR_PERMISSIONS_UPDATED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaborator", targetId: parsed.data.collaboratorId, metadata: { permissions: parsed.data.permissions.join(",") } });
+  if (invitesRevoked === null) return { ok: false, error: "Collaborator not found." };
+  await recordAuditEvent({ action: "EVENT_COLLABORATOR_PERMISSIONS_UPDATED", actorUserId: session.user.id, organisationId: org.id, targetType: "EventCollaborator", targetId: parsed.data.collaboratorId, metadata: { permissions: parsed.data.permissions.join(","), invitesRevoked } });
   if (parsed.data.eventId) revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}`);
   revalidatePath("/dashboard");
   return { ok: true };

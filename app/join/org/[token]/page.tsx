@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { resolveOrganisationInviteId } from "@/lib/organisationInviteToken";
 import { AcceptInviteButton } from "@/components/invites/AcceptInviteButton";
 import { Chip, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
@@ -14,10 +15,12 @@ export default async function JoinOrganisationPage({ params }: { params: Promise
   const session = await auth();
   const joinUrl = `/join/org/${encodeURIComponent(token)}`;
   if (!session?.user?.id) redirect(`/login?callbackUrl=${encodeURIComponent(joinUrl)}`);
-  const invite = await prisma.organisationInvite.findUnique({
-    where: { token },
+  // Malformed tokens never reach the database; stored invites are looked up by digest.
+  const inviteId = await resolveOrganisationInviteId(prisma, token);
+  const invite = inviteId ? await prisma.organisationInvite.findUnique({
+    where: { id: inviteId },
     select: { usedAt: true, expiresAt: true, role: true, organisation: { select: { name: true, logoUrl: true } } },
-  });
+  }) : null;
   if (!invite || invite.usedAt || (invite.expiresAt && invite.expiresAt <= new Date())) {
     return (
       <div className="mx-auto flex w-full max-w-[440px] flex-col gap-2 rounded-2xl border border-line bg-canvas p-6 text-center shadow-raised sm:p-8">

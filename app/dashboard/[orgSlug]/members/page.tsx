@@ -61,6 +61,19 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
     skip: (memberPage - 1) * MEMBERS_PAGE_SIZE,
     take: MEMBERS_PAGE_SIZE,
   });
+  // Co-organiser grants on this organisation's events end with the membership;
+  // the remove dialog says how many (owners and admins only).
+  const coOrganiserRoles = new Map<string, number>();
+  if (adminView && members.length > 0) {
+    const grants = await prisma.eventCollaborator.findMany({
+      where: {
+        userId: { in: members.map((m) => m.userId) },
+        OR: [{ event: { organisationId: organisation.id } }, { series: { organisationId: organisation.id } }],
+      },
+      select: { userId: true },
+    });
+    for (const grant of grants) coOrganiserRoles.set(grant.userId, (coOrganiserRoles.get(grant.userId) ?? 0) + 1);
+  }
 
   const openInviteWhere = {
     organisationId: organisation.id,
@@ -73,7 +86,8 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
           where: openInviteWhere,
           orderBy: { createdAt: "desc" },
           take: 8,
-          select: { id: true, token: true, createdAt: true },
+          // Only digests are stored: a link is shown once, in the browser that created it.
+          select: { id: true, createdAt: true },
         }),
         prisma.organisationInvite.count({ where: openInviteWhere }),
       ])
@@ -104,7 +118,7 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
     id: m.id,
     userId: m.userId,
     name: m.user.name,
-    ...(adminView ? { email: m.user.email ?? null } : {}),
+    ...(adminView ? { email: m.user.email ?? null, coOrganiserRoles: coOrganiserRoles.get(m.userId) ?? 0 } : {}),
     role: m.role,
     joinedLabel: joinedFormatter.format(m.createdAt),
     isYou: m.userId === membership.userId,
@@ -156,7 +170,6 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
               baseUrl={baseUrl}
               invites={invites.map((invite) => ({
                 id: invite.id,
-                token: invite.token,
                 createdLabel: formatRelativeTime(invite.createdAt, DISPLAY_TIME_ZONE, now),
               }))}
             />

@@ -49,7 +49,7 @@ export function LeaveOrganisationButton({
       <ConfirmationDialog
         open={open}
         title={`Leave ${organisationName}?`}
-        message="You will lose access to its dashboard, events and members straight away. An owner or admin would need to invite you again. Any event co-organiser roles you hold are kept."
+        message="You will lose access to its dashboard, events and members straight away. An owner or admin would need to invite you again. Any co-organiser roles you hold on its events end too."
         confirmLabel="Leave organisation"
         loading={pending}
         onCancel={() => setOpen(false)}

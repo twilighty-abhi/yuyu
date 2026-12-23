@@ -58,7 +58,8 @@ export type Bucket =
   | "attendanceCheckSend"
   | "attendanceCheckSettings"
   | "attendanceCheckLink"
-  | "attendanceCheckReply";
+  | "attendanceCheckReply"
+  | "report";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -181,6 +182,8 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   attendanceCheckLink: { max: 60, windowMs: 10 * 60_000 },
   // Public replies on /attend/{token}, per link and per client address.
   attendanceCheckReply: { max: 10, windowMs: 60_000 },
+  // Post-event PDF reports per signed-in admin: each one reads every registration and feedback answer.
+  report: { max: 10, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

@@ -18,7 +18,9 @@ export function NextUpCard({ next, now }: { next: NonNullable<DashboardHome["nex
   const block = formatDateBlock(next.startDateTime, next.timezone);
   const when = formatRelativeDay(next.startDateTime, next.timezone, now).toUpperCase();
   const names = next.recentNames;
-  const others = Math.max(0, next.confirmed - names.length);
+  // Null for people who may not see this event's registration numbers: the card then shows the event only.
+  const confirmed = next.confirmed;
+  const others = Math.max(0, (confirmed ?? 0) - names.length);
   return (
     <section
       aria-labelledby="home-next-title"
@@ -39,10 +41,11 @@ export function NextUpCard({ next, now }: { next: NonNullable<DashboardHome["nex
           {formatDayLong(next.startDateTime, next.timezone, now)} · {formatTime(next.startDateTime, next.timezone)}
           {next.location ? ` · ${next.location}` : ""}
         </p>
+        {confirmed == null ? null : (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-label text-ink">
-              {next.confirmed} going
+              {confirmed} going
               {next.capacityUnits ? (
                 <span className="font-normal text-ink-muted">
                   {" "}· {next.capacity ? `${next.capacityUnits.used} of ${next.capacity}` : next.capacityUnits.used} {next.capacityUnits.noun}
@@ -53,8 +56,9 @@ export function NextUpCard({ next, now }: { next: NonNullable<DashboardHome["nex
             </p>
             {next.signupsLastDay > 0 ? <Chip tone="success" size="sm">+{next.signupsLastDay} in the last day</Chip> : null}
           </div>
-          {next.capacity ? <DotMeter filled={meterDots(next.capacityUnits?.used ?? next.confirmed, next.capacity, 25)} total={25} color={next.accent} dot={11} className="!gap-[5px]" /> : null}
+          {next.capacity ? <DotMeter filled={meterDots(next.capacityUnits?.used ?? confirmed, next.capacity, 25)} total={25} color={next.accent} dot={11} className="!gap-[5px]" /> : null}
         </div>
+        )}
         {names.length ? (
           <div className="flex items-center gap-3">
             <span className="flex">
@@ -92,9 +96,12 @@ export function NextUpCard({ next, now }: { next: NonNullable<DashboardHome["nex
 /* ---------- Event day ---------- */
 
 export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome["live"]>; now: Date }) {
-  const seats = Math.min(Math.max(live.confirmed, 1), 96);
-  const lit = live.confirmed > 0 ? Math.round((Math.min(live.checkedIn, live.confirmed) / live.confirmed) * seats) : 0;
-  const toCome = Math.max(0, live.confirmed - live.checkedIn);
+  // Null for people who may not see this event's check-in data: the panel then shows the event and the programme only.
+  const showAttendance = live.confirmed != null;
+  const confirmed = live.confirmed ?? 0;
+  const seats = Math.min(Math.max(confirmed, 1), 96);
+  const lit = confirmed > 0 ? Math.round((Math.min(live.checkedIn, confirmed) / confirmed) * seats) : 0;
+  const toCome = Math.max(0, confirmed - live.checkedIn);
   const busiest = Math.max(0, ...live.arrivals.map((bucket) => bucket.count));
   return (
     <div className="flex flex-col gap-5">
@@ -108,12 +115,14 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
           <p className="text-body-ui text-ink-secondary">
             {live.location ? `${live.location} · ` : ""}until {formatTime(live.endDateTime, live.timezone)}
           </p>
-          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-display text-[56px] font-extrabold leading-none text-ink">{live.checkedIn}</span>
-            <span className="text-body text-ink-secondary">
-              of {live.confirmed} checked in{toCome > 0 ? ` · ${toCome} still to come` : ""}
-            </span>
-          </p>
+          {showAttendance ? (
+            <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="font-display text-[56px] font-extrabold leading-none text-ink">{live.checkedIn}</span>
+              <span className="text-body text-ink-secondary">
+                of {confirmed} checked in{toCome > 0 ? ` · ${toCome} still to come` : ""}
+              </span>
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2.5">
             {live.checkInHref ? (
               <Button asChild variant="primary" size="lg">
@@ -130,11 +139,13 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
             ) : null}
           </div>
         </div>
-        <div aria-hidden className="grid w-full max-w-[340px] grid-cols-12 gap-[7px] self-center">
-          {Array.from({ length: seats }, (_, index) => (
-            <span key={index} className={cn("aspect-square rounded-full", index < lit ? "bg-brand-marigold" : "bg-brand-dot-off")} />
-          ))}
-        </div>
+        {showAttendance ? (
+          <div aria-hidden className="grid w-full max-w-[340px] grid-cols-12 gap-[7px] self-center">
+            {Array.from({ length: seats }, (_, index) => (
+              <span key={index} className={cn("aspect-square rounded-full", index < lit ? "bg-brand-marigold" : "bg-brand-dot-off")} />
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -161,6 +172,8 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
           </section>
         ) : null}
 
+        {showAttendance ? (
+        <>
         <section aria-labelledby="home-arrivals-title" className="flex flex-col gap-3.5 rounded-xl border border-line bg-canvas p-5">
           <h3 id="home-arrivals-title" className="text-h4 text-ink">Arrivals</h3>
           <div className="flex items-end gap-1">
@@ -193,6 +206,8 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
             <p className="text-body-ui text-ink-muted">Nobody checked in yet.</p>
           )}
         </section>
+        </>
+        ) : null}
       </div>
     </div>
   );

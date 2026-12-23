@@ -17,7 +17,7 @@ export const FEEDBACK_CERTIFICATE_OUTBOX_KIND = "feedback-certificate";
 
 export type FeedbackCertificateMailPayload = { to: string; responseId: string; rsvpId: string };
 
-type OutboxClient = Pick<Prisma.TransactionClient, "outboxMessage">;
+type OutboxClient = Pick<Prisma.TransactionClient, "outboxMessage" | "rSVP">;
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -26,8 +26,19 @@ export function isCertificateEligible(rsvp: { status: RsvpStatus; checkedInAt: D
   return rsvp.status === RsvpStatus.CONFIRMED && (!form.certificateRequiresCheckIn || rsvp.checkedInAt !== null);
 }
 
-export function enqueueFeedbackCertificateMail(client: OutboxClient, payload: FeedbackCertificateMailPayload) {
-  return client.outboxMessage.create({ data: { kind: FEEDBACK_CERTIFICATE_OUTBOX_KIND, payload: payload as Prisma.InputJsonValue } });
+/**
+ * Records the registration's organisation (OutboxMessage.organisationId) like
+ * every other organisation mail, so a certificate link takes its turn between
+ * organisations. A message without an organisation is account mail, which is
+ * sent ahead of every organisation's queue.
+ */
+export async function enqueueFeedbackCertificateMail(client: OutboxClient, payload: FeedbackCertificateMailPayload) {
+  const rsvp = await client.rSVP.findUnique({
+    where: { id: payload.rsvpId },
+    select: { event: { select: { organisationId: true } }, eventInstance: { select: { series: { select: { organisationId: true } } } } },
+  });
+  const organisationId = rsvp?.event?.organisationId ?? rsvp?.eventInstance?.series.organisationId ?? null;
+  return client.outboxMessage.create({ data: { kind: FEEDBACK_CERTIFICATE_OUTBOX_KIND, payload: payload as Prisma.InputJsonValue, organisationId } });
 }
 
 export function asFeedbackCertificateMailPayload(value: Prisma.JsonValue): FeedbackCertificateMailPayload | null {

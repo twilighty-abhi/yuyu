@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   eventFind: vi.fn(),
   formFind: vi.fn(),
   rsvpFind: vi.fn(),
+  rsvpFindUnique: vi.fn(),
   responseCreate: vi.fn(),
   rsvpFindMany: vi.fn(),
   transaction: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock("@/lib/rateLimit", () => ({ checkRateLimitById: mocks.rateLimit }));
 vi.mock("@/lib/eventAccess", () => ({ canAccessEvent: async () => false }));
 vi.mock("@/lib/db", () => ({ prisma: {
   event: { findFirst: mocks.eventFind },
-  rSVP: { findFirst: mocks.rsvpFind },
+  rSVP: { findFirst: mocks.rsvpFind, findUnique: mocks.rsvpFindUnique },
   outboxMessage: { create: mocks.outboxCreate, findMany: mocks.outboxFind },
   eventFeedbackResponse: { count: mocks.responseCount },
   $transaction: mocks.transaction,
@@ -50,6 +51,7 @@ beforeEach(() => {
   mocks.rsvpFindMany.mockResolvedValue([]);
   mocks.rateLimit.mockResolvedValue(true);
   mocks.outboxCreate.mockResolvedValue({ id: "outbox_1" });
+  mocks.rsvpFindUnique.mockResolvedValue({ event: { organisationId: "org_1" }, eventInstance: null });
   mocks.outboxFind.mockResolvedValue([]);
   mocks.responseCount.mockResolvedValue(0);
   tx.event.findUnique.mockResolvedValue({ status: EventStatus.PUBLISHED });
@@ -109,7 +111,7 @@ describe("feedback privacy and validation", () => {
     for (const call of mocks.responseCreate.mock.calls) expect(call[0]).toMatchObject({ data: { rsvpId: null, certificateToken: null } });
     expect(mocks.rateLimit).toHaveBeenCalledTimes(2);
     expect(mocks.outboxCreate).toHaveBeenCalledTimes(1);
-    expect(mocks.outboxCreate).toHaveBeenCalledWith({ data: { kind: "feedback-certificate", payload: { to: "Guest@Example.test", responseId: "response_1", rsvpId: "rsvp_1" } } });
+    expect(mocks.outboxCreate).toHaveBeenCalledWith({ data: { kind: "feedback-certificate", payload: { to: "Guest@Example.test", responseId: "response_1", rsvpId: "rsvp_1" }, organisationId: "org_1" } });
     // The pending-link check runs for every address, registered or not.
     expect(mocks.outboxFind).toHaveBeenCalledTimes(2);
   });

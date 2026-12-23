@@ -577,6 +577,32 @@ and its rollback note.
   settings) and the saved text is ignored. The columns can stay; rolling
   forward shows the saved text again.
 
+### `20270103000100_mfa_attempt_lockout`
+
+- **What it adds.** On `User`, `mfaFailedAttempts` (integer, default 0) and
+  nullable `mfaLastFailedAt`: consecutive wrong authenticator or recovery
+  codes and the time of the latest one (`lib/mfaLockout.ts`). A correct code
+  resets them. No enum changes, no constraints, no backfill.
+- **Locks.** `ALTER TABLE "User"` takes a brief ACCESS EXCLUSIVE lock. The
+  integer column has a constant default and the other is nullable, so no row
+  is rewritten.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working without the code-entry pause. The columns
+  can stay; rolling forward uses them again.
+
+### `20270103000200_mobile_refresh_token_history`
+
+- **What it adds.** A new table `MobileRefreshTokenHistory` (SHA-256 digests
+  of refresh tokens a rotation replaced, per mobile session, cascading with
+  the session) with an index on `sessionId`. A stale refresh token presented
+  again is then recognised as a copy and ends the session. No changes to
+  existing rows.
+- **Locks.** Creating the table and its index takes no lock on existing
+  tables; adding the foreign key briefly blocks writes to `MobileSession`.
+- **Rollback.** The previous release never reads the table, so an image-only
+  rollback keeps working with its older reuse check. The table can stay;
+  rows are removed with their sessions and by retention.
+
 ### `20270103000500_outbox_organisation`
 
 - **What it adds.** Nullable `OutboxMessage.organisationId` and two indexes

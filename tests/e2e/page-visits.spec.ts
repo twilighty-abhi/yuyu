@@ -55,6 +55,16 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
+/**
+ * Each test gets its own client address in its own 198.18.24.x block (CI trusts cf-connecting-ip), so these
+ * page loads never use up the shared per-address page allowance other specs rely on.
+ */
+let ipCounter = 10;
+const clientAddress = () => ({ "cf-connecting-ip": `198.18.24.${(ipCounter++ % 240) + 10}` });
+test.beforeEach(async ({ context }) => {
+  await context.setExtraHTTPHeaders(clientAddress());
+});
+
 const isVisit = (request: Request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/visits";
 
 test("a live event page sends one cookieless visit with its utm values, and the programme counts as a move", async ({ page }) => {
@@ -83,7 +93,7 @@ test("a live event page sends one cookieless visit with its utm values, and the 
 });
 
 test("a speaker page opened first in a new tab is the visit's entry", async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ baseURL });
+  const context = await browser.newContext({ baseURL, extraHTTPHeaders: clientAddress() });
   try {
     const page = await context.newPage();
     const entry = page.waitForRequest(isVisit);

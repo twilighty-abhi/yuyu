@@ -231,6 +231,8 @@ export type EventGroupDetail = {
   location: string;
   mapLinkUrl: string | null;
   isPublished: boolean;
+  /** Short link code served at /{shortCode}; null until an owner or admin creates one. */
+  shortCode: string | null;
   /** Legacy "Me and others" limit, kept for display only (no longer used for new bookings). */
   maxPeoplePerBooking: number;
   allowChildren: boolean;
@@ -318,6 +320,7 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
     location: group.location,
     mapLinkUrl: group.mapLinkUrl,
     isPublished: group.isPublished,
+    shortCode: group.shortCode,
     maxPeoplePerBooking: group.maxPeoplePerBooking,
     allowChildren: group.allowChildren,
     maxChildrenPerRegistration: group.maxChildrenPerRegistration,

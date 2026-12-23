@@ -31,7 +31,7 @@ Everything on this page is built:
   every pass at once. Registering other adults ("Me and others", the legacy
   **People per booking**) is no longer offered; bookings made that way keep
   working.
-- [Publishing](#publishing), and [scanning](#scanning) pass QR codes at the
+- [Publishing](#publishing), [short links](#short-links), and [scanning](#scanning) pass QR codes at the
   check-in desk, the PIN door station, check-in lists, offline check-in and
   the mobile API, with the [main-entry note](#main-entry-note).
 - The [organiser side of bookings](#organiser-side-of-bookings) (**Check in
@@ -696,6 +696,23 @@ event** is on, at least one open main-entry event is needed too.
 Unpublishing closes the group page, new bookings and lost-pass requests
 (which only work on published groups): existing passes keep scanning at
 every event they are registered for, and their manage links keep working.
+
+## Short links
+
+A group can have a short link, `/{shortCode}`, like an event's
+([Routes](ROUTES.md), `/:shortCode`): the same 7-character code shape, made
+and replaced only by owners and admins from the group's dashboard page
+(`createEventGroupShortLink` and `regenerateEventGroupShortLink` in
+`app/actions/shortLink.ts`, audited as `EVENT_GROUP_SHORT_LINK_CREATED` and
+`EVENT_GROUP_SHORT_LINK_REGENERATED`). It redirects to the group page only
+while the group is published; for an unpublished group it is the same
+not-found as an unknown code, so it never reveals a group's address. It
+follows slug changes, regenerating stops the old code at once, and deleting
+the group frees it. Events and groups share the one namespace: the actions
+never give a group a code an event uses, or the reverse
+(`lib/shortLinkResolve.ts` checks events first). The mobile API's
+`GET /api/mobile/v1/public/short/:code` resolves event codes only; a group's
+code is NOT_FOUND there.
 
 ## Scanning
 

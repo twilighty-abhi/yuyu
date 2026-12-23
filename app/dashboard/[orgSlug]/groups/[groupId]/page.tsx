@@ -16,6 +16,7 @@ import { RemoveGroupPersonalDataButton } from "@/components/event-groups/RemoveG
 import { getGroupPersonalDataStatus } from "@/lib/core/groupPersonalData";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 import { GroupLinkShare } from "@/components/event-groups/GroupLinkShare";
+import { ShortLinkControl } from "@/components/event-dashboard/overview/ShortLinkControl";
 import { getRequestOrigin } from "@/lib/publicUrl";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
@@ -35,7 +36,8 @@ export default async function EventGroupPage({ params }: Props) {
   const storedDetails = personalData.guardianDetails + personalData.consents + personalData.answers;
   const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
   // Only a published group page is worth sharing: an unpublished one is a 404 for everyone else.
-  const publicUrl = group.isPublished ? `${await getRequestOrigin()}${groupPagePath(organisation.slug, group.slug)}` : null;
+  const origin = await getRequestOrigin();
+  const publicUrl = group.isPublished ? `${origin}${groupPagePath(organisation.slug, group.slug)}` : null;
 
   return (
     <div className="flex flex-col gap-7">
@@ -57,6 +59,23 @@ export default async function EventGroupPage({ params }: Props) {
           <PublishEventGroupButton organisationSlug={organisation.slug} groupId={group.id} isPublished={group.isPublished} />
         </div>
         {publicUrl ? <GroupLinkShare url={publicUrl} groupSlug={group.slug} /> : null}
+        {/* This page is for owners and admins only, the same people who may manage short links. */}
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-canvas p-4">
+          <ShortLinkControl
+            organisationSlug={organisation.slug}
+            groupId={group.id}
+            title={group.title}
+            origin={origin}
+            initialCode={group.shortCode}
+            canManage
+            published={group.isPublished}
+          />
+          <p className="text-caption text-ink-muted">
+            {group.isPublished
+              ? "A short address for the group page, for posters and messages. Regenerating it stops the old one working."
+              : "A short address for the group page. It opens the page once the group is published."}
+          </p>
+        </div>
       </div>
 
       <EventGroupDetailsForm

@@ -574,6 +574,8 @@ model Event {
   attendanceChecks    AttendanceCheck[]
   pageDailyStats      EventPageDailyStat[]
   trafficSources      EventTrafficSource[]
+  formDailyStats      EventFormDailyStat[]
+  formFieldStats      EventFormFieldDailyStat[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
   dayCheckIns         RsvpDayCheckIn[]
@@ -2107,6 +2109,58 @@ model EventPageDailyStat {
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@id([eventId, day])
+}
+
+/// Registration form use on one event's public page on one UTC day
+/// (docs/FEATURES.md, "Registration form"). Counts of browser tabs and of
+/// requests, never people: nothing here identifies anyone and no answer is
+/// ever recorded. Opened, started, blocked and abandoned come from the
+/// browser (POST /api/form-events); the rest from POST /api/rsvp for forms
+/// that were tracked. CHECK constraints keep every count at zero or more.
+model EventFormDailyStat {
+  eventId          String
+  day              DateTime @db.Date
+  opened           Int      @default(0)
+  started          Int      @default(0)
+  /// Tabs where Register was pressed and the form's own checks asked for a fix.
+  blocked          Int      @default(0)
+  /// Registration requests sent from a tracked form.
+  submitted        Int      @default(0)
+  /// New registrations from a tracked form.
+  registered       Int      @default(0)
+  /// Of those, sent from a phone (by user agent).
+  mobileRegistered Int      @default(0)
+  /// Sent by someone already registered (a guest's answer looks the same as a new one).
+  existing         Int      @default(0)
+  refusedClosed    Int      @default(0)
+  refusedInvalid   Int      @default(0)
+  refusedLimited   Int      @default(0)
+  refusedOther     Int      @default(0)
+  /// Started and left without registering, net of later registrations in the same tab.
+  abandoned        Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day])
+}
+
+/// Per question, per UTC day: where people who left the registration form
+/// stopped (the last and the furthest question they touched) and which
+/// questions asked for a fix. `fieldKey` is the question's key
+/// (EventRegistrationField.key) or "@" and a built-in code (@name, @email,
+/// @team, @teamName, @seeker, @children, @consent, @other). At most 250 keys
+/// per event and day; later ones are added to @other.
+model EventFormFieldDailyStat {
+  eventId     String
+  day         DateTime @db.Date
+  fieldKey    String
+  lastTouched Int      @default(0)
+  furthest    Int      @default(0)
+  blocked     Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day, fieldKey])
 }
 
 /// Where an event's visits and registrations came from on one UTC day: the

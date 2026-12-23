@@ -247,6 +247,7 @@ export default async function EventPage({ params }: Props) {
         }
         approvalRequired={event.privacyType === EventPrivacyType.APPROVAL_REQUIRED}
         team={publicTeamRegistrationConfig(event)}
+        funnelEventId={countVisit ? event.id : null}
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,

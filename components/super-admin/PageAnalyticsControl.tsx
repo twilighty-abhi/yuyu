@@ -5,7 +5,10 @@ import { SwitchRow } from "@/components/ui/choice";
 import { Callout, Card, CardHeader } from "@/components/ui/display";
 import { setPageAnalyticsEnabled } from "@/app/actions/instance-settings";
 
-/** Super admin → Settings: cookieless page visit counting (docs/FEATURES.md, "Page visits"). */
+/**
+ * Super admin → Settings: cookieless page visit and registration form counting
+ * (docs/FEATURES.md, "Page visits" and "Registration form"). One switch for both.
+ */
 export function PageAnalyticsControl({ initialEnabled }: { initialEnabled: boolean }) {
   const [enabled, setEnabled] = useState(initialEnabled);
   const [error, setError] = useState<string | null>(null);
@@ -14,13 +17,13 @@ export function PageAnalyticsControl({ initialEnabled }: { initialEnabled: boole
   return (
     <Card as="section" className="rounded-2xl">
       <CardHeader
-        title="Page visits"
-        description="Count visits to public event pages and event group pages for organisers' analytics: daily totals, the site or link that sent each visit, and sign-ups during a visit. No cookies, no stored IP addresses, and visitors with Do Not Track are skipped. Turning it off stops counting and keeps the numbers already counted. The built-in privacy policy describes it."
+        title="Count page visits and registration form use"
+        description="Count visits to public event pages and event group pages, and how event registration forms are used, for organisers' analytics: daily totals, the site or link that sent each visit, sign-ups during a visit, and how many people opened, started or left the form and at which question. Answers are never recorded. No cookies, no stored IP addresses, and visitors with Do Not Track are skipped. Turning it off stops counting and keeps the numbers already counted. The built-in privacy policy describes it."
       />
       <div className="flex flex-col gap-3">
         {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
         <SwitchRow
-          label={enabled ? "Page visits are counted" : "Page visits are not counted"}
+          label={enabled ? "Page visits and registration form use are counted" : "Page visits and registration form use are not counted"}
           checked={enabled}
           disabled={pending}
           onCheckedChange={(checked) => {

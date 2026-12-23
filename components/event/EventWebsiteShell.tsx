@@ -66,6 +66,8 @@ type Props = {
   team?: TeamRegistrationConfig | null;
   /** Parents may also register their own children, up to this many (docs/FEATURES.md, "Registering children"); null when off. */
   maxChildren?: number | null;
+  /** Set only where the page counts visits: the registration form counts its use too. */
+  funnelEventId?: string | null;
   /**
    * Hackathon pages (docs/HACKATHON.md): each href is set only when that page
    * is live (results published; gallery public after the window closed).
@@ -211,6 +213,7 @@ export function EventWebsiteShell(p: Props) {
               accentColor={p.page.accentColor}
               team={p.team}
               maxChildren={p.maxChildren ?? null}
+              funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
             />
           </div>

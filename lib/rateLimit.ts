@@ -50,6 +50,7 @@ export type Bucket =
   | "orgAnalyticsExport"
   | "analyticsLive"
   | "pageView"
+  | "formEvent"
   | "ticketStatus"
   | "ticketEvents"
   | "shortLink"
@@ -172,6 +173,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Page visit beacons (POST /api/visits) per client address. Generous, as
   // a venue or office shares one address; past it views are simply not counted.
   pageView: { max: 120, windowMs: 60_000 },
+  // Registration form steps (POST /api/form-events) per client address: a few
+  // per form a visitor opens; past it steps are simply not counted.
+  formEvent: { max: 60, windowMs: 60_000 },
   // Public ticket check-in state. Attendees at one venue often share a NAT
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },

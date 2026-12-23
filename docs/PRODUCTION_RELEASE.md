@@ -291,6 +291,11 @@ enum values. An older image ignores all three, so an image-only rollback past
 it is safe; the counts made in the meantime stay in the tables, and visits
 are not counted while the older image runs.
 
+Registration form counting adds the tables `EventFormDailyStat` and
+`EventFormFieldDailyStat`, again without enum values. An older image ignores
+both tables and the `funnel` field of a registration request, so an
+image-only rollback past it is safe; form use is not counted while the older image runs.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -954,3 +959,22 @@ if they really are invalid. A cleared image simply disappears from its page.
     DROP COLUMN "deliveredCount", DROP COLUMN "failedCount", DROP COLUMN "skippedCount";
   ```
 
+### `20270113000200_form_analytics`
+
+- **What it adds.** Registration form counts ([Features](FEATURES.md),
+  "Registration form"): the tables `EventFormDailyStat` (primary key event
+  and day, CHECK `EventFormDailyStat_counts_non_negative`) and
+  `EventFormFieldDailyStat` (primary key event, day and question key, CHECKs
+  `EventFormFieldDailyStat_counts_non_negative` and
+  `EventFormFieldDailyStat_key_shape`), both with `ON DELETE CASCADE` foreign
+  keys to `Event`. No enum changes and no existing row changes; the switch is
+  the existing `InstanceSetting.pageAnalyticsEnabled`.
+- **Locks.** The new tables are empty, so their CHECKs and primary keys cost
+  nothing; adding the two foreign keys takes a brief SHARE ROW EXCLUSIVE lock
+  on `Event` (reads go on; writes wait for the catalogue change only).
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working; form use is not counted while it runs, and the
+  counts made before stay. Counters still waiting in Redis (`yuyu:fa:*`)
+  expire after three days. The tables can stay; if they must go,
+  `DROP TABLE "EventFormFieldDailyStat", "EventFormDailyStat";` loses only
+  these counts.

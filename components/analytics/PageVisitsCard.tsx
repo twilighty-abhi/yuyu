@@ -36,7 +36,7 @@ export function PageVisitsCard({ visits, scope, countingOff }: { visits: PageVis
           Page visits
         </h2>
         <p className="text-caption text-ink-muted">
-          {scope === "event" ? "Visits to this event's public page and programme" : "Visits to these events' public pages"}, counted without cookies. A visitor counts once a day; people who turned on Do Not
+          {scope === "event" ? "Visits to this event's public page, programme, speaker and session pages" : "Visits to these events' public pages"}, counted without cookies. A visitor counts once a day; people who turned on Do Not
           Track, and organisers who can edit the event, are not counted. Updated every minute.
         </p>
         {countingOff ? <p className="mt-1 text-caption font-semibold text-ink-secondary">Counting is turned off on this Yuyu site, so these are the numbers from before.</p> : null}

@@ -4,6 +4,9 @@ import { EventPrivacyType, EventStatus, MembershipRole, PrismaClient } from "@pr
 import { expect, test, type Page } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
+// Its own client address (CI trusts cf-connecting-ip), so other specs' page
+// loads never use up the per-address page allowance these redirects need.
+test.use({ extraHTTPHeaders: { "cf-connecting-ip": "198.18.25.10" } });
 const prisma = new PrismaClient();
 const suffix = randomUUID().replaceAll("-", "");
 const orgSlug = `short-links-${suffix}`;

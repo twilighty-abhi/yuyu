@@ -464,6 +464,19 @@ describe.sequential("event crew", () => {
     expect(await removeCrewMember(ctxFor(event), member.id)).toEqual({ ok: false, error: "Crew member not found." });
   });
 
+  it("never shows a stored crew photo URL that is not a plain upload path", async () => {
+    // Rows saved before upload URLs were validated strictly can point at another route of the site.
+    const event = await createEvent();
+    const member = await addCrew(event, { showOnPage: true });
+    await prisma.eventCrewMember.update({ where: { id: member.id }, data: { photoUrl: "/api/uploads/x/../../exports/account", showOnPage: true } });
+    const { members } = await listCrewForOrganiser(ctxFor(event));
+    expect(members.find((row) => row.id === member.id)?.photoUrl).toBeNull();
+    const publicCrew = await listPublicCrew(event.id);
+    expect(publicCrew.find((row) => row.id === member.id)?.photoUrl).toBeNull();
+    await prisma.eventCrewMember.update({ where: { id: member.id }, data: { photoUrl: "/api/uploads/org/crew/photo.webp" } });
+    expect((await listPublicCrew(event.id)).find((row) => row.id === member.id)?.photoUrl).toBe("/api/uploads/org/crew/photo.webp");
+  });
+
   it("reserves the crew organisation slug for the sign-up route", async () => {
     expect(await checkSlugAvailability("crew")).toBe(false);
     expect(await checkSlugAvailability("CREW")).toBe(false);

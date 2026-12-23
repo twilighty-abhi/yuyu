@@ -93,7 +93,7 @@ export async function createEventSeries(
   if (windows.length === 0) {
     return {
       ok: false,
-      error: "Could not expand recurrence — check the rule (include FREQ=…).",
+      error: "This repeat rule gives no dates. Check that its days and months exist (for example, February has no 30th) and that it starts before it ends.",
     };
   }
 

@@ -10,6 +10,8 @@ import { HostingCreditProvider } from "@/components/chrome/HostingCredit";
 import { getHostingCredit } from "@/lib/hostingCreditSettings";
 import { InstanceBrandingProvider } from "@/components/chrome/InstanceBranding";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
+import { SourceCodeUrlProvider } from "@/components/chrome/SourceCodeLink";
+import { resolveSourceCodeUrl } from "@/lib/openSource";
 import { connection } from "next/server";
 import { cookies } from "next/headers";
 import { COLOR_MODE_COOKIE, isColorMode } from "@/lib/colorMode";
@@ -62,6 +64,8 @@ export default async function RootLayout({
   const hostingCredit = await getHostingCredit();
   // Instance name and logo for the header and footers; cached and never throws.
   const branding = await getInstanceBranding();
+  // The footers' "Source code" link (AGPL-3.0 section 13): a runtime variable, read per request.
+  const sourceCodeUrl = resolveSourceCodeUrl(process.env.SOURCE_CODE_URL);
 
   return (
     <html lang="en" data-color-mode={initialColorMode ?? undefined} suppressHydrationWarning>
@@ -69,7 +73,9 @@ export default async function RootLayout({
           <Providers initialColorMode={initialColorMode}>
             <HostingCreditProvider value={hostingCredit}>
               <InstanceBrandingProvider value={branding}>
-                <ChromeSwitch>{children}</ChromeSwitch>
+                <SourceCodeUrlProvider value={sourceCodeUrl}>
+                  <ChromeSwitch>{children}</ChromeSwitch>
+                </SourceCodeUrlProvider>
               </InstanceBrandingProvider>
             </HostingCreditProvider>
           </Providers>

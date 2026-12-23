@@ -227,13 +227,13 @@ model User {
   sessions                     Session[]
   memberships                  Membership[]
   rsvps                        RSVP[]
-  orgInvitesCreated            OrganisationInvite[]      @relation("OrgInviteCreatedBy")
-  orgInvitesUsed               OrganisationInvite[]      @relation("OrgInviteUsedBy")
+  orgInvitesCreated            OrganisationInvite[]        @relation("OrgInviteCreatedBy")
+  orgInvitesUsed               OrganisationInvite[]        @relation("OrgInviteUsedBy")
   auditEvents                  AuditEvent[]
   checkInEvents                CheckInEvent[]
   rsvpDeletionUndos            RsvpDeletionUndo[]
   eventCollaborations          EventCollaborator[]
-  eventCollaboratorInvitesUsed EventCollaboratorInvite[] @relation("EventCollaboratorInviteUsedBy")
+  eventCollaboratorInvitesUsed EventCollaboratorInvite[]   @relation("EventCollaboratorInviteUsedBy")
   eventBroadcasts              EventBroadcast[]
   broadcastDrafts              EventBroadcastDraft[]
   checkInListRecords           CheckInListRecord[]
@@ -242,10 +242,11 @@ model User {
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
-  webhookEndpointsCreated      WebhookEndpoint[]         @relation("WebhookEndpointCreatedBy")
+  webhookEndpointsCreated      WebhookEndpoint[]           @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
   dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
+  emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
 }
 
 model Account {
@@ -350,6 +351,7 @@ model Organisation {
   webhookEndpoints  WebhookEndpoint[]
   savedViews        SavedView[]
   eventGroups       EventGroup[]
+  emailTemplates    OrganisationEmailTemplate[]
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -2083,4 +2085,31 @@ model EventTrafficSource {
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@id([eventId, day, source, medium, campaign])
+}
+
+/// An organisation's own design for one of the emails Yuyu sends for it, or
+/// for the layout around all of them (docs/EMAIL_TEMPLATES.md). `kind` is an
+/// id from lib/emailTemplates/catalog.ts ("layout" or a content kind); a
+/// string, not an enum, so a release can add kinds without a migration the
+/// previous release cannot read. `html` is stored sanitised and is
+/// sanitised and checked again before every send; a template that fails is
+/// never sent (Yuyu's built-in email goes instead). No row means Yuyu's own
+/// email. `subject` is null for the layout; `accentColor` (#rrggbb) is used
+/// only on the layout row and applies to every email.
+model OrganisationEmailTemplate {
+  id              String   @id @default(cuid())
+  organisationId  String
+  kind            String
+  subject         String?
+  html            String
+  accentColor     String?
+  /// The member who last saved it; kept when they leave (audit has the history).
+  updatedByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("OrganisationEmailTemplateUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, kind])
 }

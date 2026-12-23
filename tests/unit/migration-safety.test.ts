@@ -182,6 +182,20 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('"SavedView_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
   });
 
+  it("adds organisation email templates as a new table that cascades from its organisation", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270115000000_organisation_email_templates/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*UPDATE\s/im);
+    expect(sql).not.toMatch(/ALTER TABLE "(User|Organisation)"/);
+    expect(sql).not.toMatch(/CREATE TYPE/);
+    expect(sql).toContain(`"OrganisationEmailTemplate_kind_shape" CHECK ("kind" ~ '^[a-z][a-z-]{0,62}$')`);
+    expect(sql).toContain('"OrganisationEmailTemplate_html_length" CHECK (char_length("html") BETWEEN 1 AND 100000)');
+    expect(sql).toContain(`"OrganisationEmailTemplate_accent_shape" CHECK ("accentColor" IS NULL OR "accentColor" ~ '^#[0-9a-fA-F]{6}$')`);
+    expect(sql).toContain('CREATE UNIQUE INDEX "OrganisationEmailTemplate_organisationId_kind_key" ON "OrganisationEmailTemplate"("organisationId", "kind");');
+    expect(sql).toContain('"OrganisationEmailTemplate_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(sql).toContain('"OrganisationEmailTemplate_updatedByUserId_fkey" FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+  });
+
   it("adds the large-event indexes with CREATE INDEX only", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20261026000000_large_event_indexes/migration.sql"), "utf8");
     const statements = sql

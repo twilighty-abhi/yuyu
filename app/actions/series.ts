@@ -93,7 +93,7 @@ export async function createEventSeries(
   if (windows.length === 0) {
     return {
       ok: false,
-      error: "This repeat rule gives no dates. Check that its days and months exist (for example, February has no 30th) and that it starts before it ends.",
+      error: "This repeat rule gives no dates between today and a year from now. Check that its days and months exist (for example, February has no 30th), that it has not already ended, and that its first date is within the next year.",
     };
   }
 

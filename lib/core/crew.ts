@@ -5,7 +5,7 @@ import { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { enqueueRsvpConfirmation } from "@/lib/outbox";
-import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
+import { hasPlainUploadPath, isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { rsvpWebhookSnapshot, rsvpWebhookSnapshotSelect } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
@@ -153,10 +153,11 @@ export async function listPublicCrew(eventId: string): Promise<PublicCrewMember[
  * Rows saved before upload URLs were validated strictly (anyone with the crew
  * join link could set one) may point elsewhere on this site; showing them as
  * an image would make every viewer's browser request that URL. They read as
- * "no photo" until `scripts/clear-invalid-upload-urls.mjs` clears them.
+ * "no photo" until `scripts/clear-invalid-upload-urls.mjs` clears them. Only
+ * the path is checked, so photos saved under an earlier domain still show.
  */
 export function storedCrewPhoto(value: string | null): string | null {
-  return value && isUploadedImageUrl(value) ? value : null;
+  return value && hasPlainUploadPath(value) ? value : null;
 }
 
 type EventForCrew = { id: string; organisationId: string; title: string; status: EventStatus; endDateTime: Date };
@@ -175,7 +176,7 @@ function cleanProfile(profile: CrewProfileInput) {
     foodPreference: profile.foodPreference,
     role: profile.role,
     bio: profile.bio,
-    photoUrl: storedCrewPhoto(profile.photoUrl || null),
+    photoUrl: profile.photoUrl || null,
     linkedinUrl: profile.linkedinUrl || null,
   };
 }

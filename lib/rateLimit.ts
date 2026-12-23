@@ -47,6 +47,7 @@ export type Bucket =
   | "apiRead"
   | "apiWrite"
   | "dataExport"
+  | "orgAnalyticsExport"
   | "ticketStatus"
   | "ticketEvents"
   | "shortLink"
@@ -160,6 +161,8 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
+  // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
+  orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
   // Public ticket check-in state. Attendees at one venue often share a NAT
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },

@@ -30,6 +30,7 @@ type Boundary = {
 const boundaries: Record<string, Boundary> = {
   "app/dashboard/(home)": { guardLayout: "app/dashboard/layout.tsx", guard: /redirect\("\/login"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/(overview)": { guardLayout: "app/dashboard/[orgSlug]/layout.tsx", guard: /await guardOrgDashboard\(orgSlug\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/analytics": { guardLayout: "app/dashboard/[orgSlug]/analytics/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/members": { guardLayout: "app/dashboard/[orgSlug]/members/layout.tsx", guard: /await guardOrgRole\(orgSlug, "MEMBER"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/series/[seriesId]": { guardLayout: "app/dashboard/[orgSlug]/series/[seriesId]/layout.tsx", guard: /await guardSeriesDashboard\(orgSlug, seriesId\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/(general)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },

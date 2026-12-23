@@ -7,6 +7,7 @@ import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   ArrowUpRight,
+  BarChart3,
   CalendarDays,
   ChevronsUpDown,
   CircleHelp,
@@ -265,6 +266,9 @@ function SidebarContents({
             ) : null}
             {isAdmin ? (
               <NavItem href={`${base}/groups`} icon={<Layers />} active={pathname.startsWith(`${base}/groups`)} collapsed={collapsed} onNavigate={onNavigate}>Event groups</NavItem>
+            ) : null}
+            {isAdmin ? (
+              <NavItem href={`${base}/analytics`} icon={<BarChart3 />} active={pathname.startsWith(`${base}/analytics`)} collapsed={collapsed} onNavigate={onNavigate}>Analytics</NavItem>
             ) : null}
             {isMember ? (
               <NavItem href={`${base}/members`} icon={<Users />} active={pathname.startsWith(`${base}/members`)} collapsed={collapsed} onNavigate={onNavigate}>Members</NavItem>

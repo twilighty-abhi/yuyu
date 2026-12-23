@@ -978,3 +978,40 @@ if they really are invalid. A cleared image simply disappears from its page.
   expire after three days. The tables can stay; if they must go,
   `DROP TABLE "EventFormFieldDailyStat", "EventFormDailyStat";` loses only
   these counts.
+### `20270113000300_org_analytics_indexes`
+
+- **What it adds.** Three indexes for organisation analytics with periods,
+  filters and "Activity in" ([Features](FEATURES.md), "Organisation
+  analytics"): `Event_organisationId_startDateTime_idx`,
+  `RSVP_eventInstanceId_createdAt_idx` and
+  `EventFeedbackResponse_formId_submittedAt_idx`, all
+  `CREATE INDEX IF NOT EXISTS`. No table, column, constraint or enum
+  changes, and no row changes.
+- **Locks.** Each build takes a SHARE lock on its table: reads go on, writes
+  wait. `Event` and `EventFeedbackResponse` build in moments. The `RSVP`
+  index blocks registrations and check-ins until it is built, so run the
+  migration outside doors-open hours. On a large instance, build the three
+  indexes first with `CREATE INDEX CONCURRENTLY` and the same names (as for
+  `20261026000000_large_event_indexes`); the migration is then a no-op.
+- **Rollback.** The previous release does not use the indexes, so an
+  image-only rollback keeps working. To remove them: `DROP INDEX
+  "Event_organisationId_startDateTime_idx",
+  "RSVP_eventInstanceId_createdAt_idx",
+  "EventFeedbackResponse_formId_submittedAt_idx";`.
+
+### `20270113000400_org_analytics_people_index`
+
+- **What it adds.** `RSVP_attendeeKey_eventId_idx` on `RSVP("attendeeKey",
+  "eventId")`, for "New and returning people" and the "New or returning"
+  filter (one probe per person for an earlier place in the organisation).
+  Kept in its own migration because it is the largest new index (one entry
+  per registration) and adds a little write cost to every registration.
+- **Locks.** A SHARE lock on `RSVP` while it builds, which blocks
+  registrations and check-ins: run it outside doors-open hours, or build it
+  first with `CREATE INDEX CONCURRENTLY "RSVP_attendeeKey_eventId_idx" ON
+  "RSVP"("attendeeKey", "eventId");`, which makes the migration a no-op.
+- **Rollback.** The previous release does not use it; an image-only rollback
+  keeps working. Remove it with `DROP INDEX "RSVP_attendeeKey_eventId_idx";`
+  (new vs returning then reads every registration of the organisation's
+  events and may hit the 8-second statement timeout on large instances).
+

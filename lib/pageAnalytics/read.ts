@@ -56,17 +56,45 @@ export function rankSources(rows: Array<TrafficSource & { views: number; registr
   };
 }
 
+/** Inclusive UTC days (`YYYY-MM-DD`) to count visits on; `fromDay` null means from the first day counted. */
+export type VisitDayRange = { fromDay: string | null; toDay: string };
+
+/** Every UTC day from `fromDay` to `toDay`, oldest first, with zero for days without visits. */
+export function fillDayRange(rows: Array<{ day: Date; views: number; visitors: number }>, fromDay: string, toDay: string): VisitDay[] {
+  const byDay = new Map(rows.map((row) => [utcDay(row.day), row]));
+  const first = Date.parse(`${fromDay}T00:00:00Z`);
+  const last = Date.parse(`${toDay}T00:00:00Z`);
+  const days: VisitDay[] = [];
+  for (let at = first; at <= last; at += DAY_MS) {
+    const day = utcDay(new Date(at));
+    const row = byDay.get(day);
+    days.push({ day, views: row?.views ?? 0, visitors: row?.visitors ?? 0 });
+  }
+  return days;
+}
+
+/** The days a range covers; an open start begins at the first day with visits. */
+function rangeDays(rows: Array<{ day: Date; views: number; visitors: number }>, range: VisitDayRange): VisitDay[] {
+  const first = range.fromDay ?? (rows.length ? rows.map((row) => utcDay(row.day)).sort()[0]! : range.toDay);
+  return fillDayRange(rows, first, range.toDay);
+}
+
+/** The Prisma day filter for a range, or none. */
+function dayWhere(range?: VisitDayRange) {
+  return range ? { day: { ...(range.fromDay ? { gte: new Date(`${range.fromDay}T00:00:00Z`) } : {}), lte: new Date(`${range.toDay}T00:00:00Z`) } } : {};
+}
+
 type Totals = { views: number; visitors: number; mobileViews: number; shortLinkVisits: number; rows: number };
 type SourceSum = TrafficSource & { views: number; registrations: number };
 type Loaded = { totals: Totals; daily: Array<{ day: Date; views: number; visitors: number }>; sources: SourceSum[] };
 const NOTHING: Loaded = { totals: { views: 0, visitors: 0, mobileViews: 0, shortLinkVisits: 0, rows: 0 }, daily: [], sources: [] };
 
-async function loadEventRows(eventIds: string[], chartFrom: Date): Promise<Loaded> {
+async function loadEventRows(eventIds: string[], chartFrom: Date, range?: VisitDayRange): Promise<Loaded> {
   if (eventIds.length === 0) return NOTHING;
   const [totals, daily, sources] = await Promise.all([
-    prisma.eventPageDailyStat.aggregate({ where: { eventId: { in: eventIds } }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
-    prisma.eventPageDailyStat.groupBy({ by: ["day"], where: { eventId: { in: eventIds }, day: { gte: chartFrom } }, _sum: { views: true, visitors: true } }),
-    prisma.eventTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { eventId: { in: eventIds } }, _sum: { views: true, registrations: true } }),
+    prisma.eventPageDailyStat.aggregate({ where: { eventId: { in: eventIds }, ...dayWhere(range) }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
+    prisma.eventPageDailyStat.groupBy({ by: ["day"], where: { eventId: { in: eventIds }, ...(range ? dayWhere(range) : { day: { gte: chartFrom } }) }, _sum: { views: true, visitors: true } }),
+    prisma.eventTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { eventId: { in: eventIds }, ...dayWhere(range) }, _sum: { views: true, registrations: true } }),
   ]);
   return {
     totals: { views: totals._sum.views ?? 0, visitors: totals._sum.visitors ?? 0, mobileViews: totals._sum.mobileViews ?? 0, shortLinkVisits: totals._sum.shortLinkVisits ?? 0, rows: totals._count._all },
@@ -75,12 +103,12 @@ async function loadEventRows(eventIds: string[], chartFrom: Date): Promise<Loade
   };
 }
 
-async function loadGroupRows(groupIds: string[], chartFrom: Date): Promise<Loaded> {
+async function loadGroupRows(groupIds: string[], chartFrom: Date, range?: VisitDayRange): Promise<Loaded> {
   if (groupIds.length === 0) return NOTHING;
   const [totals, daily, sources] = await Promise.all([
-    prisma.eventGroupPageDailyStat.aggregate({ where: { groupId: { in: groupIds } }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
-    prisma.eventGroupPageDailyStat.groupBy({ by: ["day"], where: { groupId: { in: groupIds }, day: { gte: chartFrom } }, _sum: { views: true, visitors: true } }),
-    prisma.eventGroupTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { groupId: { in: groupIds } }, _sum: { views: true, registrations: true } }),
+    prisma.eventGroupPageDailyStat.aggregate({ where: { groupId: { in: groupIds }, ...dayWhere(range) }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
+    prisma.eventGroupPageDailyStat.groupBy({ by: ["day"], where: { groupId: { in: groupIds }, ...(range ? dayWhere(range) : { day: { gte: chartFrom } }) }, _sum: { views: true, visitors: true } }),
+    prisma.eventGroupTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { groupId: { in: groupIds }, ...dayWhere(range) }, _sum: { views: true, registrations: true } }),
   ]);
   return {
     totals: { views: totals._sum.views ?? 0, visitors: totals._sum.visitors ?? 0, mobileViews: totals._sum.mobileViews ?? 0, shortLinkVisits: totals._sum.shortLinkVisits ?? 0, rows: totals._count._all },
@@ -116,10 +144,10 @@ function combine(parts: Loaded[]): Loaded {
   return { totals, daily: [...days.values()], sources: [...sources.values()] };
 }
 
-async function loadVisits(eventIds: string[], groupIds: string[], now: Date): Promise<PageVisits | null> {
+async function loadVisits(eventIds: string[], groupIds: string[], now: Date, range?: VisitDayRange): Promise<PageVisits | null> {
   if (eventIds.length === 0 && groupIds.length === 0) return null;
   const chartFrom = new Date(Date.parse(`${utcDay(now)}T00:00:00Z`) - (VISIT_CHART_DAYS - 1) * DAY_MS);
-  const parts = await Promise.all([...(eventIds.length ? [loadEventRows(eventIds, chartFrom)] : []), ...(groupIds.length ? [loadGroupRows(groupIds, chartFrom)] : [])]);
+  const parts = await Promise.all([...(eventIds.length ? [loadEventRows(eventIds, chartFrom, range)] : []), ...(groupIds.length ? [loadGroupRows(groupIds, chartFrom, range)] : [])]);
   const { totals, daily, sources: sourceRows } = combine(parts);
   if (totals.rows === 0 && sourceRows.length === 0) return null;
   const ranked = rankSources(sourceRows);
@@ -130,7 +158,8 @@ async function loadVisits(eventIds: string[], groupIds: string[], now: Date): Pr
     shortLinkVisits: totals.shortLinkVisits,
     entries: sourceRows.reduce((sum, row) => sum + row.views, 0),
     registrations: sourceRows.reduce((sum, row) => sum + row.registrations, 0),
-    days: fillDays(daily, now),
+    // With a range, totals, sources and days are limited to its UTC days.
+    days: range ? rangeDays(daily, range) : fillDays(daily, now),
     ...ranked,
   };
 }
@@ -144,10 +173,11 @@ export const loadGroupPageVisits = cache(async (groupId: string, now: Date) => l
 /**
  * Page visits across the given events of one organisation (organisation
  * analytics), plus the pages of the given event groups (the groups of those
- * events: see `groupIdsOfEvents`).
+ * events: see `groupIdsOfEvents`). With a range, only visits on those UTC
+ * days count, and `days` covers the whole range instead of the last 30 days.
  */
-export async function loadOrgPageVisits(eventIds: string[], now: Date, groupIds: string[] = []) {
-  return loadVisits(eventIds, groupIds, now);
+export async function loadOrgPageVisits(eventIds: string[], now: Date, groupIds: string[] = [], range?: VisitDayRange) {
+  return loadVisits(eventIds, groupIds, now, range);
 }
 
 /** The event groups, in this organisation, that any of these events belongs to. */

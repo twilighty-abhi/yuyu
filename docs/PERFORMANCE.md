@@ -339,6 +339,55 @@ invalidates the event's entries, so the cache helps most between bursts of
 judging and once judging is closed, which is when organisers review
 results; concurrent views during scoring still share one computation.
 
+## Organisation analytics
+
+`/dashboard/:orgSlug/analytics` aggregates in SQL and never loads
+registrations into the application (`lib/orgAnalytics.ts`,
+`lib/orgAnalytics/load.ts`):
+
+- **Shape.** Each tab loads the rows (one statement for events, one for
+  series dates, each capped at 2,000 newest first; one aggregate pass over
+  their registrations with every status, check-in and crew count; one for
+  feedback), then only its own cards: comparison totals (the same row load
+  for the earlier window) on Overview; audience mix, new vs returning,
+  repeat attendance and attendance answers on Audience; per-day activity,
+  the weekday × hour heatmap and lead time on Timing; nothing more on
+  Events; page visits (day-bounded, outside the snapshot) on Page visits.
+  Size filters run over the counted rows, and follow-up cards take the
+  surviving ids, so every card agrees. New vs returning stops at 50,000
+  distinct people ("choose a shorter period").
+- **Limits.** All reads of a page load share one REPEATABLE READ snapshot
+  with `statement_timeout` 8 s (`withAnalyticsSnapshot`); a timeout shows
+  "Too much to count for this period" and the CSV answers 503. Page loads
+  have a soft limit of 120 a minute per user (`orgAnalyticsView`).
+- **Indexes** (`20270113000300_org_analytics_indexes`):
+  `Event(organisationId, startDateTime)` for the period scan,
+  `RSVP(eventInstanceId, createdAt)` for "activity in" on series dates, and
+  `EventFeedbackResponse(formId, submittedAt)` for feedback counts (the
+  table had only its `rsvpId` index). `20270113000400_org_analytics_people_index`
+  adds `RSVP(attendeeKey, eventId)` for the "earlier place" probe behind
+  new vs returning. The existing `RSVP(eventId, createdAt, id)` and
+  `RSVP(eventId, checkedInAt, id)` serve "activity in" for events. Pre-build
+  them `CONCURRENTLY` on large instances
+  ([production operations](production-operations.md#recent-schema-migrations)).
+- **Measured** with `tests/perf/org-analytics.perf.ts` on the
+  `seed-large-event.mts` data set (the hackathon organisation: 8 events,
+  18,728 registrations; PostgreSQL 16 in Docker on the ThinkPad test box,
+  median of five warm runs, comparison with the previous period on):
+
+  | Scenario | Overview | Audience | Timing | Events | Page visits |
+  | --- | --- | --- | --- | --- | --- |
+  | All time, events held in | 11 ms | 54 ms | 114 ms | 8 ms | 8 ms |
+  | All time, activity in | 117 ms | 156 ms | 270 ms | 90 ms | 87 ms |
+  | Last 12 months, returning people only | 52 ms | 241 ms | 210 ms | 34 ms | 35 ms |
+  | All time, guests only, crew included | 8 ms | 42 ms | 57 ms | 6 ms | 6 ms |
+  | All time, more than 1,000 people | 8 ms | 42 ms | 101 ms | 8 ms | 7 ms |
+
+  The seed makes every registration on one day, so "activity in" scans
+  all of them; real data spreads them out. Not measured: an organisation
+  with thousands of events near the 2,000-row cap. No rollup table is used
+  (`docs/DECISIONS.md`); revisit if a tab's p95 passes about 1.5 s.
+
 ## Known limits
 
 - Name and email search on Guests · People, Teams and the check-in lookup

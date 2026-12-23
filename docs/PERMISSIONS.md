@@ -232,8 +232,8 @@ collaborator grant reaches.
 | Control | Server check | Owner | Admin | Member | Collaborator (any grants) |
 | --- | --- | --- | --- | --- | --- |
 | Settings → Webhooks section and pages | `requireOrgRole(ADMIN)`; others are redirected to the organisation | Yes | Yes | — | — |
-| Analytics (`/dashboard/:orgSlug/analytics`) and the sidebar link | segment layout `guardOrgRole(ADMIN)` and the page's own `requireOrgRole(ADMIN)`; every query scoped by the organisation id (`lib/orgAnalytics.ts`) | Yes | Yes | — | — |
-| Analytics → Download CSV (`/api/exports/orgs/:orgSlug/analytics`) | owner/admin membership, `orgAnalyticsExport` rate limit (20 an hour per user), audited (`ORG_ANALYTICS_EXPORTED`, range and row count only); empty 404 otherwise | Yes | Yes | — | — |
+| Analytics (`/dashboard/:orgSlug/analytics`) and the sidebar link | segment layout `guardOrgRole(ADMIN)` and the page's own `requireOrgRole(ADMIN)`; every query scoped by the organisation id (`lib/orgAnalytics.ts`); filters only narrow (a group filter is resolved inside the organisation, another organisation's id is ignored); `orgAnalyticsView` soft rate limit | Yes | Yes | — | — |
+| Analytics → Download CSV (`/api/exports/orgs/:orgSlug/analytics`) | owner/admin membership, strict filter parsing, `orgAnalyticsExport` rate limit (20 an hour per user), audited (`ORG_ANALYTICS_EXPORTED`: period, basis, zone, filter names and row count, never filter values); empty 404 otherwise | Yes | Yes | — | — |
 | Add, edit, delete endpoint; rotate secret; enable/disable | `app/actions/webhooks.ts`: `canManageWebhooks` (`lib/permissions.ts`), `webhookManage` rate limit, audited | Yes | Yes | — | — |
 | Send test, Redeliver, delivery log | `app/actions/webhooks.ts`: `canManageWebhooks`, `webhookTest` rate limit | Yes | Yes | — | — |
 | Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |

@@ -16,6 +16,8 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatDayTime } from "@/lib/format/datetime";
 import { cachedDateTimeFormat } from "@/lib/format/intlCache";
 import { listAttendeesPage } from "@/lib/eventDashboard/attendees";
+import { loadSeriesOccurrenceStats } from "@/lib/eventDashboard/analytics";
+import { occurrenceTurnout, type OccurrenceStats } from "@/components/event-dashboard/analytics/metrics";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Manage event series", robots: { index: false, follow: false } };
@@ -73,6 +75,8 @@ export default async function SeriesManagePage({ params }: Props) {
   const canDownloadReports = can.canDownloadReports;
   const finishedInstances = series.instances.filter((instance) => instance.endDateTime < now);
   // Live delays apply to this date only (app/actions/schedule.ts setScheduleDelay).
+  // Registration numbers per date follow the RSVP permission, like the event Analytics tab.
+  const occurrenceStats = canManageRegistrations ? await loadSeriesOccurrenceStats(series.id, now) : null;
   const liveDate = await prisma.eventInstance.findFirst({ where: { eventSeriesId: series.id, endDateTime: { gt: now } }, orderBy: { startDateTime: "asc" }, select: { id: true, startDateTime: true } });
 
   return (
@@ -137,6 +141,40 @@ export default async function SeriesManagePage({ params }: Props) {
           </TBody>
         </Table>
       </section>
+
+      {occurrenceStats && occurrenceStats.finished.length + occurrenceStats.upcoming.length > 0 ? (
+        <section aria-labelledby="series-dates-title" className="flex flex-col gap-3">
+          <div>
+            <h2 id="series-dates-title" className="text-h4 text-ink">How each date went</h2>
+            <p className="text-caption text-ink-muted">The latest finished dates, then the next ones. Turnout is the share of people going who were checked in.</p>
+          </div>
+          <Table label="How each date went">
+            <THead>
+              <tr>
+                <TH>Date</TH>
+                <TH className="text-right">Going</TH>
+                <TH className="text-right">Waitlist</TH>
+                <TH className="text-right">Checked in</TH>
+                <TH className="text-right">Turnout</TH>
+              </tr>
+            </THead>
+            <TBody>
+              {[...occurrenceStats.upcoming.slice().reverse().map((row) => ({ row, ended: false })), ...occurrenceStats.finished.map((row) => ({ row, ended: true }))].map(({ row, ended }: { row: OccurrenceStats; ended: boolean }) => (
+                <TR key={row.id}>
+                  <TD className="font-semibold">
+                    {formatDayTime(row.start, series.timezone)}
+                    {!ended ? <span className="ml-2 text-caption font-normal text-ink-muted">Upcoming</span> : null}
+                  </TD>
+                  <TD className="text-right tabular-nums">{row.going}</TD>
+                  <TD className="text-right tabular-nums">{row.waitlisted}</TD>
+                  <TD className="text-right tabular-nums">{ended || row.checkedIn > 0 ? row.checkedIn : "—"}</TD>
+                  <TD className="text-right tabular-nums">{occurrenceTurnout(row, ended)}</TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+        </section>
+      ) : null}
 
       {canDownloadReports ? (
         <section aria-labelledby="series-reports-title" className="flex flex-col gap-3">

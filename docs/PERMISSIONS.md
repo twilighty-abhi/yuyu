@@ -107,7 +107,7 @@ Grants and invites follow changes to the people behind them:
 | Check-in: Export attendance | attendee CSV route | Yes | — | — | —¹ | — | — | — | — | Yes |
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |
-| Analytics: numbers | page render; `canViewAnalytics` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Analytics: numbers (key numbers, funnel, sign-ups, at the door, check-in list progress, attendance replies, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: event address (slug) | `updateEventSlug`: admin | Yes | — | — | — | — | — | — | — | — |

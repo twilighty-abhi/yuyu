@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { OpenTabButton } from "../EventDashboardTabs";
-import { percentOf, type FunnelStep, type SignupTimeline } from "./metrics";
+import { percentOf, type ArrivalWindows, type AttendanceOutcome, type CheckInSourceCounts, type ChoiceSummary, type FunnelStep, type SignupTimeline } from "./metrics";
 
 const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
 
@@ -206,6 +206,250 @@ export function TimelineCard({ timeline, busiest, lastWeek }: { timeline: Signup
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+/* ---------- Small shared pieces ---------- */
+
+function plural(count: number, one: string, many = `${one}s`) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function CardHeading({ id, title, children }: { id: string; title: string; children?: React.ReactNode }) {
+  return (
+    <div>
+      <h2 id={id} className="text-h4 text-ink">
+        {title}
+      </h2>
+      {children ? <p className="text-caption text-ink-muted">{children}</p> : null}
+    </div>
+  );
+}
+
+/** A labelled row with a bar measured against `whole`, the count and its share. */
+function ShareRow({ label, count, whole, tone, detail }: { label: string; count: number; whole: number; tone: string; detail?: string }) {
+  const percent = percentOf(count, whole);
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5">
+      <span className="min-w-0 truncate text-sm font-semibold text-ink" title={label}>
+        {label}
+      </span>
+      <span className="text-right text-sm">
+        <strong className="text-ink">{count}</strong>
+        <span className="text-ink-muted">{detail ? ` ${detail}` : percent != null ? ` · ${Math.min(100, percent)}%` : ""}</span>
+      </span>
+      <Bar share={whole > 0 ? Math.min(1, count / whole) : 0} tone={tone} className="col-span-2 h-2" />
+    </li>
+  );
+}
+
+/* ---------- At the door ---------- */
+
+const SOURCE_PARTS: Array<{ key: keyof CheckInSourceCounts; label: string; hint: string; tone: string }> = [
+  { key: "organiser", label: "Check-in desk", hint: "Scanned or looked up by your team", tone: "bg-accent" },
+  { key: "station", label: "Venue station", hint: "The PIN-locked door station", tone: "bg-success-solid" },
+  { key: "offline", label: "Offline", hint: "Checked in offline and synced later", tone: "bg-brand-marigold" },
+];
+
+export type DayCount = { date: string; label: string; checkedIn: number };
+
+export function ArrivalsCard({ arrivals, sources, days, returning, going }: { arrivals: ArrivalWindows; sources: CheckInSourceCounts; days: DayCount[] | null; returning: number | null; going: number }) {
+  const { columns, peak, minutes } = arrivals;
+  const largest = Math.max(...columns.map((column) => column.count));
+  const total = columns.reduce((sum, column) => sum + column.count, 0);
+  const window = minutes < 60 ? `${minutes} minutes` : minutes === 60 ? "hour" : `${minutes / 60} hours`;
+  const middle = Math.floor((columns.length - 1) / 2);
+  return (
+    <section aria-labelledby="analytics-door-title" className={card}>
+      <CardHeading id="analytics-door-title" title="At the door">
+        Check-ins per {window}, in the event&apos;s timezone.{days ? " On events with a check-in each day, a guest counts at their first day." : ""}
+      </CardHeading>
+
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="flex flex-col-reverse gap-0.5">
+          <dt className="text-caption text-ink-muted">Checked in</dt>
+          <dd className="font-display text-xl font-extrabold text-ink">{total}</dd>
+        </div>
+        <div className="flex flex-col-reverse gap-0.5">
+          <dt className="text-caption text-ink-muted">Busiest · {peak.label}</dt>
+          <dd className="font-display text-xl font-extrabold text-ink">{peak.count}</dd>
+        </div>
+        {returning != null ? (
+          <div className="flex flex-col-reverse gap-0.5">
+            <dt className="text-caption text-ink-muted">Came on more than one day</dt>
+            <dd className="font-display text-xl font-extrabold text-ink">{returning}</dd>
+          </div>
+        ) : null}
+      </dl>
+
+      <div aria-hidden className="flex h-32 items-end gap-1 sm:gap-1.5">
+        {columns.map((column, index) => (
+          <span key={index} title={`${column.label}: ${plural(column.count, "check-in")}`} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
+            {column.count > 0 ? <span className="text-[11px] font-semibold tabular-nums text-ink-secondary">{column.count}</span> : null}
+            <span className={cn("w-full max-w-8 rounded-full", column.count > 0 ? "bg-success-solid" : "bg-track")} style={{ height: column.count > 0 ? `max(6px, ${Math.round((column.count / largest) * 75)}%)` : 6 }} />
+          </span>
+        ))}
+      </div>
+      <div aria-hidden className="grid grid-cols-3 gap-2 text-[11px] text-ink-muted">
+        <span>{columns[0]!.label}</span>
+        <span className="text-center">{columns.length > 2 ? columns[middle]!.label : ""}</span>
+        <span className="text-right">{columns.length > 1 ? columns[columns.length - 1]!.label : ""}</span>
+      </div>
+      <table className="sr-only">
+        <caption>Check-ins per {window}, earliest first</caption>
+        <thead>
+          <tr>
+            <th scope="col">From</th>
+            <th scope="col">Check-ins</th>
+          </tr>
+        </thead>
+        <tbody>
+          {columns.map((column, index) => (
+            <tr key={index}>
+              <th scope="row">{column.label}</th>
+              <td>{column.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {days ? (
+        <div className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-ink-secondary">Each day</h3>
+          <ul className="flex flex-col gap-3">
+            {days.map((day) => (
+              <ShareRow key={day.date} label={day.label} count={day.checkedIn} whole={going} tone="bg-success-solid" />
+            ))}
+          </ul>
+          <p className="text-caption text-ink-muted">Each bar is measured against everyone going.</p>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-3">
+        <h3 className="text-sm font-semibold text-ink-secondary">How people got in</h3>
+        <ul className="flex flex-col divide-y divide-line">
+          {SOURCE_PARTS.map((part) => (
+            <li key={part.key} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-2.5 first:pt-0 last:pb-0">
+              <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", part.tone)} />
+              <span className="flex flex-col">
+                <span className="text-sm font-semibold text-ink">{part.label}</span>
+                <span className="text-caption text-ink-muted">{part.hint}</span>
+              </span>
+              <span className="text-right">
+                <strong className="text-ink">{sources[part.key]}</strong>
+                <span className="block text-caption text-ink-muted">{percentOf(sources[part.key], total) ?? 0}%</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Check-in lists ---------- */
+
+export type ListProgress = { id: string; name: string; collected: number; eligible: number };
+
+export function CheckInListsCard({ lists }: { lists: ListProgress[] }) {
+  return (
+    <section aria-labelledby="analytics-lists-title" className={card}>
+      <CardHeading id="analytics-lists-title" title="Check-in lists">
+        Guests checked into each open list, out of everyone who can be.
+      </CardHeading>
+      <ul className="flex flex-col gap-4">
+        {lists.map((list) => (
+          <ShareRow key={list.id} label={list.name} count={list.collected} whole={list.eligible} tone="bg-accent" detail={`of ${list.eligible}`} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* ---------- Attendance confirmation ---------- */
+
+export function AttendanceOutcomeCard({ outcome, sentence }: { outcome: AttendanceOutcome; sentence: string | null }) {
+  const asked = outcome.coming + outcome.notComing + outcome.noReply;
+  const parts = [
+    { key: "coming", label: "Still coming", value: outcome.coming, tone: "bg-success-solid" },
+    { key: "notComing", label: "Not coming", value: outcome.notComing, tone: "bg-danger-solid" },
+    { key: "noReply", label: "No reply yet", value: outcome.noReply, tone: "bg-line-strong" },
+  ];
+  return (
+    <section aria-labelledby="analytics-attendance-title" className={card}>
+      <CardHeading id="analytics-attendance-title" title="Are you still coming?">
+        Replies from the {plural(asked, "guest")} you asked.
+      </CardHeading>
+      {sentence ? <p className="text-body-ui text-ink-secondary">{sentence}</p> : null}
+      <ul className="flex flex-col gap-4">
+        {parts.map((part) => (
+          <ShareRow key={part.key} label={part.label} count={part.value} whole={asked} tone={part.tone} />
+        ))}
+      </ul>
+      {sentence && outcome.noReply > 0 ? (
+        <p className="text-caption text-ink-muted">
+          {outcome.noReplyCheckedIn} of the {plural(outcome.noReply, "guest")} who never replied {outcome.noReplyCheckedIn === 1 ? "was" : "were"} checked in.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/* ---------- Teams ---------- */
+
+export type TeamNumbers = { teams: number; confirmedTeams: number; soloRegistrants: number; confirmedSoloRegistrants: number; averageTeamSize: number };
+
+export function TeamsCard({ teams }: { teams: TeamNumbers }) {
+  const stats = [
+    { label: "Teams", value: String(teams.teams), detail: `${teams.confirmedTeams} with a place` },
+    { label: "Solo registrants", value: String(teams.soloRegistrants), detail: `${teams.confirmedSoloRegistrants} with a place` },
+    { label: "Average team size", value: teams.teams ? String(teams.averageTeamSize) : "—", detail: "People per team" },
+  ];
+  return (
+    <section aria-labelledby="analytics-teams-title" className={card}>
+      <CardHeading id="analytics-teams-title" title="Teams">
+        Declined registrations are left out.
+      </CardHeading>
+      <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {stats.map((stat) => (
+          <div key={stat.label} className="flex flex-col-reverse gap-0.5">
+            <dt className="text-caption text-ink-muted">
+              {stat.label} · {stat.detail}
+            </dt>
+            <dd className="font-display text-xl font-extrabold text-ink">{stat.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/* ---------- Registration answers ---------- */
+
+export function RegistrationAnswersCard({ questions }: { questions: ChoiceSummary[] }) {
+  return (
+    <section aria-labelledby="analytics-answers-title" className={card}>
+      <CardHeading id="analytics-answers-title" title="What guests told you">
+        Choice questions from the registration form, counted over guests who are going. Typed-in answers are counted as &ldquo;Other&rdquo;, never shown.
+      </CardHeading>
+      <div className="grid gap-6 lg:grid-cols-2">
+        {questions.map((question) => (
+          <div key={question.id} className="flex min-w-0 flex-col gap-3">
+            <h3 className="text-sm font-semibold text-ink">
+              {question.label}
+              <span className="block text-caption font-normal text-ink-muted">
+                {plural(question.answered, "person", "people")} answered{question.type === "MULTI_SELECT" ? " · they could pick more than one" : ""}
+              </span>
+            </h3>
+            <ul className="flex flex-col gap-3">
+              {question.choices.map((choice) => (
+                <ShareRow key={choice.label} label={choice.label} count={choice.count} whole={question.whole} tone="bg-primary" />
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

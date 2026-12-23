@@ -5,8 +5,8 @@ import { EventStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { getClientIpFromHeaders } from "@/lib/rateLimit";
-import { counterStore } from "@/lib/pageAnalytics/store";
-import { entrySource, isLikelyBot, isMobileUserAgent, optedOut, utcDay, type PageViewBody, type VisitSourceInput } from "@/lib/pageAnalytics/normalize";
+import { counterStore, type TargetInput } from "@/lib/pageAnalytics/store";
+import { entrySource, isLikelyBot, isMobileUserAgent, optedOut, utcDay, viewTarget, type PageTarget, type PageViewBody, type VisitSourceInput } from "@/lib/pageAnalytics/normalize";
 
 /*
  * The request side of page visit counting. Every function here is best
@@ -21,6 +21,7 @@ const MAX_CACHED_EVENTS = 5_000;
 type Cache = {
   setting: { enabled: boolean; expiresAt: number } | null;
   events: Map<string, { countable: boolean; expiresAt: number }>;
+  groups?: Map<string, { countable: boolean; expiresAt: number }>;
 };
 
 // On globalThis so Server Actions (the super-admin switch) and route handlers share it.
@@ -29,6 +30,7 @@ const CACHE_KEY = Symbol.for("yuyu.pageAnalyticsCache");
 function cacheState(): Cache {
   const scope = globalThis as typeof globalThis & { [CACHE_KEY]?: Cache };
   scope[CACHE_KEY] ??= { setting: null, events: new Map() };
+  scope[CACHE_KEY]!.groups ??= new Map();
   return scope[CACHE_KEY]!;
 }
 
@@ -47,6 +49,7 @@ export function invalidatePageAnalyticsCache() {
   const state = cacheState();
   state.setting = null;
   state.events.clear();
+  state.groups?.clear();
 }
 
 /**
@@ -65,6 +68,26 @@ async function isCountableEvent(eventId: string, now = Date.now()): Promise<bool
   return countable;
 }
 
+/**
+ * An event group's page is counted only while the group is published, as
+ * the public group page itself requires (an owner's preview of an
+ * unpublished group never renders the beacon either). Cached like events.
+ */
+async function isCountableGroup(groupId: string, now = Date.now()): Promise<boolean> {
+  const groups = cacheState().groups!;
+  const cached = groups.get(groupId);
+  if (cached && cached.expiresAt > now) return cached.countable;
+  const group = await prisma.eventGroup.findUnique({ where: { id: groupId }, select: { isPublished: true } });
+  const countable = group?.isPublished === true;
+  if (groups.size >= MAX_CACHED_EVENTS) groups.clear();
+  groups.set(groupId, { countable, expiresAt: now + EVENT_TTL_MS });
+  return countable;
+}
+
+function isCountable(target: PageTarget): Promise<boolean> {
+  return target.kind === "group" ? isCountableGroup(target.id) : isCountableEvent(target.id);
+}
+
 /** This site's own host name, so a move between its pages is never a "source". */
 export function ownHost(): string | null {
   try {
@@ -80,31 +103,53 @@ async function shouldSkip(headers: Headers): Promise<boolean> {
 }
 
 /**
- * One view of a live event's public page. The visitor hash mixes the day's
- * random salt, the client address, the user agent and the event, so the same
- * person on two events, or on two days, gives unrelated hashes.
+ * One view of a live event's public pages, or of a published event group's
+ * page. The visitor hash mixes the day's random salt, the client address,
+ * the user agent and the event (or `g:` and the group), so the same person
+ * on two pages, or on two days, gives unrelated hashes.
  */
 export async function recordPageView(body: PageViewBody, headers: Headers, now = new Date()): Promise<boolean> {
   try {
     if (await shouldSkip(headers)) return false;
-    if (!(await isCountableEvent(body.e))) return false;
+    const target = viewTarget(body);
+    if (!(await isCountable(target))) return false;
     const store = counterStore();
     const day = utcDay(now);
     const salt = await store.dailySalt(day);
     const userAgent = headers.get("user-agent") ?? "";
-    const visitorHash = createHash("sha256").update(`${salt}\n${getClientIpFromHeaders(headers)}\n${userAgent}\n${body.e}`).digest("hex");
-    await store.addView(day, body.e, { mobile: isMobileUserAgent(userAgent), visitorHash, source: body.i ? null : entrySource(body, ownHost()) });
+    const subject = target.kind === "event" ? target.id : `g:${target.id}`;
+    const visitorHash = createHash("sha256").update(`${salt}\n${getClientIpFromHeaders(headers)}\n${userAgent}\n${subject}`).digest("hex");
+    await store.addView(day, target, { mobile: isMobileUserAgent(userAgent), visitorHash, source: body.i ? null : entrySource(body, ownHost()) });
     return true;
   } catch {
     return false;
   }
 }
 
-/** A visit through the event's short link (the redirect itself, before the page loads). */
-export async function recordShortLinkVisit(eventId: string, headers: Headers, now = new Date()): Promise<void> {
+/**
+ * A visit through a short link (the redirect itself, before the page loads):
+ * an event id, or `{ kind: "group", id }` for an event group's link.
+ */
+export async function recordShortLinkVisit(target: TargetInput, headers: Headers, now = new Date()): Promise<void> {
   try {
     if (await shouldSkip(headers)) return;
-    await counterStore().addShortLinkVisit(utcDay(now), eventId);
+    await counterStore().addShortLinkVisit(utcDay(now), target);
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * A visit through a published event group's short link. The redirect knows
+ * the group by its address only, so the id is looked up here, after the
+ * redirect was sent (`after()` in lib/shortLinkResolve.ts).
+ */
+export async function recordGroupShortLinkVisit(target: { orgSlug: string; groupSlug: string }, headers: Headers, now = new Date()): Promise<void> {
+  try {
+    if (await shouldSkip(headers)) return;
+    const group = await prisma.eventGroup.findFirst({ where: { slug: target.groupSlug, isPublished: true, organisation: { slug: target.orgSlug } }, select: { id: true } });
+    if (!group) return;
+    await counterStore().addShortLinkVisit(utcDay(now), { kind: "group", id: group.id });
   } catch {
     // Best effort.
   }
@@ -121,6 +166,24 @@ export async function recordRegistrationSource(target: { orgSlug: string; eventS
     const event = await prisma.event.findFirst({ where: { slug: target.eventSlug, organisation: { slug: target.orgSlug } }, select: { id: true } });
     if (!event) return;
     await counterStore().addRegistration(utcDay(now), event.id, entrySource(visit, ownHost()));
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * A new booking made through a published event group's page, in a visit that
+ * arrived from `visit` (docs/EVENT_GROUPS.md, "Page visits"). Called by the
+ * group booking action only after a booking was created, once per booking
+ * however many people and events it holds; the source is normalised again
+ * here, whatever the browser sent.
+ */
+export async function recordGroupRegistrationSource(target: { orgSlug: string; groupSlug: string }, visit: VisitSourceInput, headers: Headers, now = new Date()): Promise<void> {
+  try {
+    if (optedOut(headers) || !(await isPageAnalyticsEnabled())) return;
+    const group = await prisma.eventGroup.findFirst({ where: { slug: target.groupSlug, isPublished: true, organisation: { slug: target.orgSlug } }, select: { id: true } });
+    if (!group) return;
+    await counterStore().addRegistration(utcDay(now), { kind: "group", id: group.id }, entrySource(visit, ownHost()));
   } catch {
     // Best effort.
   }

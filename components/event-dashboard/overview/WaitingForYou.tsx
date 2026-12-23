@@ -83,7 +83,7 @@ export function WaitingForYou({
               <li key={request.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line py-2.5 last:border-b-0">
                 <Avatar name={request.name} size="md" tone="warning" />
                 <span className="flex min-w-0 flex-[1_1_160px] flex-col">
-                  <span className="truncate font-semibold text-ink">{request.name}</span>
+                  <span className="truncate font-semibold text-ink" title={request.name}>{request.name}</span>
                   <span className="text-caption text-ink-muted">
                     {request.kind === "team" ? `Team of ${request.size ?? 0} · asked to join` : "Asked to join"} · {midSentence(formatRelativeTime(request.createdAt, timeZone, now))}
                   </span>

@@ -308,17 +308,17 @@ export function JudgingPanelSubmissions({
             <li key={submission.id} className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-start sm:gap-4">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-label text-ink">{submission.title}</p>
+                  <p className="min-w-0 text-label text-ink wrap-anywhere">{submission.title}</p>
                   <Chip size="sm" tone={SUBMISSION_STATUS_TONES[submission.status]}>
                     {SUBMISSION_STATUS_LABELS[submission.status]}
                   </Chip>
                 </div>
-                <p className="text-caption text-ink-muted">
+                <p className="text-caption text-ink-muted wrap-anywhere">
                   {submission.isTeam ? "Team" : "Solo"} · {submission.entrantName}
                   {submission.submittedAt ? ` · submitted ${formatDayTime(submission.submittedAt, timezone)}` : ` · updated ${formatDayTime(submission.updatedAt, timezone)}`}
                 </p>
                 {submission.status === "DISQUALIFIED" && submission.disqualifiedReason ? (
-                  <p className="mt-1 text-caption text-danger-fg">Reason (only organisers see this): {submission.disqualifiedReason}</p>
+                  <p className="mt-1 text-caption text-danger-fg wrap-anywhere">Reason (only organisers see this): {submission.disqualifiedReason}</p>
                 ) : null}
                 {!judgesSeeAll && submission.status === "SUBMITTED" ? (
                   <p className="mt-1 text-caption text-ink-muted">
@@ -602,7 +602,7 @@ function ReviewsDialog({
             reviews.map((review, index) => (
               <section key={index} className="flex flex-col gap-2 rounded-lg border border-line p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-label text-ink">{review.judgeName}</p>
+                  <p className="min-w-0 text-label text-ink wrap-anywhere">{review.judgeName}</p>
                   <Chip size="sm" tone={review.submittedAt ? "success" : "warning"}>
                     {review.submittedAt ? `Submitted ${formatDayTime(review.submittedAt, timezone)}` : "In progress"}
                   </Chip>

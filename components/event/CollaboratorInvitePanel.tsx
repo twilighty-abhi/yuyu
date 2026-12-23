@@ -178,8 +178,8 @@ export function CollaboratorInvitePanel({
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <Avatar name={display} size="md" />
                   <div className="min-w-0 flex-[1_1_160px]">
-                    <p className="truncate font-bold text-ink">{display}</p>
-                    {collaborator.name && collaborator.email ? <p className="truncate text-[13px] text-ink-muted">{collaborator.email}</p> : null}
+                    <p className="truncate font-bold text-ink" title={display}>{display}</p>
+                    {collaborator.name && collaborator.email ? <p className="truncate text-[13px] text-ink-muted" title={collaborator.email}>{collaborator.email}</p> : null}
                   </div>
                   <PermissionChips permissions={collaborator.permissions} />
                   <Chip size="sm" tone="success">Active</Chip>
@@ -213,7 +213,7 @@ export function CollaboratorInvitePanel({
             <li key={pendingInvite.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line px-3.5 py-3">
               <Avatar name={pendingInvite.email} size="md" />
               <div className="min-w-0 flex-[1_1_160px]">
-                <p className="truncate font-bold text-ink">{pendingInvite.email}</p>
+                <p className="truncate font-bold text-ink" title={pendingInvite.email}>{pendingInvite.email}</p>
                 <p className="text-[13px] text-ink-muted">{inviteExpiryLabel(pendingInvite.expiresAt, now)}</p>
               </div>
               {pendingInvite.permissions ? <PermissionChips permissions={pendingInvite.permissions} /> : null}

@@ -83,7 +83,7 @@ function NavItem({
         )}
       >
         <span aria-hidden className="inline-flex">{icon}</span>
-        {collapsed ? null : <span className="min-w-0 flex-1 truncate">{children}</span>}
+        {collapsed ? null : <span className="min-w-0 flex-1 truncate" title={children}>{children}</span>}
         {badge}
       </Link>
     </RailTip>
@@ -133,15 +133,15 @@ function AccountMenu({ user, collapsed, onNavigate }: { user: ShellUser; collaps
         {collapsed ? null : (
           <>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-ink">{name}</span>
-              {user.email && user.name ? <span className="block truncate text-caption text-ink-muted">{user.email}</span> : null}
+              <span className="block truncate text-sm font-semibold text-ink" title={name}>{name}</span>
+              {user.email && user.name ? <span className="block truncate text-caption text-ink-muted" title={user.email}>{user.email}</span> : null}
             </span>
             <ChevronsUpDown aria-hidden className="size-4 shrink-0 text-ink-muted" />
           </>
         )}
       </MenuTrigger>
-      <MenuContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} className="min-w-[232px]">
-        <MenuLabel>{name}</MenuLabel>
+      <MenuContent side={collapsed ? "right" : "top"} align={collapsed ? "end" : "start"} className="min-w-[232px] max-w-[min(20rem,calc(100vw-1rem))]">
+        <MenuLabel><span className="block truncate" title={name}>{name}</span></MenuLabel>
         <MenuItem asChild icon={<UserRound />}>
           <Link href="/account" onClick={onNavigate}>Account settings</Link>
         </MenuItem>
@@ -226,7 +226,7 @@ function SidebarContents({
                   <span className="flex items-center gap-2.5 px-2.5 pb-2.5">
                     <OrgLogo name={current.name} src={current.logoUrl} size="md" className="-mt-3 border-2 border-canvas" />
                     <span className="min-w-0 flex-1 pt-1">
-                      <span className="block truncate text-[15px] font-semibold text-ink">{current.name}</span>
+                      <span className="block truncate text-[15px] font-semibold text-ink" title={current.name}>{current.name}</span>
                       <span className="block text-caption text-ink-muted">{roleLabel[current.role]}</span>
                     </span>
                     <ChevronsUpDown aria-hidden className="mt-1 size-4 shrink-0 text-ink-muted" />
@@ -235,14 +235,14 @@ function SidebarContents({
                 </>
               )}
             </MenuTrigger>
-            <MenuContent align="start" side={collapsed ? "right" : "bottom"} className="min-w-[240px]">
+            <MenuContent align="start" side={collapsed ? "right" : "bottom"} className="min-w-[240px] max-w-[min(20rem,calc(100vw-1rem))]">
               <MenuLabel>Organisations</MenuLabel>
               {organisations.map((organisation) => (
                 <MenuItem key={organisation.slug} asChild>
                   <Link href={`/dashboard/${organisation.slug}`} onClick={onNavigate}>
-                    <span className="flex items-center gap-2.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
                       <OrgLogo name={organisation.name} src={organisation.logoUrl} size="sm" />
-                      <span className="min-w-0 truncate">{organisation.name}</span>
+                      <span className="min-w-0 truncate" title={organisation.name}>{organisation.name}</span>
                     </span>
                   </Link>
                 </MenuItem>
@@ -291,7 +291,7 @@ function SidebarContents({
                 )}
               >
                 <OrgLogo name={organisation.name} src={organisation.logoUrl} size="sm" className="size-6 rounded-[7px] text-[10px]" />
-                {collapsed ? null : <span className="min-w-0 flex-1 truncate">{organisation.name}</span>}
+                {collapsed ? null : <span className="min-w-0 flex-1 truncate" title={organisation.name}>{organisation.name}</span>}
                 <PendingBadge count={organisation.pendingApprovals} collapsed={collapsed} />
               </Link>
             </RailTip>

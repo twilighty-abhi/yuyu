@@ -210,7 +210,7 @@ export default async function SuperAdminOverviewPage() {
                 <tr><TD colSpan={3} className="py-8 text-center text-ink-muted">No events yet.</TD></tr>
               ) : recentEvents.map((e) => (
                 <TR key={e.id}>
-                  <TD className="font-semibold">{e.title}</TD>
+                  <TD className="font-semibold"><span className="block min-w-40 max-w-sm wrap-anywhere">{e.title}</span></TD>
                   <TD><NameCell href={`/${e.organisation.slug}/${e.slug}`} name={`/${e.organisation.slug}/${e.slug}`} sub={e.organisation.name} /></TD>
                   <TD className="text-right text-ink-secondary">{e.createdAt.toLocaleString()}</TD>
                 </TR>

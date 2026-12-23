@@ -394,12 +394,12 @@ export function JudgeWorkspaceClient({
                       className="flex w-full items-center gap-3 rounded-lg border border-line bg-canvas p-4 text-left transition-colors hover:bg-subtle disabled:cursor-progress focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--yy-focus)]"
                     >
                       <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="truncate text-[17px] font-bold text-ink">{submission.title}</span>
+                        <span className="line-clamp-2 text-[17px] font-bold text-ink wrap-anywhere" title={submission.title}>{submission.title}</span>
                         <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-muted">
                           {submission.isTeam ? <Users aria-hidden className="size-3.5 shrink-0" /> : null}
-                          <span className="truncate">{submission.entrantName}</span>
+                          <span className="truncate" title={submission.entrantName}>{submission.entrantName}</span>
                         </span>
-                        {submission.summary ? <span className="line-clamp-2 text-body-ui text-ink-secondary">{submission.summary}</span> : null}
+                        {submission.summary ? <span className="line-clamp-2 text-body-ui text-ink-secondary wrap-anywhere">{submission.summary}</span> : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-2">
                         <Chip tone={chip.tone} size="sm">{chip.label}</Chip>
@@ -607,10 +607,10 @@ function CriterionInput({
   const options = Array.from({ length: criterion.maxScore + 1 }, (_, index) => index);
   const name = `criterion-${criterion.id}`;
   return (
-    <fieldset className="flex flex-col gap-2.5 rounded-lg border border-line bg-canvas p-4">
+    <fieldset className="relative flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-canvas p-4">
       <legend className="sr-only">{criterion.name}</legend>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <p aria-hidden className="text-label text-ink">{criterion.name}</p>
+        <p aria-hidden className="min-w-0 text-label text-ink wrap-anywhere">{criterion.name}</p>
         <p className="text-caption text-ink-muted">
           {value === undefined ? "Not scored" : `${value} / ${criterion.maxScore}`} · weight {criterion.weight}
         </p>

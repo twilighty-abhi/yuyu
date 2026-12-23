@@ -73,7 +73,7 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
     <li className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-2.5 rounded-xl border border-line bg-canvas px-4 py-3">
       <Avatar name={name} size="md" tone={guest.checkedInAt ? "success" : AVATAR_TONES[guest.status]} />
       <div className="flex min-w-0 flex-[1_1_200px] flex-col">
-        <span className="truncate font-bold text-ink">{name}</span>
+        <span className="truncate font-bold text-ink" title={name}>{name}</span>
         <span className="truncate text-caption text-ink-muted">
           {email ? `${email} · ` : ""}
           {when}
@@ -199,9 +199,9 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
         </Menu>
       </div>
       {guest.dayCheckIns && guest.dayCheckIns.length > 0 ? (
-        <ul aria-label={`Days ${name} was checked in`} className="flex basis-full flex-wrap gap-1.5">
+        <ul aria-label={`Days ${name} was checked in`} className="flex min-w-0 basis-full flex-wrap gap-1.5">
           {guest.dayCheckIns.map((entry) => (
-            <li key={entry.date}>
+            <li key={entry.date} className="max-w-full">
               <Chip size="sm" tone="success" icon={<Check />}>
                 {entry.number != null ? `Day ${entry.number}` : entry.date} · {formatTime(entry.checkedInAt, timeZone)}
               </Chip>
@@ -210,10 +210,10 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
         </ul>
       ) : null}
       {guest.listCheckIns && guest.listCheckIns.length > 0 ? (
-        <ul aria-label={`Check-in lists for ${name}`} className="flex basis-full flex-wrap gap-1.5">
+        <ul aria-label={`Check-in lists for ${name}`} className="flex min-w-0 basis-full flex-wrap gap-1.5">
           {guest.listCheckIns.map((entry) => (
-            <li key={entry.listName}>
-              <Chip size="sm" tone="success" icon={<Check />}>
+            <li key={entry.listName} className="max-w-full">
+              <Chip size="sm" wrap tone="success" icon={<Check />}>
                 {entry.listName} · {formatTime(entry.checkedInAt, timeZone)}
               </Chip>
             </li>

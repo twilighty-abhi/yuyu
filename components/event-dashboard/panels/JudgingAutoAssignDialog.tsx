@@ -250,8 +250,8 @@ function AutoAssignForm({
                   {preview.shortfalls.map((row) => (
                     <li key={row.submissionId} className="flex items-center justify-between gap-3 px-4 py-2.5 text-body-ui">
                       <span className="min-w-0">
-                        <span className="block truncate font-semibold">{row.title}</span>
-                        <span className="block truncate text-caption text-ink-muted">{row.entrantName}</span>
+                        <span className="block truncate font-semibold" title={row.title}>{row.title}</span>
+                        <span className="block truncate text-caption text-ink-muted" title={row.entrantName}>{row.entrantName}</span>
                       </span>
                       <span className="shrink-0 text-caption tabular-nums text-ink-secondary">
                         {row.assigned} of {preview.perProject}

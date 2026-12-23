@@ -96,7 +96,7 @@ export function WebhookEndpointList(props: { organisationSlug: string; endpoints
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="truncate font-mono text-sm font-semibold text-ink">{endpoint.host}</span>
+                    <span className="truncate font-mono text-sm font-semibold text-ink" title={endpoint.host}>{endpoint.host}</span>
                     <WebhookStateChip state={endpoint.state} />
                   </span>
                   <span className="mt-0.5 block truncate text-caption text-ink-muted">

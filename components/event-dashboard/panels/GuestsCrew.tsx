@@ -123,7 +123,7 @@ export function GuestsCrew({ organisationSlug, eventId, origin, crew }: { organi
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card as="section" aria-labelledby="crew-food-title">
+        <Card as="section" aria-labelledby="crew-food-title" className="min-w-0">
           <CardHeader
             title={<span id="crew-food-title">Food for crew</span>}
             titleAs="h3"
@@ -132,8 +132,8 @@ export function GuestsCrew({ organisationSlug, eventId, origin, crew }: { organi
           {food.length > 0 ? (
             <ul aria-label="Crew food preferences" className="flex flex-wrap gap-1.5">
               {food.map((entry) => (
-                <li key={entry.label}>
-                  <Chip size="sm" tone={entry.label === "Not given" ? "outline" : "neutral"} icon={<Utensils />}>
+                <li key={entry.label} className="max-w-full">
+                  <Chip size="sm" wrap tone={entry.label === "Not given" ? "outline" : "neutral"} icon={<Utensils />}>
                     {entry.label} {entry.count}
                   </Chip>
                 </li>
@@ -212,7 +212,7 @@ function CrewRow({
       <Avatar name={member.name} src={member.photoUrl} size="md" tone={checkedIn ? "success" : "neutral"} />
       <div className="flex min-w-0 flex-[1_1_220px] flex-col">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-bold text-ink">{member.name}</span>
+          <span className="truncate font-bold text-ink" title={member.name}>{member.name}</span>
           {/* Entered by anyone with the crew link: only an http(s) link is rendered. */}
           {safeHttpUrl(member.linkedinUrl) ? (
             <a href={safeHttpUrl(member.linkedinUrl)!} target="_blank" rel="noopener noreferrer" className="shrink-0 text-ink-muted hover:text-ink" aria-label={`${member.name} on LinkedIn (opens in a new tab)`}>
@@ -220,8 +220,8 @@ function CrewRow({
             </a>
           ) : null}
         </span>
-        <span className="truncate text-caption text-ink-secondary">{member.role || "No role set"}</span>
-        <span className="truncate text-caption text-ink-muted">
+        <span className="truncate text-caption text-ink-secondary" title={member.role || undefined}>{member.role || "No role set"}</span>
+        <span className="relative truncate text-caption text-ink-muted" title={`${member.email} · ${member.foodPreference || "Food not given"}`}>
           {member.email}
           <span aria-hidden> · </span>
           <span className="sr-only">, food preference: </span>

@@ -1,0 +1,133 @@
+import "server-only";
+
+import { EMAIL_LAYOUT_KIND, emailTemplateKind, variableTypes, type EmailTemplateKindId } from "./catalog";
+import {
+  DEFAULT_TEMPLATE_ACCENT,
+  emailHtmlToText,
+  isTemplateColor,
+  parseTemplate,
+  readableTextOn,
+  renderTemplate,
+  templateHeaderText,
+  type TemplateNode,
+  type TemplateValue,
+} from "./engine";
+import { standardContentPreset, standardLayoutPreset } from "./presets";
+import { checkEmailTemplate, isFullEmailDocument } from "./sanitize";
+
+/*
+ * Turning an organisation's templates into the message a recipient gets
+ * (docs/EMAIL_TEMPLATES.md). Templates are sanitised and checked again
+ * here, so a template that no longer passes (or never did) is never sent:
+ * `composeTemplatedEmail` returns null and the sender keeps Yuyu's built-in
+ * email.
+ */
+
+export type ComposedEmail = { subject: string; html: string; text: string };
+
+export type PreparedTemplate = { nodes: TemplateNode[]; fullDocument: boolean };
+
+/** Sanitise, check and parse one stored template; null when it does not pass. */
+export function prepareTemplate(id: EmailTemplateKindId | typeof EMAIL_LAYOUT_KIND, source: string): PreparedTemplate | null {
+  const check = checkEmailTemplate(id, source, null);
+  if (!check.ok) return null;
+  const parsed = parseTemplate(check.html);
+  if (parsed.errors.length > 0) return null;
+  return { nodes: parsed.nodes, fullDocument: check.fullDocument };
+}
+
+function prepareSubject(source: string): TemplateNode[] | null {
+  const parsed = parseTemplate(source);
+  return parsed.errors.length > 0 ? null : parsed.nodes;
+}
+
+/** Values the layout gets besides the content, from the organisation and the instance. */
+export type LayoutContext = {
+  organisation: string;
+  organisationUrl: string;
+  organisationLogoUrl: string | null;
+  platformName: string;
+  platformHeader: string;
+  platformFooter: string;
+  accentColor: string | null;
+};
+
+export type ComposeInput = {
+  kind: EmailTemplateKindId;
+  /** The organisation's content template, or null for Yuyu's standard wording. */
+  content: { html: string; subject: string | null } | null;
+  /** The organisation's layout, or null for Yuyu's standard frame. */
+  layout: { html: string } | null;
+  context: LayoutContext;
+  /** The kind's own values (the common ones are filled from `context`). */
+  values: Record<string, TemplateValue>;
+};
+
+function ensureDocument(html: string, subject: string): string {
+  const trimmed = html.trim();
+  if (/<(html|body)\b/i.test(trimmed)) return /^<!doctype/i.test(trimmed) ? trimmed : `<!DOCTYPE html>\n${trimmed}`;
+  const safeSubject = subject.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+  return `<!DOCTYPE html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safeSubject}</title></head><body style="margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">${trimmed}</body></html>`;
+}
+
+/**
+ * Build the email from templates. Null when a template fails its checks or
+ * renders to nothing: the caller then sends the built-in email.
+ */
+export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null {
+  const kind = emailTemplateKind(input.kind);
+  const accent = input.context.accentColor && isTemplateColor(input.context.accentColor) ? input.context.accentColor : DEFAULT_TEMPLATE_ACCENT;
+  const common: Record<string, TemplateValue> = {
+    organisation: input.context.organisation,
+    organisationUrl: input.context.organisationUrl,
+    platformName: input.context.platformName,
+    accentColor: accent,
+    accentTextColor: readableTextOn(accent),
+  };
+  // The organisation's own values always win over a kind's (or a preview's sample) values.
+  const values = { ...input.values, ...common };
+  // The link an email exists to deliver must be there; without it, send Yuyu's own.
+  for (const name of kind.required) {
+    if (typeof values[name] !== "string" || !String(values[name]).trim()) return null;
+  }
+
+  const contentSource = input.content?.html ?? standardContentPreset(input.kind).html;
+  const content = prepareTemplate(input.kind, contentSource);
+  if (!content) return null;
+  const subjectNodes = prepareSubject(input.content?.subject ?? kind.defaultSubject);
+  if (!subjectNodes) return null;
+  const types = variableTypes(input.kind);
+  const subject = templateHeaderText(renderTemplate(subjectNodes, values, types, "text")) || templateHeaderText(String(values.event ?? values.group ?? ""));
+  if (!subject) return null;
+
+  const contentHtml = renderTemplate(content.nodes, values, types, "html");
+  if (!contentHtml.replace(/<[^<>]*>/g, "").trim()) return null;
+
+  let html: string;
+  if (content.fullDocument) {
+    html = ensureDocument(contentHtml, subject);
+  } else {
+    const layout = prepareTemplate(EMAIL_LAYOUT_KIND, input.layout?.html ?? standardLayoutPreset().html);
+    if (!layout) return null;
+    const layoutHtml = renderTemplate(
+      layout.nodes,
+      {
+        ...common,
+        content: contentHtml,
+        subject,
+        organisationLogoUrl: input.context.organisationLogoUrl ?? "",
+        platformHeader: input.context.platformHeader,
+        platformFooter: input.context.platformFooter,
+      },
+      variableTypes(EMAIL_LAYOUT_KIND),
+      "html",
+    );
+    html = ensureDocument(layoutHtml, subject);
+  }
+  const body = emailHtmlToText(content.fullDocument ? html : contentHtml);
+  const text = `${body}\n\n—\n${input.context.organisation}`;
+  return { subject, html, text };
+}
+
+/** True when the HTML would be sent as a whole document (not wrapped in the layout). */
+export { isFullEmailDocument };

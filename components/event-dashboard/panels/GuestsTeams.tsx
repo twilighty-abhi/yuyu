@@ -324,7 +324,7 @@ export function GuestsTeams({
               <li key={team.id} className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-canvas px-4 py-3.5">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
                   <div className="flex min-w-0 flex-[1_1_220px] flex-col">
-                    <span className="truncate font-bold text-ink">{team.name}</span>
+                    <span className="truncate font-bold text-ink" title={team.name}>{team.name}</span>
                     <span className="truncate text-caption text-ink-muted">
                       {teamSizeLabel(team)}
                       {checkIn ? ` · ${checkIn}` : ""}
@@ -399,7 +399,7 @@ export function GuestsTeams({
                       <Avatar name={member.name} size="sm" tone={member.checkedIn ? "success" : "neutral"} />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink">
-                          <span className="truncate">{member.name}</span>
+                          <span className="truncate" title={member.name}>{member.name}</span>
                           {member.isLeader ? (
                             <span className="inline-flex shrink-0 items-center gap-1 text-caption font-semibold text-ink-secondary">
                               <Crown aria-hidden className="size-3.5" />

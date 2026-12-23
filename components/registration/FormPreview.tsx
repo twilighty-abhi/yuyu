@@ -151,11 +151,11 @@ function PreviewQuestion({ field, value, other, onChange, onOther }: { field: Pr
       );
     case "RADIO":
       return (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-label text-ink">
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 max-w-full text-label text-ink wrap-anywhere">
             <RequiredLabel label={label} required={field.required} />
           </legend>
-          {help ? <p className="-mt-1 text-caption text-ink-muted">{help}</p> : null}
+          {help ? <p className="-mt-1 text-caption text-ink-muted wrap-anywhere">{help}</p> : null}
           <RadioGroup value={text} onValueChange={onChange}>
             {field.options.map((option) => (
               <Radio key={option} value={option} label={option} />
@@ -172,11 +172,11 @@ function PreviewQuestion({ field, value, other, onChange, onOther }: { field: Pr
       const toggle = (option: string, checked: boolean) => onChange(checked ? [...selected, option] : selected.filter((item) => item !== option));
       const all = [...field.options, ...(settings.allowOther ? [OTHER] : [])];
       return (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-label text-ink">
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 max-w-full text-label text-ink wrap-anywhere">
             <RequiredLabel label={label} required={field.required} />
           </legend>
-          {help || limit ? <p className="-mt-1 text-caption text-ink-muted">{[help, limit ? `Choose up to ${limit}.` : null].filter(Boolean).join(" ")}</p> : null}
+          {help || limit ? <p className="-mt-1 text-caption text-ink-muted wrap-anywhere">{[help, limit ? `Choose up to ${limit}.` : null].filter(Boolean).join(" ")}</p> : null}
           {all.map((option) => {
             const checked = selected.includes(option);
             return <CheckboxField key={option} label={option === OTHER ? "Other" : option} checked={checked} disabled={!checked && atLimit} onCheckedChange={(next) => toggle(option, next === true)} />;

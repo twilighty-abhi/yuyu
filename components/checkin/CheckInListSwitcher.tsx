@@ -21,9 +21,9 @@ export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
             ...lists.map((list) => ({
               href: `${deskPath}?list=${encodeURIComponent(list.id)}`,
               label: (
-                <span className="inline-flex items-baseline gap-1.5">
-                  {list.name}
-                  <span className="text-caption font-semibold text-ink-muted">
+                <span className="inline-flex max-w-[16rem] items-baseline gap-1.5" title={list.name}>
+                  <span className="min-w-0 truncate">{list.name}</span>
+                  <span className="shrink-0 text-caption font-semibold text-ink-muted">
                     {list.collected}/{list.eligible}
                   </span>
                 </span>

@@ -105,8 +105,8 @@ export function JudgingPanelAwards({
             <li key={award.id} className="rounded-lg border border-line p-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-4">
                 <div className="min-w-0 flex-1">
-                  <p className="text-label text-ink">{award.name}</p>
-                  {award.description ? <p className="whitespace-pre-line text-caption text-ink-muted">{award.description}</p> : null}
+                  <p className="text-label text-ink wrap-anywhere">{award.name}</p>
+                  {award.description ? <p className="whitespace-pre-line text-caption text-ink-muted wrap-anywhere">{award.description}</p> : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <IconButton label={`Move ${award.name} up`} size="sm" disabled={index === 0 || pending} onClick={() => move(index, -1)}>

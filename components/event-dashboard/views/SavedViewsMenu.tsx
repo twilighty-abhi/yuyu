@@ -298,7 +298,7 @@ function ManageViewsDialog({
                       </form>
                     ) : (
                       <div className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold text-ink">{view.name}</span>
+                        <span className="block truncate font-semibold text-ink" title={view.name}>{view.name}</span>
                         <span className="flex flex-wrap items-center gap-1.5 text-caption text-ink-muted">
                           {view.mine ? "Yours" : `By ${view.createdBy}`}
                           {view.shared ? (

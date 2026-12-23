@@ -432,7 +432,7 @@ function AnswersSection({ settings, fields, teamEvent, update }: { settings: IdC
               {chosen.map((field, index) => (
                 <li key={field.key} className="flex flex-col gap-2 rounded-xl border border-line p-2.5">
                   <div className="flex items-center gap-1">
-                    <span className="min-w-0 flex-1 truncate text-label text-ink">{field.label}</span>
+                    <span className="min-w-0 flex-1 truncate text-label text-ink" title={field.label}>{field.label}</span>
                     <IconButton label={`Move ${field.label} up`} size="sm" disabled={index === 0} onClick={() => moveField(index, -1)}><ArrowUp /></IconButton>
                     <IconButton label={`Move ${field.label} down`} size="sm" disabled={index === chosen.length - 1} onClick={() => moveField(index, 1)}><ArrowDown /></IconButton>
                     <IconButton label={`Remove ${field.label}`} size="sm" onClick={() => update({ printFieldKeys: settings.printFieldKeys.filter((key) => key !== field.key) })}><X /></IconButton>

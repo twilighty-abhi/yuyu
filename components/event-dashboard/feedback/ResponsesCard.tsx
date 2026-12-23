@@ -126,8 +126,8 @@ export function ResponsesCard({
               ) : (
                 <>
                   {text.recent.map((quote, index) => (
-                    <blockquote key={index} className="line-clamp-4 whitespace-pre-wrap rounded-xl bg-subtle px-3.5 py-2.5 text-sm text-ink-secondary wrap-anywhere">
-                      “{quote}”
+                    <blockquote key={index} className="rounded-xl bg-subtle px-3.5 py-2.5 text-sm text-ink-secondary">
+                      <span className="line-clamp-4 whitespace-pre-wrap wrap-anywhere">“{quote}”</span>
                     </blockquote>
                   ))}
                   {text.total > text.recent.length ? (

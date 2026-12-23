@@ -31,7 +31,7 @@ export function NextUpCard({ next, now }: { next: NonNullable<DashboardHome["nex
         <span className="self-start rounded-full bg-white px-3 py-1 text-overline text-[#18181B]">Next up · {when}</span>
         <div className="flex items-end gap-4">
           <DateBlock month={block.month} day={block.day} size="lg" tone="ink" className="border-white/40" />
-          <h2 id="home-next-title" className={cn("line-clamp-3 min-w-0 font-display font-extrabold leading-[1.05] tracking-[-0.02em] text-on-accent", next.title.length > 40 ? "text-[24px] sm:text-[26px]" : "text-[30px] sm:text-[34px]")}>
+          <h2 id="home-next-title" title={next.title} className={cn("line-clamp-3 min-w-0 font-display font-extrabold leading-[1.05] tracking-[-0.02em] text-on-accent wrap-anywhere", next.title.length > 40 ? "text-[24px] sm:text-[26px]" : "text-[30px] sm:text-[34px]")}>
             {next.title}
           </h2>
         </div>
@@ -111,7 +111,7 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
             <span aria-hidden className="size-2 rounded-full bg-success-solid" />
             {live.started ? `Happening now · started ${formatTime(live.startDateTime, live.timezone)}` : `Today · starts ${formatTime(live.startDateTime, live.timezone)}`}
           </span>
-          <h2 id="home-live-title" className="font-display text-[34px] font-extrabold leading-[1.02] tracking-[-0.03em] text-ink sm:text-[44px]">{live.title}</h2>
+          <h2 id="home-live-title" className="font-display text-[34px] font-extrabold leading-[1.02] tracking-[-0.03em] text-ink wrap-anywhere sm:text-[44px]">{live.title}</h2>
           <p className="text-body-ui text-ink-secondary">
             {live.location ? `${live.location} · ` : ""}until {formatTime(live.endDateTime, live.timezone)}
           </p>
@@ -150,18 +150,18 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
 
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {live.onStage.now || live.onStage.next ? (
-          <section aria-labelledby="home-stage-title" className="flex flex-col gap-3.5 rounded-xl border border-line bg-canvas p-5">
+          <section aria-labelledby="home-stage-title" className="flex min-w-0 flex-col gap-3.5 rounded-xl border border-line bg-canvas p-5">
             <h3 id="home-stage-title" className="text-h4 text-ink">On stage</h3>
             {live.onStage.now ? (
               <div className="flex flex-col gap-1 rounded-lg bg-tint-peach px-4 py-3">
                 <span className="text-overline text-ink-muted">Now · {formatTime(live.onStage.now.start, live.timezone)}–{formatTime(live.onStage.now.end, live.timezone)}</span>
-                <span className="text-[17px] font-bold text-ink">{live.onStage.now.title}</span>
+                <span className="text-[17px] font-bold text-ink wrap-anywhere">{live.onStage.now.title}</span>
               </div>
             ) : null}
             {live.onStage.next ? (
               <div className="flex flex-col px-4">
                 <span className="text-caption text-ink-muted">Next · {formatTime(live.onStage.next.start, live.timezone)}</span>
-                <span className="font-semibold text-ink">{live.onStage.next.title}</span>
+                <span className="font-semibold text-ink wrap-anywhere">{live.onStage.next.title}</span>
               </div>
             ) : null}
             {live.scheduleHref ? (
@@ -174,7 +174,7 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
 
         {showAttendance ? (
         <>
-        <section aria-labelledby="home-arrivals-title" className="flex flex-col gap-3.5 rounded-xl border border-line bg-canvas p-5">
+        <section aria-labelledby="home-arrivals-title" className="flex min-w-0 flex-col gap-3.5 rounded-xl border border-line bg-canvas p-5">
           <h3 id="home-arrivals-title" className="text-h4 text-ink">Arrivals</h3>
           <div className="flex items-end gap-1">
             {live.arrivals.map((bucket, index) => (
@@ -190,14 +190,14 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
           </p>
         </section>
 
-        <section aria-labelledby="home-door-title" className="flex flex-col gap-1 rounded-xl border border-line bg-canvas p-5">
+        <section aria-labelledby="home-door-title" className="flex min-w-0 flex-col gap-1 rounded-xl border border-line bg-canvas p-5">
           <h3 id="home-door-title" className="mb-1.5 text-h4 text-ink">At the door</h3>
           {live.door.length ? (
             <ul className="flex flex-col">
               {live.door.map((entry) => (
                 <li key={entry.key} className="flex items-center gap-3 border-b border-line py-2 last:border-b-0">
                   <DotFace mood="wink" size={24} />
-                  <span className="min-w-0 flex-1 truncate text-sm text-ink"><strong>{entry.who}</strong> checked in</span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-ink" title={`${entry.who} checked in`}><strong>{entry.who}</strong> checked in</span>
                   <span className="shrink-0 text-caption text-ink-muted">{formatRelativeTime(entry.at, live.timezone, now)}</span>
                 </li>
               ))}
@@ -238,7 +238,7 @@ export function ActivityFeed({ activity, now }: { activity: HomeActivity[]; now:
                 <span className="truncate text-sm text-ink">
                   <strong>{item.who}</strong> {ACTIVITY[item.kind].text}
                 </span>
-                <span className="truncate text-caption text-ink-muted">{item.eventTitle}</span>
+                <span className="truncate text-caption text-ink-muted" title={item.eventTitle}>{item.eventTitle}</span>
               </span>
               <span className="shrink-0 text-caption text-ink-muted">{formatRelativeTime(item.at, item.timezone, now)}</span>
             </li>
@@ -261,7 +261,7 @@ export function StatRow({ stats }: { stats: DashboardHome["stats"] }) {
             <span className="font-display text-[34px] font-extrabold leading-none text-ink">{stat.value}</span>
             <DotColumns levels={stat.levels} tone={stat.tone} />
           </span>
-          <span className="truncate text-caption text-ink-muted">{stat.hint}</span>
+          <span className="truncate text-caption text-ink-muted" title={stat.hint}>{stat.hint}</span>
         </div>
       ))}
     </section>
@@ -276,12 +276,12 @@ export function OrganisationCards({ organisations }: { organisations: DashboardH
       <h2 id="home-orgs-title" className="text-h4 text-ink">Organisations</h2>
       <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {organisations.map((organisation) => (
-          <li key={organisation.id}>
+          <li key={organisation.id} className="min-w-0">
             <Link href={`/dashboard/${organisation.slug}`} className="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-canvas transition-colors hover:bg-subtle">
               <span aria-hidden className="yy-dot-strip h-14" />
-              <span className="flex flex-1 flex-col gap-2.5 px-5 pb-5">
+              <span className="flex min-w-0 flex-1 flex-col gap-2.5 px-5 pb-5">
                 <OrgLogo name={organisation.name} src={organisation.logoUrl} size="lg" className="-mt-7 border-[3px] border-canvas" />
-                <span className="truncate text-[17px] font-bold text-ink">{organisation.name}</span>
+                <span className="truncate text-[17px] font-bold text-ink" title={organisation.name}>{organisation.name}</span>
                 <span className="flex flex-wrap gap-1.5">
                   <Chip size="sm">{organisation.upcoming} upcoming</Chip>
                   <Chip size="sm">{organisation.members} {organisation.members === 1 ? "member" : "members"}</Chip>

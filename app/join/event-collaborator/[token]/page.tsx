@@ -16,7 +16,9 @@ export default async function JoinEventCollaboratorPage({ params }: { params: Pr
     where: { tokenHash: hashEventCollaboratorToken(token) },
     select: { email: true, usedAt: true, expiresAt: true, event: { select: { title: true } }, series: { select: { title: true } } },
   });
-  if (!invite || invite.usedAt || invite.expiresAt <= new Date() || !session.user.email || session.user.email.trim().toLowerCase() !== invite.email.trim().toLowerCase()) {
+  // The account's current email from the database, as the accept action uses.
+  const account = await prisma.user.findUnique({ where: { id: session.user.id }, select: { email: true } });
+  if (!invite || invite.usedAt || invite.expiresAt <= new Date() || !account?.email || account.email.trim().toLowerCase() !== invite.email.trim().toLowerCase()) {
     return (
       <div className="mx-auto flex w-full max-w-[440px] flex-col gap-2 rounded-2xl border border-line bg-canvas p-6 text-center shadow-raised sm:p-8">
         <h1 className="text-h1 text-ink">Invite unavailable</h1>
@@ -32,7 +34,7 @@ export default async function JoinEventCollaboratorPage({ params }: { params: Pr
       <div className="w-full [&>div]:items-stretch [&_button]:w-full">
         <AcceptInviteButton kind="collaborator" token={token} />
       </div>
-      <p className="text-center text-caption text-ink-muted">Signed in as {session.user.email}</p>
+      <p className="text-center text-caption text-ink-muted">Signed in as {account.email}</p>
     </div>
   );
 }

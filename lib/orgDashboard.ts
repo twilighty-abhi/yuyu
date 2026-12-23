@@ -11,11 +11,13 @@ import {
   loadNextUp,
   loadRsvpCounts,
   toEventRow,
+  withheldStat,
   type DashboardHome,
   type HomeEventRow,
   type HomeLiveEvent,
   type HomeStat,
 } from "@/lib/dashboardHome";
+import { hasEventRegistrationScope, hasRegistrationScope, registrationEventWhere, registrationRsvpWhere, seesEventCheckIns, seesEventRegistrations, seesSeriesRegistrations, type AttendeeScope } from "@/lib/dashboardAttendeeScope";
 import { monthGrid, monthKey, parseMonth, shiftMonth, toDotLevels, turnout, weekOverWeek, windowCounts } from "@/lib/dashboardHomeMetrics";
 import { describeRecurrence } from "@/lib/format/recurrence";
 import { getAccentTokens } from "@/lib/theme/accent";
@@ -25,7 +27,11 @@ import { safeTimeZone } from "@/lib/timeZone";
  * Data for one organisation's workspace (app/dashboard/[orgSlug]/page.tsx).
  * Every query is scoped to this organisation. Action prompts (approvals,
  * drafts, check-in) are only built when the caller says the person can
- * manage events; ordinary members get the read-only parts.
+ * manage events; ordinary members get the read-only parts. Attendee data
+ * (registration and check-in numbers, attendee names, turnout, feedback
+ * counts) is read only for the events and series in `scope`, the same rule
+ * as the event dashboard (docs/PERMISSIONS.md, lib/dashboardAttendeeScope.ts):
+ * a plain member without a collaborator grant gets none of it.
  */
 
 const DAY_MS = 86_400_000;
@@ -44,7 +50,8 @@ export type OrgEventRow = HomeEventRow & {
   outcome: { came: number; going: number; feedback: number } | null;
 };
 
-export type OrgSeriesCard = { id: string; title: string; rule: string; isDraft: boolean; next: { start: Date; timezone: string; going: number } | null };
+/** `going` is null when the person may not see the series' registration numbers. */
+export type OrgSeriesCard = { id: string; title: string; rule: string; isDraft: boolean; next: { start: Date; timezone: string; going: number | null } | null };
 
 export type OrgCalendar = {
   label: string;
@@ -94,18 +101,23 @@ function initialsOf(name: string | null | undefined) {
 export async function getOrgDashboard(input: {
   organisation: { id: string; slug: string; logoUrl: string | null; description: string };
   canManage: boolean;
+  /** What attendee data the person may see here: `loadAttendeeScope` for their membership of this organisation. */
+  scope: AttendeeScope;
   view: OrgEventView;
   query: string;
   pages: number;
   month: string | undefined;
   now?: Date;
 }): Promise<OrgDashboard> {
-  const { organisation, canManage } = input;
+  const { organisation, canManage, scope } = input;
   const now = input.now ?? new Date();
   const orgEvent = { organisationId: organisation.id } satisfies Prisma.EventWhereInput;
+  // Registrations of this organisation that the person may see, and its events whose numbers they may see.
   const orgRsvp = {
-    OR: [{ event: { organisationId: organisation.id } }, { eventInstance: { series: { organisationId: organisation.id } } }],
+    AND: [{ OR: [{ event: { organisationId: organisation.id } }, { eventInstance: { series: { organisationId: organisation.id } } }] }, registrationRsvpWhere(scope)],
   } satisfies Prisma.RSVPWhereInput;
+  const numbersEvent = { ...orgEvent, AND: [registrationEventWhere(scope)] } satisfies Prisma.EventWhereInput;
+  const seesNumbers = (event: { id: string }) => seesEventRegistrations(scope, { id: event.id, organisationId: organisation.id });
   const view: OrgEventView = !canManage && input.view === "draft" ? "upcoming" : input.view;
   const search = input.query.trim().slice(0, 100);
   const titleFilter = search ? { title: { contains: search, mode: "insensitive" as const } } : {};
@@ -176,9 +188,10 @@ export async function getOrgDashboard(input: {
     canManage ? prisma.event.findFirst({ where: viewWhere.draft, orderBy: { createdAt: "desc" }, select: { id: true } }) : Promise.resolve(null),
     prisma.rSVP.findMany({ where: { ...orgRsvp, createdAt: { gte: thirtyDaysAgo } }, select: { createdAt: true }, orderBy: { createdAt: "desc" }, take: SAMPLE_LIMIT }),
     prisma.rSVP.count({ where: { ...orgRsvp, createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } } }),
-    prisma.eventFeedbackResponse.findMany({ where: { submittedAt: { gte: thirtyDaysAgo }, form: { event: orgEvent } }, select: { submittedAt: true }, orderBy: { submittedAt: "desc" }, take: SAMPLE_LIMIT }),
-    prisma.event.count({ where: { ...orgEvent, feedbackForm: { responses: { some: { submittedAt: { gte: thirtyDaysAgo } } } } } }),
-    prisma.event.findMany({ where: viewWhere.past, orderBy: { endDateTime: "desc" }, take: 5, select: { id: true } }),
+    prisma.eventFeedbackResponse.findMany({ where: { submittedAt: { gte: thirtyDaysAgo }, form: { event: numbersEvent } }, select: { submittedAt: true }, orderBy: { submittedAt: "desc" }, take: SAMPLE_LIMIT }),
+    prisma.event.count({ where: { ...numbersEvent, feedbackForm: { responses: { some: { submittedAt: { gte: thirtyDaysAgo } } } } } }),
+    // Turnout: the latest past events whose numbers the person may see.
+    prisma.event.findMany({ where: { ...viewWhere.past, AND: [registrationEventWhere(scope)] }, orderBy: { endDateTime: "desc" }, take: 5, select: { id: true } }),
     prisma.eventSeries.findMany({
       where: { organisationId: organisation.id, ...(canManage ? {} : { status: { in: [...LISTED] } }) },
       orderBy: { createdAt: "desc" },
@@ -198,17 +211,18 @@ export async function getOrgDashboard(input: {
     prisma.event.findFirst({ where: orgEvent, orderBy: { startDateTime: "desc" }, select: { timezone: true } }),
   ]);
 
-  // RSVP counts for listed events, Next up and turnout in one pass.
+  const seesSeries = (series: { id: string }) => seesSeriesRegistrations(scope, { id: series.id, organisationId: organisation.id });
+  // RSVP counts for listed events, Next up and turnout in one pass, only where the person may see them.
   const pastIds = recentPast.map((event) => event.id);
-  const counts = await loadRsvpCounts([...listed.map((event) => event.id), ...(nextEvent ? [nextEvent.id] : []), ...pastIds], []);
-  const outcomeIds = view === "past" ? listed.map((event) => event.id) : [];
+  const counts = await loadRsvpCounts([...listed, ...(nextEvent ? [nextEvent] : [])].filter(seesNumbers).map((event) => event.id).concat(pastIds), []);
+  const outcomeIds = view === "past" ? listed.filter(seesNumbers).map((event) => event.id) : [];
   const [checkInGroups, feedbackForms, nextInstanceGoing] = await Promise.all([
     [...pastIds, ...outcomeIds].length
       ? prisma.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: [...new Set([...pastIds, ...outcomeIds])] }, checkedInAt: { not: null } }, _count: { _all: true } })
       : Promise.resolve([]),
     outcomeIds.length ? prisma.eventFeedbackForm.findMany({ where: { eventId: { in: outcomeIds } }, select: { eventId: true, _count: { select: { responses: true } } } }) : Promise.resolve([]),
     (() => {
-      const ids = seriesList.flatMap((series) => series.instances.map((instance) => instance.id));
+      const ids = seriesList.filter(seesSeries).flatMap((series) => series.instances.map((instance) => instance.id));
       return ids.length ? prisma.rSVP.groupBy({ by: ["eventInstanceId"], where: { eventInstanceId: { in: ids }, status: "CONFIRMED" }, _count: { _all: true } }) : Promise.resolve([]);
     })(),
   ]);
@@ -217,7 +231,8 @@ export async function getOrgDashboard(input: {
   const goingByInstance = new Map(nextInstanceGoing.map((group) => [group.eventInstanceId as string, group._count._all]));
 
   const rows: OrgEventRow[] = listed.map((event) => {
-    const base = toEventRow(event, counts, canManage);
+    const numbers = seesNumbers(event);
+    const base = toEventRow(event, counts, canManage, numbers);
     const isUpcoming = event.status !== "DRAFT" && event.endDateTime >= now;
     const going = countsFor(counts, event.id).confirmed;
     return {
@@ -226,14 +241,14 @@ export async function getOrgDashboard(input: {
       publicPath: event.status === "PUBLISHED" ? `/${organisation.slug}/${event.slug}` : null,
       checkInHref: canManage && isUpcoming && base.href ? `${base.href}/check-in` : null,
       linkable: base.href != null,
-      outcome: view === "past" ? { came: Math.min(checkedInBy.get(event.id) ?? 0, going), going, feedback: feedbackBy.get(event.id) ?? 0 } : null,
+      outcome: view === "past" && numbers ? { came: Math.min(checkedInBy.get(event.id) ?? 0, going), going, feedback: feedbackBy.get(event.id) ?? 0 } : null,
     };
   });
 
   // Next up and event day, scoped to this organisation.
   const [next, live] = await Promise.all([
-    nextEvent ? loadNextUp(nextEvent, counts, canManage, now) : Promise.resolve(null),
-    liveCandidate ? loadLiveEvent(liveCandidate, canManage, now) : Promise.resolve(null),
+    nextEvent ? loadNextUp(nextEvent, counts, canManage, now, seesNumbers(nextEvent)) : Promise.resolve(null),
+    liveCandidate ? loadLiveEvent(liveCandidate, canManage, now, seesEventCheckIns(scope, { id: liveCandidate.id, organisationId: organisation.id })) : Promise.resolve(null),
   ]);
 
   // Needs you.
@@ -288,15 +303,21 @@ export async function getOrgDashboard(input: {
   const signups = signupDates.length;
   const stats: HomeStat[] = [
     { label: "Upcoming events", value: upcomingCount + upcomingInstanceCount, hint: weekAheadCount > 0 ? `${weekAheadCount} in the next 7 days` : "None in the next 7 days", levels: [], tone: "ink" },
-    { label: "Sign-ups, 30 days", value: signups, hint: weekOverWeek(signups, signupsPrevious, { previous: "the 30 days before", current: "this month" }) ?? "No sign-ups yet", levels: toDotLevels(signupBuckets), tone: "marigold" },
-    {
-      label: "Turnout",
-      value: pastTurnout.percent == null ? "—" : `${pastTurnout.percent}%`,
-      hint: pastTurnout.percent == null ? "Shows after your first event" : `Checked in of going, last ${pastIds.length} event${pastIds.length === 1 ? "" : "s"}`,
-      levels: pastTurnout.levels,
-      tone: "success",
-    },
-    { label: "Feedback, 30 days", value: feedbackDates.length, hint: feedbackEventsCount > 0 ? `Across ${feedbackEventsCount} event${feedbackEventsCount === 1 ? "" : "s"}` : "No responses yet", levels: toDotLevels(feedbackBuckets), tone: "amber" },
+    hasRegistrationScope(scope)
+      ? { label: "Sign-ups, 30 days", value: signups, hint: weekOverWeek(signups, signupsPrevious, { previous: "the 30 days before", current: "this month" }) ?? "No sign-ups yet", levels: toDotLevels(signupBuckets), tone: "marigold" }
+      : withheldStat("Sign-ups, 30 days", "marigold"),
+    hasEventRegistrationScope(scope)
+      ? {
+          label: "Turnout",
+          value: pastTurnout.percent == null ? "—" : `${pastTurnout.percent}%`,
+          hint: pastTurnout.percent == null ? "Shows after your first event" : `Checked in of going, last ${pastIds.length} event${pastIds.length === 1 ? "" : "s"}`,
+          levels: pastTurnout.levels,
+          tone: "success",
+        }
+      : withheldStat("Turnout", "success"),
+    hasEventRegistrationScope(scope)
+      ? { label: "Feedback, 30 days", value: feedbackDates.length, hint: feedbackEventsCount > 0 ? `Across ${feedbackEventsCount} event${feedbackEventsCount === 1 ? "" : "s"}` : "No responses yet", levels: toDotLevels(feedbackBuckets), tone: "amber" }
+      : withheldStat("Feedback, 30 days", "amber"),
   ];
 
   // Series.
@@ -307,7 +328,7 @@ export async function getOrgDashboard(input: {
       title: series.title,
       rule: describeRecurrence(series.recurrenceRule),
       isDraft: series.status === "DRAFT",
-      next: instance ? { start: instance.startDateTime, timezone: series.timezone, going: goingByInstance.get(instance.id) ?? 0 } : null,
+      next: instance ? { start: instance.startDateTime, timezone: series.timezone, going: seesSeries(series) ? goingByInstance.get(instance.id) ?? 0 : null } : null,
     };
   });
 

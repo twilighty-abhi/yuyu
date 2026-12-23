@@ -109,8 +109,10 @@ export async function deleteCrewMember(input: unknown): Promise<ActionResult> {
 export async function reorderCrewMember(input: unknown): Promise<ActionResult> {
   const g = await gate(input, memberTargetSchema.extend({ direction: z.union([z.literal(-1), z.literal(1)]) }));
   if (!g.ok) return g;
-  const result = await moveCrewMember(g.crew, g.data!.memberId as string, g.data!.direction as -1 | 1);
+  const memberId = g.data!.memberId as string;
+  const result = await moveCrewMember(g.crew, memberId, g.data!.direction as -1 | 1);
   if (!result.ok) return result;
+  await audit(g.event, "EVENT_CREW_MEMBER_MOVED", memberId);
   revalidate(g.event);
   return { ok: true };
 }
@@ -167,6 +169,7 @@ export async function uploadCrewPhotoWithLink(formData: FormData): Promise<Actio
   const token = formData.get("token");
   const file = formData.get("file");
   if (!isCrewJoinTokenShape(token) || !(file instanceof File)) return { ok: false, error: "Choose a photo to upload." };
+  // isActionRateLimited keys the `upload` bucket by client IP and by this token.
   if (await isActionRateLimited("upload", token)) return { ok: false, error: "Too many uploads. Please try again later." };
   const page = await loadCrewJoinPage(token);
   if (!page?.open) return { ok: false, error: "This crew link is no longer valid. Ask the organisers for a new one." };

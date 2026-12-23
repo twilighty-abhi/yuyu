@@ -59,6 +59,7 @@ export type Bucket =
   | "attendanceCheckSettings"
   | "attendanceCheckLink"
   | "attendanceCheckReply"
+  | "report"
   | "certificateDownload"
   | "ticketDownload"
   | "ogImage"
@@ -185,6 +186,8 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   attendanceCheckLink: { max: 60, windowMs: 10 * 60_000 },
   // Public replies on /attend/{token}, per link and per client address.
   attendanceCheckReply: { max: 10, windowMs: 60_000 },
+  // Post-event PDF reports per signed-in admin: each one reads every registration and feedback answer.
+  report: { max: 10, windowMs: 60 * 60_000 },
   // Rendered images (lib/imageWork.ts): certificate, ticket and share-card
   // renders per IP that miss the in-process cache. Cache hits are free, and
   // the limit leaves room for a whole venue behind one Wi-Fi address.

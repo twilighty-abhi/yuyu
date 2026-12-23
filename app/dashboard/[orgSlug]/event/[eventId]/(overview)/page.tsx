@@ -20,15 +20,38 @@ import { loadEventDashboard } from "@/lib/eventDashboard/context";
 import { eventUsesJudging } from "@/lib/eventDashboard/judging";
 import { loadCapacityUsed, loadRsvpStatusCounts } from "@/lib/eventDashboard/data";
 import { peopleCount, teamUnitNoun } from "@/lib/teamCapacityDisplay";
+import { activeEventTab, type EventTab } from "@/lib/eventDashboard/tabs";
+import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+/**
+ * The one panel this request renders. Each panel loads its own data, and some
+ * are expensive on large events (Judging ranks every score; Guests, Check-in
+ * and Analytics read the registrations), so only the tab in `?tab=` is
+ * rendered; the tab bar navigates to load another.
+ */
+function activePanel(tab: EventTab, ctx: EventDashboardContext, showJudging: boolean) {
+  switch (tab) {
+    case "guests": return <GuestsPanel ctx={ctx} />;
+    case "page": return <EventPagePanel ctx={ctx} />;
+    case "emails": return <EmailsPanel ctx={ctx} />;
+    case "check-in": return <CheckInPanel ctx={ctx} />;
+    case "judging": return showJudging ? <JudgingPanel ctx={ctx} /> : null;
+    case "feedback": return <FeedbackPanel ctx={ctx} />;
+    case "analytics": return <AnalyticsPanel ctx={ctx} />;
+    case "settings": return <SettingsPanel ctx={ctx} judgingInUse={showJudging} />;
+    case "overview": return <OverviewPanel ctx={ctx} />;
+  }
+}
 
 export const metadata = { title: "Manage event", robots: { index: false, follow: false } };
 
-export default async function EventManagePage({ params }: Props) {
-  const { orgSlug, eventId } = await params;
+export default async function EventManagePage({ params, searchParams }: Props) {
+  const [{ orgSlug, eventId }, query] = await Promise.all([params, searchParams]);
   const ctx = await loadEventDashboard(orgSlug, eventId);
   const { organisation, event, permissions } = ctx;
 
@@ -88,6 +111,8 @@ export default async function EventManagePage({ params }: Props) {
   // Judging tab: only on events that use judging, so ordinary events keep
   // eight tabs. Until then owners and admins turn submissions on in Settings.
   const showJudging = (permissions.canManageJudging || permissions.canJudge) && (await eventUsesJudging(ctx));
+  const hiddenTabs: EventTab[] = showJudging ? [] : ["judging"];
+  const tab = activeEventTab(query.tab, hiddenTabs);
 
   const publicPath = `/${organisation.slug}/${event.slug}`;
   return (
@@ -134,18 +159,9 @@ export default async function EventManagePage({ params }: Props) {
 
       <EventDashboardTabs
         badges={{ guests: counts?.pendingApproval ?? 0 }}
-        hidden={showJudging ? [] : ["judging"]}
-        panels={{
-          overview: <OverviewPanel ctx={ctx} />,
-          guests: <GuestsPanel ctx={ctx} />,
-          page: <EventPagePanel ctx={ctx} />,
-          emails: <EmailsPanel ctx={ctx} />,
-          "check-in": <CheckInPanel ctx={ctx} />,
-          judging: showJudging ? <JudgingPanel ctx={ctx} /> : null,
-          feedback: <FeedbackPanel ctx={ctx} />,
-          analytics: <AnalyticsPanel ctx={ctx} />,
-          settings: <SettingsPanel ctx={ctx} judgingInUse={showJudging} />,
-        }}
+        hidden={hiddenTabs}
+        activeTab={tab}
+        panels={{ [tab]: activePanel(tab, ctx, showJudging) }}
       />
     </div>
   );

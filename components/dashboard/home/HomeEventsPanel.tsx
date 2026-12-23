@@ -19,7 +19,8 @@ export type HomeEventRowView = {
   accent: string;
   isSeries: boolean;
   isDraft: boolean;
-  status: { label: string; tone: "success" | "warning" | "neutral" };
+  /** Null when the person may not see the event's registration numbers. */
+  status: { label: string; tone: "success" | "warning" | "neutral" } | null;
   fill: { filled: number; total: number } | null;
 };
 
@@ -40,7 +41,7 @@ function EventRow({ row }: { row: HomeEventRowView }) {
         </span>
       </span>
       <span className="flex shrink-0 flex-col items-start gap-1.5 sm:items-end">
-        <Chip tone={row.status.tone} size="sm">{row.status.label}</Chip>
+        {row.status ? <Chip tone={row.status.tone} size="sm">{row.status.label}</Chip> : null}
         {row.fill ? <DotMeter filled={meterDots(row.fill.filled, row.fill.total, 10)} total={10} color={row.accent} /> : null}
       </span>
     </>

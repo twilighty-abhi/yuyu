@@ -515,20 +515,20 @@ export async function deleteEvent(input: unknown): Promise<ActionResult> {
 
   const slug = event.slug;
   try {
-    await prisma.event.delete({ where: { id: event.id } });
-    await recordAuditEvent({
-      action: "EVENT_DELETED",
-      actorUserId: session.user.id,
-      organisationId: org.id,
-      targetType: "Event",
-      targetId: event.id,
-    });
+    // One batch transaction (no interactive timeout: a large event cascades
+    // many rows), so the audit record exists exactly when the delete happened.
+    await prisma.$transaction([
+      prisma.event.delete({ where: { id: event.id } }),
+      prisma.auditEvent.create({
+        data: { action: "EVENT_DELETED", actorUserId: session.user.id, organisationId: org.id, targetType: "Event", targetId: event.id },
+      }),
+    ]);
     revalidatePath(`/${org.slug}`);
     revalidatePath(`/${org.slug}/${slug}`);
     revalidatePath(`/dashboard/${org.slug}`);
     return { ok: true };
   } catch {
-    console.error("[event] slug update failed");
+    console.error("[event] deletion failed");
     return { ok: false, error: "Could not delete event." };
   }
 }
@@ -600,7 +600,7 @@ export async function updateEventSlug(
     revalidateEventPaths(org.slug, slug, event.id);
     return { ok: true, data: { slug } };
   } catch {
-    console.error("[event] deletion failed");
+    console.error("[event] slug update failed");
     return { ok: false, error: "Could not update event URL." };
   }
 }

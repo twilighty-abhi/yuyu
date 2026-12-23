@@ -111,8 +111,11 @@ Everything in Guests → Crew (list, add, edit, show/hide, reorder, remove,
 photo upload, the join link) needs the guest-list permission: organisation
 owners and admins, or a co-organiser with `MANAGE_REGISTRATIONS`
 (`resolveOrganiserEvent` in `app/actions/crew.ts`). Organiser actions share
-the `rsvp` rate-limit bucket and are audited (`EVENT_CREW_MEMBER_ADDED`,
-`_UPDATED`, `_REMOVED`, `EVENT_CREW_PHOTO_UPLOADED`). Every core in
+the dashboard `action` rate-limit bucket (photo uploads use `upload`, per
+user and per IP) and are audited (`EVENT_CREW_MEMBER_ADDED`, `_UPDATED`
+(edits and show/hide), `_MOVED` (reordering), `_REMOVED`,
+`EVENT_CREW_PHOTO_UPLOADED`, and `EVENT_CREW_LINK_CREATED`, `_ROTATED`,
+`_DISABLED` for the join link). Every core in
 `lib/core/crew.ts` re-scopes the member or link to the event and
 organisation, so ids from another tenant are "not found". The dashboard
 shows food preferences grouped for catering.

@@ -4,6 +4,20 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
+
+Organisers asked how people find their events. Yuyu counts visits to public
+event pages itself instead of embedding a third-party analytics script: no
+cookie, no stored IP address or user agent, only daily totals per event, and
+a visitor recognised for one day only (a HyperLogLog over hashes with a daily
+salt that never reaches PostgreSQL). Do Not Track and Global Privacy Control
+are honoured, organisers previewing their own page are not counted, and the
+super-admin can turn counting off (it is on by default, and the built-in
+privacy policy describes it). Third-party analytics scripts stay out: they
+would need a looser Content-Security-Policy and would see ticket and
+invitation pages' URLs. Revisit only if organisers need per-visit detail,
+which would need consent and a retention policy first.
+
 ## 2026-12-23: Yuyu is licensed under AGPL-3.0-only
 
 **Decision.** The owner licensed Yuyu under the GNU Affero General Public

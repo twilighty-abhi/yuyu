@@ -108,6 +108,7 @@ Grants and invites follow changes to the people behind them:
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |
 | Analytics: numbers | page render; `canViewAnalytics` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Analytics: page visits (views, visitors, sources, sign-ups during a visit) | page render; `canViewAnalytics`; daily counts only (`lib/pageAnalytics/read.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: event address (slug) | `updateEventSlug`: admin | Yes | — | — | — | — | — | — | — | — |

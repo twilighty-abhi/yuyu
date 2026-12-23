@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventPrivacyType, EventStatus, MembershipRole, RegistrationFieldType, RegistrationMode } from "@prisma/client";
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
+import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { EVENT_FEATURES, loadFeatureAdoption, type AdoptionData } from "@/lib/featureAdoption";
 
 /*
@@ -9,7 +10,8 @@ import { EVENT_FEATURES, loadFeatureAdoption, type AdoptionData } from "@/lib/fe
  * instance-wide, so the test measures what its own rows add: a counted event
  * adds its organisation to each feature it uses, a draft or cancelled event
  * adds nothing, an organisation counts once however many events use a
- * feature, and only recent events count as recent.
+ * feature, and only recent events count as recent. It also reads the
+ * instance's "Page visits" switch fresh, so the page says whether counting is on.
  */
 
 const suffix = randomUUID().replace(/-/g, "");
@@ -27,7 +29,7 @@ async function organisation() {
   return org.id;
 }
 
-async function event(organisationId: string, data: { status?: EventStatus; daysAgo?: number; registrationMode?: RegistrationMode; dailyCheckIn?: boolean; submissionsEnabled?: boolean; questions?: boolean; shortCode?: string } = {}) {
+async function event(organisationId: string, data: { status?: EventStatus; daysAgo?: number; registrationMode?: RegistrationMode; dailyCheckIn?: boolean; submissionsEnabled?: boolean; questions?: boolean; shortCode?: string; visits?: boolean } = {}) {
   counter += 1;
   const start = new Date(Date.now() - (data.daysAgo ?? 5) * DAY);
   return prisma.event.create({
@@ -46,6 +48,8 @@ async function event(organisationId: string, data: { status?: EventStatus; daysA
       submissionsEnabled: data.submissionsEnabled ?? false,
       shortCode: data.shortCode ?? null,
       page: { create: { isPublished: data.status !== EventStatus.DRAFT } },
+      // One day of counted page visits (lib/pageAnalytics keeps daily totals only).
+      ...(data.visits ? { pageDailyStats: { create: { day: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())), views: 3, visitors: 2 } } } : {}),
       ...(data.questions ? { registrationForm: { create: { fields: { create: [{ key: "size", label: "Size", type: RegistrationFieldType.RADIO, options: ["S", "M"] }] } } } } : {}),
     },
   });
@@ -108,5 +112,39 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "daily").organisations - feature(before, "daily").organisations).toBe(0);
     expect(feature(after, "series").organisations - feature(before, "series").organisations).toBe(1);
     expect(feature(after, "series").recent! - feature(before, "series").recent!).toBe(1);
+  });
+
+  it("counts organisations whose counted events had page visits, recent by the event's start", async () => {
+    const before = await loadFeatureAdoption();
+
+    // Two events with visits in one organisation: one organisation, and only the recent event is recent.
+    const counted = await organisation();
+    await event(counted, { visits: true });
+    await event(counted, { visits: true, daysAgo: 400 });
+    // Visits on an old event only: the organisation counts, nothing is recent.
+    const old = await organisation();
+    await event(old, { visits: true, daysAgo: 200 });
+    // A counted event without visits, and drafts or cancelled events with them, add nothing.
+    const none = await organisation();
+    await event(none);
+    await event(none, { status: EventStatus.DRAFT, visits: true });
+    await event(none, { status: EventStatus.CANCELLED, visits: true });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "pageVisits")).toMatchObject({ label: "Page visits counted", group: "Organising" });
+    expect(feature(after, "pageVisits").organisations - feature(before, "pageVisits").organisations).toBe(2);
+    expect(feature(after, "pageVisits").recent! - feature(before, "pageVisits").recent!).toBe(1);
+  });
+
+  it("says whether page visit counting is on, read fresh from the instance settings", async () => {
+    const saved = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } });
+    try {
+      await prisma.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, pageAnalyticsEnabled: false }, update: { pageAnalyticsEnabled: false } });
+      expect((await loadFeatureAdoption()).pageAnalyticsEnabled).toBe(false);
+      await prisma.instanceSetting.update({ where: { id: INSTANCE_SETTINGS_ID }, data: { pageAnalyticsEnabled: true } });
+      expect((await loadFeatureAdoption()).pageAnalyticsEnabled).toBe(true);
+    } finally {
+      await prisma.instanceSetting.update({ where: { id: INSTANCE_SETTINGS_ID }, data: { pageAnalyticsEnabled: saved?.pageAnalyticsEnabled ?? true } });
+    }
   });
 });

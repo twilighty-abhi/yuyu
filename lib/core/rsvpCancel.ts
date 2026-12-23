@@ -7,15 +7,36 @@ import type { ActionResult } from "@/app/actions/org";
 import { z } from "@/lib/zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { RegistrationMode, RsvpStatus } from "@prisma/client";
-import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
-import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
+import { promoteWaitlistedTx } from "@/lib/eventPlaces";
+import { dependentChildrenTx, memberName } from "@/lib/familyUnits";
+import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
 import { competitionRecordRemovalRefusalTx } from "@/lib/core/submissionLifecycle";
 import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core/passMainEntry";
 
 export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
 
-const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(256) }).strict();
+const cancelRsvpSchema = z
+  .object({
+    checkInToken: z.string().trim().min(8).max(256),
+    /**
+     * The person confirmed cancelling their children's registrations too
+     * (docs/FEATURES.md, "Registering children"). Without it, a parent's
+     * cancellation is refused with HAS_CHILDREN and the children's names.
+     */
+    withChildren: z.boolean().optional(),
+  })
+  .strict();
+
+/** "Kiran", "Kiran and Meera", "Kiran, Meera and Ravi". */
+export function namesList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+export function familyCancelMessage(names: readonly string[]): string {
+  return `Cancelling this registration also cancels ${namesList(names)}'s, because they were registered with it. Confirm to cancel the whole family.`;
+}
 
 /**
  * Cancel an RSVP.  The caller must either:
@@ -33,6 +54,13 @@ const cancelRsvpSchema = z.object({ checkInToken: z.string().trim().min(8).max(2
  * team member frees nothing unless they were the last member (the empty team
  * is deleted); a leader's leadership passes to the longest-standing member.
  * Leaving a team is this same cancellation.
+ *
+ * A parent's registration takes the children registered with it along
+ * (lib/familyUnits.ts): the caller must confirm with `withChildren`, every
+ * child is cancelled in the same transaction, and nobody is cancelled if a
+ * child has already checked in. A child's own ticket cancels only that child.
+ * The places freed are offered to the waitlist together, so a waiting family
+ * can move up as a whole.
  */
 export async function cancelRsvpForUser(
   actorUserId: string | null,
@@ -53,12 +81,12 @@ export async function cancelRsvpForUser(
      */
     callerRateLimited?: boolean;
   } = {},
-): Promise<ActionResult<{ cancelled: true }>> {
+): Promise<ActionResult<{ cancelled: true; children?: number }>> {
   const parsed = cancelRsvpSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: "Missing token." };
   }
-  const { checkInToken } = parsed.data;
+  const { checkInToken, withChildren } = parsed.data;
   if (!options.callerRateLimited && (await isActionRateLimited("rsvp", checkInToken))) return { ok: false, error: "Too many cancellation attempts. Please try again shortly." };
 
   const rsvp = await prisma.rSVP.findUnique({
@@ -101,7 +129,10 @@ export async function cancelRsvpForUser(
   // A crew ticket belongs to the crew list (docs/CREW.md), which organisers manage.
   if (rsvp.isCrew) return { ok: false, error: "You're on this event's crew. Ask an organiser to remove you from the crew." };
 
-  const cancellation = await prisma.$transaction(async (tx) => {
+  const cancellation = await prisma.$transaction(async (tx): Promise<
+    | { error: string; code?: "HAS_CHILDREN" }
+    | { error: null; snapshot: RsvpWebhookSnapshot; previousStatus: RsvpStatus; promotedIds: string[]; promotedWebhooks: RegistrationStatusWebhook[]; removedChildren: Array<{ snapshot: RsvpWebhookSnapshot; previousStatus: RsvpStatus }> }
+  > => {
     if (rsvp.eventId) {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
     } else if (rsvp.eventInstanceId) {
@@ -119,13 +150,33 @@ export async function cancelRsvpForUser(
       const blocking = await mainEntryCancelBlockTx(tx, { passId: current.passId, eventId: current.eventId });
       if (blocking) return { error: cancelActivitiesFirstMessage(blocking) };
     }
+    // A parent's registration: the children registered with it go too.
+    const children = await dependentChildrenTx(tx, current.id);
+    if (children.length > 0) {
+      if (!withChildren) return { error: familyCancelMessage(children.map(memberName)), code: "HAS_CHILDREN" as const };
+      const checkedIn = children.find((child) => child.checkedInAt);
+      if (checkedIn) return { error: `${memberName(checkedIn)} has already checked in, so this family can't be cancelled here. Ask the organisers.` };
+      for (const child of children) {
+        if (child.status === RsvpStatus.REJECTED) continue;
+        if (child.passId && child.eventId) {
+          const blocking = await mainEntryCancelBlockTx(tx, { passId: child.passId, eventId: child.eventId });
+          if (blocking) return { error: `${memberName(child)}: ${cancelActivitiesFirstMessage(blocking)}` };
+        }
+      }
+    }
     if (current.eventId) {
       // After judging starts, a cancellation must not erase a project in the competition (docs/HACKATHON.md).
       const locked = await competitionRecordRemovalRefusalTx(tx, { eventId: current.eventId, teamId: current.teamId, rsvpId: current.id, leavingRsvpId: current.id });
       if (locked) return { error: locked };
     }
-    let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };
+    // Children first (declined ones keep the organiser's decision), then the parent.
+    const removedChildren: Array<{ snapshot: RsvpWebhookSnapshot; previousStatus: RsvpStatus }> = [];
+    for (const child of children) {
+      if (child.status === RsvpStatus.REJECTED) continue;
+      await tx.rSVP.delete({ where: { id: child.id } });
+      removedChildren.push({ snapshot: { id: child.id, eventId: child.eventId, eventInstanceId: child.eventInstanceId, userId: child.userId, guestName: child.guestName, createdAt: child.createdAt, checkedInAt: null }, previousStatus: child.status });
+    }
     await tx.rSVP.delete({ where: { id: current.id } });
     if (current.eventId) {
       const event = await tx.event.findUnique({
@@ -140,24 +191,26 @@ export async function cancelRsvpForUser(
         }
         const promotedUnit = freedUnit ? await promoteOldestWaitlistedUnit(tx, event) : null;
         // A promoted team raises one webhook per member; a promoted solo RSVP, one.
-        return { error: null, snapshot, previousStatus: current.status, promotedId, promotedWebhooks: promotedUnit?.webhooks ?? [] };
+        return { error: null, snapshot, previousStatus: current.status, promotedIds: [], promotedWebhooks: promotedUnit?.webhooks ?? [], removedChildren };
       }
     }
-    if (current.status === RsvpStatus.CONFIRMED) {
+    let promotedIds: string[] = [];
+    const freed = [current.status, ...removedChildren.map((child) => child.previousStatus)].filter((status) => status === RsvpStatus.CONFIRMED).length;
+    if (freed > 0) {
       // Only when a place is really free: a capacity override at the door can
       // leave the event over capacity, and in "registration and walk-in"
       // events the online share may be used up (lib/eventPlaces.ts).
       const target = current.eventId ? { eventId: current.eventId } : { eventInstanceId: current.eventInstanceId! };
-      promotedId = await promoteOldestWaitlistedTx(tx, target, rsvp.event?.title ?? rsvp.eventInstance!.series.title);
+      promotedIds = await promoteWaitlistedTx(tx, target, rsvp.event?.title ?? rsvp.eventInstance!.series.title, freed);
     }
-    return { error: null, snapshot, previousStatus: current.status, promotedId, promotedWebhooks: [] };
+    return { error: null, snapshot, previousStatus: current.status, promotedIds, promotedWebhooks: [], removedChildren };
   });
-  if (cancellation.error) return { ok: false, error: cancellation.error };
-  if (cancellation.snapshot && cancellation.previousStatus) {
-    emitWebhookEvent({ type: "registration.status_changed", rsvpId: cancellation.snapshot.id, status: "CANCELLED", previousStatus: cancellation.previousStatus, snapshot: cancellation.snapshot });
+  if (cancellation.error !== null) return { ok: false, error: cancellation.error, ...("code" in cancellation && cancellation.code ? { code: cancellation.code } : {}) };
+  for (const removed of [...cancellation.removedChildren, { snapshot: cancellation.snapshot, previousStatus: cancellation.previousStatus }]) {
+    emitWebhookEvent({ type: "registration.status_changed", rsvpId: removed.snapshot.id, status: "CANCELLED", previousStatus: removed.previousStatus, snapshot: removed.snapshot });
   }
-  if (cancellation.promotedId) {
-    emitWebhookEvent({ type: "registration.status_changed", rsvpId: cancellation.promotedId, status: RsvpStatus.CONFIRMED, previousStatus: RsvpStatus.WAITLISTED });
+  for (const promotedId of cancellation.promotedIds) {
+    emitWebhookEvent({ type: "registration.status_changed", rsvpId: promotedId, status: RsvpStatus.CONFIRMED, previousStatus: RsvpStatus.WAITLISTED });
   }
   emitTeamWebhooks(cancellation.promotedWebhooks ?? []);
 
@@ -180,5 +233,5 @@ export async function cancelRsvpForUser(
     }
   }
 
-  return { ok: true, data: { cancelled: true } };
+  return { ok: true, data: { cancelled: true, ...(cancellation.removedChildren.length > 0 ? { children: cancellation.removedChildren.length } : {}) } };
 }

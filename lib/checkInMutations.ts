@@ -8,7 +8,7 @@ import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit"
 import { recordAuditEvent } from "@/lib/audit";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { checkInDayToDbDate, eventCheckInDays, isCheckInDayDate, type CheckInDayDate } from "@/lib/checkInDays";
-import { promoteOldestWaitlistedTx, undoneWalkInMovesWaitlist } from "@/lib/eventPlaces";
+import { promoteWaitlistedTx, undoneWalkInMovesWaitlist } from "@/lib/eventPlaces";
 
 /** Must match the `CheckInEvent_known_source` database constraint. */
 export type CheckInSource = "online" | "offline-sync" | "venue-station" | "mobile-scan" | "mobile-manual";
@@ -265,17 +265,17 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
  * cancellation does; in walk-in only events it is for the next person at the
  * door. Returns the snapshot for the cancellation webhook, or null.
  */
-async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedId: string | null } | null> {
+async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
   const row = await tx.rSVP.findUnique({
     where: { id: rsvpId },
     select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
   });
   if (!row?.isWalkIn || row.checkedInAt) return null;
   await tx.rSVP.delete({ where: { id: row.id } });
-  const promotedId =
+  const promotedIds =
     row.eventId && row.event && row.status === "CONFIRMED" && undoneWalkInMovesWaitlist(row.event)
-      ? await promoteOldestWaitlistedTx(tx, { eventId: row.eventId }, row.event.title)
-      : null;
+      ? await promoteWaitlistedTx(tx, { eventId: row.eventId }, row.event.title)
+      : [];
   await recordAuditEvent({
     client: tx,
     action: "EVENT_WALK_IN_REMOVED",
@@ -285,7 +285,7 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
     targetId: row.id,
     metadata: { eventId: row.eventId },
   });
-  return { removed: { id: row.id, eventId: row.eventId, eventInstanceId: row.eventInstanceId, userId: row.userId, guestName: row.guestName, createdAt: row.createdAt, checkedInAt: null }, promotedId };
+  return { removed: { id: row.id, eventId: row.eventId, eventInstanceId: row.eventInstanceId, userId: row.userId, guestName: row.guestName, createdAt: row.createdAt, checkedInAt: null }, promotedIds };
 }
 
 /**
@@ -313,7 +313,7 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
   const undone = day === null ? await wholeEventUndoTx(tx, params) : await dayUndoTx(tx, { ...params, day });
   const walkIn = undone ? await removeUndoneWalkInTx(tx, params.rsvpId, params.actorUserId) : null;
   const removed = walkIn?.removed ?? null;
-  const promotedId = walkIn?.promotedId ?? null;
+  const promotedIds = walkIn?.promotedIds ?? [];
   const committedDay: CommittedCheckInDay | null = day && mode ? { date: day, number: mode.days.get(day)! } : null;
   return {
     result: undone,
@@ -321,7 +321,7 @@ export async function commitUndoCheckInProjectionTx(tx: Prisma.TransactionClient
     afterCommit: () => {
       if (undone) emitWebhookEvent({ type: "checkin.undone", rsvpId: params.rsvpId, undoneAt: new Date(), ...(committedDay ? { day: committedDay } : {}) });
       if (removed) emitWebhookEvent({ type: "registration.status_changed", rsvpId: removed.id, status: "CANCELLED", previousStatus: "CONFIRMED", snapshot: removed });
-      if (promotedId) emitWebhookEvent({ type: "registration.status_changed", rsvpId: promotedId, status: "CONFIRMED", previousStatus: "WAITLISTED" });
+      for (const promotedId of promotedIds) emitWebhookEvent({ type: "registration.status_changed", rsvpId: promotedId, status: "CONFIRMED", previousStatus: "WAITLISTED" });
     },
   };
 }

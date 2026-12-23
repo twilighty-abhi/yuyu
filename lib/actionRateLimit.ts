@@ -34,8 +34,9 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
  * `rsvpEmail` per mailbox and the daily `rsvpIpDaily` cap. False when
  * allowed, otherwise the message to show (the daily cap says it lasts the day).
  */
-export async function isRegistrationRateLimited(email?: string | null): Promise<string | false> {
-  const limit = await registrationRateLimit(getClientIpFromHeaders(await headers()), email);
+/** `places`: the places the request takes (a parent and their children), each counted against the limits. */
+export async function isRegistrationRateLimited(email?: string | null, places = 1): Promise<string | false> {
+  const limit = await registrationRateLimit(getClientIpFromHeaders(await headers()), email, places);
   return limit.ok ? false : limit.message;
 }
 

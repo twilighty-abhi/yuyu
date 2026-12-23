@@ -78,9 +78,14 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
   return { ok: true, org, event };
 }
 
-/** CONFIRMED attendee registrations of the event that have not been asked yet. Crew (docs/CREW.md) run the event and are never asked. */
+/**
+ * CONFIRMED attendee registrations of the event that have not been asked yet.
+ * Crew (docs/CREW.md) run the event and are never asked. Children a parent
+ * registered are never asked either: the parent's one email covers the
+ * family, and releasing the parent's place releases the children's.
+ */
 function unaskedWhere(eventId: string): Prisma.RSVPWhereInput {
-  return { eventId, status: RsvpStatus.CONFIRMED, isCrew: false, attendanceCheck: { is: null } };
+  return { eventId, status: RsvpStatus.CONFIRMED, isCrew: false, attendanceCheck: { is: null }, NOT: { attendeeKey: { startsWith: "child:" } } };
 }
 
 /** Not-replied checks of still-confirmed guests whose last email is at least 12 hours old. */
@@ -400,6 +405,8 @@ export type AttendanceFormView = {
   note: string;
   releaseOnDecline: boolean;
   closed: AttendanceReplyClosed | null;
+  /** Children registered with this parent (still registered): a release on "No" releases theirs too. */
+  children: string[];
 };
 
 /**
@@ -416,7 +423,7 @@ export async function resolveAttendanceCheckByToken(rawToken: string, now: Date 
       response: true,
       respondedAt: true,
       note: true,
-      rsvp: { select: { status: true, eventId: true, guestName: true, guestEmail: true, user: { select: { name: true, email: true } }, team: { select: { name: true } } } },
+      rsvp: { select: { status: true, eventId: true, guestName: true, guestEmail: true, user: { select: { name: true, email: true } }, team: { select: { name: true } }, childRsvps: { where: { status: { not: RsvpStatus.REJECTED } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } } } },
       event: {
         select: {
           title: true,
@@ -452,6 +459,7 @@ export async function resolveAttendanceCheckByToken(rawToken: string, now: Date 
     note: check.note ?? "",
     releaseOnDecline: check.event.attendanceCheckReleaseOnDecline,
     closed: attendanceReplyClosedReason({ rsvpStatus: check.rsvp.status, eventStart: check.event.startDateTime, eventStatus: check.event.status, now }),
+    children: check.rsvp.childRsvps.map((child) => child.guestName?.trim() || "Your child"),
   };
 }
 
@@ -504,7 +512,8 @@ export async function respondToAttendanceCheck(input: unknown): Promise<ActionRe
   // Release: the guest's own cancellation, authorised by this link.
   // No revalidation: it would re-render this page, now a 404, over the
   // "Your place has been released" result (see cancelRsvpForUser).
-  const cancelled = await cancelRsvpForUser(check.rsvp.userId, { checkInToken: check.rsvp.checkInToken }, { revalidate: false });
+  // The family goes together: the form told the parent their children's places are released too.
+  const cancelled = await cancelRsvpForUser(check.rsvp.userId, { checkInToken: check.rsvp.checkInToken, withChildren: true }, { revalidate: false });
   if (!cancelled.ok) {
     // The answer is recorded; the place stays (for example, already checked in).
     return { ok: true, data: { response, released: false, releaseFailed: cancelled.error } };

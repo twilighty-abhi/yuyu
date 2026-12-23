@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { publicRsvpResult } from "@/lib/rsvpPublicResult";
 import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
-import { childRegistrationSchema, teamRegistrationIntentSchema, type ChildRegistration, type TeamRegistrationIntent } from "@/lib/validators";
+import { MAX_CHILDREN_PER_REGISTRATION, childRegistrationSchema, teamRegistrationIntentSchema, type ChildRegistration, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
@@ -38,7 +38,9 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     : null;
   // Sign-up limits: `rsvpIp` per address, `rsvpEmail` per email (docs/SECURITY.md).
   // The daily cap per address has its own message and a longer Retry-After.
-  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  // Each place counts: a parent with children takes 1 + children places (at most 11).
+  const requestedChildren = typeof body === "object" && body !== null && Array.isArray((body as { children?: unknown }).children) ? (body as { children: unknown[] }).children.length : 0;
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail, 1 + Math.min(MAX_CHILDREN_PER_REGISTRATION, requestedChildren));
   if (!limit.ok) {
     return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }

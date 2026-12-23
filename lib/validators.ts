@@ -649,6 +649,8 @@ export const revokeOrgInviteSchema = z.object({
 export const deleteRsvpSchema = z
   .object({
     organisationSlug: z.string().trim().min(1),
+    /** Removing a parent's registration also removes their children's; the organiser confirmed it (HAS_CHILDREN otherwise). */
+    withChildren: z.boolean().optional(),
     eventId: z.string().trim().optional(),
     eventInstanceId: z.string().trim().optional(),
     rsvpId: z.string().trim().min(1),
@@ -674,6 +676,12 @@ const orgScoped = z.object({
 export const rsvpTransitionSchema = orgScoped
   .extend({
     rsvpId: z.string().trim().min(1),
+    /**
+     * Act on this one person only. By default an approve, decline, promote or
+     * re-accept acts on the person's whole family (a parent and the children
+     * they registered, docs/FEATURES.md "Registering children").
+     */
+    onlyThisPerson: z.boolean().optional(),
     eventId: z.string().trim().optional(),
     eventInstanceId: z.string().trim().optional(),
   })

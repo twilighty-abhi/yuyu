@@ -456,11 +456,23 @@ export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "
  * daily cap per address on guest sign-ups, used only when the per-minute
  * limits allowed the request.
  */
-export async function registrationRateLimit(ip: string, email: string | null | undefined): Promise<RegistrationLimit> {
-  const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
+export async function registrationRateLimit(ip: string, email: string | null | undefined, places = 1): Promise<RegistrationLimit> {
+  // A parent registering children takes several places in one request
+  // (docs/FEATURES.md, "Registering children"): each place counts as a hit
+  // on the per-network limits, so one network can't take many more places
+  // than people a day. The per-email limit counts requests: one request
+  // sends one email, whatever the family's size.
+  const extra = Math.max(0, Math.floor(places) - 1);
+  const weighted = async (bucket: Bucket, id: string) => {
+    if (!(await checkRateLimitById(bucket, id))) return false;
+    if (extra === 0) return true;
+    const hit = await recordRateLimitHit(bucket, id, extra);
+    return Boolean(hit && hit.count <= hit.max);
+  };
+  const checks = [weighted("rsvpIp", `ip:${ip}`)];
   if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
   if (!(await Promise.all(checks)).every(Boolean)) return { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
-  if (email && looksLikeEmailAddress(email) && !(await checkRateLimitById("rsvpIpDaily", `ip:${ip}`))) {
+  if (email && looksLikeEmailAddress(email) && !(await weighted("rsvpIpDaily", `ip:${ip}`))) {
     return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", `ip:${ip}`) };
   }
   return { ok: true };

@@ -1,9 +1,8 @@
 import "server-only";
 
-import { RsvpStatus } from "@prisma/client";
+import { Prisma, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
-import { enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { confirmRsvpWithinCapacity } from "@/lib/rsvpCapacity";
 import { rsvpTransitionSchema } from "@/lib/validators";
@@ -12,6 +11,10 @@ import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { familyMembersTx, memberEmail } from "@/lib/familyUnits";
+import { notifyFamilyStatusTx } from "@/lib/eventPlaces";
+
+class FamilyChangedError extends Error {}
 
 function revalidateRsvpPaths(params: {
   orgSlug: string;
@@ -81,6 +84,37 @@ async function loadRsvpContext(
   return { error: "Event not found." as const };
 }
 
+/**
+ * Who an approve, decline, promote or re-accept acts on: the person's whole
+ * family by default (a parent and the children they registered, every member
+ * still in one of `statuses`, parent first, lib/familyUnits.ts), or the person
+ * alone with `onlyThisPerson`. One email goes to the parent for the family.
+ */
+async function actingFamily(
+  rsvp: { id: string; checkInToken: string; guestEmail: string | null; user: { email: string | null } | null },
+  statuses: RsvpStatus[],
+  onlyThisPerson: boolean | undefined,
+) {
+  const rsvpId = rsvp.id;
+  const members = (await familyMembersTx(prisma as unknown as Prisma.TransactionClient, rsvpId)) ?? [];
+  const acting = onlyThisPerson ? members.filter((member) => member.id === rsvpId) : members.filter((member) => statuses.includes(member.status));
+  // The person acted on always leads the update (its own checks use it); the email goes to the parent's address.
+  const self = acting.find((member) => member.id === rsvpId);
+  const ordered = self ? acting : [];
+  const companions = ordered.filter((member) => member.id !== rsvpId);
+  const lead = ordered[0];
+  const notification = (eventTitle: string) => {
+    if (!lead) {
+      // Outside a family (or not found): the person's own email, as before.
+      const to = attendeeEmail(rsvp);
+      return to ? { notification: { to, eventTitle, checkInToken: rsvp.checkInToken } } : {};
+    }
+    const to = memberEmail(lead);
+    return to ? { notification: { to, eventTitle, checkInToken: lead.checkInToken, ...(ordered.length > 1 ? { children: ordered.slice(1).map((member) => member.checkInToken) } : {}) } } : {};
+  };
+  return { members: ordered, companionIds: companions.map((member) => member.id), notification };
+}
+
 /** Team registrations change status only as a whole team (docs/TEAMS.md). */
 const TEAM_MEMBER_TRANSITION_ERROR = "This registration belongs to a team. Approve, reject or promote the whole team from the Teams view.";
 
@@ -91,12 +125,6 @@ function attendeeEmail(rsvp: {
   return rsvp.user?.email?.trim() || rsvp.guestEmail;
 }
 
-function attendeeName(rsvp: {
-  guestName: string | null;
-  user: { name: string | null } | null;
-}): string | undefined {
-  return rsvp.user?.name?.trim() || rsvp.guestName?.trim() || undefined;
-}
 
 export async function approveRsvpForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
   if (!actorUserId) {
@@ -132,13 +160,14 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
   }
 
   if (ctx.event) {
-    const to = attendeeEmail(rsvp);
+    const family = await actingFamily(rsvp, [RsvpStatus.PENDING_APPROVAL], parsed.data.onlyThisPerson);
     const result = await confirmRsvpWithinCapacity({
       rsvpId: rsvp.id,
       eventId: ctx.event.id,
       expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
       requireOpen: true,
-      ...(to ? { notification: { to, eventTitle: ctx.event.title, checkInToken: rsvp.checkInToken } } : {}),
+      ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
+      ...family.notification(ctx.event.title),
     });
     if (result === "closed") {
       return { ok: false, error: "This event is no longer open for approvals." };
@@ -146,7 +175,9 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
     if (result === "full") {
       return {
         ok: false,
-        error: "Event is at capacity. Free a spot or promote from waitlist first.",
+        error: family.companionIds.length > 0
+          ? `There aren't enough places for this family of ${family.companionIds.length + 1}. Free places first, or approve one person on their own.`
+          : "Event is at capacity. Free a spot or promote from waitlist first.",
       };
     }
     if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
@@ -225,15 +256,16 @@ export async function reacceptRsvpForUser(
     return { ok: false, error: "Only declined registrations can be re-accepted." };
   }
 
-  const to = attendeeEmail(rsvp);
   const eventTitle = ctx.event?.title ?? ctx.instance!.series.title;
+  const family = await actingFamily(rsvp, [RsvpStatus.REJECTED], parsed.data.onlyThisPerson);
   const result = await confirmRsvpWithinCapacity({
     rsvpId: rsvp.id,
     ...(ctx.event ? { eventId: ctx.event.id } : { eventInstanceId: ctx.instance!.id }),
     expectedStatuses: [RsvpStatus.REJECTED],
     requireOpen: true,
     whenFull: "waitlist",
-    ...(to ? { notification: { to, eventTitle, checkInToken: rsvp.checkInToken } } : {}),
+    ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
+    ...family.notification(eventTitle),
   });
   if (result === "closed") {
     return {
@@ -298,25 +330,27 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
     return { ok: false, error: "This RSVP cannot be rejected." };
   }
 
-  const to = attendeeEmail(rsvp);
+  const declinable = [RsvpStatus.PENDING_APPROVAL, RsvpStatus.WAITLISTED];
+  const family = await actingFamily(rsvp, declinable, parsed.data.onlyThisPerson);
+  const ids = family.members.length > 0 ? family.members.map((member) => member.id) : [rsvp.id];
   const rejected = await prisma.$transaction(async (tx) => {
     const result = await tx.rSVP.updateMany({
       // `teamId: null`: an RSVP that joined a team meanwhile moves only with its team.
-      where: { id: rsvp.id, teamId: null, status: { in: [RsvpStatus.PENDING_APPROVAL, RsvpStatus.WAITLISTED] } },
+      where: { id: { in: ids }, teamId: null, status: { in: declinable } },
       data: { status: RsvpStatus.REJECTED },
     });
-    if (result.count === 1 && to) {
-      await enqueueRsvpStatusNotification(tx, {
-        to,
-        eventTitle: ctx.event?.title ?? ctx.instance!.series.title,
-        approved: false,
-        recipientName: attendeeName(rsvp),
-      });
-    }
+    if (result.count !== ids.length) throw new FamilyChangedError();
+    // One email for the family, to the parent, naming everyone declined.
+    if (family.members.length > 0) await notifyFamilyStatusTx(tx, family.members, { eventTitle: ctx.event?.title ?? ctx.instance!.series.title, approved: false });
     return result;
+  }).catch((error: unknown) => {
+    if (error instanceof FamilyChangedError) return { count: 0 };
+    throw error;
   });
-  if (rejected.count !== 1) return { ok: false, error: "This RSVP was changed by another organiser." };
-  emitWebhookEvent({ type: "registration.status_changed", rsvpId: rsvp.id, status: RsvpStatus.REJECTED, previousStatus: rsvp.status });
+  if (rejected.count !== ids.length) return { ok: false, error: "This RSVP was changed by another organiser." };
+  for (const member of family.members.length > 0 ? family.members : [{ id: rsvp.id, status: rsvp.status }]) {
+    emitWebhookEvent({ type: "registration.status_changed", rsvpId: member.id, status: RsvpStatus.REJECTED, previousStatus: member.status });
+  }
 
   await recordAuditEvent({ action: "RSVP_REJECTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
 
@@ -371,15 +405,21 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
   }
 
   if (ctx.event) {
-    const to = attendeeEmail(rsvp);
+    const family = await actingFamily(rsvp, [RsvpStatus.WAITLISTED], parsed.data.onlyThisPerson);
     const result = await confirmRsvpWithinCapacity({
       rsvpId: rsvp.id,
       eventId: ctx.event.id,
       expectedStatuses: [RsvpStatus.WAITLISTED],
-      ...(to ? { notification: { to, eventTitle: ctx.event.title, checkInToken: rsvp.checkInToken } } : {}),
+      ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
+      ...family.notification(ctx.event.title),
     });
     if (result === "full") {
-      return { ok: false, error: "Event is still at capacity, or only places held for walk-ins are left." };
+      return {
+        ok: false,
+        error: family.companionIds.length > 0
+          ? `There aren't enough places for this family of ${family.companionIds.length + 1}. Free places first, or give one person a spot on their own.`
+          : "Event is still at capacity, or only places held for walk-ins are left.",
+      };
     }
     if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
     await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });

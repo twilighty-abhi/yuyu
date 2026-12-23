@@ -46,6 +46,12 @@ type RsvpConfirmationPayload = {
    * ignores the field and sends the parent's ticket only.
    */
   children?: string[];
+  /**
+   * The address was already registered, so the children in this request
+   * were not added (the guest form answers every address the same way; the
+   * email says what happened). Count only, never names.
+   */
+  childrenNotAdded?: number;
 };
 
 type RsvpStatusPayload = {
@@ -56,6 +62,12 @@ type RsvpStatusPayload = {
   recipientName?: string;
   /** Team status changes email each member, naming the team. */
   teamName?: string;
+  /**
+   * The rest of a family (a parent and their children, lib/familyUnits.ts)
+   * that changed status together: their ticket tokens, re-read at send time.
+   * One email per family; a previous-release worker ignores the field.
+   */
+  children?: string[];
 };
 
 /**
@@ -429,7 +441,8 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     !Object.values(RsvpStatus).includes(payload.status as RsvpStatus) ||
     (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200)) ||
     (payload.guestInitiated !== undefined && typeof payload.guestInitiated !== "boolean") ||
-    (payload.children !== undefined && (!Array.isArray(payload.children) || payload.children.length > 10 || !payload.children.every((token) => isBoundedString(token, 128))))
+    (payload.children !== undefined && (!Array.isArray(payload.children) || payload.children.length > 10 || !payload.children.every((token) => isBoundedString(token, 128)))) ||
+    (payload.childrenNotAdded !== undefined && (typeof payload.childrenNotAdded !== "number" || !Number.isInteger(payload.childrenNotAdded) || payload.childrenNotAdded < 1 || payload.childrenNotAdded > 10))
   ) {
     return null;
   }
@@ -529,7 +542,8 @@ function asRsvpStatusPayload(value: Prisma.JsonValue): RsvpStatusPayload | null 
     (payload.approved && !isBoundedString(payload.checkInToken, 128)) ||
     (payload.checkInToken !== undefined && !isBoundedString(payload.checkInToken, 128)) ||
     (payload.recipientName !== undefined && !isBoundedString(payload.recipientName, 200)) ||
-    (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200))
+    (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200)) ||
+    (payload.children !== undefined && (!Array.isArray(payload.children) || payload.children.length > 20 || !payload.children.every((token) => isBoundedString(token, 128))))
   ) return null;
   return payload as RsvpStatusPayload;
 }
@@ -567,6 +581,8 @@ async function getCurrentRsvp(checkInToken: string) {
       status: true,
       isCrew: true,
       guestName: true,
+      attendeeKey: true,
+      guardianName: true,
       ...rsvpAddressSelect,
       user: { select: { name: true, email: true } },
       event: { select: { startDateTime: true, endDateTime: true, timezone: true, location: true } },
@@ -591,6 +607,26 @@ function calendarEvent(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
 
 function attendeeName(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
   return rsvp?.user?.name?.trim() || rsvp?.guestName?.trim() || undefined;
+}
+
+/** Whom the email greets: a child's ticket goes to their parent's mailbox, so it greets the parent. */
+function greetingName(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
+  if (typeof rsvp?.attendeeKey === "string" && rsvp.attendeeKey.startsWith("child:") && rsvp.guardianName) return rsvp.guardianName;
+  return attendeeName(rsvp);
+}
+
+/**
+ * The other members of a family listed in one email, as they are now: a
+ * member removed, moved to another address or no longer matching `keep`
+ * since the email was queued is left out (never a dead or redirected link).
+ */
+async function familyTickets(tokens: readonly string[] | undefined, to: string, keep: (status: RsvpStatus) => boolean) {
+  const members: Array<{ name: string; status: RsvpStatus; checkInToken: string }> = [];
+  for (const token of tokens ?? []) {
+    const member = await getCurrentRsvp(token);
+    if (member && stillAddressedTo(member, to) && keep(member.status)) members.push({ name: attendeeName(member) ?? "Your child", status: member.status, checkInToken: token });
+  }
+  return members;
 }
 
 function asPasswordResetPayload(value: Prisma.JsonValue): PasswordResetPayload | null {
@@ -850,17 +886,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
-        // Children's tickets as they are now: a child cancelled or moved to
-        // another address since is left out (never a dead or redirected link).
-        const children = [];
-        for (const token of payload.children ?? []) {
-          const child = await getCurrentRsvp(token);
-          if (child && stillAddressedTo(child, payload.to) && child.status !== RsvpStatus.REJECTED) children.push({ name: attendeeName(child) ?? "Your child", status: child.status, checkInToken: token });
-        }
+        const children = await familyTickets(payload.children, payload.to, (status) => status !== RsvpStatus.REJECTED);
         const { children: _childTokens, ...ticket } = payload;
         void _childTokens;
         // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
-        await sendRSVPConfirmation({ ...ticket, recipientName: attendeeName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, ...(children.length > 0 ? { children } : {}) });
+        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, ...(children.length > 0 ? { children } : {}) });
       } else if (message.kind === "rsvp-status") {
         const payload = asRsvpStatusPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -870,18 +900,25 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
             continue;
           }
+          const children = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.CONFIRMED);
           await sendRSVPConfirmation({
             to: payload.to,
             eventTitle: payload.eventTitle,
             status: RsvpStatus.CONFIRMED,
             checkInToken: payload.checkInToken,
-            recipientName: attendeeName(rsvp),
+            recipientName: greetingName(rsvp),
             calendarEvent: calendarEvent(rsvp),
             teamName: payload.teamName,
             messageId: stableMessageId,
+            ...(children.length > 0 ? { children } : {}),
           });
         } else {
-          await sendApprovalNotification({ ...payload, messageId: stableMessageId });
+          // A declined family: one email naming everyone the decision applies to.
+          const declined = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.REJECTED);
+          const { children: _childTokens, checkInToken: _token, ...notice } = payload;
+          void _childTokens;
+          void _token;
+          await sendApprovalNotification({ ...notice, messageId: stableMessageId, ...(declined.length > 0 ? { alsoFor: declined.map((child) => child.name) } : {}) });
         }
       } else if (message.kind === "group-booking") {
         const payload = asGroupBookingPayload(message.payload);
@@ -1214,6 +1251,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           where: {
             eventId: payload.eventId,
             status: RsvpStatus.CONFIRMED,
+            // The organiser's own ticket, never a child registered with their address.
+            NOT: { attendeeKey: { startsWith: "child:" } },
             OR: [{ user: { email: { equals: payload.to, mode: "insensitive" } } }, { guestEmail: { equals: payload.to, mode: "insensitive" } }],
           },
           select: { checkInToken: true },

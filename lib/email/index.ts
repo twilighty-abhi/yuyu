@@ -60,6 +60,8 @@ export async function sendRSVPConfirmation(params: {
    * email. Their status matches the parent's when registered.
    */
   children?: Array<{ name: string; status: RsvpStatus; checkInToken: string }>;
+  /** The address was already registered, so this many children in the new request were not added. */
+  childrenNotAdded?: number;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
@@ -114,6 +116,10 @@ export async function sendRSVPConfirmation(params: {
               </div>
             `
     : "";
+  const notAdded = params.childrenNotAdded
+    ? `This email address was already registered for this event, so the ${params.childrenNotAdded === 1 ? "child" : `${params.childrenNotAdded} children`} in your new request ${params.childrenNotAdded === 1 ? "was" : "were"} not added. To register them, cancel this registration from your ticket and register again together, or ask the organisers.`
+    : "";
+  const notAddedHtml = notAdded ? `<p style="margin: 24px 0; padding: 16px; border-radius: 12px; background-color: #fff8e1; font-size: 14px; line-height: 1.5; color: #49454f;">${escapeHtml(notAdded)}</p>` : "";
   const childrenText = childTickets.length > 0
     ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}`).join("\n")}`
     : "";
@@ -166,6 +172,7 @@ export async function sendRSVPConfirmation(params: {
                 : ""
             }
             ${childrenHtml}
+            ${notAddedHtml}
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
             ${emailFooterHtml()}
@@ -175,7 +182,7 @@ export async function sendRSVPConfirmation(params: {
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // Email bodies can contain attendee PII and bearer ticket links. Mock
@@ -215,10 +222,15 @@ export async function sendApprovalNotification(params: {
   recipientName?: string;
   /** Team status changes name the team the decision applied to. */
   teamName?: string;
+  /** The rest of a family the same decision applied to (docs/FEATURES.md, "Registering children"). */
+  alsoFor?: string[];
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
 
   const statusText = params.approved ? "Approved" : "Declined";
+  const alsoNames = (params.alsoFor ?? []).map((name) => emailSafePersonName(name) ?? "your child");
+  const alsoHtml = alsoNames.length > 0 ? ` This also applies to ${alsoNames.map((name) => `<strong>${escapeHtml(name)}</strong>`).join(", ")}.` : "";
+  const alsoText = alsoNames.length > 0 ? ` This also applies to ${alsoNames.join(", ")}.` : "";
   const safeTitle = escapeHtml(params.eventTitle);
   const subjectTitle = headerText(params.eventTitle);
   const salutation = greeting(params.recipientName);
@@ -242,7 +254,7 @@ export async function sendApprovalNotification(params: {
             <h2 style="margin-top: 0; color: #18181B; font-size: 20px; font-weight: 600;">RSVP Update: ${statusText}</h2>
             <p style="font-size: 16px; line-height: 1.5; color: #49454f; margin-bottom: 24px;">
               ${salutation.html}<br><br>
-              ${statusMessage}
+              ${statusMessage}${alsoHtml}
             </p>
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
@@ -253,7 +265,7 @@ export async function sendApprovalNotification(params: {
     </html>
   `;
 
-  const text = `RSVP Update: ${statusText}\n\n${salutation.text}\n\n${params.approved ? `Your RSVP for "${params.eventTitle}"${textTeam} was approved!` : `Your RSVP for "${params.eventTitle}"${textTeam} was declined.`}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `RSVP Update: ${statusText}\n\n${salutation.text}\n\n${params.approved ? `Your RSVP for "${params.eventTitle}"${textTeam} was approved!` : `Your RSVP for "${params.eventTitle}"${textTeam} was declined.`}${alsoText}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     console.log("[EMAIL MOCK] RSVP update queued");

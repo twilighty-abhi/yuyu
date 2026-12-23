@@ -308,7 +308,7 @@ export async function submitFeedback(input: unknown, options: { viewerUserId?: s
  * unambiguous; with several, the address can't say whose certificate it is.
  * The link always goes to the registration's own address.
  */
-async function eligibleRegistrationByEmail(tx: Prisma.TransactionClient, eventId: string, email: string, form: { certificateRequiresCheckIn: boolean }) {
+export async function eligibleRegistrationByEmail(tx: Prisma.TransactionClient, eventId: string, email: string, form: { certificateRequiresCheckIn: boolean }) {
   const byEmail = {
     eventId,
     status: RsvpStatus.CONFIRMED,
@@ -318,7 +318,10 @@ async function eligibleRegistrationByEmail(tx: Prisma.TransactionClient, eventId
     ],
   };
   const select = { id: true, status: true, checkedInAt: true, guestEmail: true, user: { select: { email: true } } } as const;
-  const own = await tx.rSVP.findFirst({ where: { ...byEmail, passId: null }, select });
+  // Never a child's registration: children a parent registered share the
+  // parent's email (docs/FEATURES.md, "Registering children"), and the
+  // certificate is for the person who owns the address.
+  const own = await tx.rSVP.findFirst({ where: { ...byEmail, passId: null, NOT: { attendeeKey: { startsWith: "child:" } } }, select });
   const passes = own ? [] : await tx.rSVP.findMany({ where: { ...byEmail, passId: { not: null } }, select, take: 2 });
   const rsvp = own ?? (passes.length === 1 ? passes[0]! : null);
   if (!rsvp || !isCertificateEligible(rsvp, form)) return null;

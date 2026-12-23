@@ -47,7 +47,7 @@ import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY
 
 export { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 
-export type PassResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; code?: "PASS_REQUIRED" };
+export type PassResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; code?: "PASS_REQUIRED" | "HAS_CHILDREN" };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 class PassRefusal extends Error {}
 
@@ -277,7 +277,8 @@ export const groupBookingSchema = z
      * "Registering children"). Anyone after the first is registered as the
      * contact's child, only when the group allows children.
      */
-    people: z.array(personSchema).min(1).max(20),
+    // The parent and at most 10 children (each group sets its own lower limit).
+    people: z.array(personSchema).min(1).max(11, "Register yourself and at most 10 children."),
     /** The parent's phone, kept as the guardian phone on each child's pass when the group collects minor details. */
     guardianPhone: z.string().trim().max(40).optional().default(""),
     /** The contact agreed to the guardian consent shown when a minor is registered. */
@@ -623,6 +624,7 @@ export async function bookGroupPasses(
             guardianName: person.guardianName,
             guardianPhone: person.guardianPhone,
             age: person.age,
+            isChild: index > 0,
             scanCode: generateScanCode(),
             viewToken: generateViewToken(),
             sortOrder: index,
@@ -796,7 +798,8 @@ export async function passViewTokenForTicket(checkInToken: string): Promise<stri
 
 /* ---------- Manage page ---------- */
 
-export type ManagePass = { id: string; name: string; viewToken: string; events: PassEventView[] };
+/** `isChild`: a child the contact registered; `isContact`: the contact's own pass. Cancelling the contact's place at an event also cancels the children's there (with `withChildren`). */
+export type ManagePass = { id: string; name: string; viewToken: string; isChild: boolean; isContact: boolean; events: PassEventView[] };
 export type ManageView = {
   contactName: string;
   group: PublicGroup;
@@ -813,7 +816,7 @@ async function bookingByManageToken(rawToken: unknown) {
       contactEmail: true,
       eventGroupId: true,
       eventGroup: { select: { slug: true, timezone: true, activitiesNeedMainEntry: true, organisation: { select: { slug: true } } } },
-      passes: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, viewToken: true, rsvps: passEventsSelect } },
+      passes: { orderBy: { sortOrder: "asc" }, select: { id: true, name: true, viewToken: true, isChild: true, sortOrder: true, rsvps: passEventsSelect } },
     },
   });
 }
@@ -827,7 +830,7 @@ export async function getManageView(rawToken: unknown): Promise<ManageView | nul
   return {
     contactName: booking.contactName,
     group,
-    passes: booking.passes.map((pass) => ({ id: pass.id, name: pass.name, viewToken: pass.viewToken, events: toPassEvents(pass.rsvps) })),
+    passes: booking.passes.map((pass) => ({ id: pass.id, name: pass.name, viewToken: pass.viewToken, isChild: pass.isChild, isContact: pass.sortOrder === 0, events: toPassEvents(pass.rsvps) })),
   };
 }
 
@@ -874,7 +877,14 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
   return { ok: true, data: { waitlisted: created.filter((row) => row.status === RsvpStatus.WAITLISTED).map((row) => row.title) } };
 }
 
-const manageCancelSchema = z.object({ passId: z.string().trim().min(1).max(64), eventId: z.string().trim().min(1).max(64) }).strict();
+const manageCancelSchema = z
+  .object({
+    passId: z.string().trim().min(1).max(64),
+    eventId: z.string().trim().min(1).max(64),
+    /** Cancelling the parent's place also cancels their children's at that event; the contact confirmed it. */
+    withChildren: z.boolean().optional(),
+  })
+  .strict();
 
 /**
  * Cancels one pass's registration for one event through the ordinary cancel
@@ -894,8 +904,9 @@ export async function cancelEventWithManageToken(rawToken: unknown, input: unkno
     select: { checkInToken: true },
   });
   if (!rsvp) return fail("This pass isn't registered for that event.");
-  const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken });
-  return result.ok ? { ok: true, data: undefined } : fail(result.error);
+  const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, ...(parsed.data.withChildren ? { withChildren: true } : {}) });
+  if (result.ok) return { ok: true, data: undefined };
+  return result.code === "HAS_CHILDREN" ? { ok: false, error: result.error, code: "HAS_CHILDREN" } : fail(result.error);
 }
 
 const manageCancelManySchema = z.object({ passId: z.string().trim().min(1).max(64).optional() }).strict();
@@ -921,8 +932,13 @@ export async function cancelManyWithManageToken(rawToken: unknown, input: unknow
   if (!booking) return fail("This link is no longer valid. Ask for a new one from the group page.");
   const parsed = manageCancelManySchema.safeParse(input);
   if (!parsed.success) return fail("Invalid request.");
-  const passes = parsed.data.passId ? booking.passes.filter((pass) => pass.id === parsed.data.passId) : booking.passes;
-  if (passes.length === 0) return fail("Pass not found.");
+  // The contact of a family (a booking with children): their registration
+  // goes with the children's, so cancelling the contact cancels the family.
+  const familyContact = parsed.data.passId ? booking.passes.find((pass) => pass.id === parsed.data.passId && pass.sortOrder === 0 && booking.passes.some((other) => other.isChild)) : undefined;
+  const chosen = parsed.data.passId && !familyContact ? booking.passes.filter((pass) => pass.id === parsed.data.passId) : booking.passes;
+  if (chosen.length === 0) return fail("Pass not found.");
+  // Children first, so the contact's registrations never wait on theirs.
+  const passes = [...chosen].sort((a, b) => Number(b.isChild) - Number(a.isChild));
 
   let cancelled = 0;
   const kept: string[] = [];
@@ -945,7 +961,7 @@ export async function cancelManyWithManageToken(rawToken: unknown, input: unknow
           continue;
         }
       }
-      const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken }, { callerRateLimited: true });
+      const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, withChildren: true }, { callerRateLimited: true });
       if (result.ok) cancelled += 1;
       // Checked in meanwhile (or already gone): keep going with the rest.
       else if (result.error !== "RSVP not found.") kept.push(label);

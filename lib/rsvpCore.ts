@@ -29,6 +29,7 @@ import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
+import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { TEAM_ENTRY_LOCKED, teamEntryLockedTx } from "@/lib/core/submissionLifecycle";
 import {
   CHILD_CONSENT_REQUIRED,
@@ -202,6 +203,8 @@ async function reserveRsvp(params: {
    * its limit, and individual registration.
    */
   children?: readonly string[];
+  /** The parent's name, kept on each child's registration with the parent's email and the consent record. */
+  childGuardianName?: string;
   enforceOpen?: boolean;
   /** How to register on a TEAM event; omitted means solo. Ignored for INDIVIDUAL events except that team intents are refused. */
   team?: TeamRegistrationIntent;
@@ -287,7 +290,8 @@ async function reserveRsvp(params: {
       if (existing) {
         // The address gets its own ticket again; a declined registration gets nothing.
         if (existing.status !== RsvpStatus.REJECTED) {
-          await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken });
+          // Children in this request are not added to an existing registration; the email says so.
+          await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken, ...(childNames.length > 0 ? { childrenNotAdded: childNames.length } : {}) });
         }
       } else {
         await enqueueRegistrationSignIn(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, eventPath: params.eventPath });
@@ -329,8 +333,10 @@ async function reserveRsvp(params: {
         select: { id: true, checkInToken: true },
       });
       // Each child: their own registration and ticket with the parent's email,
-      // the same status (never split), no email of their own and no count
+      // the same status (never split), no answers of their own (the form's
+      // questions are the parent's), no email of their own and no count
       // towards the guest mail spreading (guestSelfSignUp false).
+      const consentAt = new Date();
       const children = childNames.length > 0
         ? await tx.rSVP.createManyAndReturn({
             data: childNames.map((name, index) => ({
@@ -340,6 +346,11 @@ async function reserveRsvp(params: {
               guestName: name,
               attendeeKey: childAttendeeKey(rsvp.id, index),
               guardianRsvpId: rsvp.id,
+              // Kept on the child so the link and the consent record never depend on the parent's row.
+              guardianName: params.childGuardianName?.trim() || params.person.email,
+              guardianEmail: params.person.email,
+              guardianConsentAt: consentAt,
+              guardianConsentVersion: GUARDIAN_CONSENT_VERSION,
               status,
             })),
             select: { id: true, checkInToken: true, attendeeKey: true, guestName: true },
@@ -690,10 +701,10 @@ function checkChildren(
   return { names };
 }
 
-/** The answers rows for the parent's registration and, copied, each child's (the form's questions are the registration's). */
-function answerRowsFor(rsvpIds: readonly string[], rows: ReadonlyArray<{ fieldId: string; valueText?: string | null; valueBool?: boolean | null; valueNumber?: number | null; valueDate?: Date | null }>) {
-  return rsvpIds.flatMap((rsvpId) => rows.map((row) => ({
-    rsvpId,
+/** The parent's answers. Children get none: questions are about the person answering, and are never copied onto a child. */
+function answerRowsFor(rsvpId: string, rows: ReadonlyArray<{ fieldId: string; valueText?: string | null; valueBool?: boolean | null; valueNumber?: number | null; valueDate?: Date | null }>) {
+  return [rsvpId].flatMap((id) => rows.map((row) => ({
+    rsvpId: id,
     fieldId: row.fieldId,
     valueText: row.valueText ?? null,
     valueBool: row.valueBool ?? null,
@@ -841,13 +852,14 @@ export async function submitRsvpCore(
         onDuplicate: "refuse",
         eventPath: `/${org.slug}/${event.slug}`,
         children: kids.names,
+        childGuardianName: submittedName || existingName,
         data: {
             eventId: event.id,
             userId,
             guestEmail: null,
             attendeeKey,
           },
-        afterCreate: async (tx, rsvpId, childRsvpIds) => {
+        afterCreate: async (tx, rsvpId) => {
           if (!existingName && submittedName) {
             await tx.user.update({
             where: { id: userId },
@@ -855,7 +867,7 @@ export async function submitRsvpCore(
           });
           }
           if (validated.rows.length > 0) {
-            await tx.rsvpAnswer.createMany({ data: answerRowsFor([rsvpId, ...childRsvpIds], validated.rows) });
+            await tx.rsvpAnswer.createMany({ data: answerRowsFor(rsvpId, validated.rows) });
           }
         },
       });
@@ -881,7 +893,8 @@ export async function submitRsvpCore(
         "code" in e &&
         (e as { code: string }).code === "P2002")
       ) {
-        return { ok: false, error: SIGNED_IN_DUPLICATE };
+        // Accurate for a signed-in parent: nothing was added, children included.
+        return { ok: false, error: childCount > 0 ? `${SIGNED_IN_DUPLICATE} Your children were not added: register them together with you, after cancelling your registration, or ask the organisers.` : SIGNED_IN_DUPLICATE };
       }
       console.error("[rsvp] authenticated submission failed");
       return { ok: false, error: "Could not save your RSVP." };
@@ -981,6 +994,7 @@ export async function submitRsvpCore(
       onDuplicate: "answer-as-new",
       eventPath: `/${org.slug}/${event.slug}`,
       children: kids.names,
+      childGuardianName: parsed.data.name.trim(),
       data: {
           eventId: event.id,
           userId: null,
@@ -988,16 +1002,16 @@ export async function submitRsvpCore(
           guestName: parsed.data.name.trim(),
           attendeeKey,
         },
-      afterCreate: async (tx, rsvpId, childRsvpIds) => {
+      afterCreate: async (tx, rsvpId) => {
         if (validated.rows.length > 0) {
-          await tx.rsvpAnswer.createMany({ data: answerRowsFor([rsvpId, ...childRsvpIds], validated.rows) });
+          await tx.rsvpAnswer.createMany({ data: answerRowsFor(rsvpId, validated.rows) });
         }
       },
     });
 
-    // An address that is already registered gets the same answer, children
-    // included (no tickets: a guest's tickets go only to the email).
-    const tokens = new Map(reservation.children.map((child, index) => [index, child.checkInToken]));
+    // A guest's answer never says whether children were registered: an
+    // address that is already registered gets the same answer as a new one,
+    // and its email says that the children were not added.
     return {
       ok: true,
       data: {
@@ -1005,7 +1019,6 @@ export async function submitRsvpCore(
         ticketToken: reservation.checkInToken,
         teamId: reservation.teamId,
         ...(reservation.emailDelayed ? { emailDelayed: true } : {}),
-        ...(kids.names.length > 0 ? { children: kids.names.map((name, index) => ({ name, ticketToken: tokens.get(index) ?? null })) } : {}),
       },
     };
   } catch (e: unknown) {

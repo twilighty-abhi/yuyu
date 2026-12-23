@@ -6,7 +6,7 @@ export type PublicRsvpResult = {
   ticketToken: string | null;
   teamId: string | null;
   emailDelayed?: true;
-  /** Children registered with the parent (web form only); a guest gets names without tickets. */
+  /** Children registered with a signed-in parent (web form only). Never in a guest's answer. */
   children?: Array<{ name: string; ticketToken: string | null }>;
 };
 
@@ -27,11 +27,10 @@ export function publicRsvpResult(
   // A flooded event spreads out guests' ticket emails; the core gives every
   // address the same answer, so passing it on reveals nothing (lib/outbox.ts).
   const delayed = data.emailDelayed ? { emailDelayed: true as const } : {};
-  // Children's tickets follow the same rule as the parent's.
-  const children = data.children?.length
-    ? { children: data.children.map((child) => ({ name: child.name, ticketToken: opts.signedIn ? child.ticketToken : null })) }
-    : {};
+  // Children: a signed-in parent gets their tickets; a guest gets nothing
+  // about them, so the answer is the same whether or not they were added.
+  const children = opts.signedIn && data.children?.length ? { children: data.children.map((child) => ({ name: child.name, ticketToken: child.ticketToken })) } : {};
   return opts.signedIn
     ? { status: data.status, ticketToken: data.ticketToken, teamId: data.teamId ?? null, ...delayed, ...children }
-    : { status: data.status, ticketToken: null, teamId: null, ...delayed, ...children };
+    : { status: data.status, ticketToken: null, teamId: null, ...delayed };
 }

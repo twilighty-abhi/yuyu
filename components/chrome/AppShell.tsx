@@ -83,7 +83,7 @@ function NavItem({
         )}
       >
         <span aria-hidden className="inline-flex">{icon}</span>
-        {collapsed ? null : <span className="min-w-0 flex-1 truncate">{children}</span>}
+        {collapsed ? null : <span className="min-w-0 flex-1 truncate" title={children}>{children}</span>}
         {badge}
       </Link>
     </RailTip>

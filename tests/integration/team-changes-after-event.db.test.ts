@@ -61,7 +61,7 @@ async function pendingInvite() {
     { userId: null, team: { mode: "solo", seeker: { headline: "Backend", skills: ["go"] } } },
   );
   if (!seeker.ok || !seeker.data) throw new Error("seeker registration failed");
-  const holder = await resolveRsvpByTicketToken(seeker.data.ticketToken, null);
+  const holder = await resolveRsvpByTicketToken(seeker.data.ticketToken!, null);
   if (!holder) throw new Error("holder missing");
   const profile = await prisma.teamSeekerProfile.findUniqueOrThrow({ where: { rsvpId: holder.rsvpId } });
   const leader = await resolveTeamByManageToken(await manageTokenFor(created.data.teamId));

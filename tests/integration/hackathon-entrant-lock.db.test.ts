@@ -177,7 +177,7 @@ describe.sequential("hackathon entries lock when judging opens", () => {
     if (!leader) throw new Error("leader auth missing");
     expect((await disbandTeam(leader)).ok).toBe(false);
     // The only member leaving would delete the team and its project.
-    expect((await leaveTeam(null, leaderTicket)).ok).toBe(false);
+    expect((await leaveTeam(null, leaderTicket!)).ok).toBe(false);
 
     const results = await loadPublicResults(event.id);
     expect(results?.totalWinners).toBe(1);
@@ -209,7 +209,7 @@ describe.sequential("hackathon entries lock when judging opens", () => {
     // A solo registrant pastes the join link on their ticket page.
     const solo = await submitRsvpCore({ orgSlug, eventSlug: event.slug, guestEmail: `hack-lock-mover-${randomUUID().slice(0, 6)}@example.test`, name: "Mover", answers: {} }, { userId: null, team: { mode: "solo" } });
     if (!solo.ok || !solo.data) throw new Error("solo registration failed");
-    const holder = await resolveRsvpByTicketToken(solo.data.ticketToken, null);
+    const holder = await resolveRsvpByTicketToken(solo.data.ticketToken!, null);
     if (!holder) throw new Error("holder missing");
     expect((await joinTeamWithExistingRsvp(holder, team.joinToken)).ok).toBe(false);
     expect(await prisma.rSVP.count({ where: { teamId } })).toBe(before);
@@ -237,7 +237,7 @@ describe.sequential("hackathon entries lock when judging opens", () => {
 
     const cancelled = await cancelRsvpForUser(soloUserId, { checkInToken: registered.data.ticketToken });
     expect(cancelled.ok).toBe(false);
-    expect(await prisma.rSVP.count({ where: { checkInToken: registered.data.ticketToken } })).toBe(1);
+    expect(await prisma.rSVP.count({ where: { checkInToken: registered.data.ticketToken! } })).toBe(1);
     expect(await prisma.submission.count({ where: { eventId: event.id, status: SubmissionStatus.SUBMITTED } })).toBe(1);
   });
 

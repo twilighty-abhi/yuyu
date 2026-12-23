@@ -2,7 +2,7 @@
  * Pure helpers for the event Analytics tab. Free of Prisma and React so they
  * can be unit-tested. Every number comes from real counts.
  */
-import { formatDate } from "@/lib/format/datetime";
+import { formatDate, formatTime, formatTimeRange } from "@/lib/format/datetime";
 import { cachedDateTimeFormat } from "@/lib/format/intlCache";
 
 const DAY_MS = 86_400_000;
@@ -154,4 +154,130 @@ export function busiestDay(dates: Date[], timeZone: string): { day: string; coun
     if (!best || entry.count > best.count || (entry.count === best.count && entry.first < best.first)) best = { day, ...entry };
   }
   return best ? { day: best.day, count: best.count } : null;
+}
+
+/** Groups arrival times into 15, 30 or 60 minute windows (longer for long days), up to 16 columns. */
+export function arrivalWindows(times: Date[], timeZone: string) {
+  if (times.length === 0) return null;
+  const sorted = [...times].sort((a, b) => a.getTime() - b.getTime());
+  const first = sorted[0]!.getTime();
+  const last = sorted[sorted.length - 1]!.getTime();
+  const minutes = [15, 30, 60, 120, 240].find((size) => (last - first) / 60_000 / size < 16) ?? 480;
+  const size = minutes * 60_000;
+  const start = Math.floor(first / size) * size;
+  const count = Math.floor((last - start) / size) + 1;
+  const columns = Array.from({ length: count }, (_, index) => ({ start: new Date(start + index * size), count: 0 }));
+  for (const time of sorted) columns[Math.floor((time.getTime() - start) / size)]!.count += 1;
+  const peak = columns.reduce((best, column) => (column.count > best.count ? column : best), columns[0]!);
+  return {
+    minutes,
+    columns: columns.map((column) => ({ label: formatTime(column.start, timeZone), count: column.count })),
+    peak: { label: formatTimeRange(peak.start, new Date(peak.start.getTime() + size), timeZone, { withZone: false }), count: peak.count },
+    first: sorted[0]!,
+  };
+}
+
+export type ArrivalWindows = NonNullable<ReturnType<typeof arrivalWindows>>;
+
+/** How guests were checked in, each counted once by the device that last checked them in. */
+export type CheckInSourceCounts = { organiser: number; offline: number; station: number };
+
+/** The source rows a check-in can carry, folded into the three groups organisers recognise. */
+export function foldCheckInSources(rows: Array<{ source: string | null; count: number }>): CheckInSourceCounts {
+  const result: CheckInSourceCounts = { organiser: 0, offline: 0, station: 0 };
+  for (const row of rows) {
+    if (row.source === "venue-station") result.station += row.count;
+    else if (row.source === "offline-sync") result.offline += row.count;
+    else result.organiser += row.count;
+  }
+  return result;
+}
+
+export type ChoiceField = { id: string; label: string; type: string; options: unknown };
+/** Answer rows already counted by the database: one row per field and value. */
+export type ChoiceValueCount = { fieldId: string; valueText: string | null; valueBool: boolean | null; count: number };
+export type ChoiceSummary = {
+  id: string;
+  label: string;
+  type: string;
+  /** People who answered the question. */
+  answered: number;
+  /** Per-option counts in the form's order; typed-in "Other" answers are one count, never shown. */
+  choices: Array<{ label: string; count: number }>;
+  /** What each bar is measured against: people who answered, or picks for one-answer questions. */
+  whole: number;
+};
+
+const CHOICE_TYPES = new Set(["SELECT", "RADIO", "MULTI_SELECT", "CHECKBOX"]);
+
+function stringOptions(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((option): option is string => typeof option === "string" && option.trim().length > 0) : [];
+}
+
+/**
+ * Choice questions reduced to per-option counts, the same rules as the PDF
+ * report: anything typed in ("Other") is counted, never copied, so a written
+ * answer cannot leak through the Analytics tab. Questions nobody answered and
+ * free-text, number, date, email and phone questions are left out.
+ */
+export function summariseChoiceCounts(fields: ChoiceField[], rows: ChoiceValueCount[], answeredByField: ReadonlyMap<string, number>): ChoiceSummary[] {
+  const summaries: ChoiceSummary[] = [];
+  for (const field of fields) {
+    if (!CHOICE_TYPES.has(field.type)) continue;
+    const answered = answeredByField.get(field.id) ?? 0;
+    if (answered === 0) continue;
+    const own = rows.filter((row) => row.fieldId === field.id);
+    let choices: ChoiceSummary["choices"];
+    if (field.type === "CHECKBOX") {
+      const count = (value: boolean) => own.filter((row) => row.valueBool === value).reduce((sum, row) => sum + row.count, 0);
+      choices = [
+        { label: "Yes", count: count(true) },
+        { label: "No", count: count(false) },
+      ];
+    } else {
+      const counts = new Map(stringOptions(field.options).map((option) => [option, 0]));
+      let other = 0;
+      for (const row of own) {
+        const value = (row.valueText ?? "").trim();
+        if (!value) continue;
+        if (counts.has(value)) counts.set(value, counts.get(value)! + row.count);
+        else other += row.count;
+      }
+      choices = [...counts].map(([label, count]) => ({ label, count }));
+      if (other > 0) choices.push({ label: "Other", count: other });
+    }
+    const picks = choices.reduce((sum, choice) => sum + choice.count, 0);
+    summaries.push({ id: field.id, label: field.label, type: field.type, answered, choices, whole: field.type === "MULTI_SELECT" ? answered : picks });
+  }
+  return summaries;
+}
+
+export type AttendanceOutcome = {
+  coming: number;
+  notComing: number;
+  noReply: number;
+  /** Of those who said yes, how many were checked in. */
+  comingCheckedIn: number;
+  /** Of those who never replied, how many were checked in. */
+  noReplyCheckedIn: number;
+};
+
+/**
+ * One sentence comparing "Are you still coming?" replies with the door, e.g.
+ * "38 of 40 who said yes were checked in (95%)." Null before anyone is
+ * checked in, because the comparison means nothing yet.
+ */
+export function attendanceOutcomeSentence(outcome: AttendanceOutcome, checkInStarted: boolean): string | null {
+  if (!checkInStarted || outcome.coming === 0) return null;
+  const percent = percentOf(outcome.comingCheckedIn, outcome.coming);
+  return `${outcome.comingCheckedIn} of ${outcome.coming} who said yes ${outcome.comingCheckedIn === 1 ? "was" : "were"} checked in${percent != null ? ` (${percent}%)` : ""}.`;
+}
+
+export type OccurrenceStats = { id: string; start: Date; going: number; waitlisted: number; checkedIn: number };
+
+/** Turnout for one series date, or null before anyone could be checked in. */
+export function occurrenceTurnout(row: Pick<OccurrenceStats, "going" | "checkedIn">, ended: boolean): string {
+  if (!ended && row.checkedIn === 0) return "—";
+  const percent = percentOf(row.checkedIn, row.going);
+  return percent == null || row.checkedIn > row.going ? String(row.checkedIn) : `${percent}%`;
 }

@@ -63,3 +63,8 @@ Never commit `.env` or real secrets.
 
 Yuyu is for **free** events. Contributions that add payments, ticket sales, ads or
 third-party trackers won't be accepted.
+
+## License
+
+Yuyu is licensed under the GNU Affero General Public License v3.0 only
+(`AGPL-3.0-only`); see [LICENSE](LICENSE). Copyright (C) 2026 Abhiram.

@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Node.js 20 or newer (22.18 or newer to run `npm run brand:generate`, which executes a TypeScript script directly)
+- Node.js 22.12 or newer (22.18 or newer to run `npm run brand:generate`, which executes a TypeScript script directly)
 - npm
 - Docker and Docker Compose for local PostgreSQL
 
@@ -16,11 +16,12 @@ Redis, SMTP, and S3 are optional during ordinary local development. They are req
 npm install
 docker compose up -d
 cp .env.example .env
+# Set AUTH_SECRET in .env to the output of: openssl rand -base64 32
 npm run db:migrate
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Compose database defaults are already reflected in `.env.example`.
+Open `http://localhost:3000`. The Compose database defaults are already reflected in `.env.example`. `AUTH_SECRET` is blank in the template and sign-in does not work until you set it.
 
 Generate development secrets when needed:
 
@@ -40,6 +41,8 @@ npm run db:studio   # open Prisma Studio
 ```
 
 Prefer migrations over `db:push` for changes that will be deployed. Review generated SQL, indexes, nullability, data backfills, and cascade behavior before committing it.
+
+**Name new migrations after the newest existing one.** `prisma migrate deploy` applies migrations in directory-name order, and some existing migrations carry timestamps in the future. `npm run db:migrate` names a new migration with the current time, which can sort before them; a fresh database and an upgraded one would then apply migrations in different orders. Before committing, rename the new directory so its 14-digit timestamp is later than the newest one in `prisma/migrations/` (and, when several branches add migrations at once, later than theirs too), keeping the `<timestamp>_<snake_case_name>` form. Never rename a migration that is already on `main`. CI checks this on every pull request with `node scripts/check-migration-order.mjs origin/main`, which you can also run locally.
 
 ## Everyday development
 

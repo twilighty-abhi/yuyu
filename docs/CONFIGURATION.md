@@ -10,9 +10,10 @@ Blank values (for example `SMTP_HOST=""` left over from `.env.example`) are trea
 
 | Variable | Production | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Required | PostgreSQL URL; production requires `sslmode=require`, `verify-ca`, or `verify-full` |
+| `DATABASE_URL` | Required | PostgreSQL URL. Production requires `sslmode=require&sslaccept=strict`; see [Database TLS](#database-tls) |
+| `DATABASE_TLS_ALLOW_UNVERIFIED` | Avoid | `1` accepts `sslmode=require` without `sslaccept=strict`: encrypted, but the server certificate is not verified. Only for a provider whose certificate cannot be verified. The server and `npm run production:check` print a warning while it is set |
 | `AUTH_SECRET` | Required | Auth.js signing/encryption secret, at least 32 characters |
-| `AUTH_URL` | Required | Canonical Auth.js HTTPS origin |
+| `AUTH_URL` | Required | Canonical Auth.js HTTPS origin. Auth.js is configured to trust the request's `Host` header (`trustHost` in `lib/auth.ts`), which is what makes LAN and tunnel development work without this variable. In production the startup check refuses to start without it, and Auth.js then builds its callback URLs from this origin instead of from a header the client sends. Never run a reachable server without it |
 | `NEXT_PUBLIC_BASE_URL` | Required | Public link origin; must exactly match `AUTH_URL`. Sent emails also use it to make site-relative images and links (event cover, organisation logo, event page) absolute; without it those are left out of delivered broadcasts, while the dashboard preview still renders them |
 | `AUTH_GOOGLE_ID` | Legacy fallback | Google OAuth client ID; configure new instances in Super admin → Settings |
 | `AUTH_GOOGLE_SECRET` | Legacy fallback | Google OAuth client secret; configure new instances in Super admin → Settings |
@@ -22,6 +23,40 @@ Blank values (for example `SMTP_HOST=""` left over from `.env.example`) are trea
 | `APPLE_APP_IDS` | Optional | Comma-separated `TEAMID.bundle.id` values (for example `ABCDE12345.com.twilighty.yuyu`) published in `/.well-known/apple-app-site-association` for iOS Universal Links (tickets, event pages and feedback forms; see [Mobile API](MOBILE_API.md#app-links)); unset serves empty details |
 
 `.env.example` also lists `NEXTAUTH_SECRET`/`NEXTAUTH_URL`, commented out. Yuyu's code and `npm run production:check` read only `AUTH_SECRET` and `AUTH_URL`; the `NEXTAUTH_*` names are Auth.js compatibility aliases and are not a substitute in production.
+
+### Database TLS
+
+The application connects through Prisma, and Prisma does not read the TLS parameters the way `psql` and other libpq tools do:
+
+| In `DATABASE_URL` | What Prisma does |
+| --- | --- |
+| no `sslmode`, or `sslmode=prefer` | TLS if the server offers it, otherwise plaintext |
+| `sslmode=require` | TLS always; the server certificate is **not** checked |
+| `sslmode=require&sslaccept=strict` | TLS always; certificate chain and host name are checked against the system trust store |
+| `…&sslaccept=strict&sslcert=/path/ca.pem` | the same, trusting the given certificate authority file (use an absolute path; Prisma resolves a relative one from `prisma/`) |
+| `sslmode=verify-ca` or `verify-full` | **not supported**: silently treated as `prefer` |
+
+So the production startup check and `npm run production:check` accept only:
+
+```env
+DATABASE_URL="postgresql://USER:PASSWORD@db.example.com:5432/yuyu?sslmode=require&sslaccept=strict"
+```
+
+with `&sslcert=/path/ca.pem` added when the database uses a private certificate authority (most managed providers publish a CA bundle to download). With the Helm chart, `database.caSecret` mounts that bundle at `/etc/yuyu/db-ca/ca.pem` (see the chart README). `sslmode=verify-ca` and `verify-full` are refused with a message that names the Prisma spelling. A URL that gives `sslmode`, `sslaccept`, `sslcert`, `sslrootcert` or `host` more than once is refused too: Prisma uses the last copy, so a repeated parameter could quietly undo the one the check read.
+
+Two cases need no verified certificate: a Unix socket (`?host=/var/run/postgresql`, no TLS at all) and a loopback host (`localhost`, `127.0.0.1`, `[::1]`; still `sslmode=require`), because nothing on the network sits between the application and a server on the same host. If a provider's certificate cannot be verified, `DATABASE_TLS_ALLOW_UNVERIFIED=1` accepts `sslmode=require` alone and warns on every start; an attacker on the network path can then impersonate the database.
+
+### Database connection pool
+
+Each application process keeps its own Prisma connection pool. Without `connection_limit` in `DATABASE_URL` it opens up to `2 × CPUs + 1` connections, and a request waits at most `pool_timeout` seconds (default 10) for a free one. Set both explicitly in production, for example:
+
+```env
+DATABASE_URL="postgresql://USER:PASSWORD@db.example.com:5432/yuyu?sslmode=require&sslaccept=strict&connection_limit=10&pool_timeout=20"
+```
+
+Size it for the whole deployment: `replicas × connection_limit`, plus one connection for a migration job and whatever backups or other clients use, must stay below the database's `max_connections`. A burst of registrations for one popular event serialises on that event's rows; a pool that is too small for the burst makes requests wait for a connection rather than for the database. The Helm chart's values describe the same setting.
+
+`npm run db:backup` and `npm run db:restore` use the PostgreSQL client tools and translate the same URL for them: `sslaccept=strict` becomes `PGSSLMODE=verify-full` and `sslcert` becomes the root certificate. Without `sslcert` they ask for the system trust store, which needs PostgreSQL client 16 or newer.
 
 ### Deployment example: `events.example.com`
 
@@ -40,6 +75,8 @@ https://events.example.com/api/auth/callback/google
 
 Leave `ALLOWED_ACTION_ORIGINS` empty when browsers reach the application on this same hostname. Configure it only if a trusted CDN or reverse proxy uses a different host for Server Action requests.
 
+`ALLOWED_ACTION_ORIGINS` is read twice: by `next build` (`next.config.ts`, Next's own Server Action check, frozen into the standalone server) and at runtime by `proxy.ts`. A host must be listed in **both** environments: set only at runtime, Next's frozen check still refuses Server Actions from that host; set only at build time, the proxy refuses them with `403`. The shipped `Dockerfile` passes only `NEXT_PUBLIC_BASE_URL` into the build; to use this setting with a container image, add `ARG ALLOWED_ACTION_ORIGINS` and `ENV ALLOWED_ACTION_ORIGINS=$ALLOWED_ACTION_ORIGINS` to the `builder` stage and pass `--build-arg`, or build outside Docker with the variable exported. Each entry lets that host submit Server Actions on behalf of signed-in users, so list only hosts you control.
+
 ### Changing the public domain
 
 When the application moves to a new hostname, update `AUTH_URL` and `NEXT_PUBLIC_BASE_URL`, update the Google OAuth callback/origin if used, then rebuild and deploy because `NEXT_PUBLIC_BASE_URL` is build-visible. Update DNS, TLS, the CDN/WAF, scheduler and uptime-monitor targets, and any reverse-proxy host allowlists at the same time.
@@ -55,7 +92,7 @@ Keep an HTTPS redirect from the old hostname to the new one for as long as invit
 | `CRON_SECRET` | Required | Bearer secret for the outbox scheduler, at least 32 characters |
 | `HEALTHCHECK_SECRET` | Required | Bearer secret for database readiness, at least 32 characters |
 
-Generate independent keys with `openssl rand -base64 32`. Rotating the Server Action key invalidates outstanding action forms. Rotating the MFA key without re-encrypting stored seeds prevents enrolled users from validating TOTP codes.
+Generate independent keys with `openssl rand -base64 32`. Both `npm run production:check` and the production server at startup refuse a secret that is a placeholder shipped in this repository (`.env.example`, `.env.staging.example`, the CI workflows), that reads like a placeholder, that is predictable (few different characters, a repeated block, a run such as `0123…`), or that has the same value as another of the five secrets, `S3_SECRET_ACCESS_KEY`, `SMTP_PASSWORD`, `AUTH_GOOGLE_SECRET`, or the password in `DATABASE_URL` or `REDIS_URL`. The messages name the variable and never print a value. Rotating the Server Action key invalidates outstanding action forms. Rotating the MFA key without re-encrypting stored seeds prevents enrolled users from validating TOTP codes.
 
 **`MFA_ENCRYPTION_KEY` mismatch or rotation.** The server validates only the key's format at startup, so a replica with a different key still starts and passes health checks — it does not crash-loop — but on that replica every use of a value encrypted with the original key fails: outbox delivery fails and is retried until the outbox gives up, Google sign-in fails, alerts are not sent, and TOTP verification fails (including the super-admin step-up needed to fix settings). Behind a load balancer this looks intermittent. Detect it with the same environment the application receives:
 
@@ -74,7 +111,7 @@ It reports which stored values cannot be decrypted, never printing them, and exi
 | `TRUSTED_PROXY_HOPS` | Optional | Only with `x-forwarded-for`: the number of trusted proxies that append to it, a whole number from 1 to 10. Default 1 |
 | `ALLOWED_ACTION_ORIGINS` | Optional | Comma-separated extra hosts (`cdn.example.com`, `*.example.com`) whose pages may invoke Server Actions, on the scheme of `NEXT_PUBLIC_BASE_URL`. Read by the build (Next's own check) and at runtime (`proxy.ts`) |
 | `ALLOWED_EMBED_ORIGINS` | Optional | Exact HTTPS origins permitted to frame public event embeds; blank disables cross-site framing |
-| `NEXT_DEV_ALLOWED_ORIGINS` | Development only | Comma-separated LAN hosts permitted to request development assets, in addition to the built-in `127.0.0.1` and `*.trycloudflare.com` (Cloudflare quick tunnels for phone testing; `next.config.ts`) |
+| `NEXT_DEV_ALLOWED_ORIGINS` | Development only | Comma-separated LAN hosts permitted to request development assets, in addition to the built-in `127.0.0.1` and `*.trycloudflare.com` (Cloudflare quick tunnels for phone testing; `next.config.ts`). The wildcard is always on and matches every quick-tunnel host, not only your own, so the development server (`npm run dev`) must not be exposed with data that matters. A production build ignores both |
 
 ### Client address behind proxies
 
@@ -127,7 +164,7 @@ Configure SMTP, Google SSO, backup status, operational alerts, the public hostin
 ### Panel settings and environment fallbacks
 
 - **Database overrides environment.** Panel values are read from the database at send and sign-in time on every replica, so a change applies on the next email or sign-in without a restart, redeploy, or rebuild. None of them is build-visible.
-- **SMTP is all-or-nothing.** Once SMTP (a service or a host) is saved in the panel, every `SMTP_*` variable is ignored: service, host, port, TLS, username, password, and the private-relay flag all come from the panel, and no single field falls back to the environment. Clear both Service and Host and save to return to the environment configuration. The sender address falls back on its own: the saved value, then `EMAIL_FROM`, then `Yuyu Events <noreply@localhost>`. **Send test email** sends to your own super-admin address with the saved settings (15-second limit). In production, SMTP must be authenticated unless *Private unauthenticated relay* (or `SMTP_ALLOW_UNAUTHENTICATED=1`) is set; TLS 1.2+ with certificate verification is required except in CI/staging mode (`CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1`, e.g. Mailpit on port 1025).
+- **SMTP is all-or-nothing.** Once SMTP (a service or a host) is saved in the panel, every `SMTP_*` variable is ignored: service, host, port, TLS, username, password, and the private-relay flag all come from the panel, and no single field falls back to the environment. Clear both Service and Host and save to return to the environment configuration. The sender address falls back on its own: the saved value, then `EMAIL_FROM`, then `Yuyu Events <noreply@localhost>`. **Send test email** sends to your own super-admin address with the saved settings (15-second limit). In production, SMTP must be authenticated unless *Private unauthenticated relay* (or `SMTP_ALLOW_UNAUTHENTICATED=1`) is set; TLS 1.2+ with certificate verification is required except in the CI test mode (`CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1`) and, with `ALLOW_PLAINTEXT_LOCAL_SERVICES=1`, for a relay on the same host or container network (e.g. Mailpit on port 1025 in the staging stack).
 - **Google SSO** uses a saved client ID only with the saved secret. If that secret is missing or cannot be decrypted, Google sign-in is off rather than paired with an environment secret, and password sign-in keeps working. With no saved client ID, `AUTH_GOOGLE_ID`/`AUTH_GOOGLE_SECRET` (or the legacy `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`) apply, and the panel cannot switch those off; remove the variables instead. Register `${AUTH_URL}/api/auth/callback/google` with Google.
 - **Backup posture:** any saved backup field replaces the `BACKUP_*` values together; the last successful backup is entered in UTC.
 - **Sending rate.** The outbox sends at most the **Sending rate** (emails per minute, 1 to 600) across every replica, counted in Redis, over one pooled SMTP login per one-minute pass. Blank uses `EMAIL_SEND_RATE_PER_MINUTE`, then 20. Gmail and Google Workspace accounts should stay at 20; a dedicated transactional provider can usually take far more (for example 240, four a second). A login or connection failure pauses the queue until the next pass without using up retries.
@@ -233,7 +270,13 @@ Webhook signing secrets are encrypted with a domain-separated key derived from `
 
 ## Test-only bypass
 
-`ALLOW_INSECURE_PRODUCTION_TESTS=1` has an effect only when `CI=true`. Together they permit local HTTP, non-TLS test services, the controlled in-memory Redis fallback, and `WEBHOOKS_ALLOW_PRIVATE_TARGETS` while exercising a production build. Never configure this pair in a deployed environment.
+`ALLOW_INSECURE_PRODUCTION_TESTS=1` has an effect only when `CI=true`. Together they permit local HTTP, non-TLS test services, the controlled in-memory Redis fallback, and `WEBHOOKS_ALLOW_PRIVATE_TARGETS` while exercising a production build. Never configure this pair in a deployed environment. While it is set, `npm run production:check` refuses to pass unless it is run as `npm run production:check -- --allow-insecure-test-mode` (the Quality gate does this); with the flag it prints a warning and reports "passed IN INSECURE TEST MODE". The server still starts in this mode, but announces it at every start: as an error in the log and on the operational alerts webhook unless it runs on a GitHub Actions runner, and as "Insecure test mode ON" under Super admin → Monitoring.
+
+## Single-host staging
+
+| Variable | Production | Purpose |
+| --- | --- | --- |
+| `ALLOW_PLAINTEXT_LOCAL_SERVICES` | **Never** (single-host staging only) | `1` lets PostgreSQL, Redis, the S3 endpoint and the SMTP relay be used without TLS when their host is a loopback address or a single-label service name such as `postgres` or `minio`, as in `compose.staging.yml`. A host with a dot in its name or any other IP address still needs TLS, and nothing else is relaxed: HTTPS origins, the webhook SSRF guard and the Redis requirement stay enforced. The server and the preflight print a warning while it is set. Only for a single-host Docker Compose stack: never set it in Kubernetes or any cluster, where a single-label name is a Service that may run on another node, nor on a host whose resolver has a DNS search domain that could turn such a name into another machine |
 
 Validate production configuration with:
 

@@ -61,4 +61,20 @@ describe("protected operational routes", () => {
     expect(allowed.headers.get("cache-control")).toBe("private, no-store");
     expect(mocks.query).toHaveBeenCalledTimes(1);
   });
+
+  it("names the build commit to an authorised readiness probe only", async () => {
+    const previous = process.env.YUYU_BUILD_SHA;
+    process.env.YUYU_BUILD_SHA = "0123456789abcdef0123456789abcdef01234567";
+    try {
+      const denied = await checkDatabase(new Request("https://events.test/api/health/db"));
+      expect(denied.headers.get("x-yuyu-build")).toBeNull();
+      const allowed = await checkDatabase(new Request("https://events.test/api/health/db", { headers: { authorization: `Bearer ${healthSecret}` } }));
+      expect(allowed.headers.get("x-yuyu-build")).toBe("0123456789ab");
+      process.env.YUYU_BUILD_SHA = "not a commit; <script>";
+      const invalid = await checkDatabase(new Request("https://events.test/api/health/db", { headers: { authorization: `Bearer ${healthSecret}` } }));
+      expect(invalid.headers.get("x-yuyu-build")).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env.YUYU_BUILD_SHA; else process.env.YUYU_BUILD_SHA = previous;
+    }
+  });
 });

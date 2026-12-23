@@ -138,7 +138,7 @@ Application code creates descriptive business/security audit events. PostgreSQL 
 Production startup validates:
 
 - matching HTTPS `AUTH_URL` and `NEXT_PUBLIC_BASE_URL`;
-- PostgreSQL TLS through an accepted `sslmode`;
+- PostgreSQL TLS with a verified server certificate (`sslmode=require&sslaccept=strict`; `verify-ca`/`verify-full` are refused because Prisma does not implement them; see [Database TLS](CONFIGURATION.md#database-tls));
 - `rediss://` for Redis;
 - HTTPS for a custom S3 endpoint;
 - authenticated SMTP unless an unauthenticated private relay is explicitly declared;

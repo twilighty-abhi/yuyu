@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: yuyu_dev
       POSTGRES_DB: yuyu_dev
     ports:
-      - "5432:5432"
+      # Loopback only: the password above is public, so the port must not be
+      # reachable from the network the laptop is on.
+      - "127.0.0.1:5432:5432"
     volumes:
       - yuyu_pgdata:/var/lib/postgresql/data
     healthcheck:

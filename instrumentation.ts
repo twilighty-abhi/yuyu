@@ -2,10 +2,11 @@ import type { Instrumentation } from "next";
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { validateRuntimeEnvironment } = await import("@/lib/env");
+    const { validateRuntimeEnvironment, announceRelaxedTransport } = await import("@/lib/env");
     validateRuntimeEnvironment();
     const { installOpsAlertForwarding, reportOpsAlert } = await import("@/lib/opsAlerts");
     installOpsAlertForwarding();
+    announceRelaxedTransport();
     reportOpsAlert({ level: "info", source: "lifecycle", title: "Instance started", context: { pid: process.pid, node: process.version } });
     const { startOutboxWorker } = await import("@/lib/outboxWorker");
     startOutboxWorker();

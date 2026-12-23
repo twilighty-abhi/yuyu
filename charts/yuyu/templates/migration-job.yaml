@@ -1,4 +1,5 @@
 {{- if .Values.migration.enabled }}
+{{- $secret := default (required "existingSecret is required" .Values.existingSecret) .Values.migration.existingSecret }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -12,25 +13,27 @@ metadata:
 spec:
   backoffLimit: {{ .Values.migration.backoffLimit }}
   activeDeadlineSeconds: {{ .Values.migration.activeDeadlineSeconds }}
+  {{- if not (kindIs "invalid" .Values.migration.ttlSecondsAfterFinished) }}
+  ttlSecondsAfterFinished: {{ .Values.migration.ttlSecondsAfterFinished }}
+  {{- end }}
   template:
     metadata:
       labels:
-        {{- include "yuyu.selectorLabels" . | nindent 8 }}
+        # Not the application's selector labels: this pod must not count for the
+        # Deployment, the Service, the PodDisruptionBudget or the autoscaler.
+        {{- include "yuyu.migrationSelectorLabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1001
-        runAsGroup: 1001
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.migration.podSecurityContext | nindent 8 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: migrate
-          image: "{{ .Values.migration.image.repository }}:{{ default .Chart.AppVersion .Values.migration.image.tag }}"
+          image: {{ include "yuyu.image" (dict "image" .Values.migration.image "appVersion" .Chart.AppVersion) | quote }}
           imagePullPolicy: {{ .Values.migration.image.pullPolicy }}
           {{- if .Values.migration.checkInstanceSecrets }}
           # Fail the release (before any pod rolls) when MFA_ENCRYPTION_KEY in
@@ -39,11 +42,41 @@ spec:
           {{- else }}
           command: ["npx", "prisma", "migrate", "deploy"]
           {{- end }}
+          {{- if .Values.migration.envFromSecret }}
           envFrom:
             - secretRef:
-                name: {{ required "existingSecret is required" .Values.existingSecret }}
+                name: {{ $secret }}
+          {{- else }}
+          # Only the variables the migration needs, not the whole runtime Secret.
+          {{- $keys := .Values.migration.secretKeys }}
+          {{- if .Values.migration.checkInstanceSecrets }}
+          {{- $keys = append $keys "MFA_ENCRYPTION_KEY" }}
+          {{- end }}
+          env:
+            {{- range (uniq $keys) }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ . }}
+            {{- end }}
+          {{- end }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- toYaml .Values.migration.securityContext | nindent 12 }}
+          {{- with .Values.migration.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.database.caSecret.name }}
+          volumeMounts:
+            {{- if .Values.database.caSecret.name }}
+            {{- include "yuyu.databaseCaMount" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+      {{- if .Values.database.caSecret.name }}
+      volumes:
+        {{- if .Values.database.caSecret.name }}
+        {{- include "yuyu.databaseCaVolume" . | nindent 8 }}
+        {{- end }}
+      {{- end }}
 {{- end }}

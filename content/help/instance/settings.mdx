@@ -10,7 +10,7 @@ The instance super-admin only, with a current super-admin check. See [The super-
 
 Most of these settings can also come from environment variables, which older installations used. The rule is simple: **a value saved here wins**, and the environment is only a fallback. Each section on **Settings** says which source is in use right now, and environment values appear as greyed placeholders. Saving the form never copies them into the database.
 
-Passwords, the Google client secret and the alerts webhook URL are **write-only**. They are encrypted before they are stored, using a key derived from `MFA_ENCRYPTION_KEY`, and are never shown again. To keep one, leave its field blank when you save; to change it, type the new value. Keep your own copy in the deployment's secrets manager in case you ever need to rebuild the server.
+Passwords, the Google client secret and the alerts webhook URL are **write-only**. They are encrypted before they are stored, using a key derived from `MFA_ENCRYPTION_KEY`, and are never shown again. To keep one, leave its field blank when you save; to change it, type the new value. The SMTP password is kept only while the service, host, port, **Use implicit TLS** setting and username stay the same: change any of them and you are asked to type the password again, so it is never sent to a different mail server. In the same way, changing the Google client ID asks for its client secret again. Keep your own copy in the deployment's secrets manager in case you ever need to rebuild the server.
 
 <Callout kind="warning">
 

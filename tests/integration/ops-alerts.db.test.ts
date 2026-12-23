@@ -278,6 +278,12 @@ describe("panel SMTP settings and the test email", () => {
     expect((await settingsRow())?.smtpPasswordEncrypted).toBe(stored);
     expect(await sendInstanceTestEmail()).toEqual({ ok: true });
 
+    // A different host, port, username or service needs the password again, so the saved one never reaches another server.
+    for (const change of [{ smtpHost: "localhost" }, { smtpPort: 25 }, { smtpUser: "someone-else@example.test" }, { smtpService: "gmail", smtpHost: "" }]) {
+      expect(await saveInstanceServiceSettings({ ...smtpBase, smtpPort: smtpPort, smtpPassword: "", ...change })).toMatchObject({ ok: false, error: expect.stringMatching(/Enter the SMTP password again/) });
+    }
+    expect(await settingsRow()).toMatchObject({ smtpService: null, smtpHost: "127.0.0.1", smtpPort: smtpPort, smtpUser: SMTP_USER, smtpPasswordEncrypted: stored });
+
     expect(await saveInstanceServiceSettings({ smtpSecure: false, smtpAllowUnauthenticated: false, smtpHost: "", smtpUser: "", smtpPassword: "" })).toEqual({ ok: true });
     expect(await settingsRow()).toMatchObject({ smtpHost: null, smtpUser: null, smtpPasswordEncrypted: null });
   });

@@ -50,20 +50,21 @@ A few things wait for a connection:
 
 ## Syncing when you're back online
 
-When the connection returns, the device uploads its waiting check-ins by itself. You can also choose **Sync** (the button shows how many are waiting). Every check-in keeps the time it actually happened, not the time it synced.
+When the connection returns, the device uploads its waiting check-ins by itself. You can also choose **Sync** (the button shows how many are waiting). Every check-in keeps the time it actually happened, not the time it synced. After a long time offline at a big event, the check-ins upload a few hundred at a time: if some are still waiting after a sync, choose **Sync** again a minute later.
 
 If some check-ins can't be accepted, you'll see a message that they "need attention". This happens when, for example, a guest's registration was declined in the meantime, or the check-in was recorded outside the event's window (from 24 hours before the start to one hour after the end). Check those guests on the **Guests** tab.
 
 ## Cleaning up afterwards
 
-The saved list holds guests' names, email addresses and ticket links, so don't leave it on a shared device.
+The saved list holds guests' names, email addresses and answers, so don't leave it on a shared device. It doesn't hold the ticket codes themselves, only a scrambled fingerprint of each that the desk compares scans with, so nobody can open or cancel a ticket from it.
 
 - It expires by itself 24 hours after you saved it.
+- Signing out removes every saved list from that browser. Check-ins still waiting to upload stay, and sync the next time someone with check-in access opens the desk.
 - To remove it sooner, choose **Remove offline data**. Sync first: the button stays unavailable while check-ins are waiting to upload.
 
 ## Good to know
 
 - On an event with a [separate check-in for each day](/help/check-in/daily-check-in), each offline check-in keeps the day the desk was on when it was scanned. If the setting was turned on after you saved the guest list, the desk asks you to download it again.
 - Offline mode covers entry check-in only. [Custom check-in lists](/help/check-in/check-in-lists) need a connection.
-- Badges still print offline if you've turned on **ID card printing**. The QR code on each badge is made on the device. See [Printing badges](/help/check-in/badges).
+- Badges still print offline if you've turned on **ID card printing**, for guests whose ticket or pass you scanned: the QR code on the badge is the one you scanned. A guest found by search gets a badge without a QR code. See [Printing badges](/help/check-in/badges).
 - For everything else about the desk, see [The check-in desk](/help/check-in/check-in-desk).

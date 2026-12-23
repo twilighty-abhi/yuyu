@@ -29,7 +29,9 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    # Pinned releases instead of :latest, so a rebuild cannot pick up a different
+    # server. Override MINIO_IMAGE / MINIO_MC_IMAGE in .env.staging to upgrade.
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
     restart: unless-stopped
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -39,23 +41,34 @@ services:
       - minio_data:/data
 
   minio-init:
-    image: minio/mc:latest
+    image: ${MINIO_MC_IMAGE:-minio/mc:RELEASE.2025-04-16T18-13-26Z}
     restart: "no"
     depends_on:
       - minio
+    # The root account only provisions: it creates the bucket and a separate
+    # user (S3_ACCESS_KEY_ID) whose policy allows object reads and writes in that
+    # one bucket. The application signs in as that user, never as root.
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       S3_BUCKET: ${S3_BUCKET}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
     entrypoint: >
       /bin/sh -c '
+      set -e;
+      if [ "$$S3_ACCESS_KEY_ID" = "$$MINIO_ROOT_USER" ]; then echo "S3_ACCESS_KEY_ID must differ from MINIO_ROOT_USER" >&2; exit 1; fi;
       until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do sleep 2; done;
       mc mb --ignore-existing local/"$$S3_BUCKET";
       mc anonymous set none local/"$$S3_BUCKET";
+      printf "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:DeleteObject\"],\"Resource\":[\"arn:aws:s3:::%s/*\"]},{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\",\"s3:GetBucketLocation\"],\"Resource\":[\"arn:aws:s3:::%s\"]}]}" "$$S3_BUCKET" "$$S3_BUCKET" > /tmp/yuyu-app-policy.json;
+      mc admin user add local "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY";
+      mc admin policy create local yuyu-app /tmp/yuyu-app-policy.json;
+      mc admin policy attach local yuyu-app --user "$$S3_ACCESS_KEY_ID" || true;
       '
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.35.1}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
@@ -76,6 +89,8 @@ services:
       target: runner
       args:
         NEXT_PUBLIC_BASE_URL: ${NEXT_PUBLIC_BASE_URL}
+        # Shown under Super admin -> Monitoring; export YUYU_BUILD_SHA="$(git rev-parse HEAD)" before building.
+        YUYU_BUILD_SHA: ${YUYU_BUILD_SHA:-}
       secrets:
         - NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
     restart: unless-stopped

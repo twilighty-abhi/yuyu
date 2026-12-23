@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getClientIpFromHeaders, hasRateLimitRoom, notePageLimitRefusal, rateLimitAddress, recordRateLimitHit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, hasRateLimitRoom, notePageLimitRefusal, rateLimitAddress, recordRateLimitHit, releaseRateLimitHit } from "@/lib/rateLimit";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -39,6 +39,17 @@ describe("failure-only rate limits", () => {
     expect(await recordRateLimitHit("checkinStationPinFailures", id)).toEqual({ count: 50, max: 50 });
     expect(await hasRateLimitRoom("checkinStationPinFailures", id)).toBe(false);
     expect(await hasRateLimitRoom("checkinStationPinFailures", `${id}:other`)).toBe(true);
+  });
+
+  it("records weighted hits and gives back a reserved one, never below zero", async () => {
+    const id = `ip:${Math.random()}`;
+    expect(await recordRateLimitHit("groupBookingPlacesIp", id, 40)).toEqual({ count: 40, max: 600 });
+    expect(await recordRateLimitHit("groupBookingPlacesIp", id, 2.7)).toEqual({ count: 42, max: 600 });
+    const pin = `event:${Math.random()}`;
+    expect(await recordRateLimitHit("checkinStationPinFailures", pin)).toEqual({ count: 1, max: 50 });
+    await releaseRateLimitHit("checkinStationPinFailures", pin);
+    await releaseRateLimitHit("checkinStationPinFailures", pin);
+    expect(await recordRateLimitHit("checkinStationPinFailures", pin)).toEqual({ count: 1, max: 50 });
   });
 });
 

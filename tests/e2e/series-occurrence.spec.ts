@@ -47,6 +47,7 @@ test("registering on a series occurrence updates its going count without a reloa
   await page.getByLabel("Email").fill(`series-${suffix}@example.test`);
   await page.getByRole("button", { name: /register/i }).click();
 
-  await expect(page.getByRole("status").filter({ hasText: /Registration (confirmed|received)/ })).toBeVisible();
+  // A guest's ticket is emailed; the form says where to look.
+  await expect(page.getByRole("status").filter({ hasText: "Check your email." })).toBeVisible();
   await expect(page.getByText("1 going")).toBeVisible();
 });

@@ -28,6 +28,12 @@ info:
     `registrationClosedReason`, and an RSVP still answers `PASS_REQUIRED`, so
     earlier clients keep working unchanged.
 
+    1.4.0 adds `ticketTokenHash` and `passScanCodeHash` (SHA-256, lowercase
+    hex) to offline roster rows and deprecates the raw `ticketToken` and
+    `passScanCode` there: clients should hash the scanned code and match the
+    hashes, so a saved roster holds no bearer tokens. The raw fields stay until
+    the Android release that matches hashes, so earlier clients keep working.
+
     1.5.0 adds an optional `Idempotency-Key` request header to
     `POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/broadcasts`: a retry
     with the same key and the same message returns the broadcast already
@@ -118,7 +124,9 @@ paths:
       description: |
         Returns new access and refresh tokens. Replaying the previous refresh
         token within 30 seconds of a rotation (a lost response) is a plain 401;
-        later replays revoke the session.
+        later replays, and replays of any older token, revoke the session.
+        A session ends 180 days after sign-in; the returned expiry times never
+        pass that point.
       security: []
       requestBody:
         required: true
@@ -293,7 +301,7 @@ paths:
     post:
       tags: [Public]
       summary: Register for an event (same body and rules as POST /api/rsvp)
-      description: On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`; when the group is published the message ends with the group page's address, also given as `PublicEvent.event.eventGroup.url` (1.3.0).
+      description: A guest (no bearer) always gets `rsvpId` "" and `ticketToken` null, whatever the status (December 2026 security release); the ticket or next step is emailed only, an address that is already registered or belongs to an account gets the same answer without a second registration, so show "check your email" rather than a ticket. On a team event this always registers solo. When the event registers teams only, it fails with `TEAM_REQUIRED`. An event in an event group registers only through the group's page with a pass, so it fails with `PASS_REQUIRED`; when the group is published the message ends with the group page's address, also given as `PublicEvent.event.eventGroup.url` (1.3.0).
       security: [{}, { bearerAuth: [] }]
       requestBody:
         required: true
@@ -769,7 +777,7 @@ paths:
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/roster:
     get:
       tags: [Check-in]
-      summary: Offline roster (includes ticket tokens; CHECK_IN only)
+      summary: Offline roster (ticket token hashes, plus deprecated raw tokens; CHECK_IN only)
       parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RosterResponse" } } } }
@@ -1722,10 +1730,12 @@ components:
       allOf:
         - { $ref: "#/components/schemas/GuestFields" }
         - type: object
-          required: [ticketToken, checkInDetails, registrationDetails]
+          required: [ticketToken, ticketTokenHash, checkInDetails, registrationDetails]
           properties:
-            ticketToken: { type: string, description: Bearer capability; never log or persist outside the encrypted offline store. }
-            passScanCode: { type: string, description: "Event-group pass QR for a pass registration (match scans against it as well as ticketToken); omitted otherwise. Bearer value: same handling as ticketToken." }
+            ticketToken: { type: string, deprecated: true, description: "Deprecated in 1.4.0: match scans against `ticketTokenHash` instead. Removed after the Android release that does. Bearer capability; never log or persist outside the encrypted offline store." }
+            ticketTokenHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of the exact `ticketToken` (UTF-8), lowercase hex. Hash the parsed scanned code the same way and compare; store this instead of the token." }
+            passScanCode: { type: string, deprecated: true, description: "Deprecated in 1.4.0 like `ticketToken`. Event-group pass QR for a pass registration (match scans against it as well as ticketToken); omitted otherwise. Bearer value: same handling as ticketToken." }
+            passScanCodeHash: { type: string, pattern: "^[0-9a-f]{64}$", description: "1.4.0. SHA-256 of `passScanCode`, lowercase hex; omitted with it." }
             checkInDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
             registrationDetails: { type: array, items: { $ref: "#/components/schemas/Detail" } }
 

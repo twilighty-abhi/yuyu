@@ -28,6 +28,14 @@ describe("keyset cursors", () => {
     expect(decodeTimeCursor(null)).toBeNull();
   });
 
+  it("refuses a time cursor outside the range the database can store, instead of failing the query", () => {
+    // 15 digits pass the shape check but name the year 33658.
+    for (const bad of ["999999999999999.abc", "253402300800000.abc"]) expect(decodeTimeCursor(bad)).toBeNull();
+    expect(decodeTimeCursor("253402300799999.abc")).toEqual({ at: new Date(253402300799999), id: "abc" });
+    expect(decodeTimeCursor("0.abc")).toEqual({ at: new Date(0), id: "abc" });
+    expect(decodeTimeCursor("1766400000000.cmabc")).toEqual({ at: new Date(1766400000000), id: "cmabc" });
+  });
+
   it("round-trips a text key cursor, including non-ASCII names", () => {
     for (const key of ["alpha team", "équipe ñ 東京", "100% _done_ \\ \"quoted\"", ""]) {
       const cursor = encodeKeyCursor({ key, id: "team_1" });

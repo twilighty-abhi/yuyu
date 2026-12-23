@@ -28,7 +28,10 @@ describe("mobile DTOs", () => {
     // A guest-list row never carries a ticket token; only the CHECK_IN roster does.
     expect(guestSchema.safeParse({ ...guest, ticketToken: "secret" }).success).toBe(false);
     expect(guestSchema.safeParse({ ...guest, checkInToken: "secret" }).success).toBe(false);
-    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", checkInDetails: [], registrationDetails: [] }] }).success).toBe(true);
+    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", ticketTokenHash: "a".repeat(64), checkInDetails: [], registrationDetails: [] }] }).success).toBe(true);
+    // Contract 1.4.0: every roster row carries the token's SHA-256 (lowercase hex).
+    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", checkInDetails: [], registrationDetails: [] }] }).success).toBe(false);
+    expect(rosterDtoSchema.safeParse({ generatedAt: new Date().toISOString(), rows: [{ ...guest, ticketToken: "t", ticketTokenHash: "XYZ", checkInDetails: [], registrationDetails: [] }] }).success).toBe(false);
     expect(registrationDtoSchema.shape.ticketToken.safeParse(null).success).toBe(true);
   });
 

@@ -64,7 +64,7 @@ The super-admin boundary is separate: access requires an authenticated email mat
 
 ## Main data areas
 
-- Identity: `User`, `Account`, `Session`, `VerificationToken`, and `MobileSession` (hashed mobile access and refresh tokens).
+- Identity: `User`, `Account`, `Session`, `VerificationToken`, `MobileSession` (hashed mobile access and refresh tokens), and `MobileRefreshTokenHistory` (digests of the refresh tokens a mobile session has rotated away).
 - Tenancy: `Organisation`, `Membership`, and `OrganisationInvite`; per-event `EventCollaborator` and `EventCollaboratorInvite` with exact `EventPermission` grants.
 - Events: `Event` (including `listedPublicly` for listed approval-required events, an optional unique `shortCode`, the venue check-in station PIN fields, and the manual sign-up close snapshot `registrationManuallyClosedAt`/`registrationCutoffBeforeManualClose`/`registrationLeadBeforeManualClose`), `EventInvite`, `EventSeries`, `SeriesInvite`, and `EventInstance`.
 - Event websites: `EventPage` (release flag `isPublished`, tagline, logo, accent) with `EventPageSection`, `EventHighlight`, `EventVenue`/`EventVenueRoom`, `EventScheduleTrack`, `EventSession`, `EventSpeaker`/`EventSessionSpeaker`, `EventSponsor`, `EventFaq`, `EventResource`, and `EventScheduleItem`.

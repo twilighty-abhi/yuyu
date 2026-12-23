@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { readBoundedText } from "@/lib/boundedBody";
+import { isSameOriginMutation } from "@/lib/sameOriginGuard";
 import { reportOpsAlert, sanitizeAlertPath } from "@/lib/opsAlerts";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 
@@ -44,15 +46,18 @@ function fromOwnPage(headers: Headers) {
  * gives them their own small per-minute budget (lib/opsAlerts.ts).
  */
 export async function POST(request: Request) {
-  if (!fromOwnPage(request.headers)) return noContent();
+  // The shared same-origin guard, and stricter: a browser's same-origin fetch
+  // with an Origin header, never a header-less (scripted) request.
+  if (!isSameOriginMutation(request) || !fromOwnPage(request.headers)) return noContent();
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return noContent();
   if (!(await checkRateLimitById("clientError", `ip:${getClientIpFromHeaders(request.headers)}`))) return noContent();
 
   let body: unknown;
   try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return noContent();
-    body = JSON.parse(text);
+    // Stops reading once the cap is passed, also without a Content-Length.
+    const read = await readBoundedText(request, MAX_BODY_BYTES);
+    if (!("text" in read)) return noContent();
+    body = JSON.parse(read.text);
   } catch {
     return noContent();
   }

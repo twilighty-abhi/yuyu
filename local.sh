@@ -1,4 +1,6 @@
 #!/bin/bash
+# PID lists below are split into words on purpose (one argument per process).
+# shellcheck disable=SC2086
 
 # Exit on first error for setup actions
 # set -e is omitted so we can handle manual error handling in subcommands
@@ -37,16 +39,20 @@ start_services() {
         fi
     fi
 
-    # 2. Setup node modules if missing
+    # 2. Setup node modules if missing. `npm ci` installs exactly what
+    # package-lock.json lists and never rewrites it.
     if [ ! -d "node_modules" ]; then
-        echo -e "${YELLOW}node_modules not found. Running npm install...${NC}"
-        npm install
+        echo -e "${YELLOW}node_modules not found. Running npm ci...${NC}"
+        npm ci
     fi
 
-    # 3. Setup Database schema
-    echo -e "${YELLOW}Syncing database schema...${NC}"
+    # 3. Apply pending migrations. `migrate deploy` only runs the committed
+    # migrations: unlike `db push` it cannot change the schema outside the
+    # migration history, and unlike `migrate dev` it never offers to reset the
+    # database. Create a new migration with `npm run db:migrate`.
+    echo -e "${YELLOW}Applying database migrations...${NC}"
     npx prisma generate
-    npx prisma db push
+    npx prisma migrate deploy
 
     # 4. Start Dev Server
     echo -e "${GREEN}Launching Next.js development server...${NC}"
@@ -58,16 +64,22 @@ stop_services() {
 
     # 1. Stop Next.js Dev Server
     echo -e "${YELLOW}Stopping Next.js dev server...${NC}"
-    # Find next dev processes and terminate them
+    # Find next dev processes and ask them to stop
     PID=$(pgrep -f "next-dev" || pgrep -f "next dev" || true)
     if [ ! -z "$PID" ]; then
         echo -e "${YELLOW}Stopping process ids: $PID${NC}"
-        kill -9 $PID >/dev/null 2>&1 || true
+        kill $PID >/dev/null 2>&1 || true
     fi
-    # Also release port 3000 if bound
-    P3000=$(lsof -t -i:3000 || true)
+    # Also stop whatever still listens on port 3000. Only the listening
+    # process: a browser or tool connected to the port is left alone.
+    P3000=$(lsof -t -iTCP:3000 -sTCP:LISTEN || true)
     if [ ! -z "$P3000" ]; then
-        kill -9 $P3000 >/dev/null 2>&1 || true
+        kill $P3000 >/dev/null 2>&1 || true
+        sleep 2
+        P3000=$(lsof -t -iTCP:3000 -sTCP:LISTEN || true)
+        if [ ! -z "$P3000" ]; then
+            kill -9 $P3000 >/dev/null 2>&1 || true
+        fi
     fi
     echo -e "${GREEN}Next.js server stopped.${NC}"
 
@@ -90,7 +102,7 @@ print_status() {
 
     # Check Dev Server
     PID=$(pgrep -f "next-dev" || pgrep -f "next dev" || true)
-    PORT_ACTIVE=$(lsof -i:3000 -t || true)
+    PORT_ACTIVE=$(lsof -t -iTCP:3000 -sTCP:LISTEN || true)
     
     if [ ! -z "$PID" ] || [ ! -z "$PORT_ACTIVE" ]; then
         echo -e "${GREEN}● Dev Server: RUNNING (Port 3000)${NC}"

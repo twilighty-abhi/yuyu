@@ -15,6 +15,8 @@ import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
 import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
+import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
+import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
@@ -133,6 +135,12 @@ type EmailVerificationPayload = {
 };
 type CollaboratorInvitePayload = { to: string; eventTitle: string; inviteUrl: string; expiresAt?: string };
 
+/**
+ * The signed-out registration form was used with an address that belongs to
+ * an account (lib/rsvpCore.ts): "sign in to register". No capability.
+ */
+export type RegistrationSignInPayload = { to: string; eventTitle: string; eventPath: string };
+
 /** Per-recipient broadcast row. The template and ticket link are resolved at send time, so the queue never stores capabilities. */
 type EventBroadcastPayload = { to: string; broadcastId: string; rsvpId: string };
 
@@ -172,7 +180,7 @@ async function organisationForEvent(client: OutboxClient, eventId: string) {
  * whose confirmation is sent straight away in an hour. Past it, confirmations
  * are spread out at that hourly pace (the n-th sign-up over the line waits
  * n/300 of an hour), never later than GUEST_CONFIRMATION_LATEST_BEFORE_START
- * before the event starts. The ticket is shown on screen at once, and the
+ * before the event starts. Guests get their ticket only by email, so the
  * form says the email may take a while (docs/SECURITY.md). So one event
  * flooded with anonymous registrations cannot fill the shared queue, and
  * organiser adds, imports, pass and crew registrations never count.
@@ -180,6 +188,19 @@ async function organisationForEvent(client: OutboxClient, eventId: string) {
 export const GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR = 300;
 export const GUEST_CONFIRMATION_LATEST_BEFORE_START_MS = 30 * 60_000;
 const HOUR_MS = 60 * 60_000;
+
+/**
+ * Whether a guest's own sign-up to this event or occurrence, made now, would
+ * have its ticket email spread out by more than a minute. The same answer
+ * for every address (a new registration, one already registered, one that
+ * belongs to an account), so it reveals nothing about the address; the form
+ * uses it to say the ticket email may take a while.
+ */
+export async function guestTicketEmailDelayed(client: OutboxClient, target: { eventId: string } | { eventInstanceId: string }, now = new Date()) {
+  const recent = await client.rSVP.count({ where: { ...target, guestSelfSignUp: true, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } } });
+  const over = recent + 1 - GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR;
+  return over > 0 && (over / GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR) * HOUR_MS > 60_000;
+}
 
 /** When a guest's own sign-up confirmation becomes due; counted from the registrations themselves, so it needs no Redis. */
 async function guestConfirmationAvailableAt(client: OutboxClient, checkInToken: string, now = new Date()) {
@@ -234,6 +255,13 @@ export async function enqueueRsvpConfirmation(
       ...(availableAt ? { availableAt } : {}),
     },
   });
+}
+
+export async function enqueueRegistrationSignIn(client: OutboxClient, payload: RegistrationSignInPayload) {
+  // The event page path starts with the organisation's slug.
+  const slug = decodeURIComponent(payload.eventPath.split("/")[1] ?? "");
+  const organisation = slug ? await client.organisation.findUnique({ where: { slug }, select: { id: true } }) : null;
+  return client.outboxMessage.create({ data: { kind: "registration-sign-in", payload: payload as Prisma.InputJsonValue, organisationId: organisation?.id ?? null } });
 }
 
 export async function enqueueRsvpStatusNotification(
@@ -328,6 +356,11 @@ export async function enqueueEmailVerification(
   });
 }
 
+/** Tells an account owner that second-factor code entry was paused (lib/mfaLockout.ts). No link or code. */
+export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string; surface: MfaLockoutSurface }) {
+  return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
+}
+
 function isBoundedString(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
@@ -392,6 +425,13 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     return null;
   }
   return payload as RsvpConfirmationPayload;
+}
+
+export function asRegistrationSignInPayload(value: Prisma.JsonValue): RegistrationSignInPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (!isEmail(payload.to) || !isBoundedString(payload.eventTitle, 200) || !isBoundedString(payload.eventPath, 400) || !payload.eventPath.startsWith("/") || payload.eventPath.startsWith("//")) return null;
+  return payload as RegistrationSignInPayload;
 }
 
 export function asGroupBookingPayload(value: Prisma.JsonValue): GroupBookingPayload | null {
@@ -656,7 +696,8 @@ export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email
  * without one form one group): each organisation's oldest message, then each
  * one's second, and so on. Within one organisation the tiers still hold:
  * transactional kinds (tickets, bookings, team and submission emails), then
- * guests' own sign-up confirmations (no account, nobody proved the address),
+ * guests' own sign-up confirmations and "sign in to register" notices (sent
+ * because someone typed an address on the public form),
  * then bulk kinds. Within a turn, organisations served least recently go
  * first. So one organisation's backlog, such as a flood of anonymous
  * sign-ups to one public event or a large broadcast, only delays that
@@ -673,6 +714,7 @@ async function dueMessages(take: number) {
   const tier = Prisma.sql`CASE
     WHEN "kind" IN (${Prisma.join([...BULK_OUTBOX_KINDS])}) THEN 3
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
+    WHEN "kind" = 'registration-sign-in' THEN 2
     ELSE 1 END`;
   // Within a turn, the organisation served least recently goes first
   // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one
@@ -695,7 +737,8 @@ async function dueMessages(take: number) {
 }
 
 /**
- * Kinds added after the 1.0 release (teams, judging, attendance confirmation).
+ * Kinds added after the 1.0 release (teams, judging, attendance confirmation,
+ * event-group bookings, the guest form's "sign in to register" notice).
  * While two releases overlap (a rolling update, or an image rollback), the
  * older worker can claim one of these, does not know its kind, and marks it
  * FAILED with `PermanentOutboxError` after its first attempt, so the email
@@ -703,7 +746,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -915,6 +958,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           recipientName: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || undefined,
           messageId: stableMessageId,
         });
+      } else if (message.kind === "registration-sign-in") {
+        const payload = asRegistrationSignInPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        await sendRegistrationSignInEmail({ ...payload, messageId: stableMessageId });
       } else if (message.kind === "submission-received") {
         const payload = asSubmissionReceivedPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1043,6 +1090,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           continue;
         }
         await sendEmailVerificationEmail({ ...payload, messageId: stableMessageId });
+      } else if (message.kind === "mfa-lockout-notice") {
+        const payload = message.payload as Record<string, unknown> | null;
+        if (!payload || typeof payload !== "object" || Array.isArray(payload) || !isEmail(payload.to)) throw new PermanentOutboxError();
+        // A row without a surface (none exist yet) reads as a sign-in.
+        await sendMfaLockoutNoticeEmail({ to: payload.to, surface: isMfaLockoutSurface(payload.surface) ? payload.surface : "sign_in", messageId: stableMessageId });
       } else if (message.kind === "event-invite") {
         const payload = asEventInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

@@ -22,8 +22,9 @@ not raised). Instead, who gets the rate is shared out:
   account that an organiser did not add), then bulk kinds.
 - Past 300 guests' own sign-ups (`RSVP.guestSelfSignUp`) on one event in an
   hour, their confirmations are spread out at that pace, never later than
-  30 minutes before the event starts. The form says the email may take a
-  while (the on-screen ticket is valid) and a warning alert is raised.
+  30 minutes before the event starts. The form says the ticket email may
+  take a while (guests get their ticket only by email) and a warning alert
+  is raised.
   Organiser adds, imports, pass and crew registrations do not count.
 - Sign-up limits count per mailbox (`+tag` and Gmail dots ignored) and add
   1,000 guest sign-ups a day per client address, with its own message and

@@ -98,13 +98,16 @@ exactly as before.
   an `afterCommit()` callback to call once it has committed.
 - **Settings re-checked in the commit.** The day is resolved before the
   transaction, so both commits first read the event's per-day setting, dates,
-  time zone and day start under `FOR SHARE`. Turning the setting on or off and
-  editing the event take the same Event row `FOR UPDATE`, so a scan that
+  time zone and day start under `FOR KEY SHARE`. Turning the setting on or
+  off and editing the event take the same Event row `FOR UPDATE` (every
+  writer of these columns does, explicitly), so a scan that
   raced them either commits first (and the change then sees its row) or
   waits and finds the mode or day no longer fits. It then writes nothing and
   returns `settings-changed`, shown as "Check-in settings changed. Try
   again." on the desk, the station, the mobile API (409 `CONFLICT`) and as a
-  failed offline sync item that stays queued.
+  failed offline sync item that stays queued. `FOR KEY SHARE` does not
+  conflict with the `FOR NO KEY UPDATE` an event-group booking holds while it
+  counts places, so a door scan never waits for a booking.
 - **Webhook day.** The `day` on `checkin.created` / `checkin.undone` is fixed
   at commit time from the locked event, so a later setting or date change
   can't drop or renumber it.

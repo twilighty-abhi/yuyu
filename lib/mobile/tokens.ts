@@ -11,6 +11,16 @@ export const ACCESS_TOKEN_PREFIX = "yma_";
 export const REFRESH_TOKEN_PREFIX = "ymr_";
 export const ACCESS_TOKEN_TTL_MS = 15 * 60_000;
 export const REFRESH_TOKEN_TTL_MS = 60 * 24 * 60 * 60_000;
+/**
+ * A session ends this long after sign-in, however often it is refreshed.
+ * Without it every rotation would push the refresh expiry forward for ever.
+ */
+export const MOBILE_SESSION_MAX_LIFETIME_MS = 180 * 24 * 60 * 60_000;
+
+/** The moment a session created at `createdAt` stops working for good. */
+export function mobileSessionEndsAt(createdAt: Date) {
+  return new Date(createdAt.getTime() + MOBILE_SESSION_MAX_LIFETIME_MS);
+}
 
 const ACCESS_PATTERN = /^yma_[A-Za-z0-9_-]{43}$/;
 const REFRESH_PATTERN = /^ymr_[A-Za-z0-9_-]{43}$/;
@@ -23,16 +33,21 @@ function randomToken(prefix: string) {
   return `${prefix}${crypto.randomBytes(32).toString("base64url")}`;
 }
 
-export function generateMobileTokenPair(now = new Date()) {
+/**
+ * `sessionEndsAt` (see `mobileSessionEndsAt`) caps both expiries when an
+ * existing session is rotated; a new session is far from its end.
+ */
+export function generateMobileTokenPair(now = new Date(), sessionEndsAt?: Date) {
   const accessToken = randomToken(ACCESS_TOKEN_PREFIX);
   const refreshToken = randomToken(REFRESH_TOKEN_PREFIX);
+  const capped = (ttlMs: number) => new Date(Math.min(now.getTime() + ttlMs, sessionEndsAt?.getTime() ?? Infinity));
   return {
     accessToken,
     refreshToken,
     accessTokenHash: hashMobileToken(accessToken),
     refreshTokenHash: hashMobileToken(refreshToken),
-    accessExpiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_MS),
-    refreshExpiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+    accessExpiresAt: capped(ACCESS_TOKEN_TTL_MS),
+    refreshExpiresAt: capped(REFRESH_TOKEN_TTL_MS),
   };
 }
 
@@ -53,6 +68,7 @@ export function parseMobileBearer(header: string | null): string | null {
 
 export type MobileSessionState = {
   revokedAt: Date | null;
+  createdAt: Date;
   accessExpiresAt: Date;
   refreshExpiresAt: Date;
   sessionVersion: number;
@@ -63,6 +79,7 @@ export function isAccessUsable(session: MobileSessionState, userSessionVersion: 
   return !session.revokedAt
     && session.accessExpiresAt > now
     && session.refreshExpiresAt > now
+    && mobileSessionEndsAt(session.createdAt) > now
     && session.sessionVersion === userSessionVersion;
 }
 
@@ -70,5 +87,6 @@ export function isAccessUsable(session: MobileSessionState, userSessionVersion: 
 export function isRefreshUsable(session: MobileSessionState, userSessionVersion: number, now = new Date()) {
   return !session.revokedAt
     && session.refreshExpiresAt > now
+    && mobileSessionEndsAt(session.createdAt) > now
     && session.sessionVersion === userSessionVersion;
 }

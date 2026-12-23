@@ -14,8 +14,9 @@ export default async function AccountSecurityPage() {
   const session = await requireAuth();
   const userId = session.user.id;
   const [user, accounts, activity] = await Promise.all([
-    // passwordHash is read only to derive a boolean; it never reaches the browser.
-    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabledAt: true, passwordHash: true } }),
+    // passwordHash is read only to derive a boolean and recoveryCodeHashes only
+    // to count them; neither reaches the browser.
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaEnabledAt: true, passwordHash: true, recoveryCodeHashes: true } }),
     prisma.account.findMany({ where: { userId }, select: { provider: true }, orderBy: { provider: "asc" } }),
     // The person's own security events only; metadata is never selected.
     prisma.auditEvent.findMany({
@@ -31,7 +32,7 @@ export default async function AccountSecurityPage() {
   return (
     <div className="flex flex-col gap-6">
       <AccountPasswordForm hasPassword={hasPassword} />
-      <AccountSecurityClient mfaEnabled={Boolean(user.mfaEnabledAt)} />
+      <AccountSecurityClient mfaEnabled={Boolean(user.mfaEnabledAt)} recoveryCodesRemaining={user.recoveryCodeHashes.length} />
       <SignInMethodsCard hasPassword={hasPassword} providers={providers} />
       <SecurityActivityCard
         items={activity.map((event) => ({ id: event.id, label: securityActivityLabel(event.action), at: event.createdAt.toISOString() }))}

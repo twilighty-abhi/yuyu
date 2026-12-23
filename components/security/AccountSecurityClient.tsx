@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { signOut } from "next-auth/react";
+import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import QRCode from "react-qr-code";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,12 +11,13 @@ import {
   beginMfaEnrollment,
   confirmMfaEnrollment,
   disableMfa,
+  regenerateRecoveryCodes,
 } from "@/app/actions/security";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { AccountCard } from "@/components/account/AccountCard";
 
 /** Two-step verification card: authenticator enrolment, recovery codes, and disabling. */
-export function AccountSecurityClient(props: { mfaEnabled: boolean }) {
+export function AccountSecurityClient(props: { mfaEnabled: boolean; recoveryCodesRemaining: number }) {
   const [enabled, setEnabled] = useState(props.mfaEnabled);
   const [enrollment, setEnrollment] = useState<{
     secret: string;
@@ -24,6 +25,10 @@ export function AccountSecurityClient(props: { mfaEnabled: boolean }) {
   } | null>(null);
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  // Codes from a first setup end the session; a replaced set does not.
+  const [codesFromSetup, setCodesFromSetup] = useState(false);
+  const [codesRemaining, setCodesRemaining] = useState(props.recoveryCodesRemaining);
+  const [newCodesCode, setNewCodesCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [confirming, setConfirming] = useState(false);
@@ -78,9 +83,15 @@ export function AccountSecurityClient(props: { mfaEnabled: boolean }) {
         {recoveryCodes.length > 0 ? (
           <Callout tone="warning" title="Save these one-time recovery codes now.">
             <pre className="my-2 whitespace-pre-wrap font-mono text-sm">{recoveryCodes.join("\n")}</pre>
-            <Button size="sm" variant="secondary" onClick={() => void signOut({ callbackUrl: "/login" })}>
-              I saved them — sign in again
-            </Button>
+            {codesFromSetup ? (
+              <Button size="sm" variant="secondary" onClick={() => void signOut({ callbackUrl: "/login" })}>
+                I saved them — sign in again
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => setRecoveryCodes([])}>
+                I saved them
+              </Button>
+            )}
           </Callout>
         ) : null}
 
@@ -112,12 +123,48 @@ export function AccountSecurityClient(props: { mfaEnabled: boolean }) {
                       setEnabled(true);
                       setEnrollment(null);
                       setRecoveryCodes(result.data.recoveryCodes);
+                      setCodesFromSetup(true);
+                      setCodesRemaining(result.data.recoveryCodes.length);
                       setCode("");
                     }
                   })
                 }
               >
                 Verify and enable
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {enabled && recoveryCodes.length === 0 ? (
+          <div className="flex flex-col gap-3 border-t border-line pt-4">
+            <div className="flex flex-col gap-1">
+              <h3 className="text-label text-ink">Recovery codes</h3>
+              <p className="text-body-ui text-ink-muted">
+                {codesRemaining === 1 ? "1 unused code left." : `${codesRemaining} unused codes left.`} Get a new set if you are running low or think someone has seen them. The old codes stop working straight away.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <Field label="Authenticator code" className="sm:w-72">
+                <Input value={newCodesCode} onChange={(event) => setNewCodesCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" />
+              </Field>
+              <Button
+                variant="secondary"
+                disabled={pending || !newCodesCode.trim()}
+                onClick={() =>
+                  run(async () => {
+                    const result = await regenerateRecoveryCodes({ code: newCodesCode });
+                    if (!result.ok || !result.data) setError(result.ok ? "Could not create new recovery codes." : result.error);
+                    else {
+                      setRecoveryCodes(result.data.recoveryCodes);
+                      setCodesFromSetup(false);
+                      setCodesRemaining(result.data.recoveryCodes.length);
+                      setNewCodesCode("");
+                    }
+                  })
+                }
+              >
+                Get new recovery codes
               </Button>
             </div>
           </div>

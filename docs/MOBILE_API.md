@@ -90,8 +90,12 @@ days and rotate on every refresh. If a refresh succeeded but its response was
 lost, retrying with the previous refresh token within 30 seconds of the
 rotation gets a plain `UNAUTHENTICATED` without revoking anything (the app
 should then use the newest tokens it holds, or sign in again). Presenting a
-rotated-away refresh token after that window revokes the whole session (it was
-copied). Each session is
+rotated-away refresh token after that window, or any older rotated-away token
+at any time, revokes the whole session (it was copied); the server keeps the
+digest of every replaced token for the life of the session to recognise it.
+A session ends 180 days after sign-in however often it is refreshed:
+`refreshTokenExpiresAt` and `accessTokenExpiresAt` never pass that point, and
+the app must then sign in again. Each session is
 bound to the user's `sessionVersion`: a password change, password reset, MFA
 enable/disable or "sign out everywhere" bumps it and invalidates every mobile
 session together with web sessions (the rows are also marked revoked).
@@ -313,9 +317,26 @@ The same body, service (`submitRsvpCore`) and IP/email limits as
 `POST /api/rsvp`: `{ "orgSlug", "eventSlug" | "eventInstanceId", "name", "guestEmail", "answers": { "<field key>": value } }`.
 With a valid bearer the signed-in flow applies (`guestEmail` is ignored and
 `name` is needed only if the account has none); otherwise the guest flow
-(`name` and `guestEmail` required; invite-only events refuse guests).
+(`name` and `guestEmail` required; invite-only events refuse guests, with the
+same `CONFLICT` "This event is not open for RSVP." as an unknown event, so the
+answer does not confirm that the event exists).
 Success: `{ "rsvpId", "status": "CONFIRMED|WAITLISTED|PENDING_APPROVAL", "ticketToken|null" }`,
 with `ticketToken` only when `CONFIRMED`.
+
+**Guests (no bearer), changed in the December 2026 security release:** the
+answer is always `{ "rsvpId": "", "status", "ticketToken": null }`, whatever
+the status. There is no registration id and no ticket in the response: the
+ticket (or the waitlist or approval notice) goes only to the email address.
+An address that is already registered for the event, or that belongs to an
+account, gets exactly the same answer (`status` is what a new registration
+would get), no second registration is made, and the address is emailed its
+existing ticket or a "sign in to register" notice (at most once per address
+and event every 15 minutes). A client must therefore not treat a guest's
+`status: "CONFIRMED"` as "you have a ticket": show a neutral "Check your email:
+we've sent the next step to <address>" and never store an empty `rsvpId`.
+Signed-in callers are unchanged: their own `rsvpId` and, when `CONFIRMED`,
+their ticket; one who is already registered (by account or by their
+account's email) gets `CONFLICT`.
 
 Team events ([Team registration](TEAMS.md)): the app cannot create or join a
 team yet, so this endpoint always registers solo. That works when the event
@@ -349,6 +370,11 @@ These keep their own response formats (not the mobile envelope):
 - `POST /api/feedback`.
 - `GET /api/feedback/certificate/:token` (certificate JPEG).
 - `POST /api/check-in/station` (cookie-based station proof; keep a per-station cookie jar).
+
+Send both POSTs with `Content-Type: application/json` and without an `Origin`
+header (native HTTP clients send none): anything else is answered `415`, and a
+foreign `Origin` `403`, both as `{ "ok": false, "error": string }`. Bodies over
+128 KiB (feedback) or 16 KiB (station) are answered `413`.
 
 ## Organiser (auth)
 
@@ -463,12 +489,29 @@ with a member's `rsvpId` for contact details).
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.
 - `GET …/check-in/stats` → `{ "confirmed", "checkedIn", "recent": [{ "rsvpId", "displayName", "checkedInAt" }] }` (ten latest).
-- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "passScanCode"?, "checkInDetails", "registrationDetails" }] }` (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
+- `GET …/check-in/roster` → `{ "generatedAt", "isGrouped"?, "rows": [Guest & { "ticketToken", "ticketTokenHash", "passScanCode"?, "passScanCodeHash"?, "checkInDetails", "registrationDetails" }] }` (see "Roster token hashes (contract 1.4.0)" below) (rows carry `teamName` like `Guest`; `passScanCode` is present for event-group pass registrations — match scans against it as well as `ticketToken`, and keep it like `ticketToken`. `isGrouped: true` appears only for events in an event group: a pass-shaped code that matches no row there should be checked online, and at events without `isGrouped` it is simply not found. Clients must ignore roster and row fields they don't know, such as `passScanCode` and `isGrouped` on older apps.)
   (as `downloadOfflineCheckInRoster`: confirmed, waitlisted and pending). Keep it
   in encrypted storage and delete it after the event.
 - `POST …/check-in/sync` `{ "checkIns": [{ "rsvpId", "checkedInAt", "force", "clientMutationId"? }] }` (1–500)
   → `{ "syncedIds", "alreadyCheckedInIds", "failed": [{ "rsvpId", "error" }] }`
-  (as `syncOfflineCheckIns`, same operating-window rule).
+  (as `syncOfflineCheckIns`, same operating-window rule). Every item that
+  needs a write counts against the caller's check-in rate limit (300 a
+  minute, shared with scans); items beyond what is left come back in `failed`
+  with "Too many check-ins to sync at once…" and nothing is written for them,
+  so keep them queued and send them again a minute later. Items already
+  checked in (for their day) are answered from one read, without a write and
+  without counting.
+
+#### Roster token hashes (contract 1.4.0)
+
+Roster rows add `ticketTokenHash` and, for pass registrations,
+`passScanCodeHash`: the SHA-256 of the exact raw value (UTF-8), as lowercase
+hex. Match a scan by parsing it exactly as for `rawInput`, hashing the result
+and comparing it with both hashes; store only the hashes. The raw
+`ticketToken` and `passScanCode` in roster rows are deprecated: they are a
+bearer capability (open and cancel the ticket) that a check-in volunteer's
+device does not need, and they are removed after the Android release that
+matches hashes. The web offline desk already receives only the hashes.
 
 #### Per-day check-in (contract 1.1.0)
 

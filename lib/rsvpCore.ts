@@ -20,11 +20,13 @@ import {
 } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
-import { enqueueRsvpConfirmation, enqueueTeamCreated } from "@/lib/outbox";
+import { enqueueRegistrationSignIn, enqueueRsvpConfirmation, enqueueTeamCreated, guestTicketEmailDelayed } from "@/lib/outbox";
+import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
 import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
+import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
 import {
   isValidInternationalPhone,
@@ -37,6 +39,67 @@ function normalizeGuestEmail(email: string) {
 }
 
 class RsvpTargetClosedError extends Error {}
+
+/** The answer for an event slug that does not exist, is not published, or is closed. */
+const EVENT_NOT_OPEN = "This event is not open for RSVP.";
+/** The answer for an unknown organisation or series date. */
+const EVENT_NOT_FOUND = "Event not found.";
+const INVITE_ONLY_NOT_INVITED = "This event is invite-only. Use the email you were invited with.";
+const SIGNED_IN_DUPLICATE = "You have already RSVP’d for this event.";
+const EMAIL_DUPLICATE = "This email is already registered for this event.";
+
+/**
+ * Whether a caller who is not on the invite list may be told that an
+ * invite-only event or series exists. Its page is a 404 for everyone else
+ * (lib/publicEventAccess.ts), so registration must not confirm it either:
+ * only people who already see it in their dashboard get the explanation,
+ * that is organisation members and co-organisers of that event or series.
+ * A signed-out caller never does.
+ */
+async function mayKnowInviteOnlyTarget(userId: string | null, organisationId: string, target: { eventId: string } | { eventSeriesId: string }): Promise<boolean> {
+  if (!userId) return false;
+  const [membership, grant] = await Promise.all([
+    prisma.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { id: true } }),
+    prisma.eventCollaborator.findFirst({ where: { userId, ...target }, select: { id: true } }),
+  ]);
+  return Boolean(membership || grant);
+}
+
+/** The same person already holds a registration for this event or date (by account or by email). */
+export class DuplicateRegistrationError extends Error {}
+
+/**
+ * The registration this person already holds for an event or series date,
+ * found by either key: the account (`user:<id>`, or an account whose email
+ * matches) or the email address (`guest:<email>`, or a guest row with that
+ * email, case-insensitively). Event-group pass registrations (`pass:<id>`)
+ * are exempt: one booking contact registers several people. Call it inside
+ * the transaction that holds the Event (or EventSeries/EventInstance) row
+ * lock, so a concurrent registration under the other key cannot slip past.
+ */
+export async function findPersonRegistrationTx(
+  tx: Prisma.TransactionClient,
+  target: { eventId: string } | { eventInstanceId: string },
+  person: { email: string; userId?: string | null },
+  /** An organiser editing a registration's email: that registration itself does not count. */
+  excludeRsvpId?: string,
+) {
+  const email = normalizeGuestEmail(person.email);
+  return tx.rSVP.findFirst({
+    where: {
+      ...target,
+      passId: null,
+      ...(excludeRsvpId ? { id: { not: excludeRsvpId } } : {}),
+      OR: [
+        { attendeeKey: `guest:${email}` },
+        { guestEmail: { equals: email, mode: "insensitive" } },
+        { user: { email: { equals: email, mode: "insensitive" } } },
+        ...(person.userId ? [{ userId: person.userId }] : []),
+      ],
+    },
+    select: { id: true, status: true, checkInToken: true },
+  });
+}
 
 function isRsvpTargetClosedError(error: unknown): error is RsvpTargetClosedError {
   return error instanceof RsvpTargetClosedError;
@@ -73,9 +136,17 @@ export function decideRsvpStatus(params: {
   capacity: number | null;
   confirmedCount: number;
   privacyType: EventPrivacyType;
+  /**
+   * Someone is already on the waitlist of an event with a place limit. A
+   * newcomer then queues behind them even when a place is free (an organiser
+   * deleted a registration or raised the capacity; promotion after those is
+   * manual, docs/CREW.md), so a new sign-up never takes a place ahead of the
+   * people already waiting. Ignored without a limit.
+   */
+  waitlistWaiting?: boolean;
 }): RsvpStatus {
   const { capacity, confirmedCount, privacyType } = params;
-  const full = capacity != null && confirmedCount >= capacity;
+  const full = capacity != null && (confirmedCount >= capacity || params.waitlistWaiting === true);
 
   if (privacyType === EventPrivacyType.APPROVAL_REQUIRED) {
     return RsvpStatus.PENDING_APPROVAL;
@@ -92,12 +163,13 @@ type RsvpTarget = { eventId: string } | { eventInstanceId: string };
  * Locks the event/occurrence row before counting confirmed attendees. This
  * serializes admissions for a capacity while retaining a database constraint
  * as the final duplicate-registration guard.
+ *
+ * Under the same lock it looks for a registration the person already holds
+ * by either key (`findPersonRegistrationTx`): a guest email and an account
+ * are one person when the account has that email. `onDuplicate` decides the
+ * answer (see the parameter). Returns `id`/`checkInToken` null when no
+ * registration was made.
  */
-/** A confirmation queued to go out later than a minute from now (a flooded event, lib/outbox.ts). */
-function emailDelayed(availableAt: Date) {
-  return availableAt.getTime() > Date.now() + 60_000;
-}
-
 async function reserveRsvp(params: {
   target: RsvpTarget;
   capacity: number | null;
@@ -110,6 +182,22 @@ async function reserveRsvp(params: {
   team?: TeamRegistrationIntent;
   /** Organiser manual add: a solo registration is allowed even on a TEAMS_ONLY event. */
   allowSoloWithoutTeam?: boolean;
+  /** Who registers: the email the ticket goes to, and the account when signed in. */
+  person: { email: string; userId: string | null };
+  /**
+   * When the person is already registered:
+   * - "refuse" throws `DuplicateRegistrationError` (signed-in callers and
+   *   organisers, who may be told).
+   * - "answer-as-new" is the signed-out guest form, where anyone can type any
+   *   address: no registration is made, the caller gets the answer a new
+   *   registration would get, and the address is sent its existing ticket.
+   *   An address that belongs to an account is treated the same way and is
+   *   sent a "sign in to register" notice instead of being registered as a
+   *   guest (D1 option C in the December 2026 audit).
+   */
+  onDuplicate: "refuse" | "answer-as-new";
+  /** Site-relative public page of the event or date, for the "sign in to register" notice. */
+  eventPath: string;
 }) {
   // A guest's own sign-up (no account, not an organiser's manual add): its
   // confirmation waits behind the organisation's other mail (lib/outbox.ts).
@@ -147,6 +235,39 @@ async function reserveRsvp(params: {
       privacyType = current.series.privacyType;
     }
 
+    // One person, one registration: the other key counts too (account vs guest email).
+    const existing = await findPersonRegistrationTx(tx, params.target, params.person);
+    const accountHolder = params.onDuplicate === "answer-as-new" && !existing
+      ? await tx.user.findFirst({ where: { email: { equals: normalizeGuestEmail(params.person.email), mode: "insensitive" } }, select: { id: true } })
+      : null;
+    // Newcomers queue behind anyone already waiting (decideRsvpStatus), on an
+    // event with a place limit only: removing the limit lets everyone in.
+    const waitlistWaiting = capacity != null && Boolean(await tx.rSVP.findFirst({ where: { ...params.target, status: RsvpStatus.WAITLISTED, ...takesCapacity }, select: { id: true } }));
+    /** No registration is made. `status` is what a new registration would have got. */
+    const answerDuplicate = async (status: RsvpStatus) => {
+      if (params.onDuplicate === "refuse") throw new DuplicateRegistrationError();
+      // One notice per address and event every 15 minutes, so repeating the
+      // form is no mailer; the caller's answer is the same either way.
+      const targetId = "eventId" in params.target ? params.target.eventId : params.target.eventInstanceId;
+      if (!(await checkRateLimitById("registrationNotice", `${targetId}:${rateLimitSubject(params.person.email)}`))) {
+        return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
+      }
+      if (existing) {
+        // The address gets its own ticket again; a declined registration gets nothing.
+        if (existing.status !== RsvpStatus.REJECTED) {
+          await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken });
+        }
+      } else {
+        await enqueueRegistrationSignIn(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, eventPath: params.eventPath });
+      }
+      return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
+    };
+    const duplicate = Boolean(existing || accountHolder);
+    // A flooded event spreads out guests' ticket emails (lib/outbox.ts). The
+    // form says so; the answer is the same whether or not this address is
+    // already registered, so it reveals nothing about the address.
+    const ticketEmailDelayed = guestInitiated ? await guestTicketEmailDelayed(tx, params.target) : false;
+
     const intent = params.team;
     if (!teamEvent) {
       if (intent && intent.mode !== "solo") throw new RegistrationRuleError("This event does not use team registration.");
@@ -161,12 +282,14 @@ async function reserveRsvp(params: {
         capacity,
         confirmedCount,
         privacyType,
+        waitlistWaiting,
       });
+      if (duplicate) return answerDuplicate(status);
       const rsvp = await tx.rSVP.create({
         data: { ...params.data, status, guestSelfSignUp: guestInitiated },
         select: { id: true, checkInToken: true },
       });
-      const confirmation = await enqueueRsvpConfirmation(tx, {
+      await enqueueRsvpConfirmation(tx, {
         to: params.notification.to,
         eventTitle: params.notification.eventTitle,
         status,
@@ -174,8 +297,7 @@ async function reserveRsvp(params: {
         ...(guestInitiated ? { guestInitiated } : {}),
       });
       await params.afterCreate?.(tx, rsvp.id);
-      const count = await tx.rSVP.count({ where: params.target });
-      return { ...rsvp, status, count, teamId: null as string | null, emailDelayed: emailDelayed(confirmation.availableAt) };
+      return { ...rsvp, status, teamId: null as string | null, created: true as const, emailDelayed: ticketEmailDelayed };
     }
 
     // TEAM event (docs/TEAMS.md): capacity counts units, still under the
@@ -188,12 +310,14 @@ async function reserveRsvp(params: {
       if (teamEvent.soloPolicy === SoloPolicy.TEAMS_ONLY && !params.allowSoloWithoutTeam) {
         throw new RegistrationRuleError("This event registers teams only. Create a team or join one with a team link.", "TEAM_REQUIRED");
       }
-      status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType });
+      status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType, waitlistWaiting });
+      if (duplicate) return answerDuplicate(status);
     } else if (intent.mode === "create") {
       const nameKey = teamNameKey(intent.name);
       const taken = await tx.team.findUnique({ where: { eventId_nameKey: { eventId, nameKey } }, select: { id: true } });
       if (taken) throw new RegistrationRuleError("That team name is already taken for this event.");
-      status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType });
+      status = decideRsvpStatus({ capacity, confirmedCount: await countConfirmedUnits(tx, eventId), privacyType, waitlistWaiting });
+      if (duplicate) return answerDuplicate(status);
       const manage = generateTeamManageToken();
       team = await tx.team.create({
         data: { eventId, name: intent.name, nameKey, status, joinToken: generateTeamToken(), manageTokenHash: manage.hash },
@@ -211,6 +335,7 @@ async function reserveRsvp(params: {
       if (teamEvent.teamMaxSize == null || size >= teamEvent.teamMaxSize) throw new RegistrationRuleError("This team is already full.");
       // Joining never changes capacity: the member takes the team's status.
       status = joined.status;
+      if (duplicate) return answerDuplicate(status);
       team = { id: joined.id, name: joined.name };
     }
     const rsvp = await tx.rSVP.create({
@@ -221,7 +346,7 @@ async function reserveRsvp(params: {
       await tx.team.update({ where: { id: team.id }, data: { leaderRsvpId: rsvp.id } });
       await enqueueTeamCreated(tx, { to: params.notification.to, teamId: team.id, manageToken: newTeamManageToken, reason: "created" });
     }
-    const confirmation = await enqueueRsvpConfirmation(tx, {
+    await enqueueRsvpConfirmation(tx, {
       to: params.notification.to,
       eventTitle: params.notification.eventTitle,
       status,
@@ -235,10 +360,14 @@ async function reserveRsvp(params: {
       });
     }
     await params.afterCreate?.(tx, rsvp.id);
-    const count = await tx.rSVP.count({ where: params.target });
-    return { ...rsvp, status, count, teamId: team?.id ?? null, emailDelayed: emailDelayed(confirmation.availableAt) };
+    return { ...rsvp, status, teamId: team?.id ?? null, created: true as const, emailDelayed: ticketEmailDelayed };
+  }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
+    // A burst of sign-ups queues on the event row lock; one that cannot get a
+    // connection or finish in time gets a "try again", never a server error.
+    if (isTransactionBusyError(error)) throw new RegistrationRuleError(REGISTRATION_BUSY_MESSAGE);
+    throw error;
   });
-  emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
+  if (reservation.created) emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
   return reservation;
 }
 
@@ -449,16 +578,35 @@ export function validateAndNormalizeAnswers(params: {
   return { rows };
 }
 
+/** The core's answer; public surfaces pass it through `publicRsvpResult` (lib/rsvpPublicResult.ts). */
+export type RsvpCoreResult = {
+  status: RsvpStatus;
+  /**
+   * The new registration's ticket. Null when no registration was made because
+   * a signed-out guest's address is already registered or belongs to an
+   * account (the address is emailed instead). Never send a guest's token to
+   * the browser: see lib/rsvpPublicResult.ts.
+   */
+  ticketToken: string | null;
+  teamId?: string | null;
+  /** A guest's ticket email on a flooded event is spread out (lib/outbox.ts); the form says it may take a while. */
+  emailDelayed?: boolean;
+};
+
 /**
  * Public registration (web form, `/api/rsvp`, and the mobile API). `opts.team`
  * says how to register on a TEAM event (create a team, join by link, or solo);
  * it is parsed by the caller with `teamRegistrationIntentSchema`. Omitting it
  * registers solo, which a TEAMS_ONLY event refuses with code TEAM_REQUIRED.
+ *
+ * A signed-out guest whose address is already registered, or belongs to an
+ * account, gets the same successful answer as a new registration (with a null
+ * ticket) and the address is emailed; see `reserveRsvp`'s `onDuplicate`.
  */
 export async function submitRsvpCore(
   input: unknown,
   opts: { userId: string | null; team?: TeamRegistrationIntent },
-): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string; teamId?: string | null; emailDelayed?: boolean }>> {
+): Promise<ActionResult<RsvpCoreResult>> {
   const userId = opts.userId;
   const teamIntent = opts.team;
 
@@ -506,25 +654,26 @@ export async function submitRsvpCore(
       event.endDateTime <= new Date() ||
       isRegistrationClosed(event)
     ) {
-      return { ok: false, error: "This event is not open for RSVP." };
+      return { ok: false, error: EVENT_NOT_OPEN };
     }
 
     const emailRes = await resolveAttendeeEmail(userId, undefined);
-    if ("error" in emailRes) return { ok: false, error: emailRes.error };
 
     if (event.privacyType === EventPrivacyType.INVITE_ONLY) {
-      const ok = await prisma.eventInvite.findUnique({
+      const ok = "email" in emailRes && await prisma.eventInvite.findUnique({
         where: {
           eventId_email: { eventId: event.id, email: emailRes.email },
         },
       });
       if (!ok) {
+        // Someone who may not know the event exists gets the answer of an unknown slug.
         return {
           ok: false,
-          error: "This event is invite-only. Use the email you were invited with.",
+          error: (await mayKnowInviteOnlyTarget(userId, org.id, { eventId: event.id })) ? INVITE_ONLY_NOT_INVITED : EVENT_NOT_OPEN,
         };
       }
     }
+    if ("error" in emailRes) return { ok: false, error: emailRes.error };
 
     const attendeeKey = `user:${userId}`;
 
@@ -570,6 +719,9 @@ export async function submitRsvpCore(
         privacyType: event.privacyType,
         notification: { to: emailRes.email, eventTitle: event.title },
         team: teamIntent,
+        person: { email: emailRes.email, userId },
+        onDuplicate: "refuse",
+        eventPath: `/${org.slug}/${event.slug}`,
         data: {
             eventId: event.id,
             userId,
@@ -600,19 +752,20 @@ export async function submitRsvpCore(
 
       return {
         ok: true,
-        data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
+        data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
       };
     } catch (e: unknown) {
-      if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
+      if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
       if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
       if (isUniqueViolationOn(e, "nameKey")) return { ok: false, error: "That team name is already taken for this event." };
       if (
-        typeof e === "object" &&
+        e instanceof DuplicateRegistrationError ||
+        (typeof e === "object" &&
         e !== null &&
         "code" in e &&
-        (e as { code: string }).code === "P2002"
+        (e as { code: string }).code === "P2002")
       ) {
-        return { ok: false, error: "You have already RSVP’d for this event." };
+        return { ok: false, error: SIGNED_IN_DUPLICATE };
       }
       console.error("[rsvp] authenticated submission failed");
       return { ok: false, error: "Could not save your RSVP." };
@@ -664,14 +817,16 @@ export async function submitRsvpCore(
     event.endDateTime <= new Date() ||
     isRegistrationClosed(event)
   ) {
-    return { ok: false, error: "This event is not open for RSVP." };
+    return { ok: false, error: EVENT_NOT_OPEN };
   }
 
   if (event.privacyType === EventPrivacyType.INVITE_ONLY) {
     // A guest can assert any email address. Invite-only registration therefore
     // requires an authenticated account; do not issue bearer ticket tokens
-    // solely because an entered address appears on an invite list.
-    return { ok: false, error: "This event is invite-only. Sign in with the invited account to register." };
+    // solely because an entered address appears on an invite list. The event
+    // page is a 404 for a signed-out visitor, so the refusal is the answer of
+    // an unknown slug and does not confirm that the event exists.
+    return { ok: false, error: EVENT_NOT_OPEN };
   }
 
   const attendeeKey = `guest:${emailNorm}`;
@@ -703,6 +858,9 @@ export async function submitRsvpCore(
       privacyType: event.privacyType,
       notification: { to: emailNorm, eventTitle: event.title },
       team: teamIntent,
+      person: { email: emailNorm, userId: null },
+      onDuplicate: "answer-as-new",
+      eventPath: `/${org.slug}/${event.slug}`,
       data: {
           eventId: event.id,
           userId: null,
@@ -728,23 +886,15 @@ export async function submitRsvpCore(
 
     return {
       ok: true,
-      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
+      data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
-    if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
+    if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
     if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
     if (isUniqueViolationOn(e, "nameKey")) return { ok: false, error: "That team name is already taken for this event." };
-    if (
-      typeof e === "object" &&
-      e !== null &&
-      "code" in e &&
-      (e as { code: string }).code === "P2002"
-    ) {
-      return {
-        ok: false,
-        error: "This email is already registered for this event.",
-      };
-    }
+    // A unique violation cannot come from the address here: the duplicate
+    // check runs under the Event row lock. Whatever it was, the answer does
+    // not say that an address is registered.
     console.error("[rsvp] guest submission failed");
     return { ok: false, error: "Could not save your RSVP." };
   }
@@ -809,6 +959,11 @@ export async function submitManualGuestRsvpCore(
       enforceOpen: false,
       // Organisers may add a solo registrant even to a TEAMS_ONLY event.
       allowSoloWithoutTeam: true,
+      // The organiser sees the guest list anyway, so a duplicate is refused
+      // by name, also when the address holds an account registration.
+      person: { email, userId: null },
+      onDuplicate: "refuse",
+      eventPath: "/",
       afterCreate: async (tx, rsvpId) => {
         if (validated.rows.length === 0) return;
         await tx.rsvpAnswer.createMany({
@@ -823,10 +978,13 @@ export async function submitManualGuestRsvpCore(
         });
       },
     });
+    if (!reservation.id) return { ok: false, error: EMAIL_DUPLICATE };
+    // The organiser's dashboard may show the total; public answers never carry it.
+    const count = await prisma.rSVP.count({ where: { eventId: event.id } });
     return {
       ok: true,
       data: {
-        count: reservation.count,
+        count,
         status: reservation.status,
         rsvpId: reservation.id,
       },
@@ -834,12 +992,13 @@ export async function submitManualGuestRsvpCore(
   } catch (error: unknown) {
     if (error instanceof RegistrationRuleError) return registrationRuleFailure(error);
     if (
+      error instanceof DuplicateRegistrationError ||
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
       (error as { code: string }).code === "P2002"
     ) {
-      return { ok: false, error: "This email is already registered for this event." };
+      return { ok: false, error: EMAIL_DUPLICATE };
     }
     console.error("[rsvp] manual submission failed");
     return { ok: false, error: "Could not save the attendee RSVP." };
@@ -853,7 +1012,7 @@ async function submitInstanceRsvp(params: {
   guestEmail: string | null;
   guestName?: string | null;
   name?: string | null;
-}): Promise<ActionResult<{ count: number; status: RsvpStatus; ticketToken: string; emailDelayed?: boolean }>> {
+}): Promise<ActionResult<RsvpCoreResult>> {
   const { org, eventInstanceId, userId } = params;
 
   const instance = await prisma.eventInstance.findFirst({
@@ -870,7 +1029,7 @@ async function submitInstanceRsvp(params: {
     instance.series.status !== EventStatus.PUBLISHED ||
     instance.endDateTime <= new Date()
   ) {
-    return { ok: false, error: "This event is not open for RSVP." };
+    return { ok: false, error: EVENT_NOT_OPEN };
   }
 
   const series = instance.series;
@@ -878,13 +1037,9 @@ async function submitInstanceRsvp(params: {
     ? await resolveAttendeeEmail(userId, undefined)
     : { email: params.guestEmail! };
 
-  if ("error" in emailRes) return { ok: false, error: emailRes.error };
-
   if (series.privacyType === EventPrivacyType.INVITE_ONLY) {
-    if (!userId) {
-      return { ok: false, error: "This event is invite-only. Sign in with the invited account to register." };
-    }
-    const ok = await prisma.seriesInvite.findUnique({
+    // A guest is never invited (see the one-off event path above).
+    const ok = userId && "email" in emailRes && await prisma.seriesInvite.findUnique({
       where: {
         eventSeriesId_email: {
           eventSeriesId: series.id,
@@ -893,12 +1048,16 @@ async function submitInstanceRsvp(params: {
       },
     });
     if (!ok) {
+      // As for a one-off event: without an invitation, only someone who already
+      // sees the series in their dashboard is told why. Everyone else gets the
+      // answer of an unknown series date.
       return {
         ok: false,
-        error: "This event is invite-only. Use the email you were invited with.",
+        error: (await mayKnowInviteOnlyTarget(userId, org.id, { eventSeriesId: series.id })) ? INVITE_ONLY_NOT_INVITED : EVENT_NOT_FOUND,
       };
     }
   }
+  if ("error" in emailRes) return { ok: false, error: emailRes.error };
 
   const attendeeKey = userId
     ? `user:${userId}`
@@ -925,6 +1084,9 @@ async function submitInstanceRsvp(params: {
         capacity: series.capacity,
         privacyType: series.privacyType,
         notification: { to: emailRes.email, eventTitle: series.title },
+        person: { email: emailRes.email, userId },
+        onDuplicate: "refuse",
+        eventPath: `/${org.slug}/i/${instance.id}`,
         data: {
             eventInstanceId: instance.id,
             userId,
@@ -951,6 +1113,9 @@ async function submitInstanceRsvp(params: {
         capacity: series.capacity,
         privacyType: series.privacyType,
         notification: { to: emailRes.email, eventTitle: series.title },
+        person: { email: emailRes.email, userId: null },
+        onDuplicate: "answer-as-new",
+        eventPath: `/${org.slug}/i/${instance.id}`,
         data: {
           eventInstanceId: instance.id,
           userId: null,
@@ -963,17 +1128,22 @@ async function submitInstanceRsvp(params: {
 
     return {
       ok: true,
-      data: { count: reservation.count, status: reservation.status, ticketToken: reservation.checkInToken, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
+      data: { status: reservation.status, ticketToken: reservation.checkInToken, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
     };
   } catch (e: unknown) {
-    if (isRsvpTargetClosedError(e)) return { ok: false, error: "This event is not open for RSVP." };
+    if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
+    if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
+    // Only a signed-in caller is told about their own registration; a guest's
+    // address is checked under the lock and answered as new (reserveRsvp).
     if (
-      typeof e === "object" &&
-      e !== null &&
-      "code" in e &&
-      (e as { code: string }).code === "P2002"
+      userId && (
+        e instanceof DuplicateRegistrationError ||
+        (typeof e === "object" &&
+        e !== null &&
+        "code" in e &&
+        (e as { code: string }).code === "P2002"))
     ) {
-      return { ok: false, error: "You have already RSVP’d for this event." };
+      return { ok: false, error: SIGNED_IN_DUPLICATE };
     }
     console.error("[rsvp] occurrence submission failed");
     return { ok: false, error: "Could not save your RSVP." };

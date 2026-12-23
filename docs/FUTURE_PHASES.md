@@ -23,7 +23,7 @@ This page contains only work that is not currently implemented. Current behavior
 
 - Scheduled reminders, delivery preferences, and unsubscribe management for attendee communications.
 - Calendar feeds and external calendar synchronization.
-- Cross-event and organisation-level analytics with privacy-preserving aggregation.
+- Organisation analytics in the machine and mobile APIs (today they are on the web dashboard and its CSV only).
 - Custom domains and organisation-level themes (organisation logos and per-event accent colours already exist).
 - More granular custom roles and per-action permissions.
 - Import/export tools for events and attendee rosters.

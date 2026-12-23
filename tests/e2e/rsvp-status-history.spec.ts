@@ -66,7 +66,7 @@ test("a guest's cancellation and the promotion it causes are counted on the Anal
   const guest = await guestContext.newPage();
   await guest.goto(`/ticket/${leavingToken}`);
   await guest.getByRole("button", { name: /Cancel registration/ }).click();
-  await guest.getByRole("dialog").getByRole("button", { name: "Yes, cancel" }).click();
+  await guest.getByRole("alertdialog").getByRole("button", { name: "Yes, cancel" }).click();
   await expect.poll(() => prisma.rSVP.count({ where: { eventId, guestEmail: leaving.email } })).toBe(0);
   await expect.poll(() => prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: waiting.email } }).then((rsvp) => rsvp.status)).toBe(RsvpStatus.CONFIRMED);
   await guestContext.close();

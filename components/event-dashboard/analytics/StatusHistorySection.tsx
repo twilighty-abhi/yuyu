@@ -16,12 +16,13 @@ function plural(count: number, one: string, many = `${one}s`) {
 
 function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <div className="flex flex-col-reverse gap-0.5">
+    // The value shows first so values line up across a row whatever the label's length.
+    <div className="flex flex-col gap-0.5">
       <dt className="text-caption text-ink-muted">
         {label}
         {detail ? <span className="block">{detail}</span> : null}
       </dt>
-      <dd className="font-display text-xl font-extrabold text-ink">{value}</dd>
+      <dd className="order-first font-display text-xl font-extrabold text-ink">{value}</dd>
     </div>
   );
 }

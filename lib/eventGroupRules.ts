@@ -7,12 +7,17 @@ import type { EventGroupRole, EventPrivacyType, EventStatus, GroupQuestionScope,
  */
 
 /** Limits enforced here and by CHECK constraints on "EventGroup". */
+/** Legacy "Me and others" limit (no longer offered for new bookings). */
 export const GROUP_MAX_PEOPLE_LIMIT = 20;
+/** Children one parent may register with them (events and groups; CHECK constraints too). */
+export const MAX_CHILDREN_LIMIT = 10;
+export const DEFAULT_MAX_CHILDREN = 3;
 export const GROUP_MINOR_AGE_MIN = 1;
 export const GROUP_MINOR_AGE_MAX = 25;
 /** Defaults for a new group: everything off, so a group behaves like a simple shared sign-up. */
 export const GROUP_SETTING_DEFAULTS = {
-  maxPeoplePerBooking: 1,
+  allowChildren: false,
+  maxChildrenPerRegistration: 3,
   collectMinorDetails: false,
   minorAgeLimit: 18,
   activitiesNeedMainEntry: false,

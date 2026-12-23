@@ -265,7 +265,11 @@ for a solo registration). Anyone else's RSVP, including a teammate's, is
 
 Cancels the caller's own RSVP with the website's cancel rules (refused after
 check-in, promotes the waitlist, queues emails, audited) → `null`.
-`NOT_FOUND` for anyone else's RSVP.
+`NOT_FOUND` for anyone else's RSVP. A parent's registration that has
+children registered with it on the web ([Features](FEATURES.md),
+"Registering children") is not cancelled here: the answer is `CONFLICT` with a
+message naming the children (the web's `HAS_CHILDREN` refusal; the app has no
+way to confirm the whole family). Send the person to their ticket on the web.
 
 ## Public (no auth required; a valid bearer, if sent, identifies the attendee; an invalid one is 401)
 
@@ -377,6 +381,15 @@ capacity); an event that registers teams only answers `TEAM_REQUIRED` (409).
 Send people to the event website to create a team or open a team join link.
 Any `team` field in the body is ignored.
 
+Children (a parent registering their own children in the same form,
+[Features](FEATURES.md), "Registering children") are **web only**: this
+endpoint takes no `children` option, and any `children` or `guardianConsent`
+field in the body is ignored, so it always registers one person. The
+response and DTOs are unchanged. Send parents who want to register children
+to the event website. Web-only refusal codes such as `HAS_CHILDREN` never
+reach the app: they are classified from their message (`CONFLICT`), so the
+error-code list does not grow.
+
 Events in an event group ([Event groups](EVENT_GROUPS.md)) take
 registrations only through the group, so this endpoint answers
 `PASS_REQUIRED` (409) for them, and the event's public DTO already reports
@@ -475,7 +488,13 @@ ticket tokens.
   `Guest`. Same rules, capacity transaction, emails and audit as `approveRsvp`
   / `rejectRsvp` / `promoteFromWaitlist` (organisation admins). A guest who
   belongs to a team is refused with `TEAM_MEMBER` (teams change status only
-  as a whole, see Teams below).
+  as a whole, see Teams below). A guest in a family (a parent and the
+  children registered with them on the web) moves with the whole family, as
+  on the web: everyone in that status is approved, declined or promoted
+  together, only when there are places for all of them (otherwise
+  `CONFLICT` with a message), and the returned `Guest` is the one acted on.
+  The app cannot act on one child alone; the web's "only this child" actions
+  do. No DTO change.
 - `POST …/guests/:rsvpId/reaccept` → the updated `Guest`. Reverses a decline
   (as `reacceptRsvp`; organisation admins): only a `REJECTED` guest, and only
   while the event is open. The guest becomes `CONFIRMED` when there is room

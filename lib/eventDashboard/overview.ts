@@ -28,20 +28,37 @@ export const loadAllSignupDates = cache(async (eventId: string): Promise<Date[]>
   return rows.map((row) => row.createdAt);
 });
 
-export type PendingRequest = { id: string; name: string; createdAt: string };
+/** `familySize`: a parent waiting with the children they registered (docs/FEATURES.md, "Registering children"), approved or declined together. */
+export type PendingRequest = { id: string; name: string; createdAt: string; familySize?: number };
 
-/** The longest-waiting approval requests (organisation admins only). Names only, falling back to the guest's email. */
+/**
+ * The longest-waiting approval requests (organisation admins only). Names
+ * only, falling back to the guest's email. A family is one request, under
+ * the parent: children whose parent is waiting too are not listed apart.
+ */
 export const loadPendingRequests = cache(async (eventId: string, take = 5): Promise<PendingRequest[]> => {
   const rows = await prisma.rSVP.findMany({
-    where: { eventId, status: RsvpStatus.PENDING_APPROVAL },
+    where: {
+      eventId,
+      status: RsvpStatus.PENDING_APPROVAL,
+      NOT: { AND: [{ attendeeKey: { startsWith: "child:" } }, { guardianRsvp: { is: { status: RsvpStatus.PENDING_APPROVAL } } }] },
+    },
     orderBy: { createdAt: "asc" },
     take,
-    select: { id: true, guestName: true, guestEmail: true, createdAt: true, user: { select: { name: true, email: true } } },
+    select: {
+      id: true,
+      guestName: true,
+      guestEmail: true,
+      createdAt: true,
+      user: { select: { name: true, email: true } },
+      _count: { select: { childRsvps: { where: { status: RsvpStatus.PENDING_APPROVAL } } } },
+    },
   });
   return rows.map((row) => ({
     id: row.id,
     name: row.user?.name?.trim() || row.guestName?.trim() || row.user?.email || row.guestEmail || "Guest",
     createdAt: row.createdAt.toISOString(),
+    ...(row._count.childRsvps > 0 ? { familySize: row._count.childRsvps + 1 } : {}),
   }));
 });
 

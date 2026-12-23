@@ -1,6 +1,7 @@
 /**
- * Places in a multi-person event-group booking (docs/EVENT_GROUPS.md,
- * "Registering others"). Each person takes one place, and a booking is never
+ * Places in an event-group booking of a parent and their children
+ * (docs/EVENT_GROUPS.md, "Registering children"; legacy bookings with
+ * several adults follow the same rule). Each person takes one place, and a booking is never
  * split: when an event has some places left but fewer than the people who
  * chose it, the booking is refused before anything is saved. An event with
  * no places left waitlists everyone who chose it. Pure and client-safe: the
@@ -25,5 +26,5 @@ export function eventsShortOfPlaces(
 }
 
 export function shortOfPlacesMessage({ title, left, wanted }: ShortOfPlaces): string {
-  return `Only ${left === 1 ? "1 place is" : `${left} places are`} left at “${title}”, not enough for the ${wanted} people who chose it. Choose it for fewer people, or choose other events.`;
+  return `Only ${left === 1 ? "1 place is" : `${left} places are`} left at “${title}”, not enough for the ${wanted} people in this registration who chose it. Choose it for fewer children, or choose other events.`;
 }

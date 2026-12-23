@@ -13,6 +13,9 @@ import { Field, Input } from "@/components/ui/field";
 import { RegistrationQuestions, focusQuestion, useRegistrationAnswers } from "@/components/rsvp/QuestionField";
 import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
+import { ChildrenFields, useChildren } from "@/components/rsvp/ChildrenFields";
+
+type ChildTicket = { name: string; ticketToken: string | null };
 
 async function postRsvp(body: unknown) {
   const res = await fetch("/api/rsvp", {
@@ -21,12 +24,12 @@ async function postRsvp(body: unknown) {
     credentials: "include",
     body: JSON.stringify(body),
   });
-  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean } } = {};
+  let data: { ok?: boolean; error?: string; data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean; children?: ChildTicket[] } } = {};
   try {
     data = (await res.json()) as {
       ok?: boolean;
       error?: string;
-      data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean };
+      data?: { ticketToken?: string; status?: RsvpStatus; emailDelayed?: boolean; children?: ChildTicket[] };
     };
   } catch {
     /* empty */
@@ -49,6 +52,7 @@ async function postRsvp(body: unknown) {
       ticketToken: data.data?.ticketToken ?? "",
       status: data.data?.status ?? null,
       emailDelayed: data.data?.emailDelayed === true,
+      children: Array.isArray(data.data?.children) ? data.data.children : [],
     };
   }
   return {
@@ -84,6 +88,8 @@ export function RsvpForm(props: {
   registrationFields?: RegistrationFieldDefinition[];
   /** Team event settings (docs/TEAMS.md); omit for individual registration. */
   team?: TeamRegistrationConfig | null;
+  /** Parents may also register their own children, up to this many (docs/FEATURES.md, "Registering children"); null when off. */
+  maxChildren?: number | null;
   /** Lets a containing event page update immediately after this tab saves an RSVP. */
   onRsvpSaved?: (rsvp: { ticketToken: string; status: RsvpStatus | null; teamMode: "create" | "join" | "solo" | null }) => void;
   /**
@@ -94,6 +100,11 @@ export function RsvpForm(props: {
   refreshPageOnSave?: boolean;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, registrationFields, team, onRsvpSaved, refreshPageOnSave = false } = props;
+  // Children: one-off individual events only (never teams or series dates).
+  const childrenState = useChildren(!team && !eventInstanceId ? props.maxChildren ?? null : null);
+  const [childTickets, setChildTickets] = useState<ChildTicket[]>([]);
+  // A guest who ticked children: the answer never says whether they were added.
+  const [guestAddedChildren, setGuestAddedChildren] = useState(false);
   const router = useRouter();
   const { data: session, status } = useAuthSession();
   const lsKey = storageKey({ orgSlug, eventSlug, eventInstanceId });
@@ -125,7 +136,7 @@ export function RsvpForm(props: {
   const formRef = useRef<HTMLDivElement & HTMLFormElement>(null);
   const requireName = !session?.user?.name?.trim();
   const isGuest = !session?.user;
-  const problemCount = Object.keys(questionsState.errors).length + Object.values(identity).filter(Boolean).length + teamState.problemCount();
+  const problemCount = Object.keys(questionsState.errors).length + Object.values(identity).filter(Boolean).length + teamState.problemCount() + childrenState.problemCount();
 
   /** Client-side checks first, so each question shows its own message; the server still decides. */
   function checkBeforeSubmit() {
@@ -134,7 +145,8 @@ export function RsvpForm(props: {
     const questionErrors = questionsState.validate();
     setIdentity(who);
     const firstQuestion = fields.find((field) => questionErrors[field.key])?.key;
-    const first = firstTeamProblem ?? (who.name ? "__name" : who.email ? "__email" : firstQuestion);
+    const firstChild = childrenState.validate(name.trim() || session?.user?.name || "");
+    const first = firstTeamProblem ?? (who.name ? "__name" : who.email ? "__email" : firstQuestion ?? firstChild);
     if (first) focusQuestion(formRef.current, first);
     return !first;
   }
@@ -152,11 +164,14 @@ export function RsvpForm(props: {
         name,
         answers: questionsState.payload(),
         ...(teamIntent ? { team: teamIntent } : {}),
+        ...childrenState.payload(),
       });
       if (!res.ok) setError(res.error);
       else {
         setRegisteredAs(teamIntent?.mode ?? null);
         setEmailDelayed(res.emailDelayed);
+        setChildTickets(res.children);
+        setGuestAddedChildren(isGuest && childrenState.active.length > 0);
         saveSuccessfulRsvp({ ticketToken: res.ticketToken, status: res.status }, teamIntent?.mode ?? null);
       }
     });
@@ -198,6 +213,11 @@ export function RsvpForm(props: {
       <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
         <CheckCircle2 aria-hidden className="yy-success-in size-8" />
         <p className="text-body font-semibold">Check your email.</p>
+        {guestAddedChildren ? (
+          // The same words for every address: the email says which tickets were issued
+          // (an address already registered gets no new children, docs/FEATURES.md).
+          <p className="text-body-ui">If you added children, the email says which tickets were issued.</p>
+        ) : null}
         {emailDelayed ? (
           // Many guests registered for this event in the last hour: their
           // ticket emails are spread out (lib/outbox.ts), up to shortly before
@@ -248,6 +268,20 @@ export function RsvpForm(props: {
             </Button>
           ) : null}
         </div>
+        {childTickets.length > 0 ? (
+          <ul className="flex w-full flex-col gap-2" aria-label="Your children's tickets">
+            {childTickets.map((child, index) => (
+              <li key={`${index}-${child.name}`} className="flex items-center justify-between gap-3 rounded-lg bg-canvas p-3 text-ink">
+                <span className="min-w-0 break-words font-semibold">{child.name}</span>
+                {child.ticketToken ? (
+                  <Link href={`/ticket/${child.ticketToken}`} className="shrink-0 text-sm font-semibold underline underline-offset-4">
+                    View ticket<span className="sr-only"> for {child.name}</span>
+                  </Link>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
     );
   }
@@ -265,6 +299,8 @@ export function RsvpForm(props: {
   // between the options with the arrow keys never remounts the radio group
   // (which would drop keyboard focus out of it).
   const awaitingLink = teamState.awaitingLink;
+  const childCount = childrenState.active.length;
+  const registerLabel = childCount > 0 ? `Register me and ${childCount === 1 ? "1 child" : `${childCount} children`}` : "Register";
 
   if (session?.user) {
     return (
@@ -290,8 +326,9 @@ export function RsvpForm(props: {
               </Field>
             </div>
             {questions}
+            <ChildrenFields controller={childrenState} />
             <Button variant="accent" size="lg" fullWidth loading={pending} loadingLabel="Registering…" onClick={submit}>
-              Register
+              {registerLabel}
             </Button>
           </>
         )}
@@ -347,8 +384,9 @@ export function RsvpForm(props: {
             </Field>
           </div>
           {questions}
+          <ChildrenFields controller={childrenState} />
           <Button variant="accent" size="lg" fullWidth type="submit" loading={pending} loadingLabel="Registering…">
-            Register
+            {registerLabel}
           </Button>
         </>
       )}

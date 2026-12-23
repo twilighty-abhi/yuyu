@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { publicRsvpResult } from "@/lib/rsvpPublicResult";
 import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
-import { teamRegistrationIntentSchema, type TeamRegistrationIntent } from "@/lib/validators";
+import { MAX_CHILDREN_PER_REGISTRATION, childRegistrationSchema, teamRegistrationIntentSchema, type ChildRegistration, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
@@ -38,7 +38,9 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     : null;
   // Sign-up limits: `rsvpIp` per address, `rsvpEmail` per email (docs/SECURITY.md).
   // The daily cap per address has its own message and a longer Retry-After.
-  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  // Each place counts: a parent with children takes 1 + children places (at most 11).
+  const requestedChildren = typeof body === "object" && body !== null && Array.isArray((body as { children?: unknown }).children) ? (body as { children: unknown[] }).children.length : 0;
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail, 1 + Math.min(MAX_CHILDREN_PER_REGISTRATION, requestedChildren));
   if (!limit.ok) {
     return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }
@@ -61,10 +63,25 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     team = parsedTeam.data;
   }
 
+  // A parent's own children (docs/FEATURES.md, "Registering children"):
+  // optional, web form only. Without `children` nothing changes.
+  let children: ChildRegistration | undefined;
+  const rawChildren = typeof body === "object" && body !== null && "children" in body ? (body as { children?: unknown }).children : undefined;
+  if (rawChildren !== undefined && rawChildren !== null) {
+    const parsedChildren = childRegistrationSchema.safeParse({
+      children: rawChildren,
+      guardianConsent: (body as { guardianConsent?: unknown }).guardianConsent ?? false,
+    });
+    if (!parsedChildren.success) {
+      return NextResponse.json({ ok: false, error: parsedChildren.error.issues[0]?.message ?? "Check your children's names and try again." }, { status: 400 });
+    }
+    if (parsedChildren.data.children.length > 0) children = parsedChildren.data;
+  }
+
   const session = await auth();
   const userId = session?.user?.id ?? null;
 
-  const result = await submitRsvpCore(body, { userId, team });
+  const result = await submitRsvpCore(body, { userId, team, children });
 
   if (result.ok && result.data) {
     const orgSlug =

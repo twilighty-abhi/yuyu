@@ -53,7 +53,7 @@ async function groupEnd(client: Prisma.TransactionClient | typeof prisma, organi
 
 const guardianWhere = (groupId: string): Prisma.PassWhereInput => ({
   eventGroupId: groupId,
-  OR: [{ isMinor: true }, { guardianName: { not: null } }, { guardianPhone: { not: null } }],
+  OR: [{ isMinor: true }, { guardianName: { not: null } }, { guardianPhone: { not: null } }, { age: { not: null } }],
 });
 const consentWhere = (groupId: string): Prisma.PassBookingWhereInput => ({
   eventGroupId: groupId,
@@ -101,7 +101,7 @@ export async function removeGroupPersonalData(ctx: OrganiserGroupContext, groupI
       if (!end) throw new Refusal(NOT_FOUND);
       if (end.endsAt.getTime() > now.getTime()) throw new Refusal(GROUP_NOT_ENDED);
 
-      const guardian = await tx.pass.updateMany({ where: guardianWhere(groupId), data: { isMinor: false, guardianName: null, guardianPhone: null } });
+      const guardian = await tx.pass.updateMany({ where: guardianWhere(groupId), data: { isMinor: false, guardianName: null, guardianPhone: null, age: null } });
       const consent = await tx.passBooking.updateMany({ where: consentWhere(groupId), data: { guardianConsentAt: null, consentTextVersion: null } });
       const answers = await tx.passAnswer.deleteMany({ where: { booking: { eventGroupId: groupId } } });
       // Mark every booking, so exports say "removed" rather than showing blanks as if never asked.

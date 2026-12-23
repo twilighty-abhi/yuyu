@@ -135,7 +135,7 @@ test("1. an organiser creates an event group", async ({ browser }) => {
   groupId = new URL(page.url()).pathname.split("/").pop()!;
   await expect(page.getByRole("heading", { name: groupTitle })).toBeVisible();
   const group = await prisma.eventGroup.findUniqueOrThrow({ where: { id: groupId } });
-  expect(group).toMatchObject({ organisationId, isPublished: false, maxPeoplePerBooking: 1, collectMinorDetails: false, minorAgeLimit: 18, activitiesNeedMainEntry: false });
+  expect(group).toMatchObject({ organisationId, isPublished: false, maxPeoplePerBooking: 1, allowChildren: false, maxChildrenPerRegistration: 3, collectMinorDetails: false, minorAgeLimit: 18, activitiesNeedMainEntry: false });
   expect(errors).toEqual([]);
   await context.close();
 });

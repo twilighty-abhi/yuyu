@@ -107,7 +107,8 @@ export const notFound = () => mobileError("NOT_FOUND");
 const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED"] as const;
 type PassThroughCode = (typeof PASS_THROUGH_CODES)[number];
 
-type FailedActionResult = { ok: false; error: string; fieldErrors?: Record<string, string[]>; needsForce?: boolean; code?: PassThroughCode };
+/** `code`: only PASS_THROUGH_CODES reach the app; any other (web-only, such as HAS_CHILDREN) is classified from the message, so the contract never grows by accident. */
+type FailedActionResult = { ok: false; error: string; fieldErrors?: Record<string, string[]>; needsForce?: boolean; code?: string };
 
 /**
  * Map a Server Action failure (UI-safe message) to a mobile error code. The
@@ -116,7 +117,7 @@ type FailedActionResult = { ok: false; error: string; fieldErrors?: Record<strin
 export function classifyActionError(result: FailedActionResult): MobileErrorCode {
   const message = result.error;
   if (result.needsForce) return "NEEDS_FORCE";
-  if (result.code && (PASS_THROUGH_CODES as readonly string[]).includes(result.code)) return result.code;
+  if (result.code && (PASS_THROUGH_CODES as readonly string[]).includes(result.code)) return result.code as PassThroughCode;
   if (/^You must be signed in/i.test(message)) return "UNAUTHENTICATED";
   if (/^Too many/i.test(message)) return "RATE_LIMITED";
   if (result.fieldErrors) return "INVALID_REQUEST";

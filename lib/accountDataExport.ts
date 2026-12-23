@@ -83,6 +83,7 @@ export type AccountExportSource = {
       isMinor: boolean;
       guardianName: string | null;
       guardianPhone: string | null;
+      age: number | null;
       rsvps: Array<{ status: RsvpStatus; checkedInAt: Date | null; event: { title: string; startDateTime: Date } | null }>;
     }>;
   }>;
@@ -209,6 +210,8 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         isMinor: booking.dataRemovedAt ? null : pass.isMinor,
         guardianName: pass.guardianName,
         guardianPhone: pass.guardianPhone,
+        // A child's age, when the group asked for it (docs/EVENT_GROUPS.md, "Registering children").
+        age: pass.age,
         answers: booking.answers.filter((answer) => answer.passId === pass.id).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
           // The events, their statuses and check-ins are managed by the contact
         // through the manage link, so a booking made for someone else's email
@@ -347,6 +350,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
             isMinor: true,
             guardianName: true,
             guardianPhone: true,
+            age: true,
             rsvps: { select: { status: true, checkedInAt: true, event: { select: { title: true, startDateTime: true } } }, take: 500 },
           },
         },

@@ -3,7 +3,8 @@ import "server-only";
 import { EventPrivacyType, Prisma, RsvpStatus } from "@prisma/client";
 import { enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { takesCapacity } from "@/lib/teamUnits";
-import { effectiveEntryMode, onlineRegistrationFull, type PlacesEvent } from "@/lib/walkInRules";
+import { effectiveEntryMode, onlinePlacesLeft, onlineRegistrationFull, type PlacesEvent } from "@/lib/walkInRules";
+import { memberEmail, memberName, waitingFamiliesTx, type FamilyMember } from "@/lib/familyUnits";
 
 /**
  * Place counting and waitlist promotion for individual registrations
@@ -57,40 +58,76 @@ export async function onlineShareFullTx(tx: Prisma.TransactionClient, event: Pla
 }
 
 /**
- * After a confirmed place was freed (a cancellation, or an undone walk-in),
- * confirm the oldest waitlisted registration, but only when there is really
- * room for it: a capacity override at the door can leave an event over
+ * After confirmed places were freed (a cancellation, or an undone walk-in),
+ * confirm waitlisted registrations in waitlist order, but only when there is
+ * really room: a capacity override at the door can leave an event over
  * capacity, and in "registration and walk-in" events the online share may be
  * used up while held places are free. Approval-required events never promote
- * automatically. Queues the approval email; returns the promoted id so the
- * caller can raise its webhook after commit.
+ * automatically.
+ *
+ * A family (a parent and the children they registered, lib/familyUnits.ts)
+ * moves as one unit and only when every member fits; a family that doesn't
+ * fit is passed over for the next unit that does, so a freed place is never
+ * left empty. Units are promoted until `freed` places are used (at least the
+ * first unit that fits, when more places are free than were freed, so a
+ * family waiting behind a raised capacity gets in as a whole). One status
+ * email per family goes to the parent, listing the children. Returns the
+ * promoted ids so the caller can raise their webhooks after commit.
  */
-export async function promoteOldestWaitlistedTx(
+export async function promoteWaitlistedTx(
   tx: Prisma.TransactionClient,
   target: { eventId: string } | { eventInstanceId: string },
   eventTitle: string,
-): Promise<string | null> {
+  freed = 1,
+): Promise<string[]> {
+  let left: number;
   if ("eventId" in target) {
     const event = await tx.event.findUnique({ where: { id: target.eventId }, select: { id: true, privacyType: true, ...onlinePlacesEventSelect } });
-    if (!event || event.privacyType === EventPrivacyType.APPROVAL_REQUIRED) return null;
-    if (!(await hasOnlinePlaceTx(tx, event))) return null;
+    if (!event || event.privacyType === EventPrivacyType.APPROVAL_REQUIRED) return [];
+    if (event.capacity == null) left = Number.POSITIVE_INFINITY;
+    else left = onlinePlacesLeft(event, await countEventPlacesTx(tx, event.id)) ?? Number.POSITIVE_INFINITY;
   } else {
     const instance = await tx.eventInstance.findUnique({ where: { id: target.eventInstanceId }, select: { series: { select: { capacity: true, privacyType: true } } } });
-    if (!instance || instance.series.privacyType === EventPrivacyType.APPROVAL_REQUIRED) return null;
+    if (!instance || instance.series.privacyType === EventPrivacyType.APPROVAL_REQUIRED) return [];
     const capacity = instance.series.capacity;
-    if (capacity != null && (await tx.rSVP.count({ where: { ...target, status: RsvpStatus.CONFIRMED, ...takesCapacity } })) >= capacity) return null;
+    left = capacity == null ? Number.POSITIVE_INFINITY : capacity - (await tx.rSVP.count({ where: { ...target, status: RsvpStatus.CONFIRMED, ...takesCapacity } }));
   }
-  const next = await tx.rSVP.findFirst({
-    where: { ...target, status: RsvpStatus.WAITLISTED },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, checkInToken: true, guestEmail: true, user: { select: { email: true } } },
+  if (left <= 0 || freed <= 0) return [];
+  const promotedIds: string[] = [];
+  for (const unit of await waitingFamiliesTx(tx, target)) {
+    if (promotedIds.length >= freed) break;
+    if (unit.length > left) continue;
+    const ids = unit.map((member) => member.id);
+    const promoted = await tx.rSVP.updateMany({ where: { id: { in: ids }, status: RsvpStatus.WAITLISTED }, data: { status: RsvpStatus.CONFIRMED } });
+    if (promoted.count !== ids.length) throw new Error("Waitlist changed during promotion.");
+    left -= unit.length;
+    promotedIds.push(...ids);
+    await notifyFamilyStatusTx(tx, unit, { eventTitle, approved: true });
+  }
+  return promotedIds;
+}
+
+/**
+ * One status email for a family (or a single registration): to the parent's
+ * address, about the first member's ticket, listing the others. Approved
+ * emails carry each ticket; declined ones name each person.
+ */
+export async function notifyFamilyStatusTx(
+  tx: Prisma.TransactionClient,
+  members: readonly FamilyMember[],
+  params: { eventTitle: string; approved: boolean },
+): Promise<void> {
+  const [first, ...others] = members;
+  if (!first) return;
+  const to = memberEmail(first);
+  if (!to) return;
+  await enqueueRsvpStatusNotification(tx, {
+    to,
+    eventTitle: params.eventTitle,
+    approved: params.approved,
+    ...(params.approved ? { checkInToken: first.checkInToken } : { recipientName: first.guardianName?.trim() || memberName(first), checkInToken: first.checkInToken }),
+    ...(others.length > 0 ? { children: others.map((member) => member.checkInToken) } : {}),
   });
-  if (!next) return null;
-  const promoted = await tx.rSVP.updateMany({ where: { id: next.id, status: RsvpStatus.WAITLISTED }, data: { status: RsvpStatus.CONFIRMED } });
-  if (promoted.count !== 1) return null;
-  const to = next.user?.email?.trim() || next.guestEmail;
-  if (to) await enqueueRsvpStatusNotification(tx, { to, eventTitle, approved: true, checkInToken: next.checkInToken });
-  return next.id;
 }
 
 /** Whether an undone walk-in should move the waitlist: not for walk-in only events, where the place is for the door. */

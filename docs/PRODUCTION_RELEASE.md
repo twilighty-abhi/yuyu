@@ -750,3 +750,65 @@ if they really are invalid. A cleared image simply disappears from its page.
 - **Rollback.** The previous release's Prisma client never selects the
   column, so an image-only rollback keeps working: a delay shows on every
   occurrence of the series again, as before. The column can stay.
+
+### `20270104000000_parent_child_registration`
+
+- **What it adds.** Parents registering their own children in one form
+  ([Features](FEATURES.md), "Registering children";
+  [Event groups](EVENT_GROUPS.md#registering-children)):
+  `Event.allowChildren` and `EventGroup.allowChildren` (default `false`),
+  `Event.maxChildrenPerRegistration` and
+  `EventGroup.maxChildrenPerRegistration` (default 3, CHECKs
+  `Event_max_children_range` and `EventGroup_max_children_range`, 1–10),
+  nullable `Pass.age` (CHECK `Pass_age_range`, 0–24), `Pass.isChild`
+  (default `false`), nullable `RSVP.guardianRsvpId` (foreign key to `RSVP`
+  with `ON DELETE SET NULL`, index `RSVP_guardianRsvpId_idx`, CHECK
+  `RSVP_guardian_child_key`: only a `child:%` attendee key may point at a
+  parent's registration), and the nullable child snapshot and consent record
+  `RSVP.guardianName`, `guardianEmail`, `guardianConsentAt` and
+  `guardianConsentVersion` (CHECK `RSVP_child_guardian_recorded`: every
+  `child:%` registration has the parent's email and the consent time and
+  version). No enum changes. No existing row changes: every event and group
+  keeps children off, every pass `isChild` false
+  until an organiser turns it on, and `EventGroup.maxPeoplePerBooking` keeps
+  its value as a legacy column (no longer shown or accepted for new
+  bookings; bookings made with it keep working).
+- **Locks.** `ALTER TABLE` on `Event`, `EventGroup`, `Pass` and `RSVP` takes
+  ACCESS EXCLUSIVE on each, held until commit through the CHECK validations
+  (one scan of each table, two of `RSVP` for its two CHECKs); the new columns have constant defaults or none,
+  so nothing is rewritten. The `RSVP` index is built inside the same
+  transaction with one scan of `RSVP`. Registration and check-in wait for
+  the migration: run it outside doors-open hours and follow the lock
+  checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Outbox.** No new email kind. The `rsvp-confirmation` payload gains an
+  optional `children` list of ticket tokens and an optional
+  `childrenNotAdded` count, and the `rsvp-status` payload an optional
+  `children` list; a worker of the previous release ignores them while both
+  releases run (it sends the parent's ticket alone, and no "children were
+  not added" note).
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working, with these effects: the
+  children options disappear from the forms and dashboards (registrations
+  with children are no longer accepted), the group page shows the old
+  layout and offers **Me and others** again where `maxPeoplePerBooking` is
+  above 1, and children already registered stay as ordinary registrations
+  and passes (single-event children keep their `child:` keys and tickets;
+  their parent link is not shown). Families stop moving as one unit: the
+  previous release promotes, approves and cancels one registration at a
+  time, so a family can be split after a rollback (a parent's cancellation
+  no longer takes the children along). The previous release's organiser
+  **Edit registration** rebuilds a guest's `attendeeKey` from the email, which
+  the `RSVP_guardian_child_key` and `RSVP_child_guardian_recorded` CHECKs
+  refuse on a child's row (or it collides with the parent's key), so editing
+  a child's registration fails until rolling forward. To see what uses it
+  first:
+
+  ```sql
+  SELECT count(*) FROM "Event" WHERE "allowChildren";
+  SELECT count(*) FROM "EventGroup" WHERE "allowChildren";
+  SELECT count(*) FROM "RSVP" WHERE "attendeeKey" LIKE 'child:%';
+  SELECT count(*) FROM "Pass" WHERE "isChild";
+  ```
+
+  The columns can stay; rolling forward picks the settings up again.

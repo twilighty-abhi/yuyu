@@ -35,7 +35,8 @@ async function makeGroup(): Promise<EventGroup> {
       endDateTime: new Date("2035-04-05T00:00:00.000Z"),
       timezone: "UTC",
       isPublished: true,
-      maxPeoplePerBooking: 3,
+      allowChildren: true,
+      maxChildrenPerRegistration: 2,
     },
   });
 }
@@ -68,6 +69,7 @@ async function book(group: EventGroup, event: Event, label: string, people = 1) 
     contactName: `${label} Contact`,
     contactEmail: `${label}-${sequence}-${suffix}@example.test`,
     bookingAnswers: {},
+    guardianConsent: people > 1,
     people: Array.from({ length: people }, (_, i) => ({ name: `${label} Person ${i + 1}`, eventIds: [event.id], answers: {} })),
   }, { userId: null });
   if (!result.ok) throw new Error(result.error);

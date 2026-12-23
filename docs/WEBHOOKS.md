@@ -23,7 +23,7 @@ Creating, editing, rotating, enabling, disabling, deleting and automatic disabli
 
 | Type | Sent when |
 | --- | --- |
-| `registration.created` | Someone registers (any status: confirmed, waitlisted, or pending approval), or an organiser adds a guest. A booking through an [event group](EVENT_GROUPS.md) sends one per event it registers a pass for, as does adding events from the booking's manage page; the payload never identifies the pass, the booking or its contact |
+| `registration.created` | Someone registers (any status: confirmed, waitlisted, or pending approval), or an organiser adds a guest. A booking through an [event group](EVENT_GROUPS.md) sends one per event it registers a pass for, as does adding events from the booking's manage page; the payload never identifies the pass, the booking or its contact. A parent registering their children ([Features](FEATURES.md), "Registering children") sends one per person; children appear as ordinary registrations with no child marker, and a family moving together (waitlist, approval, cancellation) sends one status change per person |
 | `registration.status_changed` | A registration is approved, declined (`REJECTED`), re-accepted, promoted from the waitlist (by an organiser or automatically after a cancellation), cancelled by the attendee (`CANCELLED`), removed by an organiser (`REMOVED`), or restored with **Undo**. On team events, whole-team changes send one event per member (`docs/TEAMS.md`) |
 | `checkin.created` | An attendee is checked in at the entrance (desk, scan, door station, offline sync, or the mobile app) |
 | `checkin.undone` | An entrance check-in is undone |

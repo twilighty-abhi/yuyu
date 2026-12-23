@@ -56,7 +56,9 @@ async function makeGroup(organisation = organisationId) {
       endDateTime: new Date(Date.now() + 72 * 3_600_000),
       timezone: "UTC",
       isPublished: true,
-      maxPeoplePerBooking: 6,
+      // A parent and their children book together (docs/EVENT_GROUPS.md, "Registering children").
+      allowChildren: true,
+      maxChildrenPerRegistration: 10,
     },
   });
 }

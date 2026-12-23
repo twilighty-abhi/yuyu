@@ -106,6 +106,8 @@ export default async function TicketPage({ params }: Props) {
     where: { checkInToken: safeToken },
     include: {
       user: { select: { name: true } },
+      // A parent's children registered with them (docs/FEATURES.md, "Registering children"): cancelling this ticket cancels theirs too.
+      childRsvps: { where: { status: { not: "REJECTED" } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
       event: {
         select: {
           title: true,
@@ -422,7 +424,7 @@ export default async function TicketPage({ params }: Props) {
 
         {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !isCrew ? (
           <HideAfterLiveCheckIn>
-            <CancelRsvpButton checkInToken={rsvp.checkInToken} eventPageHref={eventPageHref} />
+            <CancelRsvpButton checkInToken={rsvp.checkInToken} eventPageHref={eventPageHref} childNames={rsvp.childRsvps.map((child) => child.guestName ?? "Your child")} />
           </HideAfterLiveCheckIn>
         ) : null}
       </div>

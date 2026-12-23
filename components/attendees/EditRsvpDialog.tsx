@@ -48,13 +48,17 @@ export function EditRsvpDialog(props: {
 }) {
   const {
     attendee,
-    fields,
     organisationSlug,
     eventId,
     eventInstanceId,
     onClose,
     onUpdated,
   } = props;
+  // A child a parent registered has no answers of their own: the form's
+  // questions are the parent's (docs/FEATURES.md, "Registering children"), and
+  // the server ignores answers sent for a child.
+  const childRow = attendee.isChild === true;
+  const fields = childRow ? [] : props.fields;
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +138,13 @@ export function EditRsvpDialog(props: {
               </div>
             </>
           )}
-          <RegistrationQuestions controller={questions} className="gap-4" />
+          {childRow ? (
+            <p className="text-caption text-ink-muted">
+              {attendee.childOf ? `Child of ${attendee.childOf.name}. ` : ""}Questions are answered by the parent; children have no answers.
+            </p>
+          ) : (
+            <RegistrationQuestions controller={questions} className="gap-4" />
+          )}
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={onClose} disabled={pending}>Cancel</Button>

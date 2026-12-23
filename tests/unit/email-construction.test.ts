@@ -39,6 +39,28 @@ describe("email construction", () => {
     expect(message.html).not.toContain('href="https://events.test/join/token?one=1&two=2"');
   });
 
+  it("lists every child's ticket in the parent's one confirmation, escaping names", async () => {
+    await sendRSVPConfirmation({
+      to: "parent@example.test",
+      eventTitle: "Family workshop",
+      status: RsvpStatus.CONFIRMED,
+      checkInToken: "parent-token",
+      recipientName: "Priya",
+      children: [
+        { name: "Kiran <b>", status: RsvpStatus.CONFIRMED, checkInToken: "kid-one" },
+        { name: "Meera", status: RsvpStatus.CONFIRMED, checkInToken: "kid-two" },
+      ],
+    });
+    const message = mocks.sendMail.mock.calls[0]?.[0];
+    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    expect(message.html).toContain("Your children's tickets");
+    expect(message.html).toContain("Kiran &lt;b&gt;");
+    expect(message.html).toContain("/ticket/kid-one");
+    expect(message.html).toContain("/ticket/kid-two");
+    expect(message.text).toContain("Meera (Confirmed): ");
+    expect(message.text).toContain("/ticket/kid-two");
+  });
+
   it("attaches a portable calendar invite to confirmed RSVP emails", async () => {
     await sendRSVPConfirmation({
       to: "person@example.test",

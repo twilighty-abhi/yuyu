@@ -13,6 +13,7 @@ import { RadioCard, RadioGroup } from "@/components/ui/choice";
 import { Callout } from "@/components/ui/display";
 import { Field, Textarea } from "@/components/ui/field";
 import { DotFace } from "@/components/brand/DotFace";
+import { namesList } from "@/components/attendees/familyText";
 
 type Saved = { response: AttendanceResponseValue; respondedAt: string | null; note: string };
 
@@ -40,6 +41,11 @@ export type AttendanceReplyFormProps = {
   /** From the email's `?answer=` button; selects an answer but never submits it. */
   preselect: AttendanceResponseValue | null;
   releaseOnDecline: boolean;
+  /**
+   * A parent's children registered with them (docs/FEATURES.md, "Registering
+   * children"): releasing the parent's place releases theirs too.
+   */
+  childNames?: string[];
   closed: AttendanceReplyClosed | null;
   /** The event's (already validated) timezone. */
   timeZone: string;
@@ -52,6 +58,7 @@ export type AttendanceReplyFormProps = {
  */
 export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
   const { token, attendeeName, attendeeEmail, teamName, releaseOnDecline, closed, timeZone } = props;
+  const childNames = props.childNames ?? [];
   const initialSaved: Saved | null = props.initialResponse
     ? { response: props.initialResponse, respondedAt: props.initialRespondedAt, note: props.initialNote }
     : null;
@@ -233,9 +240,15 @@ export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
         </div>
 
         {willRelease ? (
-          <Callout tone="warning" title="Answering No releases your place">
-            Your registration will be cancelled and your place can go to someone else. You can&apos;t take it back from this page.
-          </Callout>
+          childNames.length > 0 ? (
+            <Callout tone="warning" title="Answering No releases your family's places">
+              Your registration and those of {namesList(childNames)}, registered with you, will be cancelled and the places can go to others. You can&apos;t take them back from this page.
+            </Callout>
+          ) : (
+            <Callout tone="warning" title="Answering No releases your place">
+              Your registration will be cancelled and your place can go to someone else. You can&apos;t take it back from this page.
+            </Callout>
+          )
         ) : null}
 
         <Field label="Note for the organisers" optional helperText={`${noteCount}/${ATTENDANCE_NOTE_MAX} characters`}>
@@ -276,7 +289,7 @@ export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
             loading={pending}
             loadingLabel="Sending…"
           >
-            {willRelease ? "Release my place" : "Send my answer"}
+            {willRelease ? (childNames.length > 0 ? "Release our places" : "Release my place") : "Send my answer"}
           </Button>
         </div>
         {!choice ? <p className="text-caption text-ink-muted sm:text-right">Choose Yes or No to send your answer.</p> : null}

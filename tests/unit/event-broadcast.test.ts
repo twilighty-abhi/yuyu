@@ -48,7 +48,7 @@ describe("broadcast audience selection", () => {
     ]);
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { eventId: "event_1", status: { in: ["CONFIRMED"] } },
-      select: { id: true, status: true, guestEmail: true, user: { select: { email: true } } },
+      select: { id: true, status: true, guestEmail: true, attendeeKey: true, user: { select: { email: true } }, pass: { select: { isChild: true } } },
     }));
   });
 

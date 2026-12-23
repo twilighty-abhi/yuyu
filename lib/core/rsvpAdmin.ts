@@ -12,6 +12,9 @@ import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { submitManualGuestRsvpCore } from "@/lib/rsvpCore";
 import { findPersonRegistrationTx, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
+import { isChildAttendeeKey } from "@/lib/childRegistration";
+import { dependentChildrenTx, memberName } from "@/lib/familyUnits";
+import { namesList } from "@/lib/core/rsvpCancel";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasCapacityToRestoreConfirmedRsvp } from "@/lib/rsvpCapacity";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
@@ -94,27 +97,38 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   // Crew name and email live on the crew record (docs/CREW.md).
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
 
-  const formFields = rsvp.event?.registrationForm?.fields ?? [];
+  // A child a parent registered answers no questions (docs/FEATURES.md,
+  // "Registering children"): only the name changes, and no answers are saved.
+  const childRow = isChildAttendeeKey(rsvp.attendeeKey);
+  const formFields = childRow ? [] : rsvp.event?.registrationForm?.fields ?? [];
   const validated = validateAndNormalizeAnswers({
     fields: formFields.map((field) => ({ ...field, options: field.options })),
-    answers: parsed.data.answers as Record<string, unknown>,
+    answers: childRow ? {} : (parsed.data.answers as Record<string, unknown>),
   });
   if ("error" in validated) return { ok: false, error: validated.error };
 
   const guestUpdate = rsvp.userId ? {} : {
     guestName: parsed.data.name?.trim() || rsvp.guestName,
-    guestEmail: parsed.data.guestEmail?.trim().toLowerCase() || rsvp.guestEmail,
+    // A child keeps the parent's email (their tickets go there).
+    guestEmail: childRow ? rsvp.guestEmail : parsed.data.guestEmail?.trim().toLowerCase() || rsvp.guestEmail,
   };
   const guestEmail = "guestEmail" in guestUpdate ? guestUpdate.guestEmail : rsvp.guestEmail;
   try {
     await prisma.$transaction(async (tx) => {
       // A new guest email may not belong to someone already registered here,
       // by account or as a guest (one person, one registration; lib/rsvpCore.ts).
-      if (!rsvp.userId && !rsvp.passId && guestEmail && guestEmail !== rsvp.guestEmail) {
+      // A child a parent registered shares the parent's email and keeps its own key.
+      const child = isChildAttendeeKey(rsvp.attendeeKey);
+      if (!rsvp.userId && !rsvp.passId && !child && guestEmail && guestEmail !== rsvp.guestEmail) {
         const target = rsvp.eventId ? { eventId: rsvp.eventId } : { eventInstanceId: rsvp.eventInstanceId! };
         if (rsvp.eventId) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
         else await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${rsvp.eventInstanceId} FOR UPDATE`;
         if (await findPersonRegistrationTx(tx, target, { email: guestEmail }, rsvp.id)) throw new EmailTakenError();
+      }
+      // A parent's new address is the family's: the children's tickets and
+      // emails follow it (they share the parent's email by design).
+      if (!rsvp.userId && !childRow && "guestEmail" in guestUpdate && guestUpdate.guestEmail && guestUpdate.guestEmail !== rsvp.guestEmail) {
+        await tx.rSVP.updateMany({ where: { guardianRsvpId: rsvp.id }, data: { guestEmail: guestUpdate.guestEmail, guardianEmail: guestUpdate.guestEmail } });
       }
       await tx.rSVP.update({
         where: { id: rsvp.id },
@@ -122,10 +136,11 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
           ...guestUpdate,
           // A pass registration's key is its pass (docs/EVENT_GROUPS.md): people in
           // one booking share the contact's email, so never rebuild it from email.
-          ...(rsvp.userId || rsvp.passId ? {} : { attendeeKey: `guest:${guestEmail}` }),
+          // A child's key is its parent's registration (docs/FEATURES.md, "Registering children").
+          ...(rsvp.userId || rsvp.passId || child ? {} : { attendeeKey: `guest:${guestEmail}` }),
         },
       });
-      await tx.rsvpAnswer.deleteMany({ where: { rsvpId: rsvp.id } });
+      if (!childRow) await tx.rsvpAnswer.deleteMany({ where: { rsvpId: rsvp.id } });
       if (validated.rows.length > 0) {
         await tx.rsvpAnswer.createMany({
           data: validated.rows.map((row) => ({
@@ -153,6 +168,29 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   revalidateRsvpPaths(org.slug, { eventId: rsvp.eventId, eventInstanceId: rsvp.eventInstanceId, eventSlug: rsvp.event?.slug });
   return { ok: true };
 }
+
+/** A child removed with their parent: restored with the parent, pointing at the restored parent. */
+const childSnapshotSchema = z.object({
+  guestEmail: z.string().email().nullable(),
+  guestName: z.string().max(200).nullable(),
+  status: z.nativeEnum(RsvpStatus),
+  attendeeKey: z.string().min(1).max(512),
+  checkInToken: z.string().min(8).max(256),
+  checkedInAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+  passId: z.string().min(1).max(128).nullable().optional(),
+  guardianName: z.string().max(200).nullable().optional(),
+  guardianEmail: z.string().email().nullable().optional(),
+  guardianConsentAt: z.string().datetime().nullable().optional(),
+  guardianConsentVersion: z.string().max(40).nullable().optional(),
+  /** The child's own check-ins, restored with them. */
+  dayCheckIns: dayCheckInSnapshotSchema,
+  listCheckIns: z.array(z.object({
+    listId: z.string().min(1).max(128),
+    checkedInAt: z.string().datetime(),
+    source: z.enum(CHECK_IN_LIST_SOURCES),
+  })).max(MAX_CHECK_IN_LISTS).optional(),
+});
 
 const snapshotSchema = z.object({
   eventId: z.string().min(1).nullable(),
@@ -188,6 +226,15 @@ const snapshotSchema = z.object({
     checkedInAt: z.string().datetime(),
     source: z.enum(CHECK_IN_LIST_SOURCES),
   })).max(MAX_CHECK_IN_LISTS).optional(),
+  /** A child's parent and consent record (docs/FEATURES.md, "Registering children"). */
+  guardianName: z.string().max(200).nullable().optional(),
+  guardianEmail: z.string().email().nullable().optional(),
+  guardianConsentAt: z.string().datetime().nullable().optional(),
+  guardianConsentVersion: z.string().max(40).nullable().optional(),
+  /** The parent registration of a child removed on their own. */
+  guardianRsvpId: z.string().min(1).max(128).nullable().optional(),
+  /** The children removed together with this parent's registration. */
+  children: z.array(childSnapshotSchema).max(20).optional(),
 }).refine(
   (value) => Boolean(value.eventId) !== Boolean(value.eventInstanceId),
   { message: "Invalid RSVP target." },
@@ -236,7 +283,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
   const teamEvent = rsvp.eventId && rsvp.event?.registrationMode === RegistrationMode.TEAM ? rsvp.eventId : null;
 
-  const snapshot: Record<string, unknown> & { teamId?: string | null; submission?: SubmissionSnapshot | null } = {
+  const snapshot: Record<string, unknown> & { teamId?: string | null; submission?: SubmissionSnapshot | null; children?: unknown[] } = {
     eventId: rsvp.eventId,
     eventInstanceId: rsvp.eventInstanceId,
     userId: rsvp.userId,
@@ -250,6 +297,9 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     ...(teamEvent ? { teamId: rsvp.teamId } : {}),
     ...(rsvp.passId ? { passId: rsvp.passId } : {}),
     ...(rsvp.isWalkIn ? { isWalkIn: true } : {}),
+    ...(rsvp.guardianEmail ? { guardianName: rsvp.guardianName, guardianEmail: rsvp.guardianEmail, guardianConsentAt: rsvp.guardianConsentAt?.toISOString() ?? null, guardianConsentVersion: rsvp.guardianConsentVersion } : {}),
+    // A child removed on their own: Undo links them to their parent again (if the parent is still registered here).
+    ...(rsvp.guardianRsvpId ? { guardianRsvpId: rsvp.guardianRsvpId } : {}),
     answers: rsvp.answers.map((answer) => ({
       fieldId: answer.fieldId,
       valueText: answer.valueText,
@@ -266,6 +316,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   };
 
   const promotedWebhooks: RegistrationStatusWebhook[] = [];
+  const removedChildren: Array<{ id: string; status: RsvpStatus; guestName: string | null; createdAt: Date; checkedInAt: Date | null }> = [];
   const undo = await prisma.$transaction(async (tx) => {
     // TEAM events: take the shared Event lock and re-read the team under it,
     // so leadership passes on or an emptied team is deleted (freeing its unit).
@@ -283,6 +334,33 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     } else if (rsvp.eventId) {
       // Same lock order as entrant submission writes (Event, then RSVP).
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
+    }
+    // A parent's registration takes the children registered with it along,
+    // once the organiser has confirmed it; Undo brings the family back.
+    const children = teamEvent ? [] : await dependentChildrenTx(tx, rsvp.id);
+    if (children.length > 0) {
+      if (!parsed.data.withChildren) return { refusal: familyRemoveMessage(children.map(memberName)) };
+      const checkIns = new Map((await tx.rSVP.findMany({
+        where: { id: { in: children.map((child) => child.id) } },
+        select: { id: true, dayCheckIns: dayCheckInSnapshotSelect, checkInListRecords: { select: { listId: true, checkedInAt: true, source: true } } },
+      })).map((row) => [row.id, row]));
+      snapshot.children = children.map((child) => ({
+        guestEmail: child.guestEmail,
+        guestName: child.guestName,
+        status: child.status,
+        attendeeKey: child.attendeeKey,
+        checkInToken: child.checkInToken,
+        checkedInAt: child.checkedInAt?.toISOString() ?? null,
+        createdAt: child.createdAt.toISOString(),
+        ...(child.passId ? { passId: child.passId } : {}),
+        guardianName: child.guardianName,
+        guardianEmail: child.guardianEmail,
+        guardianConsentAt: child.guardianConsentAt?.toISOString() ?? null,
+        guardianConsentVersion: child.guardianConsentVersion,
+        ...(checkIns.get(child.id)?.dayCheckIns.length ? { dayCheckIns: toDayCheckInSnapshot(checkIns.get(child.id)!.dayCheckIns) } : {}),
+        listCheckIns: (checkIns.get(child.id)?.checkInListRecords ?? []).map((record) => ({ listId: record.listId, checkedInAt: record.checkedInAt.toISOString(), source: record.source })),
+      }));
+      payload = snapshot as Prisma.InputJsonValue;
     }
     // A solo registration's project (and its scores) cascades with the RSVP;
     // keep it in the undo snapshot so restoring brings it back.
@@ -302,6 +380,10 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
       },
       select: { id: true },
     });
+    for (const child of children) {
+      await tx.rSVP.delete({ where: { id: child.id } });
+      removedChildren.push({ id: child.id, status: child.status, guestName: child.guestName, createdAt: child.createdAt, checkedInAt: child.checkedInAt });
+    }
     await tx.rSVP.delete({ where: { id: rsvp.id } });
     if (teamEvent && teamId) {
       const settled = await settleTeamAfterMemberLeft(tx, { teamId, eventId: teamEvent, leftRsvpId: rsvp.id });
@@ -313,7 +395,17 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     }
     return created;
   });
+  if ("refusal" in undo) return { ok: false, error: undo.refusal, code: "HAS_CHILDREN" };
 
+  for (const child of removedChildren) {
+    emitWebhookEvent({
+      type: "registration.status_changed",
+      rsvpId: child.id,
+      status: "REMOVED",
+      previousStatus: child.status,
+      snapshot: { id: child.id, eventId: rsvp.eventId, eventInstanceId: rsvp.eventInstanceId, userId: null, guestName: child.guestName, createdAt: child.createdAt, checkedInAt: child.checkedInAt },
+    });
+  }
   emitWebhookEvent({
     type: "registration.status_changed",
     rsvpId: rsvp.id,
@@ -328,8 +420,14 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   return { ok: true, data: { undoId: undo.id } };
 }
 
+class FamilyRestoreRefused extends Error {}
+
+export function familyRemoveMessage(names: readonly string[]): string {
+  return `Removing this registration also removes ${namesList(names)}, registered with it. Confirm to remove the whole family.`;
+}
+
 /** Restore only a short-lived snapshot created by this server for this organiser. */
-export async function restoreRsvpForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
+export async function restoreRsvpForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ restoredWithoutParent: true } | undefined>> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };
   const session = { user: { id: actorUserId } };
   if (await isActionRateLimited("rsvp", session.user.id)) return { ok: false, error: "Too many attendee updates. Try again shortly." };
@@ -374,6 +472,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
   if (!targetExists) return { ok: false, error: "The original event no longer exists." };
 
   let restoredId: string;
+  let restoredAlone = false;
   let refusal = "This RSVP cannot be restored because the event is now at capacity.";
   try {
     const restored = await prisma.$transaction(async (tx) => {
@@ -416,15 +515,25 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
         }
         status = team.status;
         teamId = team.id;
-      } else if (snapshot.data.status === RsvpStatus.CONFIRMED) {
+      } else {
+        // A family comes back whole or not at all.
+        const places = [snapshot.data.status, ...(snapshot.data.children ?? []).map((child) => child.status)].filter((status) => status === RsvpStatus.CONFIRMED).length;
         const target = snapshot.data.eventId ? { eventId: snapshot.data.eventId } : { eventInstanceId: snapshot.data.eventInstanceId! };
-        if (!(await hasCapacityToRestoreConfirmedRsvp(tx, target, { walkIn: Boolean(snapshot.data.passId && snapshot.data.isWalkIn) }))) return null;
+        if (places > 0 && !(await hasCapacityToRestoreConfirmedRsvp(tx, target, { walkIn: Boolean(snapshot.data.passId && snapshot.data.isWalkIn), places }))) return null;
       }
+      // A child removed alone goes back under their parent when the parent is
+      // still registered for this event; otherwise they come back on their own,
+      // keeping the parent's name, email and consent recorded on the child.
+      const parentLink = snapshot.data.guardianRsvpId && snapshot.data.eventId
+        ? await tx.rSVP.findFirst({ where: { id: snapshot.data.guardianRsvpId, eventId: snapshot.data.eventId }, select: { id: true } })
+        : null;
+      if (snapshot.data.guardianRsvpId && !parentLink) restoredAlone = true;
       const created = await tx.rSVP.create({
         data: {
           eventId: snapshot.data.eventId,
           eventInstanceId: snapshot.data.eventInstanceId,
           userId: snapshot.data.userId,
+          ...(parentLink ? { guardianRsvpId: parentLink.id } : {}),
           guestEmail: snapshot.data.guestEmail,
           guestName: snapshot.data.guestName,
           status,
@@ -435,6 +544,12 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           checkInToken: snapshot.data.checkInToken,
           checkedInAt: snapshot.data.checkedInAt ? new Date(snapshot.data.checkedInAt) : null,
           createdAt: new Date(snapshot.data.createdAt),
+          ...(snapshot.data.guardianEmail ? {
+            guardianName: snapshot.data.guardianName ?? null,
+            guardianEmail: snapshot.data.guardianEmail,
+            guardianConsentAt: snapshot.data.guardianConsentAt ? new Date(snapshot.data.guardianConsentAt) : null,
+            guardianConsentVersion: snapshot.data.guardianConsentVersion ?? null,
+          } : {}),
           answers: { create: snapshot.data.answers.map((answer) => ({
             fieldId: answer.fieldId,
             valueText: answer.valueText,
@@ -465,12 +580,55 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           skipDuplicates: true,
         });
       }
+      const restoredChildren: Array<{ id: string; status: RsvpStatus }> = [];
+      for (const child of snapshot.data.children ?? []) {
+        if (child.passId && snapshot.data.eventId && (await tx.rSVP.findUnique({ where: { eventId_passId: { eventId: snapshot.data.eventId, passId: child.passId } }, select: { id: true } }))) {
+          refusal = "This family cannot be restored because a child is registered for this event again.";
+          throw new FamilyRestoreRefused();
+        }
+        restoredChildren.push(await tx.rSVP.create({
+          data: {
+            eventId: snapshot.data.eventId,
+            eventInstanceId: snapshot.data.eventInstanceId,
+            userId: null,
+            guestEmail: child.guestEmail,
+            guestName: child.guestName,
+            status: child.status,
+            attendeeKey: child.attendeeKey,
+            checkInToken: child.checkInToken,
+            checkedInAt: child.checkedInAt ? new Date(child.checkedInAt) : null,
+            createdAt: new Date(child.createdAt),
+            ...(child.passId ? { passId: child.passId } : { guardianRsvpId: created.id }),
+            ...(child.guardianEmail ? {
+              guardianName: child.guardianName ?? null,
+              guardianEmail: child.guardianEmail,
+              guardianConsentAt: child.guardianConsentAt ? new Date(child.guardianConsentAt) : null,
+              guardianConsentVersion: child.guardianConsentVersion ?? null,
+            } : {}),
+          },
+          select: { id: true, status: true },
+        }));
+        const restoredChild = restoredChildren.at(-1)!;
+        if (snapshot.data.eventId) await restoreDayCheckInsTx(tx, [{ rsvpId: restoredChild.id, eventId: snapshot.data.eventId, snapshot: child.dayCheckIns }]);
+        if (snapshot.data.eventId && child.listCheckIns?.length) {
+          const lists = await tx.checkInList.findMany({ where: { eventId: snapshot.data.eventId, id: { in: child.listCheckIns.map((entry) => entry.listId) } }, select: { id: true } });
+          const live = new Set(lists.map((list) => list.id));
+          await tx.checkInListRecord.createMany({
+            data: child.listCheckIns.filter((entry) => live.has(entry.listId)).map((entry) => ({ listId: entry.listId, rsvpId: restoredChild.id, source: entry.source, checkedInAt: new Date(entry.checkedInAt) })),
+            skipDuplicates: true,
+          });
+        }
+      }
       await tx.rsvpDeletionUndo.delete({ where: { id: undo.id } });
-      return created;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { ...created, restoredChildren };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }).catch((error: unknown) => {
+      if (error instanceof FamilyRestoreRefused) return null;
+      throw error;
+    });
     if (!restored) return { ok: false, error: refusal };
     restoredId = restored.id;
     emitWebhookEvent({ type: "registration.status_changed", rsvpId: restored.id, status: restored.status, previousStatus: "REMOVED" });
+    for (const child of restored.restoredChildren) emitWebhookEvent({ type: "registration.status_changed", rsvpId: child.id, status: child.status, previousStatus: "REMOVED" });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "P2002") {
       return { ok: false, error: "This RSVP can no longer be restored because a conflicting registration exists." };
@@ -488,5 +646,6 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
     eventSlug,
   });
   await recordAuditEvent({ action: "RSVP_RESTORED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: restoredId });
-  return { ok: true };
+  // The parent is no longer registered: the child came back on their own (the UI says so).
+  return restoredAlone ? { ok: true, data: { restoredWithoutParent: true } } : { ok: true };
 }

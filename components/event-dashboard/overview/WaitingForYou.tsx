@@ -85,15 +85,15 @@ export function WaitingForYou({
                 <span className="flex min-w-0 flex-[1_1_160px] flex-col">
                   <span className="truncate font-semibold text-ink" title={request.name}>{request.name}</span>
                   <span className="text-caption text-ink-muted">
-                    {request.kind === "team" ? `Team of ${request.size ?? 0} · asked to join` : "Asked to join"} · {midSentence(formatRelativeTime(request.createdAt, timeZone, now))}
+                    {request.kind === "team" ? `Team of ${request.size ?? 0} · asked to join` : request.familySize ? `Family of ${request.familySize} · asked to join` : "Asked to join"} · {midSentence(formatRelativeTime(request.createdAt, timeZone, now))}
                   </span>
                 </span>
                 <span className="flex items-center gap-1">
-                  <Button size="sm" variant="secondary" disabled={pending} loading={busy} loadingLabel="Approving…" aria-label={`Approve ${request.name}`} onClick={() => run(request, "approve", `${request.name} approved`)}>
-                    Approve
+                  <Button size="sm" variant="secondary" disabled={pending} loading={busy} loadingLabel="Approving…" aria-label={request.familySize ? `Approve ${request.name}'s family` : `Approve ${request.name}`} onClick={() => run(request, "approve", request.familySize ? `${request.name}'s family approved` : `${request.name} approved`)}>
+                    {request.familySize ? "Approve family" : "Approve"}
                   </Button>
-                  <Button size="sm" variant="dangerQuiet" disabled={pending} aria-label={`Decline ${request.name}`} onClick={() => setDeclining(request)}>
-                    Decline
+                  <Button size="sm" variant="dangerQuiet" disabled={pending} aria-label={request.familySize ? `Decline ${request.name}'s family` : `Decline ${request.name}`} onClick={() => setDeclining(request)}>
+                    {request.familySize ? "Decline family" : "Decline"}
                   </Button>
                 </span>
               </li>
@@ -106,7 +106,13 @@ export function WaitingForYou({
       <ConfirmationDialog
         open={declining != null}
         title="Decline this request?"
-        message={declining?.kind === "team" ? `Everyone in ${declining.name} will be told they don't have a place.` : `${declining?.name ?? "This guest"} will not get a place at this event.`}
+        message={
+          declining?.kind === "team"
+            ? `Everyone in ${declining.name} will be told they don't have a place.`
+            : declining?.familySize
+              ? `${declining.name} and the ${declining.familySize - 1 === 1 ? "child" : `${declining.familySize - 1} children`} registered with them will not get places at this event.`
+              : `${declining?.name ?? "This guest"} will not get a place at this event.`
+        }
         confirmLabel="Decline"
         loading={pending}
         onCancel={() => setDeclining(null)}

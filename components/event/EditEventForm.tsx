@@ -215,6 +215,8 @@ export function EditEventForm(props: {
         teamMinSize: String(fd.get("teamMinSize") ?? ""),
         teamMaxSize: String(fd.get("teamMaxSize") ?? ""),
         soloPolicy: String(fd.get("soloPolicy") ?? ""),
+        allowChildren: String(fd.get("allowChildren") ?? ""),
+        maxChildrenPerRegistration: String(fd.get("maxChildrenPerRegistration") ?? ""),
       });
       if (!res.ok) {
         setError(res.error);
@@ -387,6 +389,7 @@ export function EditEventForm(props: {
             }}
             teamModeLocked={(registrations?.total ?? 0) > 0}
             inEventGroup={event.eventGroupId != null}
+            initialChildren={{ allowChildren: event.allowChildren, maxChildrenPerRegistration: event.maxChildrenPerRegistration }}
             largestTeam={registrations?.largestTeam ?? 0}
           />
         </FormCard>

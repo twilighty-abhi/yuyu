@@ -3,11 +3,13 @@ import { EventGroupRole, EventPrivacyType, EventStatus, GroupQuestionScope, Regi
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 /*
- * Registering others, task 2B (docs/EVENT_GROUPS.md, "Registering others"):
- * one contact books several people, each with their own pass and places;
- * a booking is never split across places and never goes over capacity under
- * races; cancelling one person or the whole booking; print links; tenant
- * isolation. Groups left at one person per booking behave as before.
+ * Registering children (docs/EVENT_GROUPS.md, "Registering children"): a
+ * parent registers themself and their own children in one booking, each
+ * child with their own pass and places; a booking is never split across
+ * places and never goes over capacity under races; cancelling one person or
+ * the whole booking; print links; tenant isolation. Other adults ("Me and
+ * others") are no longer accepted for new bookings, but bookings made that
+ * way earlier keep working.
  */
 
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
@@ -18,6 +20,7 @@ import { prisma } from "@/lib/db";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { bookGroupPasses, cancelManyWithManageToken, getManageView, getPrintPasses } from "@/lib/core/groupPasses";
 import { parsePassPrintTokens, passPrintPath } from "@/lib/passPaths";
+import { generatePassManageToken, generateScanCode, generateViewToken } from "@/lib/passTokens";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
 const orgSlug = `others-${suffix}`;
@@ -32,7 +35,7 @@ function email(label: string) {
   return `${label}-${sequence}-${suffix}@example.test`;
 }
 
-async function makeGroup(options: Partial<Pick<EventGroup, "maxPeoplePerBooking" | "collectMinorDetails" | "activitiesNeedMainEntry">> & { organisationId?: string } = {}) {
+async function makeGroup(options: Partial<Pick<EventGroup, "maxPeoplePerBooking" | "allowChildren" | "maxChildrenPerRegistration" | "collectMinorDetails" | "minorAgeLimit" | "activitiesNeedMainEntry">> & { organisationId?: string } = {}) {
   sequence += 1;
   return prisma.eventGroup.create({
     data: {
@@ -43,8 +46,11 @@ async function makeGroup(options: Partial<Pick<EventGroup, "maxPeoplePerBooking"
       endDateTime: new Date("2035-05-03T00:00:00.000Z"),
       timezone: "UTC",
       isPublished: true,
-      maxPeoplePerBooking: options.maxPeoplePerBooking ?? 6,
+      maxPeoplePerBooking: options.maxPeoplePerBooking ?? 1,
+      allowChildren: options.allowChildren ?? true,
+      maxChildrenPerRegistration: options.maxChildrenPerRegistration ?? 5,
       collectMinorDetails: options.collectMinorDetails ?? false,
+      minorAgeLimit: options.minorAgeLimit ?? 18,
       activitiesNeedMainEntry: options.activitiesNeedMainEntry ?? false,
     },
   });
@@ -71,7 +77,8 @@ async function makeEvent(group: EventGroup, options: { role?: EventGroupRole; ca
   });
 }
 
-type Person = { name: string; eventIds: string[]; answers?: Record<string, unknown>; isMinor?: boolean; guardianName?: string; guardianPhone?: string };
+/** The first person is the parent (the contact); everyone after is their child. */
+type Person = { name: string; eventIds: string[]; answers?: Record<string, unknown>; isMinor?: boolean; guardianName?: string; guardianPhone?: string; age?: number };
 
 function input(group: EventGroup, people: Person[], extra: Record<string, unknown> = {}) {
   return {
@@ -81,6 +88,8 @@ function input(group: EventGroup, people: Person[], extra: Record<string, unknow
     contactEmail: email("contact"),
     bookingAnswers: {},
     people: people.map((person) => ({ answers: {}, ...person })),
+    // The parent agrees once for their children.
+    guardianConsent: people.length > 1,
     ...extra,
   };
 }
@@ -100,7 +109,7 @@ async function bookingOf(group: EventGroup, contactEmail: string) {
 
 const confirmedAt = (eventId: string) => prisma.rSVP.count({ where: { eventId, status: RsvpStatus.CONFIRMED } });
 
-describe.sequential("registering others in an event group", () => {
+describe.sequential("registering children in an event group", () => {
   beforeAll(async () => {
     const [org, otherOrg] = await Promise.all([
       prisma.organisation.create({ data: { name: `Others ${suffix}`, slug: orgSlug } }),
@@ -118,7 +127,7 @@ describe.sequential("registering others in an event group", () => {
     await prisma.$disconnect();
   });
 
-  it("gives three people three passes, three QR codes and their own places, in one email", async () => {
+  it("gives a parent and two children three passes, three QR codes and their own places, in one email", async () => {
     const group = await makeGroup();
     const day = await makeEvent(group, { role: EventGroupRole.MAIN_ENTRY, capacity: 10 });
     const robots = await makeEvent(group, { capacity: 5 });
@@ -150,6 +159,9 @@ describe.sequential("registering others in an event group", () => {
     }
     expect(stored.passes.map((pass) => pass.rsvps.map((rsvp) => rsvp.eventId).sort())).toEqual([[day.id, robots.id].sort(), [day.id, robots.id].sort(), [day.id, painting.id].sort()]);
     expect(stored.answers.filter((row) => row.passId === null && row.fieldId === phone.id)).toHaveLength(1);
+    // Children are minors with the parent as their guardian; the parent agreed once.
+    expect(stored.passes.map((pass) => [pass.isMinor, pass.guardianName, pass.age])).toEqual([[false, null, null], [true, "Asha Rao", null], [true, "Asha Rao", null]]);
+    expect(stored.guardianConsentAt).not.toBeNull();
     expect(await confirmedAt(day.id)).toBe(3);
     expect(await confirmedAt(robots.id)).toBe(2);
     expect(await confirmedAt(painting.id)).toBe(1);
@@ -157,22 +169,27 @@ describe.sequential("registering others in an event group", () => {
     expect(emails.filter((row) => (row.payload as { bookingId: string }).bookingId === stored.id)).toHaveLength(1);
   });
 
-  it("refuses more people than the group allows, and the same person twice, saving nothing", async () => {
-    const group = await makeGroup({ maxPeoplePerBooking: 2 });
+  it("refuses more children than the group allows, a child with the parent's name, the same child twice and no consent, saving nothing", async () => {
+    const group = await makeGroup({ maxChildrenPerRegistration: 2 });
     const event = await makeEvent(group);
-    const tooMany = input(group, [{ name: "A One", eventIds: [event.id] }, { name: "B Two", eventIds: [event.id] }, { name: "C Three", eventIds: [event.id] }]);
-    expect(await bookGroupPasses(tooMany, { userId: null })).toMatchObject({ ok: false, error: "Register at most 2 people in one booking." });
-    const twice = input(group, [{ name: "Dev Kumar", eventIds: [event.id] }, { name: "  dev   KUMAR ", eventIds: [event.id] }]);
-    expect(await bookGroupPasses(twice, { userId: null })).toMatchObject({ ok: false });
+    const tooMany = input(group, [{ name: "A One", eventIds: [event.id] }, { name: "B Two", eventIds: [event.id] }, { name: "C Three", eventIds: [event.id] }, { name: "D Four", eventIds: [event.id] }]);
+    expect(await bookGroupPasses(tooMany, { userId: null })).toMatchObject({ ok: false, error: "Register at most 2 children with you." });
+    const parentAgain = input(group, [{ name: "Dev Kumar", eventIds: [event.id] }, { name: "  dev   KUMAR ", eventIds: [event.id] }]);
+    expect(await bookGroupPasses(parentAgain, { userId: null })).toMatchObject({ ok: false, error: "dev   KUMAR is your name. Add each child with their own name." });
+    const childTwice = input(group, [{ name: "Eli Parent", eventIds: [event.id] }, { name: "Fin Kid", eventIds: [event.id] }, { name: "fin kid", eventIds: [event.id] }]);
+    expect(await bookGroupPasses(childTwice, { userId: null })).toMatchObject({ ok: false, error: "fin kid is in this registration twice. Each child needs their own name." });
+    const noConsent = input(group, [{ name: "Gia Parent", eventIds: [event.id] }, { name: "Hal Kid", eventIds: [event.id] }], { guardianConsent: false });
+    expect(await bookGroupPasses(noConsent, { userId: null })).toMatchObject({ ok: false, error: "Agree to registering your children before you register." });
     expect(await prisma.passBooking.count({ where: { eventGroupId: group.id } })).toBe(0);
     expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(0);
   });
 
-  it("keeps one-person groups exactly as before", async () => {
-    const group = await makeGroup({ maxPeoplePerBooking: 1 });
+  it("with children off, registers one person at a time, also on a group that used to allow \"Me and others\"", async () => {
+    const group = await makeGroup({ allowChildren: false, maxPeoplePerBooking: 6 });
     const event = await makeEvent(group, { capacity: 1 });
     const two = input(group, [{ name: "A One", eventIds: [event.id] }, { name: "B Two", eventIds: [event.id] }]);
     expect(await bookGroupPasses(two, { userId: null })).toMatchObject({ ok: false, error: "Register one person at a time." });
+    expect(await prisma.passBooking.count({ where: { eventGroupId: group.id } })).toBe(0);
     const one = await bookGroupPasses(input(group, [{ name: "A One", eventIds: [event.id] }]), { userId: null });
     expect(one).toMatchObject({ ok: true, data: { kind: "created", waitlisted: [] } });
     const late = await bookGroupPasses(input(group, [{ name: "B Two", eventIds: [event.id] }]), { userId: null });
@@ -246,21 +263,43 @@ describe.sequential("registering others in an event group", () => {
     expect(await prisma.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.WAITLISTED } })).toBe(6);
   });
 
-  it("asks guardian details per person and consent once when any person is a minor", async () => {
-    const group = await makeGroup({ collectMinorDetails: true });
+  it("with minor details on, asks each child's age (under the limit) and the parent's phone once", async () => {
+    const group = await makeGroup({ collectMinorDetails: true, minorAgeLimit: 16 });
     const event = await makeEvent(group);
-    const people: Person[] = [
-      { name: "Parent Person", eventIds: [event.id], isMinor: false },
-      { name: "Kid Person", eventIds: [event.id], isMinor: true, guardianName: "Parent Person", guardianPhone: "+44 7700 900123" },
-    ];
-    expect(await bookGroupPasses(input(group, people), { userId: null })).toMatchObject({ ok: false, error: "A parent or guardian must agree before a minor can be registered." });
-    const missing = input(group, [people[0]!, { name: "Other Kid", eventIds: [event.id], isMinor: true }], { guardianConsent: true });
-    expect(await bookGroupPasses(missing, { userId: null })).toMatchObject({ ok: false, error: "Enter the name of Other Kid's parent or guardian." });
-    const ok = input(group, people, { guardianConsent: true });
+    const parent: Person = { name: "Parent Person", eventIds: [event.id], isMinor: false };
+    const phone = { guardianPhone: "+44 7700 900123" };
+    expect(await bookGroupPasses(input(group, [parent, { name: "Kid Person", eventIds: [event.id] }], phone), { userId: null })).toMatchObject({ ok: false, error: "Enter Kid Person's age." });
+    expect(await bookGroupPasses(input(group, [parent, { name: "Kid Person", eventIds: [event.id], age: 16 }], phone), { userId: null })).toMatchObject({ ok: false, error: "Kid Person is 16: only children under 16 can be registered by a parent. Adults register themselves." });
+    expect(await bookGroupPasses(input(group, [parent, { name: "Kid Person", eventIds: [event.id], age: 9 }]), { userId: null })).toMatchObject({ ok: false, error: "Enter your phone number, with the country code, so the organisers can reach you about your children." });
+    expect(await bookGroupPasses(input(group, [parent, { name: "Kid Person", eventIds: [event.id], age: 9 }], { ...phone, guardianConsent: false }), { userId: null })).toMatchObject({ ok: false, error: "Agree to registering your children before you register." });
+    // A guardian named on the child's entry is ignored: the parent is the guardian.
+    const ok = input(group, [parent, { name: "Kid Person", eventIds: [event.id], age: 9, isMinor: false, guardianName: "Someone Else" }], phone);
     expect(await bookGroupPasses(ok, { userId: null })).toMatchObject({ ok: true });
     const stored = await bookingOf(group, ok.contactEmail);
     expect(stored.guardianConsentAt).not.toBeNull();
-    expect(stored.passes.map((pass) => [pass.isMinor, pass.guardianName])).toEqual([[false, null], [true, "Parent Person"]]);
+    expect(stored.passes.map((pass) => [pass.isMinor, pass.guardianName, pass.guardianPhone, pass.age])).toEqual([[false, null, null, null], [true, "Parent Person", "+447700900123", 9]]);
+  });
+
+  it("keeps bookings made earlier with \"Me and others\" manageable and printable", async () => {
+    const group = await makeGroup({ allowChildren: false, maxPeoplePerBooking: 6 });
+    const event = await makeEvent(group, { capacity: 5 });
+    const waitlisted = await makeEvent(group, { capacity: 1 });
+    const manage = generatePassManageToken();
+    // Two adults booked together before this release (no children, no minors).
+    const booking = await prisma.passBooking.create({ data: { eventGroupId: group.id, contactName: "Old Contact", contactEmail: email("legacy"), manageTokenHash: manage.hash } });
+    const passes = [];
+    for (const [index, name] of ["Old Contact", "Old Friend"].entries()) {
+      const pass = await prisma.pass.create({ data: { bookingId: booking.id, eventGroupId: group.id, name, scanCode: generateScanCode(), viewToken: generateViewToken(), sortOrder: index } });
+      await prisma.rSVP.create({ data: { eventId: event.id, passId: pass.id, attendeeKey: `pass:${pass.id}`, guestEmail: booking.contactEmail, guestName: name, status: RsvpStatus.CONFIRMED } });
+      passes.push(pass);
+    }
+    const view = await getManageView(manage.raw);
+    expect(view?.passes.map((pass) => [pass.name, pass.events.length])).toEqual([["Old Contact", 1], ["Old Friend", 1]]);
+    const printed = await getPrintPasses(passes.map((pass) => pass.viewToken));
+    expect(printed?.map((pass) => pass.name)).toEqual(["Old Contact", "Old Friend"]);
+    expect(await cancelManyWithManageToken(manage.raw, { passId: passes[1]!.id })).toEqual({ ok: true, data: { cancelled: 1, kept: [] } });
+    expect(await confirmedAt(event.id)).toBe(1);
+    expect(await confirmedAt(waitlisted.id)).toBe(0);
   });
 
   it("answers an email that already has a booking without creating anything", async () => {

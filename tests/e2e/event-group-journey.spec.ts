@@ -3,8 +3,8 @@ import bcrypt from "bcryptjs";
 import { EventEntryMode, EventGroupRole, EventPrivacyType, EventStatus, PrismaClient, RsvpStatus } from "@prisma/client";
 import { expect, test, type Browser, type Locator } from "@playwright/test";
 
-// The whole event-group journey (docs/EVENT_GROUPS.md): a contact registers
-// themselves and two others for both days of a two-day group; all three are
+// The whole event-group journey (docs/EVENT_GROUPS.md): a parent registers
+// themself and two children for both days of a two-day group; all three are
 // checked in at the Day 1 door station; one of them walks in to an open
 // activity; Day 2 stays untouched.
 test.describe.configure({ mode: "serial", timeout: 240_000 });
@@ -44,7 +44,7 @@ test.beforeAll(async () => {
   const start = new Date(Date.now() + 2 * 60 * 60 * 1000);
   const hours = (n: number) => new Date(start.getTime() + n * 60 * 60 * 1000);
   const group = await prisma.eventGroup.create({
-    data: { organisationId, title: groupTitle, slug: groupSlug, startDateTime: start, endDateTime: hours(32), timezone: "UTC", isPublished: true, maxPeoplePerBooking: 3 },
+    data: { organisationId, title: groupTitle, slug: groupSlug, startDateTime: start, endDateTime: hours(32), timezone: "UTC", isPublished: true, allowChildren: true, maxChildrenPerRegistration: 3 },
   });
   groupId = group.id;
   const pinHash = await bcrypt.hash(PIN, 10);
@@ -117,7 +117,7 @@ async function scan(page: import("@playwright/test").Page, panel: Locator, code:
 test("a family registers, enters on Day 1, one walks in to an open activity, Day 2 is untouched", async ({ browser }) => {
   const errors: string[] = [];
 
-  // 1. The contact registers themselves and two others for both days.
+  // 1. The parent registers themself and two children for both days.
   const visitor = await newContext(browser);
   const page = await visitor.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
@@ -131,10 +131,9 @@ test("a family registers, enters on Day 1, one walks in to an open activity, Day
 
   await page.goto(`/${orgSlug}/g/${groupSlug}`);
   await expect(page.getByRole("heading", { name: groupTitle })).toBeVisible();
-  const form = page.locator("form").filter({ has: page.getByRole("radio", { name: /^Me and others/ }) });
-  const meAndOthers = form.getByRole("radio", { name: /^Me and others/ });
-  await hydrated(meAndOthers);
-  await meAndOthers.click();
+  const form = page.locator("form").filter({ has: page.getByRole("checkbox", { name: /^I'm also registering my child/ }) });
+  const withChildren = form.getByRole("checkbox", { name: /^I'm also registering my child/ });
+  await hydrated(withChildren);
   const you = form.locator('[data-person="contact"]');
   await you.getByLabel("Name", { exact: true }).fill(contact.name);
   await you.getByLabel("Email", { exact: true }).fill(contact.email);
@@ -142,10 +141,12 @@ test("a family registers, enters on Day 1, one walks in to an open activity, Day
   await you.getByRole("checkbox", { name: new RegExp(day2.title) }).check();
   // The walk-in activity takes no online registration.
   await expect(you.getByRole("checkbox", { name: new RegExp(lab.title) })).toHaveCount(0);
-  await form.getByRole("region", { name: "Person 2" }).getByLabel("Name", { exact: true }).fill(others[0]!);
-  await form.getByRole("button", { name: "Add a person" }).click();
-  await form.getByRole("region", { name: "Person 3" }).getByLabel("Name", { exact: true }).fill(others[1]!);
-  await form.getByRole("button", { name: "Register 3 people" }).click();
+  await withChildren.check();
+  await form.getByRole("region", { name: "Child 1" }).getByLabel("Child's name").fill(others[0]!);
+  await form.getByRole("button", { name: "Add another child" }).click();
+  await form.getByRole("region", { name: "Child 2" }).getByLabel("Child's name").fill(others[1]!);
+  await form.getByRole("checkbox", { name: /I am the parent or guardian/ }).check();
+  await form.getByRole("button", { name: "Register me and 2 children" }).click();
   await expect(page.getByText("You're registered: 3 passes")).toBeVisible({ timeout: 60_000 });
   await visitor.close();
 

@@ -43,12 +43,15 @@ const groupAnswerSelect = {
 
 /** Event-group pass details for Guests · People (docs/EVENT_GROUPS.md); registration managers only. */
 export const passDetailsSelect = {
+  bookingId: true,
   sortOrder: true,
+  isChild: true,
   isMinor: true,
   guardianName: true,
   guardianPhone: true,
+  age: true,
   answers: { select: groupAnswerSelect },
-  booking: { select: { contactName: true, contactEmail: true, dataRemovedAt: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
+  booking: { select: { contactName: true, contactEmail: true, dataRemovedAt: true, guardianConsentAt: true, consentTextVersion: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
 } satisfies Prisma.PassSelect;
 
 export type PassDetails = Prisma.PassGetPayload<{ select: typeof passDetailsSelect }>;
@@ -90,10 +93,33 @@ export function passBookingDetails(pass: PassDetails): Array<{ label: string; va
   }
   if (pass.isMinor) {
     details.push({ label: "Minor", value: "Yes" });
+    if (pass.age != null) details.push({ label: "Age", value: String(pass.age) });
     if (pass.guardianName) details.push({ label: "Parent or guardian", value: pass.guardianName });
     if (pass.guardianPhone) details.push({ label: "Guardian phone", value: pass.guardianPhone });
+    // The contact agreed once for every minor in the booking.
+    if (pass.booking.guardianConsentAt) details.push({ label: "Guardian consent", value: consentText(pass.booking.guardianConsentAt, pass.booking.consentTextVersion) });
   }
   return details;
+}
+
+/** "2027-01-04 10:15 UTC (version 2026-12-1)": when a parent agreed to the guardian consent, and to which wording. */
+export function consentText(at: Date, version: string | null | undefined): string {
+  const when = `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return version ? `${when} (version ${version})` : when;
+}
+
+/** A single-event child's parent and consent, from the snapshot kept on the child's own row (docs/FEATURES.md, "Registering children"). */
+export function childGuardianDetails(rsvp: { guardianName: string | null; guardianEmail: string | null; guardianConsentAt: Date | null; guardianConsentVersion: string | null }): Array<{ label: string; value: string }> {
+  const details: Array<{ label: string; value: string }> = [];
+  const who = [rsvp.guardianName?.trim(), rsvp.guardianEmail ? `(${rsvp.guardianEmail})` : null].filter(Boolean).join(" ");
+  if (who) details.push({ label: "Parent or guardian", value: who });
+  if (rsvp.guardianConsentAt) details.push({ label: "Guardian consent", value: consentText(rsvp.guardianConsentAt, rsvp.guardianConsentVersion) });
+  return details;
+}
+
+/** Whether a registration is a child a parent registered: a single-event child key, or a child's pass. */
+export function isChildRegistration(rsvp: { attendeeKey: string; pass?: { isChild: boolean } | null }): boolean {
+  return (typeof rsvp.attendeeKey === "string" && rsvp.attendeeKey.startsWith("child:")) || rsvp.pass?.isChild === true;
 }
 
 const attendeeIncludeBase = {
@@ -105,6 +131,8 @@ const attendeeIncludeBase = {
   attendanceCheck: { select: { response: true, respondedAt: true, note: true } },
   // Event-group passes: who booked, guardian details and the group's answers. Never the scan code or tokens.
   pass: { select: passDetailsSelect },
+  // A parent's children registered with them on this event (docs/FEATURES.md, "Registering children").
+  childRsvps: { select: { id: true, guestName: true, status: true, attendeeKey: true }, orderBy: { attendeeKey: "asc" } },
 } satisfies Prisma.RSVPInclude;
 
 /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
@@ -115,9 +143,35 @@ const attendeeIncludeWithDays = {
 
 type AttendeeRecord = Prisma.RSVPGetPayload<{ include: typeof attendeeIncludeBase }> & { dayCheckIns?: Array<{ day: Date; checkedInAt: Date }> };
 
+type FamilyChild = { id: string; name: string; status: AttendeeRecord["status"] };
+
+/**
+ * The children of each family contact on a page of event-group registrations:
+ * for a booking contact's registration (pass sortOrder 0), the registrations
+ * at the same event of the booking's child passes. Keyed by the contact's RSVP id.
+ */
+async function passFamilyChildren(records: readonly AttendeeRecord[]): Promise<Map<string, FamilyChild[]>> {
+  const contacts = records.filter((record) => record.pass && record.pass.sortOrder === 0 && !record.pass.isChild && record.eventId);
+  const result = new Map<string, FamilyChild[]>();
+  if (contacts.length === 0) return result;
+  const children = await prisma.rSVP.findMany({
+    where: { OR: contacts.map((record) => ({ eventId: record.eventId, pass: { bookingId: record.pass!.bookingId, isChild: true } })) },
+    select: { id: true, eventId: true, status: true, guestName: true, pass: { select: { bookingId: true, name: true, sortOrder: true } } },
+    orderBy: { pass: { sortOrder: "asc" } },
+  });
+  for (const record of contacts) {
+    const mine = children.filter((child) => child.eventId === record.eventId && child.pass?.bookingId === record.pass!.bookingId);
+    if (mine.length > 0) result.set(record.id, mine.map((child) => ({ id: child.id, name: child.pass?.name ?? child.guestName ?? "Child", status: child.status })));
+  }
+  return result;
+}
+
 /** One registration as GuestRow and EditRsvpDialog receive it. */
-export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null } = {}) {
+export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null; passFamilies?: ReadonlyMap<string, FamilyChild[]> } = {}) {
   const dayNumbers = new Map((options.checkInDays ?? []).map((day) => [day.date, day.number]));
+  const isChild = isChildRegistration(rsvp);
+  const singleChildren: FamilyChild[] = (rsvp.childRsvps ?? []).map((child) => ({ id: child.id, name: child.guestName ?? "Child", status: child.status }));
+  const familyChildren = singleChildren.length > 0 ? singleChildren : options.passFamilies?.get(rsvp.id) ?? [];
   return {
     id: rsvp.id,
     status: rsvp.status,
@@ -156,6 +210,16 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
       valueNumber: answer.valueNumber,
       valueDate: answer.valueDate?.toISOString() ?? null,
     })),
+    /** A child a parent registered (single event or event group). */
+    isChild,
+    /** A single-event child's parent, from the snapshot on the child's own row (kept even if the parent's registration goes); a child pass's booking contact. */
+    childOf: isChild
+      ? rsvp.pass
+        ? { name: rsvp.pass.booking.contactName, email: rsvp.pass.booking.contactEmail }
+        : { name: rsvp.guardianName?.trim() || rsvp.guardianEmail || "Parent", email: rsvp.guardianEmail }
+      : null,
+    /** A parent's children registered with them at this event, with their statuses; null outside a family. */
+    family: !isChild && familyChildren.length > 0 ? { children: familyChildren } : null,
     /** Event-group pass registrations: the booking's contact (and whether this person is that contact). */
     pass: rsvp.pass ? { contactName: rsvp.pass.booking.contactName, isContact: rsvp.pass.sortOrder === 0, isMinor: rsvp.pass.isMinor } : null,
     answers: (() => {
@@ -171,7 +235,8 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
         if (!byField[answer.field.id]) byField[answer.field.id] = { label: answer.field.label, values: [] };
         byField[answer.field.id]!.values.push(value);
       }
-      return Object.values(byField).map((entry) => ({ label: entry.label, value: entry.values.join(", ") }));
+      const parent = isChild ? childGuardianDetails(rsvp) : [];
+      return [...parent, ...Object.values(byField).map((entry) => ({ label: entry.label, value: entry.values.join(", ") }))];
     })(),
   };
 }
@@ -279,8 +344,9 @@ export async function listAttendeesPage(scope: AttendeeScope, input: unknown, op
   ]);
   const page = records.slice(0, ATTENDEES_PAGE_SIZE);
   const last = page[page.length - 1];
+  const passFamilies = await passFamilyChildren(page);
   return {
-    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked, checkInDays })),
+    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked, checkInDays, passFamilies })),
     nextCursor: records.length > ATTENDEES_PAGE_SIZE && last ? encodeTimeCursor({ at: last.createdAt, id: last.id }) : null,
     counts,
     total: counts?.all ?? null,

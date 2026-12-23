@@ -23,6 +23,7 @@ import {
 } from "./publishing";
 import { TeamSettingsFields, type TeamSettingsDraft } from "./TeamSettingsFields";
 import { HelpLink } from "@/components/help/HelpLink";
+import { DEFAULT_MAX_CHILDREN, MAX_CHILDREN_LIMIT } from "@/lib/eventGroupRules";
 
 /** The stored team registration settings (docs/TEAMS.md). */
 export type PublishingTeamSettings = {
@@ -59,6 +60,7 @@ export function PublishingSection({
   teamModeLocked = false,
   largestTeam = 0,
   inEventGroup = false,
+  initialChildren = { allowChildren: false, maxChildrenPerRegistration: DEFAULT_MAX_CHILDREN },
 }: {
   status: EventStatus;
   onStatusChange: (status: EventStatus) => void;
@@ -85,6 +87,8 @@ export function PublishingSection({
    * individual, public or link-only event. The server enforces this too.
    */
   inEventGroup?: boolean;
+  /** Parents registering their own children (docs/FEATURES.md, "Registering children"). */
+  initialChildren?: { allowChildren: boolean; maxChildrenPerRegistration: number };
 }) {
   const [limitSpots, setLimitSpots] = useState(initialCapacity != null);
   const [capacity, setCapacity] = useState(initialCapacity != null ? String(initialCapacity) : "");
@@ -100,6 +104,11 @@ export function PublishingSection({
     soloPolicy: initialTeam.soloPolicy,
   }));
   const { teamMode, teamMinSize, teamMaxSize, soloPolicy } = team;
+  const [allowChildren, setAllowChildren] = useState(initialChildren.allowChildren);
+  const [maxChildren, setMaxChildren] = useState(String(initialChildren.maxChildrenPerRegistration));
+  // Children register individually, on the event's own form: not for team
+  // events, and an event in a group uses the group's setting.
+  const childrenUnavailable = teamMode ? "Not available for team registration." : inEventGroup ? "Set this on the event group: people register through the group." : null;
 
   const leadMinutes = Number(leadAmount) >= 0 && leadAmount.trim() !== "" ? Math.round(Number(leadAmount) * LEAD_UNITS[leadUnit].minutes) : null;
   const closing = closingSummary({ mode: closeMode, start, leadMinutes, closesAt, timeZone });
@@ -269,6 +278,38 @@ export function PublishingSection({
             />
           </div>
 
+          <div className="flex flex-col gap-3 p-4">
+            <SwitchRow
+              label="Allow registering children"
+              description={
+                childrenUnavailable ??
+                (allowChildren
+                  ? "A parent registers themself and can add their own children in the same form. Each child gets their own ticket and takes a place; the parent's email gets every ticket. If not everyone fits, nobody is registered."
+                  : "Off: everyone registers themselves, one person per form.")
+              }
+              checked={allowChildren && !childrenUnavailable}
+              disabled={childrenUnavailable != null}
+              onCheckedChange={touch(setAllowChildren)}
+            />
+            {allowChildren && !childrenUnavailable ? (
+              <label className="flex flex-wrap items-center gap-3">
+                <Input
+                  type="number"
+                  min={1}
+                  max={MAX_CHILDREN_LIMIT}
+                  inputMode="numeric"
+                  value={maxChildren}
+                  onChange={(event) => setMaxChildren(event.target.value)}
+                  aria-label="Children per registration"
+                  aria-describedby="children-limit-help"
+                  className="w-24"
+                />
+                <span className="text-body-ui text-ink-muted">children per registration</span>
+                <span id="children-limit-help" className="basis-full text-caption text-ink-muted">From 1 to {MAX_CHILDREN_LIMIT}. Questions on the form are answered once by the parent and saved with each child&apos;s registration.</span>
+              </label>
+            ) : null}
+          </div>
+
           <SwitchRow
             name="showRegistrationCount"
             label="Show how many are going"
@@ -291,6 +332,8 @@ export function PublishingSection({
       <input type="hidden" name="teamMinSize" value={teamMode ? teamMinSize : ""} />
       <input type="hidden" name="teamMaxSize" value={teamMode ? teamMaxSize : ""} />
       <input type="hidden" name="soloPolicy" value={teamMode ? soloPolicy : ""} />
+      <input type="hidden" name="allowChildren" value={allowChildren && !childrenUnavailable ? "true" : "false"} />
+      <input type="hidden" name="maxChildrenPerRegistration" value={allowChildren && !childrenUnavailable ? maxChildren : String(initialChildren.maxChildrenPerRegistration)} />
     </div>
   );
 }

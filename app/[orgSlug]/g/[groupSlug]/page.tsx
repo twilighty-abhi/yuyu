@@ -7,10 +7,11 @@ import { canManageEvents, getMembership } from "@/lib/permissions";
 import { loadPublicGroup, type PublicGroup } from "@/lib/core/groupPasses";
 import { accentStyle } from "@/lib/theme/accent";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
-import { formatDayLong, formatDayTime, formatTimeRange } from "@/lib/format/datetime";
-import { Callout, Card, Chip } from "@/components/ui/display";
+import { formatDayLong, formatTimeRange } from "@/lib/format/datetime";
+import { Callout, Card } from "@/components/ui/display";
 import { GroupRegistrationForm, type GroupFormEvent } from "@/components/group-passes/GroupRegistrationForm";
 import { LostPassForm } from "@/components/group-passes/LostPassForm";
+import { GroupDescription } from "@/components/group-passes/GroupDescription";
 
 type Props = { params: Promise<{ orgSlug: string; groupSlug: string }> };
 
@@ -54,114 +55,97 @@ export default async function EventGroupPage({ params }: Props) {
   if (!loaded) notFound();
   const { group, preview } = loaded;
   const mapUrl = group.mapLinkUrl ? safeHttpUrl(group.mapLinkUrl) : null;
-  // Walk-in-only events need no registration: listed, but not offered in the form.
-  const formEvents: GroupFormEvent[] = group.events.filter((event) => !event.noRegistration).map((event) => ({
+  // Every open event is listed in the form as a choice; walk-in-only events
+  // are shown there too, as "No registration needed", but can't be chosen.
+  const formEvents: GroupFormEvent[] = group.events.map((event) => ({
     id: event.id,
     title: event.title,
     role: event.role,
-    when: formatDayTime(event.startDateTime, event.timezone),
+    when: `${formatDayLong(event.startDateTime, event.timezone)}, ${formatTimeRange(event.startDateTime, event.endDateTime, event.timezone, { withZone: true })}`,
+    location: event.location,
     startDateTime: event.startDateTime,
     endDateTime: event.endDateTime,
     placesLeft: event.placesLeft,
     full: event.full,
+    noRegistration: event.noRegistration,
   }));
   const sameDay = formatDayLong(group.startDateTime, group.timezone) === formatDayLong(group.endDateTime, group.timezone);
   const dates = sameDay
     ? `${formatDayLong(group.startDateTime, group.timezone)}, ${formatTimeRange(group.startDateTime, group.endDateTime, group.timezone, { withZone: true })}`
     : `${formatDayLong(group.startDateTime, group.timezone)} – ${formatDayLong(group.endDateTime, group.timezone)}`;
 
+  // Form first (docs/EVENT_GROUPS.md, "Registering through a group"): a
+  // compact header, then the registration form across the main width, with
+  // the group's events listed inside it as the choices.
   return (
-    <div style={accentStyle(group.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[880px] flex-col gap-6 py-2 sm:py-6">
+    <div style={accentStyle(group.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[880px] flex-col gap-5 py-2 sm:py-6">
       {preview ? (
         <Callout tone="warning" role="status" title="Preview — not published">
           Only owners and admins of {group.organisationName} can see this page. Registering here creates real passes.
         </Callout>
       ) : null}
 
-      <header className="flex flex-col gap-4">
+      <header className="flex min-w-0 items-start gap-4">
         {group.coverImageUrl ? (
           // Covers are uploaded through the validated image pipeline and served from this site.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={group.coverImageUrl} alt="" className="aspect-[2/1] w-full rounded-2xl object-cover" />
+          <img src={group.coverImageUrl} alt="" className="hidden aspect-square size-24 shrink-0 rounded-xl object-cover sm:block" />
         ) : null}
-        <div className="flex flex-col gap-2">
-          <p className="text-label text-ink-muted">{group.organisationName}</p>
-          <h1 className="text-display-l min-w-0 wrap-anywhere text-accent-text">{group.title}</h1>
-          <p className="flex items-center gap-2 text-body-ui text-ink">
-            <CalendarDays aria-hidden className="size-4 shrink-0 text-ink-muted" />
-            {dates}
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <p className="truncate text-caption text-ink-muted">{group.organisationName}</p>
+          <h1 className="text-h2 min-w-0 wrap-anywhere text-accent-text">{group.title}</h1>
+          <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-ui text-ink">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <CalendarDays aria-hidden className="size-4 shrink-0 text-ink-muted" />
+              <span className="min-w-0 break-words">{dates}</span>
+            </span>
+            {group.location ? (
+              <span className="flex min-w-0 items-center gap-1.5">
+                <MapPin aria-hidden className="size-4 shrink-0 text-ink-muted" />
+                {mapUrl ? (
+                  <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 break-words underline underline-offset-4">
+                    {group.location}
+                    <span className="sr-only"> (opens a map in a new tab)</span>
+                  </a>
+                ) : (
+                  <span className="min-w-0 break-words">{group.location}</span>
+                )}
+              </span>
+            ) : null}
           </p>
-          {group.location ? (
-            <p className="flex items-center gap-2 text-body-ui text-ink">
-              <MapPin aria-hidden className="size-4 shrink-0 text-ink-muted" />
-              {mapUrl ? (
-                <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
-                  {group.location}
-                  <span className="sr-only"> (opens a map in a new tab)</span>
-                </a>
-              ) : (
-                group.location
-              )}
-            </p>
-          ) : null}
+          {group.description ? <GroupDescription text={group.description} /> : null}
         </div>
-        {group.description ? <p className="whitespace-pre-line text-body text-ink-secondary">{group.description}</p> : null}
       </header>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-        <section aria-labelledby="group-events-title" className="flex flex-col gap-3">
-          <h2 id="group-events-title" className="text-h3 text-ink">Events</h2>
-          {group.events.length === 0 ? (
-            <p className="text-body-ui text-ink-muted">No events are open for registration right now.</p>
-          ) : (
-            <ul className="flex flex-col gap-2.5">
-              {group.events.map((event) => (
-                <li key={event.id} className="flex flex-col gap-1 rounded-lg border border-line bg-canvas p-4">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Chip size="sm" tone={event.role === "MAIN_ENTRY" ? "accent" : "neutral"}>{event.role === "MAIN_ENTRY" ? "Main entry" : "Activity"}</Chip>
-                    {event.noRegistration ? <Chip size="sm" tone="success">No registration needed</Chip> : event.full ? <Chip size="sm" tone="warning">Full</Chip> : event.placesLeft != null ? <Chip size="sm">{event.placesLeft === 1 ? "1 place left" : `${event.placesLeft} places left`}</Chip> : null}
-                  </div>
-                  <p className="font-semibold text-ink">{event.title}</p>
-                  <p className="text-caption text-ink-muted">
-                    {formatDayLong(event.startDateTime, event.timezone)}, {formatTimeRange(event.startDateTime, event.endDateTime, event.timezone, { withZone: true })}
-                    {event.location ? ` · ${event.location}` : ""}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+      <Card as="section" padding="lg" aria-labelledby="group-register-title" className="flex min-w-0 flex-col gap-5">
+        <h2 id="group-register-title" className="text-h3 text-ink">Register</h2>
+        <GroupRegistrationForm
+          orgSlug={group.organisationSlug}
+          groupSlug={group.slug}
+          events={formEvents}
+          questions={group.fields.map((field) => ({
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            required: field.required,
+            options: field.options,
+            helpText: field.helpText,
+            placeholder: field.placeholder,
+            settings: field.settings,
+            askPer: field.askPer,
+          }))}
+          allowChildren={group.allowChildren}
+          maxChildren={group.maxChildrenPerRegistration}
+          collectMinorDetails={group.collectMinorDetails}
+          minorAgeLimit={group.minorAgeLimit}
+          activitiesNeedMainEntry={group.activitiesNeedMainEntry}
+        />
+      </Card>
 
-        <div className="flex flex-col gap-4">
-          <Card as="section" padding="lg" aria-labelledby="group-register-title" className="flex flex-col gap-4">
-            <h2 id="group-register-title" className="text-h4 text-ink">Register</h2>
-            <GroupRegistrationForm
-              orgSlug={group.organisationSlug}
-              groupSlug={group.slug}
-              events={formEvents}
-              questions={group.fields.map((field) => ({
-                key: field.key,
-                label: field.label,
-                type: field.type,
-                required: field.required,
-                options: field.options,
-                helpText: field.helpText,
-                placeholder: field.placeholder,
-                settings: field.settings,
-                askPer: field.askPer,
-              }))}
-              collectMinorDetails={group.collectMinorDetails}
-              maxPeoplePerBooking={group.maxPeoplePerBooking}
-              minorAgeLimit={group.minorAgeLimit}
-              activitiesNeedMainEntry={group.activitiesNeedMainEntry}
-            />
-          </Card>
-          <Card as="section" padding="lg" aria-labelledby="group-lost-title" className="flex flex-col gap-3">
-            <h2 id="group-lost-title" className="text-h4 text-ink">Lost your pass?</h2>
-            <LostPassForm orgSlug={group.organisationSlug} groupSlug={group.slug} preview={!group.isPublished} />
-          </Card>
-        </div>
-      </div>
+      <Card as="section" padding="lg" aria-labelledby="group-lost-title" className="flex flex-col gap-3">
+        <h2 id="group-lost-title" className="text-h4 text-ink">Lost your pass?</h2>
+        <LostPassForm orgSlug={group.organisationSlug} groupSlug={group.slug} preview={!group.isPublished} />
+      </Card>
     </div>
   );
 }

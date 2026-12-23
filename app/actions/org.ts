@@ -37,6 +37,7 @@ export type ActionResult<T = void> =
  * - TEAM_MEMBER: an individual approve/reject/promote/re-accept on an RSVP that belongs to a team.
  * - TEAM_INCOMPLETE: approving a team below the event's minimum team size.
  * - CAPACITY_FULL: approving or promoting a team with no free unit.
+ * - HAS_CHILDREN: cancelling or removing a parent's registration that has children, without confirming the whole family (docs/FEATURES.md).
  * - JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE: judge-side refusals (JudgingRefusalCode in lib/core/judging.ts).
  * - NOT_REGISTERED: a valid event-group pass scanned at an event of its group it isn't registered for.
  */
@@ -46,6 +47,7 @@ export type ActionErrorCode =
   | "TEAM_MEMBER"
   | "TEAM_INCOMPLETE"
   | "CAPACITY_FULL"
+  | "HAS_CHILDREN"
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"

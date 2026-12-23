@@ -11,6 +11,7 @@ import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { manageAddEventsAction, manageCancelEventAction, manageCancelManyAction } from "@/app/actions/group-passes";
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
+import { namesList } from "@/components/attendees/familyText";
 
 export type ManageEvent = {
   eventId: string;
@@ -25,7 +26,8 @@ export type ManageEvent = {
   checkedInLabel: string | null;
 };
 
-export type ManagePassItem = { id: string; name: string; passHref: string; events: ManageEvent[] };
+/** `isChild`: a child the contact registered; `isContact`: the contact's own pass (docs/EVENT_GROUPS.md, "Registering children"). */
+export type ManagePassItem = { id: string; name: string; isChild?: boolean; isContact?: boolean; passHref: string; events: ManageEvent[] };
 export type ManageOpenEvent = { id: string; title: string; role: "MAIN_ENTRY" | "ACTIVITY"; when: string; startDateTime: string; endDateTime: string; full: boolean };
 
 function statusOf(event: ManageEvent): { label: string; tone: ChipTone } {
@@ -49,7 +51,14 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
-  const [cancelTarget, setCancelTarget] = useState<{ passId: string; passName: string; event: ManageEvent } | null>(null);
+  // `children`: the contact's children holding the same event, cancelled with the contact's place.
+  const [cancelTarget, setCancelTarget] = useState<{ passId: string; passName: string; event: ManageEvent; children: string[]; notice?: string } | null>(null);
+  const family = passes.some((pass) => pass.isChild);
+  /** Children still holding (and not checked in to) this event, for a cancellation of the contact's place. */
+  const childrenAt = (pass: ManagePassItem, eventId: string) =>
+    pass.isContact && family
+      ? passes.filter((other) => other.isChild && other.events.some((event) => event.eventId === eventId && !event.checkedInLabel && event.status !== "REJECTED")).map((other) => other.name)
+      : [];
   const [cancelMany, setCancelMany] = useState<CancelManyTarget | null>(null);
   const cancellable = (pass: ManagePassItem) => pass.events.some((event) => !event.checkedInLabel);
   const [addingFor, setAddingFor] = useState<string | null>(null);
@@ -92,7 +101,10 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
         return (
           <Card key={pass.id} as="section" padding="lg" aria-labelledby={`pass-${pass.id}-title`} className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id={`pass-${pass.id}-title`} className="text-h4 text-ink">{pass.name}</h2>
+              <h2 id={`pass-${pass.id}-title`} className="flex flex-wrap items-center gap-2 text-h4 text-ink">
+                <span className="min-w-0 break-words">{pass.name}</span>
+                {pass.isChild ? <Chip size="sm">Child</Chip> : null}
+              </h2>
               <Link href={pass.passHref} className="text-sm font-semibold underline underline-offset-4">Open pass and QR code</Link>
             </div>
             {pass.events.length === 0 ? (
@@ -111,7 +123,7 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
                         </p>
                       </div>
                       {event.checkedInLabel ? null : (
-                        <Button variant="quiet" size="sm" startIcon={<X />} disabled={pending} aria-label={`Cancel ${pass.name}'s place at ${event.title}`} onClick={() => setCancelTarget({ passId: pass.id, passName: pass.name, event })}>
+                        <Button variant="quiet" size="sm" startIcon={<X />} disabled={pending} aria-label={`Cancel ${pass.name}'s place at ${event.title}`} onClick={() => setCancelTarget({ passId: pass.id, passName: pass.name, event, children: childrenAt(pass, event.eventId) })}>
                           Cancel
                         </Button>
                       )}
@@ -165,15 +177,25 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
                 className="self-start"
                 disabled={pending}
                 onClick={() =>
-                  setCancelMany({
-                    passId: pass.id,
-                    title: `Cancel all of ${pass.name}'s events?`,
-                    message: `Cancel every place ${pass.name} holds? Each place goes to the next person waiting. Events ${pass.name} has already checked in to stay. Everyone else in the booking keeps their places.`,
-                    label: `Cancel ${pass.name}'s places`,
-                  })
+                  setCancelMany(
+                    pass.isContact && family
+                      ? {
+                          // The parent's places take the children's along: the whole family is cancelled.
+                          passId: pass.id,
+                          title: "Cancel the whole family?",
+                          message: `${pass.name} registered ${namesList(passes.filter((other) => other.isChild).map((other) => other.name))}, so cancelling ${pass.name}'s places cancels every place in this registration, the children's too. Each place goes to the next person waiting. Places already checked in to stay.`,
+                          label: "Cancel everyone's places",
+                        }
+                      : {
+                          passId: pass.id,
+                          title: `Cancel all of ${pass.name}'s events?`,
+                          message: `Cancel every place ${pass.name} holds? Each place goes to the next person waiting. Events ${pass.name} has already checked in to stay. Everyone else in the booking keeps their places.`,
+                          label: `Cancel ${pass.name}'s places`,
+                        },
+                  )
                 }
               >
-                Cancel all of {pass.name}&apos;s events
+                {pass.isContact && family ? "Cancel the whole family" : <>Cancel all of {pass.name}&apos;s events</>}
               </Button>
             ) : null}
           </Card>
@@ -230,9 +252,17 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
 
       <ConfirmationDialog
         open={Boolean(cancelTarget)}
-        title="Cancel this place?"
-        message={cancelTarget ? `Cancel ${cancelTarget.passName}'s place at “${cancelTarget.event.title}”? The place goes to the next person waiting.` : ""}
-        confirmLabel="Cancel place"
+        title={cancelTarget?.children.length || cancelTarget?.notice ? "Cancel these places?" : "Cancel this place?"}
+        message={
+          cancelTarget
+            ? cancelTarget.notice
+              ? cancelTarget.notice
+              : cancelTarget.children.length > 0
+                ? `Cancel ${cancelTarget.passName}'s place at “${cancelTarget.event.title}”? ${namesList(cancelTarget.children)} ${cancelTarget.children.length === 1 ? "was" : "were"} registered with ${cancelTarget.passName}, so ${cancelTarget.children.length === 1 ? "their place there is" : "their places there are"} cancelled too. Each place goes to the next person waiting.`
+                : `Cancel ${cancelTarget.passName}'s place at “${cancelTarget.event.title}”? The place goes to the next person waiting.`
+            : ""
+        }
+        confirmLabel={cancelTarget?.children.length || cancelTarget?.notice ? "Cancel places" : "Cancel place"}
         cancelLabel="Keep it"
         loading={pending}
         onCancel={() => setCancelTarget(null)}
@@ -241,12 +271,18 @@ export function ManageBooking({ token, passes, openEvents, printHref }: { token:
           setCancelTarget(null);
           if (!target) return;
           startTransition(async () => {
-            const res = await manageCancelEventAction({ token, passId: target.passId, eventId: target.event.eventId });
+            const withChildren = target.children.length > 0 || Boolean(target.notice);
+            const res = await manageCancelEventAction({ token, passId: target.passId, eventId: target.event.eventId, ...(withChildren ? { withChildren: true } : {}) });
             if (!res.ok) {
+              // Children joined this event since the page loaded: show the server's list and ask again.
+              if (res.code === "HAS_CHILDREN" && !withChildren) {
+                setCancelTarget({ ...target, notice: res.error });
+                return;
+              }
               showToast(res.error, "error");
               return;
             }
-            showToast(`Cancelled ${target.passName}'s place at “${target.event.title}”`, "success");
+            showToast(withChildren ? `Cancelled the family's places at “${target.event.title}”` : `Cancelled ${target.passName}'s place at “${target.event.title}”`, "success");
             router.refresh();
           });
         }}

@@ -175,7 +175,7 @@ describe("capacity helpers on TEAM events", () => {
     tx.rSVP.updateMany.mockResolvedValue({ count: 1 });
     await expect(confirmRsvpWithinCapacity({ rsvpId: "r1", eventId: "event_1", expectedStatuses: [RsvpStatus.WAITLISTED] })).resolves.toBe("confirmed");
     expect(tx.rSVP.updateMany).toHaveBeenCalledWith({
-      where: { id: "r1", eventId: "event_1", status: { in: [RsvpStatus.WAITLISTED] }, teamId: null },
+      where: { id: { in: ["r1"] }, eventId: "event_1", status: { in: [RsvpStatus.WAITLISTED] }, teamId: null },
       data: { status: RsvpStatus.CONFIRMED },
     });
   });

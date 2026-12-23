@@ -52,7 +52,8 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   if (!target.success) return { ok: false, error: "Invalid registration." };
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
   // The daily cap per address on guest sign-ups has its own message.
-  const limited = await isRegistrationRateLimited(email);
+  // Each person in the booking (the parent and each child) counts against the registration limits.
+  const limited = await isRegistrationRateLimited(email, requestedPeople(input));
   if (limited) return { ok: false, error: limited === REGISTRATION_DAILY_LIMIT_MESSAGE ? limited : TOO_MANY };
   if (await isGroupBookingRateLimited(Math.min(MAX_REGISTRATIONS_PER_BOOKING, requestedRegistrations(input)))) return { ok: false, error: TOO_MANY };
   const session = await auth();
@@ -66,6 +67,12 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
   });
   if (result.ok) revalidatePath(groupPagePath(target.data.orgSlug, target.data.groupSlug));
   return result;
+}
+
+/** The people a booking request names (the parent and their children), from its untrusted shape: 1 to 11. */
+function requestedPeople(input: unknown): number {
+  const people = (input as { people?: unknown })?.people;
+  return Array.isArray(people) ? Math.max(1, Math.min(11, people.length)) : 1;
 }
 
 /** The registrations a booking request asks for, from its untrusted shape (at least 1). */

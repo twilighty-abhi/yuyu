@@ -1,11 +1,11 @@
 "use client";
 
-import { useImperativeHandle, useMemo, useRef, useState, useTransition, type Ref } from "react";
+import { useId, useImperativeHandle, useMemo, useRef, useState, useTransition, type Ref } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Plus, Printer, Trash2 } from "lucide-react";
+import { CalendarDays, CheckCircle2, MapPin, Plus, Printer, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Callout } from "@/components/ui/display";
+import { Callout, Chip } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/field";
 import { CheckboxCard, CheckboxField, Radio, RadioGroup } from "@/components/ui/choice";
 import { RegistrationQuestions, focusQuestion, useRegistrationAnswers } from "@/components/rsvp/QuestionField";
@@ -24,30 +24,35 @@ export type GroupFormEvent = {
   id: string;
   title: string;
   role: "MAIN_ENTRY" | "ACTIVITY";
-  /** Pre-formatted in the event's time zone on the server. */
+  /** Day and time range, pre-formatted in the event's time zone on the server. */
   when: string;
+  /** The event's own place, if it has one. */
+  location: string;
   /** ISO instants, for the overlap warning. */
   startDateTime: string;
   endDateTime: string;
   placesLeft: number | null;
   full: boolean;
+  /** Walk-in only: listed for information, never chosen (docs/EVENT_GROUPS.md, "Walk-in entry"). */
+  noRegistration?: boolean;
 };
 
 export type GroupFormQuestion = RegistrationFieldDefinition & { askPer: "BOOKING" | "PERSON" };
 
 type MinorState = { isMinor: "" | "yes" | "no"; guardianName: string; guardianPhone: string };
-type PersonProblems = { name?: string; events?: string; minor?: string; guardianName?: string; guardianPhone?: string };
-type Problems = PersonProblems & { email?: string; consent?: string; places?: string };
+type PersonProblems = { name?: string; events?: string; minor?: string; guardianName?: string; guardianPhone?: string; age?: string };
+type Problems = PersonProblems & { email?: string; consent?: string; places?: string; parentPhone?: string };
 
-/** Another person in the booking (not the contact). */
-type OtherPerson = MinorState & { key: number; name: string; sameAsMe: boolean; chosen: Set<string> };
+/** A child the parent registers in the same form (docs/EVENT_GROUPS.md, "Registering children"). */
+type Child = { key: number; name: string; age: string; sameAsMe: boolean; chosen: Set<string> };
 
 type AnswersHandle = { validate: () => Record<string, string>; payload: () => Record<string, unknown> };
 
-function placesText(event: GroupFormEvent) {
-  if (event.full) return "Full — you'll join the waitlist";
+function placesChip(event: GroupFormEvent) {
+  if (event.noRegistration) return <Chip size="sm" tone="success">No registration needed</Chip>;
+  if (event.full) return <Chip size="sm" tone="warning">Full · waitlist</Chip>;
   if (event.placesLeft == null) return null;
-  return event.placesLeft === 1 ? "1 place left" : `${event.placesLeft} places left`;
+  return <Chip size="sm">{event.placesLeft === 1 ? "1 place left" : `${event.placesLeft} places left`}</Chip>;
 }
 
 function toggled(current: ReadonlySet<string>, id: string, on: boolean) {
@@ -57,49 +62,110 @@ function toggled(current: ReadonlySet<string>, id: string, on: boolean) {
   return next;
 }
 
-function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend, error }: {
+/** One event as a choice: its name, role, day and time, place, and places left or Full. */
+function EventSummary({ event }: { event: GroupFormEvent }) {
+  return (
+    <>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="min-w-0 break-words">{event.title}</span>
+        <Chip size="sm" tone={event.role === "MAIN_ENTRY" ? "accent" : "neutral"}>{event.role === "MAIN_ENTRY" ? "Main entry" : "Activity"}</Chip>
+        {placesChip(event)}
+      </span>
+    </>
+  );
+}
+
+function eventDetails(event: GroupFormEvent) {
+  return (
+    <span className="mt-0.5 flex flex-col gap-0.5 break-words">
+      <span className="flex items-start gap-1.5">
+        <CalendarDays aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0">{event.when}</span>
+      </span>
+      {event.location ? (
+        <span className="flex items-start gap-1.5">
+          <MapPin aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0">{event.location}</span>
+        </span>
+      ) : null}
+      {event.noRegistration ? <span>Come along and show your pass at the door.</span> : event.full ? <span>Full: you&apos;ll join the waitlist and we&apos;ll email you if a place opens.</span> : null}
+    </span>
+  );
+}
+
+/**
+ * The group's events as the choices to attend: main entry first, then
+ * activities (the server's order). Walk-in-only events are listed but can't
+ * be chosen.
+ */
+function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend, hint, error, showWalkIns = true }: {
   events: GroupFormEvent[];
   chosen: ReadonlySet<string>;
   onToggle: (id: string, on: boolean) => void;
   activitiesNeedMainEntry: boolean;
   legend: string;
+  hint?: string;
   error?: string;
+  showWalkIns?: boolean;
 }) {
-  const mainEntry = events.filter((event) => event.role === "MAIN_ENTRY");
-  const activities = events.filter((event) => event.role === "ACTIVITY");
-  const option = (event: GroupFormEvent) => {
-    const places = placesText(event);
-    return (
-      <CheckboxCard
-        key={event.id}
-        checked={chosen.has(event.id)}
-        onCheckedChange={(value) => onToggle(event.id, value === true)}
-        label={event.title}
-        description={places ? `${event.when} · ${places}` : event.when}
-      />
-    );
-  };
+  const choosable = events.filter((event) => !event.noRegistration);
+  const hasMainEntry = choosable.some((event) => event.role === "MAIN_ENTRY");
+  const activities = choosable.filter((event) => event.role === "ACTIVITY");
+  const id = useId();
+  const mainEntryRule = activitiesNeedMainEntry && activities.length > 0 && hasMainEntry;
+  // The hint, the main-entry rule and any error describe the whole group of choices.
+  const describedBy = [hint ? `${id}-hint` : null, mainEntryRule ? `${id}-rule` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
-    <fieldset className="flex flex-col gap-3" data-question-key="__events">
+    <fieldset className="flex min-w-0 flex-col gap-2.5" data-question-key="__events" aria-describedby={describedBy} aria-invalid={error ? true : undefined}>
       <legend className="mb-1 text-label text-ink">{legend}</legend>
-      {activitiesNeedMainEntry && activities.length > 0 && mainEntry.length > 0 ? (
-        <p className="text-caption text-ink-muted">To join an activity, also choose a main-entry event on the same day.</p>
+      {hint ? <p id={`${id}-hint`} className="-mt-1 text-caption text-ink-muted">{hint}</p> : null}
+      {mainEntryRule ? (
+        <p id={`${id}-rule`} className="text-caption text-ink-muted">To join an activity, also choose a main-entry event on the same day.</p>
       ) : null}
-      {mainEntry.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-caption font-semibold uppercase tracking-wide text-ink-muted">Main entry</h3>
-          {mainEntry.map(option)}
-        </div>
-      ) : null}
-      {activities.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <h3 className="text-caption font-semibold uppercase tracking-wide text-ink-muted">Activities</h3>
-          {activities.map(option)}
-        </div>
-      ) : null}
+      <ul className="flex flex-col gap-2.5">
+        {events.map((event) =>
+          event.noRegistration ? (
+            showWalkIns ? (
+              <li key={event.id} className="rounded-lg border border-dashed border-line bg-canvas p-4">
+                <span className="block text-label text-ink"><EventSummary event={event} /></span>
+                <span className="block text-caption text-ink-muted">{eventDetails(event)}</span>
+              </li>
+            ) : null
+          ) : (
+            <li key={event.id}>
+              <CheckboxCard
+                checked={chosen.has(event.id)}
+                onCheckedChange={(value) => onToggle(event.id, value === true)}
+                label={<EventSummary event={event} />}
+                description={eventDetails(event)}
+              />
+            </li>
+          ),
+        )}
+      </ul>
       <OverlapWarning activities={activities.filter((event) => chosen.has(event.id))} />
-      {error ? <p className="text-caption text-danger-fg">{error}</p> : null}
+      {error ? <p id={`${id}-error`} className="text-caption text-danger-fg">{error}</p> : null}
     </fieldset>
+  );
+}
+
+/**
+ * The group's events when none can be chosen (registration closed): a plain
+ * list with the same details, so nothing looks or announces as a choice.
+ */
+function EventList({ events }: { events: GroupFormEvent[] }) {
+  return (
+    <section aria-label="Events in this group" className="flex flex-col gap-2.5">
+      <h3 className="text-label text-ink">Events</h3>
+      <ul className="flex flex-col gap-2.5">
+        {events.map((event) => (
+          <li key={event.id} className="rounded-lg border border-line bg-canvas p-4">
+            <span className="block text-label text-ink"><EventSummary event={event} /></span>
+            <span className="block text-caption text-ink-muted">{eventDetails(event)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -170,26 +236,36 @@ const nameKey = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase
 
 type Booked = { passes: Array<{ name: string; viewToken: string }>; waitlisted: string[] };
 
+/** A whole number of years, or null. */
+function parseAge(raw: string): number | null {
+  const value = raw.trim();
+  if (!/^\d{1,3}$/.test(value)) return null;
+  return Number(value);
+}
+
 /**
- * Registration on the public event-group page (docs/EVENT_GROUPS.md). With
- * "people per booking" above 1, the contact chooses **Just me** or **Me and
- * others** and adds people up to the limit: each other person has a name,
- * the "each person" questions, guardian details when the group asks, and
- * their own events ("Same events as me" by default). Only the contact gives
- * an email. The server re-checks everything; these checks only show
- * messages early.
+ * Registration on the public event-group page (docs/EVENT_GROUPS.md): the
+ * main element of the page. The person registers themself and chooses from
+ * the group's events, listed here as the choices. With "Allow registering
+ * children" on, they can tick "I'm also registering my child(ren)" and add
+ * each child: name, age when the group asks about minors, the "each person"
+ * questions and their events ("Same events as me" by default). Children use
+ * the parent's email; the parent agrees to the guardian consent once.
+ * Registering other adults ("Me and others") is no longer offered. The
+ * server re-checks everything; these checks only show messages early.
  */
 export function GroupRegistrationForm(props: {
   orgSlug: string;
   groupSlug: string;
   events: GroupFormEvent[];
   questions: GroupFormQuestion[];
-  maxPeoplePerBooking: number;
+  allowChildren: boolean;
+  maxChildren: number;
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
 }) {
-  const { orgSlug, groupSlug, events, maxPeoplePerBooking, collectMinorDetails, minorAgeLimit, activitiesNeedMainEntry } = props;
+  const { orgSlug, groupSlug, events, allowChildren, maxChildren, collectMinorDetails, minorAgeLimit, activitiesNeedMainEntry } = props;
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
@@ -200,43 +276,32 @@ export function GroupRegistrationForm(props: {
   const [email, setEmail] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [minor, setMinor] = useState<MinorState>(emptyMinor);
-  const [withOthers, setWithOthers] = useState(false);
-  const [others, setOthers] = useState<OtherPerson[]>([]);
+  const [withChildren, setWithChildren] = useState(false);
+  const [children, setChildren] = useState<Child[]>([]);
+  const [parentPhone, setParentPhone] = useState("");
   const nextKey = useRef(1);
   const handles = useRef(new Map<number, AnswersHandle>());
   const [consent, setConsent] = useState(false);
   const [problems, setProblems] = useState<Problems>({});
-  const [otherProblems, setOtherProblems] = useState<Record<number, PersonProblems>>({});
+  const [childProblems, setChildProblems] = useState<Record<number, PersonProblems>>({});
   const [error, setError] = useState<string | null>(null);
   /** A repeat registration: whether a manage link was emailed this time (null: not a repeat). */
   const [existing, setExisting] = useState<{ linkSent: boolean } | null>(null);
   const [booked, setBooked] = useState<Booked | null>(null);
 
-  const canAddOthers = maxPeoplePerBooking > 1;
-  const groupMode = canAddOthers && withOthers;
-  const activeOthers = groupMode ? others : [];
-  const eventsOf = (person: OtherPerson): ReadonlySet<string> => (person.sameAsMe ? chosen : person.chosen);
-  const anyMinor = collectMinorDetails && (minor.isMinor === "yes" || activeOthers.some((person) => person.isMinor === "yes"));
+  const activeChildren = allowChildren && withChildren ? children : [];
+  const eventsOf = (child: Child): ReadonlySet<string> => (child.sameAsMe ? chosen : child.chosen);
+  const anyMinor = activeChildren.length > 0 || (collectMinorDetails && minor.isMinor === "yes");
+  const choosable = events.filter((event) => !event.noRegistration);
 
-  function addPerson() {
-    if (others.length + 1 >= maxPeoplePerBooking) return;
+  function addChild() {
+    if (children.length >= maxChildren) return;
     const key = nextKey.current++;
-    setOthers((current) => [...current, { key, name: "", sameAsMe: true, chosen: new Set(), ...emptyMinor }]);
-    return key;
+    setChildren((current) => [...current, { key, name: "", age: "", sameAsMe: true, chosen: new Set() }]);
   }
 
-  function updatePerson(key: number, change: Partial<OtherPerson>) {
-    setOthers((current) => current.map((person) => (person.key === key ? { ...person, ...change } : person)));
-  }
-
-  /** A newly marked minor starts with guardian details already entered for someone else in this booking (still editable). */
-  function setPersonMinor(key: number, change: Partial<MinorState>) {
-    if (change.isMinor === "yes") {
-      const source = [minor, ...others].find((person) => person.isMinor === "yes" && person.guardianName.trim());
-      const target = others.find((person) => person.key === key);
-      if (source && target && !target.guardianName && !target.guardianPhone) change = { ...change, guardianName: source.guardianName, guardianPhone: source.guardianPhone };
-    }
-    updatePerson(key, change);
+  function updateChild(key: number, change: Partial<Child>) {
+    setChildren((current) => current.map((child) => (child.key === key ? { ...child, ...change } : child)));
   }
 
   function check(): boolean {
@@ -244,24 +309,30 @@ export function GroupRegistrationForm(props: {
     const next: Problems = { name: who.name, email: who.email };
     if (chosen.size === 0) next.events = "Choose at least one event.";
     if (collectMinorDetails) Object.assign(next, minorProblems(minor, minorAgeLimit));
-    if (anyMinor && !consent) next.consent = "A parent or guardian must agree before a minor can be registered.";
+    if (activeChildren.length > 0 && collectMinorDetails && !parentPhone.trim()) next.parentPhone = "Enter your phone number, with the country code.";
+    if (anyMinor && !consent) next.consent = activeChildren.length > 0 ? "Agree to registering your children before you register." : "A parent or guardian must agree before a minor can be registered.";
 
-    const perOther: Record<number, PersonProblems> = {};
+    const perChild: Record<number, PersonProblems> = {};
     const seen = new Set([nameKey(name)]);
-    for (const person of activeOthers) {
+    for (const child of activeChildren) {
       const issues: PersonProblems = {};
-      if (!person.name.trim()) issues.name = "Enter this person's name.";
-      else if (seen.has(nameKey(person.name))) issues.name = "Someone in this booking already has this name.";
-      seen.add(nameKey(person.name));
-      if (!person.sameAsMe && person.chosen.size === 0) issues.events = "Choose at least one event.";
-      if (collectMinorDetails) Object.assign(issues, minorProblems(person, minorAgeLimit));
-      if (Object.values(issues).some(Boolean)) perOther[person.key] = issues;
+      if (!child.name.trim()) issues.name = "Enter your child's name.";
+      else if (nameKey(child.name) === nameKey(name)) issues.name = "This is your name. Enter your child's own name.";
+      else if (seen.has(nameKey(child.name))) issues.name = "You've already added a child with this name.";
+      seen.add(nameKey(child.name));
+      if (collectMinorDetails) {
+        const age = parseAge(child.age);
+        if (age == null) issues.age = "Enter their age in whole years.";
+        else if (age >= minorAgeLimit) issues.age = `Only children under ${minorAgeLimit} can be registered by a parent. Adults register themselves.`;
+      }
+      if (!child.sameAsMe && child.chosen.size === 0) issues.events = "Choose at least one event.";
+      if (Object.values(issues).some(Boolean)) perChild[child.key] = issues;
     }
 
-    const short = eventsShortOfPlaces(events, [chosen, ...activeOthers.map(eventsOf)]);
+    const short = eventsShortOfPlaces(choosable, [chosen, ...activeChildren.map(eventsOf)]);
     if (short.length > 0) next.places = shortOfPlacesMessage(short[0]!);
     setProblems(next);
-    setOtherProblems(perOther);
+    setChildProblems(perChild);
 
     const contactQuestionErrors = answers.validate();
     const contactFirst = ([
@@ -278,28 +349,30 @@ export function GroupRegistrationForm(props: {
       focusQuestion(formRef.current?.querySelector<HTMLElement>('[data-person="contact"]') ?? null, contactFirst);
       focused = true;
     }
-    let othersOk = true;
-    for (const person of activeOthers) {
-      const questionErrors = handles.current.get(person.key)?.validate() ?? {};
-      const issues = perOther[person.key] ?? {};
+    let childrenOk = true;
+    for (const child of activeChildren) {
+      const questionErrors = handles.current.get(child.key)?.validate() ?? {};
+      const issues = perChild[child.key] ?? {};
       const first = ([
         ["__name", issues.name],
+        ["__age", issues.age],
         ...personQuestions.map((question): [string, unknown] => [question.key, questionErrors[question.key]]),
-        ["__minor", issues.minor],
-        ["__guardianName", issues.guardianName],
-        ["__guardianPhone", issues.guardianPhone],
         ["__events", issues.events],
       ] as Array<[string, unknown]>).find(([, problem]) => Boolean(problem))?.[0];
       if (first) {
-        othersOk = false;
+        childrenOk = false;
         if (!focused) {
-          focusQuestion(formRef.current?.querySelector<HTMLElement>(`[data-person="${person.key}"]`) ?? null, first);
+          focusQuestion(formRef.current?.querySelector<HTMLElement>(`[data-person="${child.key}"]`) ?? null, first);
           focused = true;
         }
       }
     }
+    if (!focused && next.parentPhone) {
+      focusQuestion(formRef.current, "__parentPhone");
+      focused = true;
+    }
     if (!focused && next.consent) focusQuestion(formRef.current, "__consent");
-    return !contactFirst && othersOk && !next.consent && !next.places;
+    return !contactFirst && childrenOk && !next.consent && !next.places && !next.parentPhone;
   }
 
   function submit() {
@@ -317,13 +390,14 @@ export function GroupRegistrationForm(props: {
         contactEmail: email,
         bookingAnswers,
         guardianConsent: anyMinor ? consent : false,
+        ...(activeChildren.length > 0 && collectMinorDetails ? { guardianPhone: parentPhone } : {}),
         people: [
           { name, eventIds: [...chosen], answers: personAnswers, ...minorPayload(collectMinorDetails, minor) },
-          ...activeOthers.map((person) => ({
-            name: person.name,
-            eventIds: [...eventsOf(person)],
-            answers: handles.current.get(person.key)?.payload() ?? {},
-            ...minorPayload(collectMinorDetails, person),
+          ...activeChildren.map((child) => ({
+            name: child.name,
+            eventIds: [...eventsOf(child)],
+            answers: handles.current.get(child.key)?.payload() ?? {},
+            ...(collectMinorDetails ? { age: parseAge(child.age) ?? undefined } : {}),
           })),
         ],
       });
@@ -361,11 +435,11 @@ export function GroupRegistrationForm(props: {
           <CheckCircle2 aria-hidden className="size-8" />
           <p className="text-body font-semibold">You&apos;re registered: {booked.passes.length} passes</p>
           <p className="text-body-ui">
-            We&apos;ve emailed every pass and a link to change the booking. Each person shows their own QR code at each of their events.
+            We&apos;ve emailed every pass and a link to change the registration. Each person shows their own QR code at each of their events.
             {booked.waitlisted.length > 0 ? ` Waitlisted at ${booked.waitlisted.map((title) => `“${title}”`).join(", ")}; we'll email you if places open.` : ""}
           </p>
         </div>
-        <ul className="flex flex-col gap-2" aria-label="Passes in this booking">
+        <ul className="flex flex-col gap-2" aria-label="Passes in this registration">
           {booked.passes.map((pass) => (
             <li key={pass.viewToken} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-canvas p-3">
               <span className="min-w-0 wrap-anywhere font-semibold text-ink">{pass.name}</span>
@@ -383,17 +457,23 @@ export function GroupRegistrationForm(props: {
     );
   }
 
-  if (events.length === 0) {
-    return <Callout tone="info">Registration isn&apos;t open for any event in this group right now.</Callout>;
+  if (choosable.length === 0) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Callout tone="info">Registration isn&apos;t open for any event in this group right now.</Callout>
+        {events.length > 0 ? <EventList events={events} /> : null}
+      </div>
+    );
   }
 
-  const contactLabel = name.trim() || "me";
+  const parentLabel = name.trim() || "me";
+  const childWord = maxChildren === 1 ? "child" : "children";
 
   return (
     <form
       ref={formRef}
       noValidate
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-6"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -401,46 +481,33 @@ export function GroupRegistrationForm(props: {
     >
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
 
-      {canAddOthers ? (
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-label text-ink">Who are you registering?</legend>
-          <RadioGroup
-            value={withOthers ? "others" : "me"}
-            onValueChange={(value) => {
-              const on = value === "others";
-              setWithOthers(on);
-              if (on && others.length === 0) addPerson();
-            }}
-          >
-            <Radio value="me" label="Just me" />
-            <Radio value="others" label="Me and others" description={`Up to ${maxPeoplePerBooking} people in one booking, such as family or friends. Each gets their own pass.`} />
-          </RadioGroup>
-        </fieldset>
-      ) : null}
+      <div data-person="contact" className="flex flex-col gap-6">
+        <section aria-labelledby="group-you-title" className="flex flex-col gap-4">
+          <h3 id="group-you-title" className="text-h4 text-ink">Your details</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div data-question-key="__name" className="min-w-0">
+              <Field label="Name" required error={problems.name}>
+                <Input name="name" autoComplete="name" value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
+              </Field>
+            </div>
+            <div data-question-key="__email" className="min-w-0">
+              <Field
+                label="Email"
+                required
+                error={problems.email}
+                helperText={activeChildren.length > 0 ? "We'll send every pass, yours and your children's, and a link to change the registration here." : "We'll send your pass and a link to change your registration here."}
+              >
+                <Input name="email" type="email" autoComplete="email" value={email} maxLength={254} onChange={(event) => setEmail(event.target.value)} />
+              </Field>
+            </div>
+          </div>
 
-      <div data-person="contact" className="flex flex-col gap-4">
-        {groupMode ? <h3 className="text-h4 text-ink">You</h3> : null}
-        <div data-question-key="__name">
-          <Field label="Name" required error={problems.name}>
-            <Input name="name" autoComplete="name" value={name} maxLength={200} onChange={(event) => setName(event.target.value)} />
-          </Field>
-        </div>
-        <div data-question-key="__email">
-          <Field
-            label="Email"
-            required
-            error={problems.email}
-            helperText={groupMode ? "We'll send every pass and a link to change the booking here. Only you need an email." : "We'll send your pass and a link to change your booking here."}
-          >
-            <Input name="email" type="email" autoComplete="email" value={email} maxLength={254} onChange={(event) => setEmail(event.target.value)} />
-          </Field>
-        </div>
+          <RegistrationQuestions controller={answers} />
 
-        <RegistrationQuestions controller={answers} />
-
-        {collectMinorDetails ? (
-          <MinorFields question={groupMode ? "Are you under" : "Is this person under"} minorAgeLimit={minorAgeLimit} state={minor} onChange={(change) => setMinor((current) => ({ ...current, ...change }))} problems={problems} />
-        ) : null}
+          {collectMinorDetails ? (
+            <MinorFields question="Are you under" minorAgeLimit={minorAgeLimit} state={minor} onChange={(change) => setMinor((current) => ({ ...current, ...change }))} problems={problems} />
+          ) : null}
+        </section>
 
         <EventPicker
           events={events}
@@ -451,77 +518,109 @@ export function GroupRegistrationForm(props: {
           }}
           activitiesNeedMainEntry={activitiesNeedMainEntry}
           legend="Choose your events"
+          hint="Tick every event you want to attend. You can add or cancel events later from the link we email you."
           error={problems.events}
         />
       </div>
 
-      {activeOthers.map((person, index) => {
-        const issues = otherProblems[person.key] ?? {};
-        const heading = `Person ${index + 2}`;
-        const label = person.name.trim() || heading;
-        return (
-          <section key={person.key} data-person={person.key} aria-label={heading} className="flex flex-col gap-4 rounded-lg border border-line p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-h4 text-ink">{heading}</h3>
-              <Button
-                type="button"
-                variant="quiet"
-                size="sm"
-                startIcon={<Trash2 />}
-                aria-label={`Remove ${label}`}
-                onClick={() => {
-                  handles.current.delete(person.key);
-                  setOthers((current) => current.filter((row) => row.key !== person.key));
-                }}
-              >
-                Remove
+      {allowChildren ? (
+        <section aria-labelledby="group-children-title" className="flex flex-col gap-4 border-t border-line pt-5">
+          <h3 id="group-children-title" className="sr-only">Children</h3>
+          <CheckboxField
+            checked={withChildren}
+            onCheckedChange={(value) => {
+              const on = value === true;
+              setWithChildren(on);
+              if (on && children.length === 0) addChild();
+            }}
+            label="I'm also registering my child(ren)"
+            description={`Add up to ${maxChildren} ${childWord}. Each child gets their own pass and place, and uses your email.`}
+          />
+
+          {activeChildren.map((child, index) => {
+            const issues = childProblems[child.key] ?? {};
+            const heading = `Child ${index + 1}`;
+            const label = child.name.trim() || heading;
+            return (
+              <section key={child.key} data-person={child.key} aria-label={heading} className="flex min-w-0 flex-col gap-4 rounded-lg border border-line p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="min-w-0 break-words text-label text-ink">{heading}</h4>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="sm"
+                    startIcon={<Trash2 />}
+                    aria-label={`Remove ${label}`}
+                    onClick={() => {
+                      handles.current.delete(child.key);
+                      setChildren((current) => current.filter((row) => row.key !== child.key));
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </div>
+                <div className={collectMinorDetails ? "grid gap-4 sm:grid-cols-[minmax(0,1fr)_8rem]" : "flex flex-col"}>
+                  <div data-question-key="__name" className="min-w-0">
+                    <Field label="Child's name" required error={issues.name}>
+                      <Input name="child-name" autoComplete="off" value={child.name} maxLength={200} onChange={(event) => updateChild(child.key, { name: event.target.value })} />
+                    </Field>
+                  </div>
+                  {collectMinorDetails ? (
+                    <div data-question-key="__age" className="min-w-0">
+                      <Field label="Age" required error={issues.age} helperText="In years.">
+                        <Input name="child-age" type="text" inputMode="numeric" autoComplete="off" value={child.age} maxLength={3} onChange={(event) => updateChild(child.key, { age: event.target.value })} />
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
+                {personQuestions.length > 0 ? (
+                  <PersonQuestions
+                    questions={personQuestions}
+                    ref={(handle) => {
+                      if (handle) handles.current.set(child.key, handle);
+                    }}
+                  />
+                ) : null}
+                <CheckboxField
+                  checked={child.sameAsMe}
+                  onCheckedChange={(value) => updateChild(child.key, value === true ? { sameAsMe: true } : { sameAsMe: false, chosen: new Set(chosen) })}
+                  label={`Same events as ${parentLabel}`}
+                />
+                {child.sameAsMe ? (
+                  <OverlapWarning activities={choosable.filter((event) => event.role === "ACTIVITY" && chosen.has(event.id))} />
+                ) : (
+                  <EventPicker
+                    events={events}
+                    chosen={child.chosen}
+                    onToggle={(id, on) => updateChild(child.key, { chosen: toggled(child.chosen, id, on) })}
+                    activitiesNeedMainEntry={activitiesNeedMainEntry}
+                    legend={`Events for ${label}`}
+                    error={issues.events}
+                    showWalkIns={false}
+                  />
+                )}
+              </section>
+            );
+          })}
+
+          {activeChildren.length > 0 ? (
+            activeChildren.length < maxChildren ? (
+              <Button type="button" variant="secondary" startIcon={<Plus />} className="self-start" onClick={() => addChild()}>
+                Add another child
               </Button>
-            </div>
-            <div data-question-key="__name">
-              <Field label="Name" required error={issues.name}>
-                <Input name="person-name" autoComplete="off" value={person.name} maxLength={200} onChange={(event) => updatePerson(person.key, { name: event.target.value })} />
+            ) : (
+              <p className="text-caption text-ink-muted">You&apos;ve added the most children allowed ({maxChildren}).</p>
+            )
+          ) : null}
+
+          {activeChildren.length > 0 && collectMinorDetails ? (
+            <div data-question-key="__parentPhone" className="max-w-sm">
+              <Field label="Your phone number" required error={problems.parentPhone} helperText="Kept as the parent's phone on your children's passes. Choose your country code, or type the full number starting with +.">
+                <PhoneNumberInput value={parentPhone} fieldLabel="Your phone number" autoComplete="tel-national" onChange={setParentPhone} />
               </Field>
             </div>
-            {personQuestions.length > 0 ? (
-              <PersonQuestions
-                questions={personQuestions}
-                ref={(handle) => {
-                  if (handle) handles.current.set(person.key, handle);
-                }}
-              />
-            ) : null}
-            {collectMinorDetails ? (
-              <MinorFields question={`Is ${person.name.trim() || "this person"} under`} minorAgeLimit={minorAgeLimit} state={person} onChange={(change) => setPersonMinor(person.key, change)} problems={issues} />
-            ) : null}
-            <CheckboxField
-              checked={person.sameAsMe}
-              onCheckedChange={(value) => updatePerson(person.key, value === true ? { sameAsMe: true } : { sameAsMe: false, chosen: new Set(chosen) })}
-              label={`Same events as ${contactLabel}`}
-            />
-            {person.sameAsMe ? (
-              <OverlapWarning activities={events.filter((event) => event.role === "ACTIVITY" && chosen.has(event.id))} />
-            ) : (
-              <EventPicker
-                events={events}
-                chosen={person.chosen}
-                onToggle={(id, on) => updatePerson(person.key, { chosen: toggled(person.chosen, id, on) })}
-                activitiesNeedMainEntry={activitiesNeedMainEntry}
-                legend={`Events for ${label}`}
-                error={issues.events}
-              />
-            )}
-          </section>
-        );
-      })}
-
-      {groupMode ? (
-        activeOthers.length + 1 < maxPeoplePerBooking ? (
-          <Button type="button" variant="secondary" startIcon={<Plus />} className="self-start" onClick={() => addPerson()}>
-            Add a person
-          </Button>
-        ) : (
-          <p className="text-caption text-ink-muted">This booking has the most people allowed ({maxPeoplePerBooking}).</p>
-        )
+          ) : null}
+        </section>
       ) : null}
 
       {anyMinor ? (
@@ -534,7 +633,7 @@ export function GroupRegistrationForm(props: {
       {problems.places ? <Callout tone="warning" role="alert">{problems.places}</Callout> : null}
 
       <Button variant="accent" size="lg" fullWidth type="submit" loading={pending} loadingLabel="Registering…">
-        {activeOthers.length > 0 ? `Register ${activeOthers.length + 1} people` : "Register"}
+        {activeChildren.length > 0 ? `Register me and ${activeChildren.length === 1 ? "1 child" : `${activeChildren.length} children`}` : "Register"}
       </Button>
     </form>
   );

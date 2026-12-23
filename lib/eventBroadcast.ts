@@ -49,18 +49,25 @@ export async function resolveBroadcastRecipients(
 ): Promise<BroadcastRecipient[]> {
   const rsvps = await client.rSVP.findMany({
     where: broadcastRecipientWhere(eventId, audience),
-    select: { id: true, status: true, guestEmail: true, user: { select: { email: true } } },
+    select: { id: true, status: true, guestEmail: true, attendeeKey: true, user: { select: { email: true } }, pass: { select: { isChild: true } } },
     orderBy: { createdAt: "asc" },
   });
-  const byEmail = new Map<string, BroadcastRecipient & { confirmed: boolean }>();
+  const byEmail = new Map<string, BroadcastRecipient & { confirmed: boolean; child: boolean }>();
   for (const rsvp of rsvps) {
     const email = (rsvp.user?.email ?? rsvp.guestEmail ?? "").trim().toLowerCase();
     if (!email) continue;
     const confirmed = rsvp.status === "CONFIRMED";
+    // Children a parent registered share the parent's address: one email per
+    // family, addressed through the parent's own registration when it is in
+    // the audience (docs/FEATURES.md, "Registering children").
+    const child = (typeof rsvp.attendeeKey === "string" && rsvp.attendeeKey.startsWith("child:")) || rsvp.pass?.isChild === true;
     const existing = byEmail.get(email);
-    if (existing && (existing.confirmed || !confirmed)) continue;
+    if (existing) {
+      const better = (confirmed && !existing.confirmed) || (confirmed === existing.confirmed && existing.child && !child);
+      if (!better) continue;
+    }
     // Map insertion order is kept on replacement, so recipients stay in registration order.
-    byEmail.set(email, { rsvpId: rsvp.id, email, confirmed });
+    byEmail.set(email, { rsvpId: rsvp.id, email, confirmed, child });
   }
   return [...byEmail.values()].map(({ rsvpId, email }) => ({ rsvpId, email }));
 }

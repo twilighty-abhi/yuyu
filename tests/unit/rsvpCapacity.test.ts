@@ -58,7 +58,7 @@ describe("confirmRsvpWithinCapacity", () => {
     await expect(confirmRsvpWithinCapacity(params)).resolves.toBe("confirmed");
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(tx.rSVP.updateMany).toHaveBeenCalledWith({
-      where: { id: "rsvp_1", eventId: "event_1", status: { in: [RsvpStatus.WAITLISTED] } },
+      where: { id: { in: ["rsvp_1"] }, eventId: "event_1", status: { in: [RsvpStatus.WAITLISTED] } },
       data: { status: RsvpStatus.CONFIRMED },
     });
   });
@@ -100,7 +100,7 @@ describe("confirmRsvpWithinCapacity", () => {
 
       await expect(confirmRsvpWithinCapacity(reaccept)).resolves.toBe("confirmed");
       expect(tx.rSVP.updateMany).toHaveBeenCalledWith({
-        where: { id: "rsvp_1", eventId: "event_1", status: { in: [RsvpStatus.REJECTED] } },
+        where: { id: { in: ["rsvp_1"] }, eventId: "event_1", status: { in: [RsvpStatus.REJECTED] } },
         data: { status: RsvpStatus.CONFIRMED },
       });
       expect(outboxMock.enqueueRsvpStatusNotification).toHaveBeenCalledWith(tx, { ...reaccept.notification, approved: true });
@@ -114,7 +114,7 @@ describe("confirmRsvpWithinCapacity", () => {
       await expect(confirmRsvpWithinCapacity(reaccept)).resolves.toBe("waitlisted");
       expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
       expect(tx.rSVP.updateMany).toHaveBeenCalledWith({
-        where: { id: "rsvp_1", eventId: "event_1", status: { in: [RsvpStatus.REJECTED] } },
+        where: { id: { in: ["rsvp_1"] }, eventId: "event_1", status: { in: [RsvpStatus.REJECTED] } },
         data: { status: RsvpStatus.WAITLISTED },
       });
       expect(outboxMock.enqueueRsvpConfirmation).toHaveBeenCalledWith(tx, { ...reaccept.notification, status: RsvpStatus.WAITLISTED });

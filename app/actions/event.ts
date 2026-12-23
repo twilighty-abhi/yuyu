@@ -389,6 +389,11 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
           registrationLeadMinutes: data.registrationLeadMinutes ?? null,
           // Omitted team settings (older forms) leave the stored ones untouched.
           ...(teamSettings ?? {}),
+          // Children (docs/FEATURES.md): individual registration only; omitted leaves them untouched.
+          ...(data.allowChildren !== undefined
+            ? { allowChildren: data.allowChildren && (teamSettings?.registrationMode ?? locked.registrationMode) !== RegistrationMode.TEAM }
+            : {}),
+          ...(data.maxChildrenPerRegistration !== undefined ? { maxChildrenPerRegistration: data.maxChildrenPerRegistration } : {}),
           // An event that no longer spans several days, with nobody checked in by day, stops per-day check-in.
           ...(dayCheckIns.turnOff ? { dailyCheckIn: false } : {}),
           // The form's explicit cutoff wins over a mobile "close sign-ups".

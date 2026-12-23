@@ -54,6 +54,33 @@ function passCells(pass: PassDetails | null | undefined, name: string, groupFiel
   ];
 }
 
+/** A child's age from their pass, kept apart from PASS_COLUMNS so existing columns keep their positions. */
+function ageCell(pass: PassDetails | null | undefined) {
+  if (!pass || pass.age == null) return "";
+  return pass.booking.dataRemovedAt ? "Removed" : String(pass.age);
+}
+
+/** The guardian consent a parent gave for a child: time and wording version. */
+function consentCell(at: Date | null | undefined, version: string | null | undefined): string {
+  return at ? `${at.toISOString()}${version ? ` (version ${version})` : ""}` : "";
+}
+
+/**
+ * "Child of", "Parent email" and "Guardian consent" for a child a parent
+ * registered, from the snapshot kept on the child's own row (so they stay
+ * even if the parent's row is removed); empty for everyone else.
+ */
+function childCells(rsvp: { attendeeKey: string; guardianName: string | null; guardianEmail: string | null; guardianConsentAt: Date | null; guardianConsentVersion: string | null }) {
+  if (!rsvp.attendeeKey.startsWith("child:")) return ["", "", ""];
+  return [rsvp.guardianName ?? "", rsvp.guardianEmail ?? "", consentCell(rsvp.guardianConsentAt, rsvp.guardianConsentVersion)];
+}
+
+/** A group child's (or minor's) guardian consent, given once per booking; kept apart so existing columns keep their positions. */
+function passConsentCell(pass: PassDetails | null | undefined) {
+  if (!pass || !pass.isMinor) return "";
+  return pass.booking.dataRemovedAt ? "Removed" : consentCell(pass.booking.guardianConsentAt, pass.booking.consentTextVersion);
+}
+
 /** "Check-in: Day 2 (2027-03-07)": one column per event day for per-day check-in events (docs/DAILY_CHECK_IN.md). */
 function dayColumnHeader(day: { number: number; date: string }) {
   return `Check-in: Day ${day.number} (${day.date})`;
@@ -108,6 +135,7 @@ export async function GET(request: Request, context: RouteContext) {
       endDateTime: true,
       timezone: true,
       checkInDayStartMinute: true,
+      allowChildren: true,
       eventGroup: { select: { organisationId: true, fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } } },
       registrationForm: {
         select: { fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } },
@@ -138,6 +166,10 @@ export async function GET(request: Request, context: RouteContext) {
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
   const lists = event.checkInLists;
+  // Single events where parents register children (docs/FEATURES.md,
+  // "Registering children"): the parent's name and email, last, so existing
+  // columns keep their positions. Grouped events show children through their passes.
+  const childColumns = !groupFields && (event.allowChildren || (await prisma.rSVP.findFirst({ where: { eventId: event.id, attendeeKey: { startsWith: "child:" } }, select: { id: true } })) != null);
   // Per-day check-in events: one column per day, after the answers and before the lists.
   const days = event.dailyCheckIn ? eventCheckInDays(event) : [];
   const filterDay = attendeeCheckInDay(view.day, event.dailyCheckIn ? days.map((day) => day.date) : null);
@@ -163,7 +195,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in"] : [])],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age", "Guardian consent"] : []), ...(childColumns ? ["Child of", "Parent email", "Guardian consent"] : [])],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -204,7 +236,8 @@ export async function GET(request: Request, context: RouteContext) {
             ...days.map((day) => dayCheckIns.get(day.date) ?? ""),
             ...lists.map((list) => listCheckIns.get(list.id) ?? ""),
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
-            ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No"] : []),
+            ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No", ageCell((rsvp as { pass?: PassDetails | null }).pass), passConsentCell((rsvp as { pass?: PassDetails | null }).pass)] : []),
+            ...(childColumns ? childCells(rsvp) : []),
           ];
         });
         yield rows;

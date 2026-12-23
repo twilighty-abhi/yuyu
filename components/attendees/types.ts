@@ -22,6 +22,12 @@ export type AttendeeRow = {
   attendance?: { state: AttendanceState | null; note: string | null; respondedAt: string | null };
   /** Event-group pass registrations (docs/EVENT_GROUPS.md): who booked, and whether this person is the contact. */
   pass?: { contactName: string; isContact: boolean; isMinor: boolean } | null;
+  /** A child a parent registered (docs/FEATURES.md, "Registering children"): single event or event group. */
+  isChild?: boolean;
+  /** A child's parent (or the booking contact for a child's pass). */
+  childOf?: { name: string; email: string | null } | null;
+  /** A parent's children registered with them at this event; family actions act on all of them. */
+  family?: { children: Array<{ id: string; name: string; status: RsvpStatus }> } | null;
   answers?: { label: string; value: string }[];
   rawAnswers?: Array<{
     fieldId: string;

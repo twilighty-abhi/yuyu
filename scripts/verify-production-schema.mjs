@@ -222,6 +222,34 @@ try {
     ...(passConstraints.some((row) => row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]),
     ...["RSVP_eventId_passId_key", "Pass_scanCode_key", "Pass_viewToken_key", "PassBooking_manageTokenHash_key", "PassBooking_eventGroupId_contactEmail_key"].filter((name) => !passIndexNames.has(name)),
   );
+  // Parents registering their children (20270104000000_parent_child_registration).
+  const [childColumns, childConstraints, childIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name IN ('Event', 'EventGroup', 'Pass', 'RSVP')
+        AND column_name IN ('allowChildren', 'maxChildrenPerRegistration', 'age', 'isChild', 'guardianRsvpId', 'guardianName', 'guardianEmail', 'guardianConsentAt', 'guardianConsentVersion')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype
+      FROM pg_constraint
+      WHERE conname IN ('Event_max_children_range', 'EventGroup_max_children_range', 'Pass_age_range', 'RSVP_guardian_child_key', 'RSVP_child_guardian_recorded', 'RSVP_guardianRsvpId_fkey')
+    `,
+    prisma.$queryRaw`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname = 'RSVP_guardianRsvpId_idx'
+    `,
+  ]);
+  const childColumnNames = new Set(childColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const childConstraintNames = new Set(childConstraints.map((row) => row.conname));
+  missing.push(
+    ...["Event.allowChildren", "Event.maxChildrenPerRegistration", "EventGroup.allowChildren", "EventGroup.maxChildrenPerRegistration", "Pass.age", "Pass.isChild", "RSVP.guardianRsvpId", "RSVP.guardianName", "RSVP.guardianEmail", "RSVP.guardianConsentAt", "RSVP.guardianConsentVersion"].filter((column) => !childColumnNames.has(column)),
+    ...["Event_max_children_range", "EventGroup_max_children_range", "Pass_age_range", "RSVP_guardian_child_key", "RSVP_child_guardian_recorded"].filter((name) => !childConstraintNames.has(name)),
+    // Deleting a parent's registration keeps the children's (the link is cleared).
+    ...(childConstraints.some((row) => row.conname === "RSVP_guardianRsvpId_fkey" && row.confdeltype === "n") ? [] : ["RSVP_guardianRsvpId_fkey:ON DELETE SET NULL"]),
+    ...(childIndexes.length === 1 ? [] : ["RSVP_guardianRsvpId_idx"]),
+  );
   // Hashed organisation invite links and co-organiser grant age (20270103000700_org_invite_token_hash).
   const [inviteColumns, inviteConstraints, inviteIndexes, rawInviteTokens] = await Promise.all([
     prisma.$queryRaw`

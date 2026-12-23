@@ -76,6 +76,7 @@ export default async function AttendPage({ params, searchParams }: Props) {
         initialNote={view.note}
         preselect={parseAnswerPreselect(query.answer)}
         releaseOnDecline={view.releaseOnDecline}
+        childNames={(view as { children?: string[] }).children ?? []}
         closed={view.closed}
         timeZone={timeZone}
       />

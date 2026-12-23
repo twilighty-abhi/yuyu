@@ -16,6 +16,7 @@ import {
   rsvpGuestSchema,
   rsvpLoggedInSchema,
   teamNameKey,
+  type ChildRegistration,
   type TeamRegistrationIntent,
 } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
@@ -28,7 +29,18 @@ import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
+import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
 import { TEAM_ENTRY_LOCKED, teamEntryLockedTx } from "@/lib/core/submissionLifecycle";
+import {
+  CHILD_CONSENT_REQUIRED,
+  CHILDREN_NOT_TAKEN,
+  CHILD_KEY_PREFIX,
+  childAttendeeKey,
+  childNameProblem,
+  childrenShortOfPlaces,
+  childrenShortOfPlacesMessage,
+  tooManyChildrenMessage,
+} from "@/lib/childRegistration";
 import {
   isValidInternationalPhone,
   normalizeInternationalPhone,
@@ -74,7 +86,8 @@ export class DuplicateRegistrationError extends Error {}
  * found by either key: the account (`user:<id>`, or an account whose email
  * matches) or the email address (`guest:<email>`, or a guest row with that
  * email, case-insensitively). Event-group pass registrations (`pass:<id>`)
- * are exempt: one booking contact registers several people. Call it inside
+ * are exempt: one booking contact registers several people. So are children a
+ * parent registered (`child:<parentRsvpId>:<n>`). Call it inside
  * the transaction that holds the Event (or EventSeries/EventInstance) row
  * lock, so a concurrent registration under the other key cannot slip past.
  */
@@ -90,6 +103,9 @@ export async function findPersonRegistrationTx(
     where: {
       ...target,
       passId: null,
+      // A child registered by a parent shares the parent's email but is never
+      // the parent (docs/FEATURES.md, "Registering children").
+      NOT: { attendeeKey: { startsWith: CHILD_KEY_PREFIX } },
       ...(excludeRsvpId ? { id: { not: excludeRsvpId } } : {}),
       OR: [
         { attendeeKey: `guest:${email}` },
@@ -177,7 +193,18 @@ async function reserveRsvp(params: {
   privacyType: EventPrivacyType;
   data: Omit<Prisma.RSVPUncheckedCreateInput, "status">;
   notification: { to: string; eventTitle: string };
-  afterCreate?: (tx: Prisma.TransactionClient, rsvpId: string) => Promise<void>;
+  /** Runs after the registration (and any children's) are created; `childRsvpIds` in the order given. */
+  afterCreate?: (tx: Prisma.TransactionClient, rsvpId: string, childRsvpIds: string[]) => Promise<void>;
+  /**
+   * Names of the person's own children to register with them in the same
+   * transaction (docs/FEATURES.md, "Registering children"). One-off events
+   * only; the caller checked the names and the consent. Re-checked here
+   * under the Event row lock: the event must still allow children, within
+   * its limit, and individual registration.
+   */
+  children?: readonly string[];
+  /** The parent's name, kept on each child's registration with the parent's email and the consent record. */
+  childGuardianName?: string;
   enforceOpen?: boolean;
   /** How to register on a TEAM event; omitted means solo. Ignored for INDIVIDUAL events except that team intents are refused. */
   team?: TeamRegistrationIntent;
@@ -203,6 +230,7 @@ async function reserveRsvp(params: {
   // A guest's own sign-up (no account, not an organiser's manual add): its
   // confirmation waits behind the organisation's other mail (lib/outbox.ts).
   const guestInitiated = !params.data.userId && params.enforceOpen !== false;
+  const childNames = params.children ?? [];
   const reservation = await prisma.$transaction(async (tx) => {
     let capacity = params.capacity;
     let privacyType = params.privacyType;
@@ -211,7 +239,7 @@ async function reserveRsvp(params: {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${params.target.eventId} FOR UPDATE`;
       const current = await tx.event.findUnique({
         where: { id: params.target.eventId },
-        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, eventGroup: { select: { slug: true, isPublished: true, organisation: { select: { slug: true } } } }, page: { select: { isPublished: true } } },
+        select: { capacity: true, privacyType: true, status: true, endDateTime: true, registrationClosesAt: true, registrationLeadMinutes: true, startDateTime: true, registrationMode: true, teamMaxSize: true, soloPolicy: true, eventGroupId: true, allowChildren: true, maxChildrenPerRegistration: true, eventGroup: { select: { slug: true, isPublished: true, organisation: { select: { slug: true } } } }, page: { select: { isPublished: true } } },
       });
       if (!current) throw new RsvpTargetClosedError();
       // Events in an event group register only through the group with a pass
@@ -222,7 +250,13 @@ async function reserveRsvp(params: {
       capacity = current.capacity;
       privacyType = current.privacyType;
       if (current.registrationMode === RegistrationMode.TEAM) teamEvent = current;
+      // The organiser may have turned children off or lowered the limit since the form loaded.
+      if (childNames.length > 0) {
+        if (!current.allowChildren || current.registrationMode === RegistrationMode.TEAM) throw new RegistrationRuleError(CHILDREN_NOT_TAKEN);
+        if (childNames.length > current.maxChildrenPerRegistration) throw new RegistrationRuleError(tooManyChildrenMessage(current.maxChildrenPerRegistration));
+      }
     } else {
+      if (childNames.length > 0) throw new RegistrationRuleError(CHILDREN_NOT_TAKEN);
       await tx.$queryRaw`
         SELECT i."id" FROM "EventSeries" s
         INNER JOIN "EventInstance" i ON i."eventSeriesId" = s."id"
@@ -251,17 +285,18 @@ async function reserveRsvp(params: {
       // form is no mailer; the caller's answer is the same either way.
       const targetId = "eventId" in params.target ? params.target.eventId : params.target.eventInstanceId;
       if (!(await checkRateLimitById("registrationNotice", `${targetId}:${rateLimitSubject(params.person.email)}`))) {
-        return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
+        return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed, children: [] as Array<{ id: string; name: string; checkInToken: string }> };
       }
       if (existing) {
         // The address gets its own ticket again; a declined registration gets nothing.
         if (existing.status !== RsvpStatus.REJECTED) {
-          await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken });
+          // Children in this request are not added to an existing registration; the email says so.
+          await enqueueRsvpConfirmation(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, status: existing.status, checkInToken: existing.checkInToken, ...(childNames.length > 0 ? { childrenNotAdded: childNames.length } : {}) });
         }
       } else {
         await enqueueRegistrationSignIn(tx, { to: params.person.email, eventTitle: params.notification.eventTitle, eventPath: params.eventPath });
       }
-      return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed };
+      return { id: null, checkInToken: null, status, teamId: null, created: false as const, emailDelayed: ticketEmailDelayed, children: [] as Array<{ id: string; name: string; checkInToken: string }> };
     };
     const duplicate = Boolean(existing || accountHolder);
     // A flooded event spreads out guests' ticket emails (lib/outbox.ts). The
@@ -285,20 +320,64 @@ async function reserveRsvp(params: {
         privacyType,
         waitlistWaiting,
       });
+      // Someone who may be told (signed in, or an organiser) hears that they
+      // are already registered before anything about places.
+      if (duplicate && params.onDuplicate === "refuse") return answerDuplicate(status);
+      // A parent and their children are never split (lib/childRegistration.ts):
+      // for the guest form this runs before the duplicate answer, so a guest's
+      // answer is the same whether or not the address is already registered.
+      if (childNames.length > 0 && capacity != null && status === RsvpStatus.CONFIRMED) {
+        const left = Math.max(0, capacity - confirmedCount);
+        if (childrenShortOfPlaces(left, 1 + childNames.length)) throw new RegistrationRuleError(childrenShortOfPlacesMessage(left, childNames.length));
+      }
       if (duplicate) return answerDuplicate(status);
       const rsvp = await tx.rSVP.create({
         data: { ...params.data, status, guestSelfSignUp: guestInitiated },
         select: { id: true, checkInToken: true },
       });
+      // Each child: their own registration and ticket with the parent's email,
+      // the same status (never split), no answers of their own (the form's
+      // questions are the parent's), no email of their own and no count
+      // towards the guest mail spreading (guestSelfSignUp false).
+      const consentAt = new Date();
+      const children = childNames.length > 0
+        ? await tx.rSVP.createManyAndReturn({
+            data: childNames.map((name, index) => ({
+              eventId: (params.target as { eventId: string }).eventId,
+              userId: null,
+              guestEmail: params.person.email,
+              guestName: name,
+              attendeeKey: childAttendeeKey(rsvp.id, index),
+              guardianRsvpId: rsvp.id,
+              // Kept on the child so the link and the consent record never depend on the parent's row.
+              guardianName: params.childGuardianName?.trim() || params.person.email,
+              guardianEmail: params.person.email,
+              guardianConsentAt: consentAt,
+              guardianConsentVersion: GUARDIAN_CONSENT_VERSION,
+              status,
+            })),
+            select: { id: true, checkInToken: true, attendeeKey: true, guestName: true },
+          })
+        : [];
+      children.sort((a, b) => Number(a.attendeeKey.split(":").pop()) - Number(b.attendeeKey.split(":").pop()));
+      // One email for the whole registration, listing every child's ticket.
       await enqueueRsvpConfirmation(tx, {
         to: params.notification.to,
         eventTitle: params.notification.eventTitle,
         status,
         checkInToken: rsvp.checkInToken,
         ...(guestInitiated ? { guestInitiated } : {}),
+        ...(children.length > 0 ? { children: children.map((child) => child.checkInToken) } : {}),
       });
-      await params.afterCreate?.(tx, rsvp.id);
-      return { ...rsvp, status, teamId: null as string | null, created: true as const, emailDelayed: ticketEmailDelayed };
+      await params.afterCreate?.(tx, rsvp.id, children.map((child) => child.id));
+      return {
+        ...rsvp,
+        status,
+        teamId: null as string | null,
+        created: true as const,
+        emailDelayed: ticketEmailDelayed,
+        children: children.map((child) => ({ id: child.id, name: child.guestName ?? "", checkInToken: child.checkInToken })),
+      };
     }
 
     // TEAM event (docs/TEAMS.md): capacity counts units, still under the
@@ -361,15 +440,18 @@ async function reserveRsvp(params: {
         data: { rsvpId: rsvp.id, headline: intent.seeker.headline, skills: intent.seeker.skills, visible: true },
       });
     }
-    await params.afterCreate?.(tx, rsvp.id);
-    return { ...rsvp, status, teamId: team?.id ?? null, created: true as const, emailDelayed: ticketEmailDelayed };
+    await params.afterCreate?.(tx, rsvp.id, []);
+    return { ...rsvp, status, teamId: team?.id ?? null, created: true as const, emailDelayed: ticketEmailDelayed, children: [] as Array<{ id: string; name: string; checkInToken: string }> };
   }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
     // A burst of sign-ups queues on the event row lock; one that cannot get a
     // connection or finish in time gets a "try again", never a server error.
     if (isTransactionBusyError(error)) throw new RegistrationRuleError(REGISTRATION_BUSY_MESSAGE);
     throw error;
   });
-  if (reservation.created) emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
+  if (reservation.created) {
+    emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
+    for (const child of reservation.children) emitWebhookEvent({ type: "registration.created", rsvpId: child.id });
+  }
   return reservation;
 }
 
@@ -593,7 +675,46 @@ export type RsvpCoreResult = {
   teamId?: string | null;
   /** A guest's ticket email on a flooded event is spread out (lib/outbox.ts); the form says it may take a while. */
   emailDelayed?: boolean;
+  /**
+   * Children registered with the parent (docs/FEATURES.md, "Registering
+   * children"), in the order given, each with their own ticket (null when no
+   * registration was made, as for `ticketToken`). Absent without children.
+   */
+  children?: Array<{ name: string; ticketToken: string | null }>;
 };
+
+/**
+ * Checks a parent's children before any lock: the event takes children, the
+ * number is within its limit, the names are distinct from each other and
+ * from the parent's, and the parent agreed to the consent. Returns the names,
+ * or an error. The limits are checked again under the Event row lock.
+ */
+function checkChildren(
+  event: { allowChildren: boolean; maxChildrenPerRegistration: number; registrationMode: RegistrationMode },
+  children: ChildRegistration | undefined,
+  parentName: string,
+): { names: string[] } | { error: string } {
+  const names = (children?.children ?? []).map((child) => child.name.trim());
+  if (names.length === 0) return { names };
+  if (!event.allowChildren || event.registrationMode === RegistrationMode.TEAM) return { error: CHILDREN_NOT_TAKEN };
+  if (names.length > event.maxChildrenPerRegistration) return { error: tooManyChildrenMessage(event.maxChildrenPerRegistration) };
+  const problem = childNameProblem(parentName, names);
+  if (problem) return { error: problem };
+  if (!children?.guardianConsent) return { error: CHILD_CONSENT_REQUIRED };
+  return { names };
+}
+
+/** The parent's answers. Children get none: questions are about the person answering, and are never copied onto a child. */
+function answerRowsFor(rsvpId: string, rows: ReadonlyArray<{ fieldId: string; valueText?: string | null; valueBool?: boolean | null; valueNumber?: number | null; valueDate?: Date | null }>) {
+  return [rsvpId].flatMap((id) => rows.map((row) => ({
+    rsvpId: id,
+    fieldId: row.fieldId,
+    valueText: row.valueText ?? null,
+    valueBool: row.valueBool ?? null,
+    valueNumber: row.valueNumber ?? null,
+    valueDate: row.valueDate ?? null,
+  })));
+}
 
 /**
  * Public registration (web form, `/api/rsvp`, and the mobile API). `opts.team`
@@ -607,10 +728,16 @@ export type RsvpCoreResult = {
  */
 export async function submitRsvpCore(
   input: unknown,
-  opts: { userId: string | null; team?: TeamRegistrationIntent },
+  opts: {
+    userId: string | null;
+    team?: TeamRegistrationIntent;
+    /** Web form only (`POST /api/rsvp`), parsed by the caller with `childRegistrationSchema`; the mobile API passes none. */
+    children?: ChildRegistration;
+  },
 ): Promise<ActionResult<RsvpCoreResult>> {
   const userId = opts.userId;
   const teamIntent = opts.team;
+  const childCount = opts.children?.children.length ?? 0;
 
   if (userId) {
     const parsed = rsvpLoggedInSchema.safeParse(input);
@@ -630,6 +757,7 @@ export async function submitRsvpCore(
 
     if (eventInstanceId) {
       if (teamIntent && teamIntent.mode !== "solo") return { ok: false, error: "This event does not use team registration." };
+      if (childCount > 0) return { ok: false, error: CHILDREN_NOT_TAKEN };
       return submitInstanceRsvp({
         org,
         eventInstanceId,
@@ -699,6 +827,8 @@ export async function submitRsvpCore(
       if (!(submittedName ? isValidAttendeeName(submittedName) : isValidStoredAttendeeName(existingName))) {
         return { ok: false, error: "Enter a valid name." };
       }
+      const kids = checkChildren(event, opts.children, submittedName || existingName);
+      if ("error" in kids) return { ok: false, error: kids.error };
 
       const answers = parsed.data.answers ?? {};
       const validated = validateAndNormalizeAnswers({
@@ -724,6 +854,8 @@ export async function submitRsvpCore(
         person: { email: emailRes.email, userId },
         onDuplicate: "refuse",
         eventPath: `/${org.slug}/${event.slug}`,
+        children: kids.names,
+        childGuardianName: submittedName || existingName,
         data: {
             eventId: event.id,
             userId,
@@ -738,23 +870,20 @@ export async function submitRsvpCore(
           });
           }
           if (validated.rows.length > 0) {
-            await tx.rsvpAnswer.createMany({
-            data: validated.rows.map((row) => ({
-              rsvpId,
-              fieldId: row.fieldId,
-              valueText: row.valueText ?? null,
-              valueBool: row.valueBool ?? null,
-              valueNumber: row.valueNumber ?? null,
-              valueDate: row.valueDate ?? null,
-            })),
-          });
+            await tx.rsvpAnswer.createMany({ data: answerRowsFor(rsvpId, validated.rows) });
           }
         },
       });
 
       return {
         ok: true,
-        data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
+        data: {
+          status: reservation.status,
+          ticketToken: reservation.checkInToken,
+          teamId: reservation.teamId,
+          ...(reservation.emailDelayed ? { emailDelayed: true } : {}),
+          ...(kids.names.length > 0 ? { children: reservation.children.map((child) => ({ name: child.name, ticketToken: child.checkInToken })) } : {}),
+        },
       };
     } catch (e: unknown) {
       if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
@@ -767,7 +896,8 @@ export async function submitRsvpCore(
         "code" in e &&
         (e as { code: string }).code === "P2002")
       ) {
-        return { ok: false, error: SIGNED_IN_DUPLICATE };
+        // Accurate for a signed-in parent: nothing was added, children included.
+        return { ok: false, error: childCount > 0 ? `${SIGNED_IN_DUPLICATE} Your children were not added: register them together with you, after cancelling your registration, or ask the organisers.` : SIGNED_IN_DUPLICATE };
       }
       console.error("[rsvp] authenticated submission failed");
       return { ok: false, error: "Could not save your RSVP." };
@@ -793,6 +923,7 @@ export async function submitRsvpCore(
 
   if (eventInstanceId) {
     if (teamIntent && teamIntent.mode !== "solo") return { ok: false, error: "This event does not use team registration." };
+    if (childCount > 0) return { ok: false, error: CHILDREN_NOT_TAKEN };
     return submitInstanceRsvp({
       org,
       eventInstanceId,
@@ -832,6 +963,8 @@ export async function submitRsvpCore(
   }
 
   const attendeeKey = `guest:${emailNorm}`;
+  const kids = checkChildren(event, opts.children, parsed.data.name);
+  if ("error" in kids) return { ok: false, error: kids.error };
 
   try {
     const form = await prisma.eventRegistrationForm.findUnique({
@@ -863,6 +996,8 @@ export async function submitRsvpCore(
       person: { email: emailNorm, userId: null },
       onDuplicate: "answer-as-new",
       eventPath: `/${org.slug}/${event.slug}`,
+      children: kids.names,
+      childGuardianName: parsed.data.name.trim(),
       data: {
           eventId: event.id,
           userId: null,
@@ -872,23 +1007,22 @@ export async function submitRsvpCore(
         },
       afterCreate: async (tx, rsvpId) => {
         if (validated.rows.length > 0) {
-          await tx.rsvpAnswer.createMany({
-          data: validated.rows.map((row) => ({
-            rsvpId,
-            fieldId: row.fieldId,
-            valueText: row.valueText ?? null,
-            valueBool: row.valueBool ?? null,
-            valueNumber: row.valueNumber ?? null,
-            valueDate: row.valueDate ?? null,
-          })),
-        });
+          await tx.rsvpAnswer.createMany({ data: answerRowsFor(rsvpId, validated.rows) });
         }
       },
     });
 
+    // A guest's answer never says whether children were registered: an
+    // address that is already registered gets the same answer as a new one,
+    // and its email says that the children were not added.
     return {
       ok: true,
-      data: { status: reservation.status, ticketToken: reservation.checkInToken, teamId: reservation.teamId, ...(reservation.emailDelayed ? { emailDelayed: true } : {}) },
+      data: {
+        status: reservation.status,
+        ticketToken: reservation.checkInToken,
+        teamId: reservation.teamId,
+        ...(reservation.emailDelayed ? { emailDelayed: true } : {}),
+      },
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };

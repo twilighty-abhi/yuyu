@@ -49,7 +49,9 @@ async function makeGroup(organisation = organisationId) {
       endDateTime: new Date("2035-06-03T00:00:00.000Z"),
       timezone: "UTC",
       isPublished: true,
-      maxPeoplePerBooking: 6,
+      // A parent and their children (docs/EVENT_GROUPS.md, "Registering children").
+      allowChildren: true,
+      maxChildrenPerRegistration: 10,
       collectMinorDetails: true,
     },
   });
@@ -86,12 +88,12 @@ async function bookFamily(group: EventGroup, eventIds: string[], orgSlugFor = or
       contactEmail,
       bookingAnswers: {},
       guardianConsent: true,
+      guardianPhone: "+44 7700 900123",
       people: people.map((name, index) => ({
         name,
         eventIds,
         answers: {},
-        isMinor: index === 2,
-        ...(index === 2 ? { guardianName: "Ann Lee", guardianPhone: "+44 7700 900123" } : {}),
+        ...(index === 0 ? { isMinor: false } : { age: 6 + index }),
       })),
     },
     { userId: null },
@@ -238,9 +240,10 @@ describe.sequential("booking check-in and guest list", () => {
         contactEmail,
         bookingAnswers: { city: "Springfield" },
         guardianConsent: true,
+        guardianPhone: "+44 7700 900123",
         people: [
           { name: "Ivy Tan", eventIds: [event.id], answers: { track: "Web" }, isMinor: false },
-          { name: "Jo Tan", eventIds: [event.id], answers: { track: "Data" }, isMinor: true, guardianName: "Ivy Tan", guardianPhone: "+44 7700 900123" },
+          { name: "Jo Tan", eventIds: [event.id], answers: { track: "Data" }, age: 11 },
         ],
       },
       { userId: null },
@@ -253,8 +256,10 @@ describe.sequential("booking check-in and guest list", () => {
     expect(jo.answers).toEqual([
       { label: "Booked by", value: `Ivy Tan (${contactEmail})` },
       { label: "Minor", value: "Yes" },
+      { label: "Age", value: "11" },
       { label: "Parent or guardian", value: "Ivy Tan" },
       { label: "Guardian phone", value: "+447700900123" },
+      { label: "Guardian consent", value: expect.stringMatching(/ UTC \(version 2026-12-1\)$/) },
       { label: "Track", value: "Data" },
       { label: "City", value: "Springfield" },
     ]);
@@ -285,13 +290,14 @@ describe.sequential("booking check-in and guest list", () => {
     expect(response.status).toBe(200);
     const [header, ...lines] = (await response.text()).replace(/^﻿/, "").trim().split(/\r?\n/);
     // "Walk-in" comes last, after the group questions, so earlier columns keep their positions.
-    expect(header!.endsWith("Pass holder,Booking contact,Booking contact email,Minor,Parent or guardian,Guardian phone,Track,City,Walk-in")).toBe(true);
+    // "Age" (a child's, when the group asks) is newer still, so it comes after "Walk-in".
+    expect(header!.endsWith("Pass holder,Booking contact,Booking contact email,Minor,Parent or guardian,Guardian phone,Track,City,Walk-in,Age,Guardian consent")).toBe(true);
     const joLine = lines.find((line) => line.startsWith("Jo Tan"))!;
     // The phone cell is guarded against spreadsheet formulas, as every CSV cell is.
-    expect(joLine.endsWith(`Jo Tan,Ivy Tan,${contactEmail},Yes,Ivy Tan,'+447700900123,Data,Springfield,No`)).toBe(true);
+    expect(joLine).toMatch(new RegExp(`Jo Tan,Ivy Tan,${contactEmail.replace(/[.]/g, "\\.")},Yes,Ivy Tan,'\\+447700900123,Data,Springfield,No,11,\\d{4}-\\d{2}-\\d{2}T[^,]+ \\(version 2026-12-1\\)$`));
     await prisma.rSVP.updateMany({ where: { eventId: event.id, guestName: "Jo Tan" }, data: { isWalkIn: true } });
     const walkInLine = (await (await csvFor(adminId)).text()).split(/\r?\n/).find((line) => line.startsWith("Jo Tan"))!;
-    expect(walkInLine.endsWith(",Data,Springfield,Yes")).toBe(true);
+    expect(walkInLine).toMatch(/,Data,Springfield,Yes,11,[^,]+\(version 2026-12-1\)$/);
     await prisma.rSVP.updateMany({ where: { eventId: event.id, guestName: "Jo Tan" }, data: { isWalkIn: false } });
     const filtered = await (await csvFor(adminId, `?answer=${encodeURIComponent(groupAnswerParam(track.id, "Data"))}`)).text();
     expect(filtered).toContain("Jo Tan");

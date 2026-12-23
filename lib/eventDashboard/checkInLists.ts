@@ -2,7 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import type { Prisma, RsvpStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { isEligibleForListCount } from "@/lib/checkInLists";
 import type { CheckInListSummary } from "@/lib/core/checkinLists";

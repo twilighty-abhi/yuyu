@@ -1,5 +1,5 @@
 import type { RsvpStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { gateCheckInForStatus, type CheckInGate } from "@/lib/checkIn";
 import { formatTime } from "@/lib/format/datetime";
 

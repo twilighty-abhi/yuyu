@@ -1,6 +1,6 @@
 import "server-only";
 
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { listJudgeSubmissionsPage, listSubmissionsForJudge, loadSubmissionForJudge } from "@/lib/core/judging";

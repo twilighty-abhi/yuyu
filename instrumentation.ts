@@ -25,12 +25,15 @@ const ROUTE_TYPE_LABEL: Record<string, string> = {
 
 export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { deliverOpsAlert, isClientDisconnectNoise, sanitizeAlertPath } = await import("@/lib/opsAlerts");
+  const { deliverOpsAlert, isClientDisconnectNoise, isInvalidTextInputNoise, sanitizeAlertPath } = await import("@/lib/opsAlerts");
   // A browser that navigates away or closes mid-stream makes React abort the
   // render with "The destination stream closed early." Next.js 16 logs it with
   // a digest and reports it here, but nothing failed on the server, so it is
   // not an ops alert (the console forwarding already drops the same line).
   if (isClientDisconnectNoise([error])) return;
+  // The database refused a NUL character the client sent: invalid input, not
+  // a server fault (lib/nulCharacter.ts).
+  if (isInvalidTextInputNoise([error])) return;
   // The route pattern (e.g. /ticket/[token]) is used rather than the request
   // path, which can carry bearer capabilities.
   await deliverOpsAlert({

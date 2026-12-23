@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma, EventStatus, RegistrationFieldType, RsvpStatus, type EventPrivacyType } from "@prisma/client";
 import crypto from "node:crypto";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { prisma } from "@/lib/db";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";

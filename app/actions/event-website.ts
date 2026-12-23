@@ -7,7 +7,7 @@ import {
   EventStatus,
   SponsorTier,
 } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isUserEmailVerified } from "@/lib/permissions";

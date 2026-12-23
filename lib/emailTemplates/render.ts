@@ -139,10 +139,19 @@ export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null
   }
   // Last line of defence: sanitise the output again and make sure every private
   // link is only ever a whole link or visible text.
-  const secrets = Object.entries(variableTypes(input.kind))
+  const secrets = Object.entries(types)
     .filter(([, type]) => type === "secretUrl")
     .map(([name]) => (typeof values[name] === "string" ? templateHttpUrl(values[name] as string) : null))
     .filter((url): url is string => Boolean(url));
+  // Yuyu's own blocks (children's tickets, passes) carry private links too.
+  for (const [name, type] of Object.entries(types)) {
+    const block = values[name];
+    if (type !== "html" || typeof block !== "string") continue;
+    for (const match of block.matchAll(/href="([^"]+)"/g)) {
+      const url = templateHttpUrl(match[1]!.replace(/&amp;/g, "&"));
+      if (url) secrets.push(url);
+    }
+  }
   const verified = verifyRenderedEmail(html, secrets);
   if (!verified) return null;
   html = ensureDocument(verified, subject);

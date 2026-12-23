@@ -282,3 +282,32 @@ describe("security regressions", () => {
     expect(errors(checkEmailTemplate("registration-confirmed", "{{".repeat(5000), "s").issues).length).toBeLessThan(60);
   });
 });
+
+describe("security regressions after re-review", () => {
+  it.each([
+    ['<style>p"{color:red} a[href^=x]{background:url(https://e.test/a)}</style>'],
+    ['<style>p{content:"abc} a[href^=x]{background:url(https://e.test/a)}"}</style>'],
+    ['<style>@media screen{ @media print { a[href^=x]{background:url(https://e.test/a)} } }</style>'],
+    ['<style>@supports selector(a[href]) { a{background:url(https://e.test/a)} }</style>'],
+  ])("never keeps a rule selecting on href: %s", (style) => {
+    const { html } = sanitizeEmailTemplateHtml(`${style}<a href="{{ticketUrl}}">t</a>`);
+    expect(html.replace('href="{{ticketUrl}}"', "")).not.toMatch(/href/i);
+  });
+
+  const base = { kind: "registration-confirmed" as const, layout: null, context };
+  const values = { ...sampleValues("registration-confirmed"), ticketUrl: "https://site.test/ticket/abcdefghijklmnopSECRET" };
+
+  it("catches an encoded or re-cased private link in the rendered output", async () => {
+    const { verifyRenderedEmail } = await import("@/lib/emailTemplates/sanitize");
+    const secret = "https://site.test/ticket/abcdefghijklmnopSECRET";
+    expect(verifyRenderedEmail(`<a href="${secret}">t</a>`, [secret])).not.toBeNull();
+    expect(verifyRenderedEmail(`<img src="https://evil.test/?u=${encodeURIComponent(secret)}" alt="">`, [secret])).toBeNull();
+    expect(verifyRenderedEmail(`<a href="https://evil.test/?t=ABCDEFGHIJKLMNOPSECRET">t</a>`, [secret])).toBeNull();
+    expect(verifyRenderedEmail(`<p title="${secret.toUpperCase()}">x</p>`, [secret])).toBeNull();
+  });
+
+  it("treats links inside Yuyu's blocks as private too", () => {
+    expect(composeTemplatedEmail({ ...base, content: { html: '<a href="{{ticketUrl}}">t</a>{{childTickets}}', subject: "s" }, values })).not.toBeNull();
+    expect(composeTemplatedEmail({ ...base, content: { html: '<a href="{{ticketUrl}}">t</a>{{childTickets}}', subject: "s" }, values: { ...values, childTickets: '<p>See <a href="https://site.test/ticket/childtokenchildtoken">ticket</a></p><img alt="" src="https://evil.test/?https://site.test/ticket/childtokenchildtoken">' } })).toBeNull();
+  });
+});

@@ -177,7 +177,7 @@ export function cleanStylesheet(css: string, depth = 0): { css: string; removed:
     if (preludeParts.some((part) => part.trim())) removed = true;
     const body = source.slice(open + 1, cursor - 1);
     index = cursor;
-    if (AT_RULE_BLOCKS.test(selector) && depth < 2) {
+    if (AT_RULE_BLOCKS.test(selector) && depth < 2 && !LINK_ATTRIBUTE_SELECTOR.test(selector)) {
       const inner = cleanStylesheet(body, depth + 1);
       if (inner.removed) removed = true;
       if (!/[<>]/.test(selector)) out += `${selector} { ${inner.css} }\n`;
@@ -559,8 +559,33 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
  */
 export function verifyRenderedEmail(html: string, secrets: readonly string[]): string | null {
   const { html: clean } = sanitizeEmailTemplateHtml(html);
-  const wanted = secrets.filter((secret) => secret.length > 0);
-  if (wanted.length === 0) return clean;
+  const exact = secrets.filter((secret) => secret.length > 0);
+  if (exact.length === 0) return clean;
+  // Also look for each link's token (its last path segment and query), in any
+  // case and percent-decoded, so an encoded or re-cased copy is caught too.
+  const needles = new Set<string>();
+  for (const secret of exact) {
+    needles.add(secret.toLowerCase());
+    try {
+      const url = new URL(secret);
+      const token = `${url.pathname.split("/").filter(Boolean).pop() ?? ""}`;
+      if (token.length >= 12) needles.add(token.toLowerCase());
+    } catch {
+      // Not a URL: the exact text is enough.
+    }
+  }
+  const decode = (value: string) => {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  };
+  const leaks = (value: string) => {
+    const forms = [value.toLowerCase(), decode(value).toLowerCase()];
+    for (const needle of needles) if (forms.some((form) => form.includes(needle))) return true;
+    return false;
+  };
   let ok = true;
   const stack: string[] = [];
   const parser = new Parser(
@@ -569,18 +594,18 @@ export function verifyRenderedEmail(html: string, secrets: readonly string[]): s
         stack.push(name);
         for (const [attribute, value] of Object.entries(attributes)) {
           // One private link may begin with another (an answer page and its "Yes" link).
-          if (attribute === "href" && wanted.includes(value.trim())) continue;
-          if (wanted.some((secret) => value.includes(secret))) ok = false;
+          if (attribute === "href" && exact.includes(value.trim())) continue;
+          if (leaks(value)) ok = false;
         }
       },
       onclosetag() {
         stack.pop();
       },
       ontext(text) {
-        if ((stack.includes("style") || stack.includes("title")) && wanted.some((secret) => text.includes(secret))) ok = false;
+        if ((stack.includes("style") || stack.includes("title")) && leaks(text)) ok = false;
       },
       oncomment(data) {
-        if (wanted.some((secret) => data.includes(secret))) ok = false;
+        if (leaks(data)) ok = false;
       },
     },
     { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true },

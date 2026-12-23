@@ -605,6 +605,7 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `Pass` | One person: booking, group, name, `isChild` (a child the contact registered), `isMinor`, guardian name and phone (a minor's when the group collects minor details; a child's parent), `age` (a child's, when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
 | `EventGroup.allowChildren`, `EventGroup.maxChildrenPerRegistration` | [Registering children](#registering-children); off and 3 by default. |
 | `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
+| `EventGroupPageDailyStat`, `EventGroupTrafficSource` | Daily [page visit](#page-visits) totals for the group page, and entry views and bookings per source. Cascade from the group. Migration `20270111000000_event_group_page_analytics`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
 | `Event.entryMode` | `REGISTRATION_ONLY` (default), `WALK_IN` or `BOTH`; see [Walk-in entry](#walk-in-entry). Ignored outside a group. |
@@ -714,6 +715,54 @@ never give a group a code an event uses, or the reverse
 (`lib/shortLinkResolve.ts` checks events first). The mobile API's
 `GET /api/mobile/v1/public/short/:code` resolves event codes only; a group's
 code is NOT_FOUND there.
+
+## Page visits
+
+A grouped event registers only through its group, so the group page is where
+posters and posts send people. Its visits are counted like an event page's
+([Features](FEATURES.md), "Page visits"), without cookies, as daily totals,
+and under the same super-admin switch:
+
+- **What is counted.** Views of a published group's page
+  (`/{orgSlug}/g/{groupSlug}`), sent by `GroupPageVisitBeacon` as
+  `POST /api/visits` with the group id `g` (the body names exactly one of `e`
+  or `g`; a strict union refuses both or neither). The beacon is never
+  rendered for an owner or admin of the organisation (the people who can
+  manage the group), published or preview (`loadGroupPageForViewer` in
+  `lib/groupPageViewer.ts`), and the server counts a group only while it is
+  published, whatever the browser sends. Do Not Track, Global Privacy
+  Control, crawlers, the same-origin rule, the per-address rate limit and the
+  always-empty `204` are the same as for events.
+- **Entries and sources.** The first view of the group page in a browser tab
+  is the entry, with the referring host name or the link's utm values; the
+  tab remembers it under its own `sessionStorage` key (`<org>/g/<group>`,
+  which can't equal an event's `<org>/<event>` key). A visit that reached the
+  group page from another page of this site (such as a grouped event's page)
+  counts as a view and its booking as direct.
+- **Short links.** A visit through the group's short link is counted at the
+  redirect (`recordGroupShortLinkVisit`, after the redirect is sent), only for
+  a published group.
+- **Bookings.** The registration form sends the remembered source with the
+  booking (`visit`, taken off before the strict booking schema), and the
+  action credits it with `after()` only when a booking was actually created:
+  never for "you already have a booking", a refused booking, a malformed
+  source or Do Not Track. **One booking counts as one sign-up**, however many
+  people (a parent and children) or events it holds, because the question is
+  which posts bring people to register, and a family booking is one decision.
+  The group's events get no visit or sign-up counts from the group page.
+- **Storage.** `EventGroupPageDailyStat` and `EventGroupTrafficSource`
+  (cascading on `EventGroup`, the same CHECKs and 50-sources-a-day cap as the
+  event tables), flushed by the same `flushPageAnalytics` pass. Redis keys
+  are `yuyu:pa:g:*` with their own queue `yuyu:pa:g:dirty`; event keys are
+  unchanged. The visitor hash includes `g:` and the group id, so one person
+  on a group and on one of its events counts once on each.
+- **Where it shows.** A **Page visits** card on the group's dashboard page
+  (owners and admins only, as the page is): views, visitors, the share of
+  entries that booked, short-link visits, the 30-day chart and the sources
+  with their bookings. Organisation analytics adds the group pages of the
+  groups that any event in the chosen period belongs to (a group counts in a
+  period when one of its events started in it; its visits are all-time, like
+  the events' own).
 
 ## Scanning
 
@@ -1131,6 +1180,14 @@ Nothing else is planned for event groups right now.
   (Check in all at the PIN station: companions only for a scanned pass, the
   booking only from a scanned code, waitlist skipped, today's day, tenant
   isolation, no tokens or emails of the others; the offline booking key).
+- Page visits: `tests/unit/page-analytics.test.ts` (the `e`/`g` body union,
+  group store keys and counts kept apart from events),
+  `tests/unit/short-link-resolve.test.ts` (a group short link visit counted
+  after the redirect, never for an unpublished group),
+  `tests/unit/group-booking-visit-credit.test.ts` (the visit is stripped
+  before booking and credited once, only for a created booking),
+  `tests/integration/group-page-analytics.db.test.ts` and
+  `tests/e2e/group-page-visits.spec.ts`.
 - Unit: `tests/unit/offline-booking-check-in.test.ts` (booking key,
   offline companions and queueing). End to end:
   `tests/e2e/station-check-in-all.spec.ts` (one scanned pass, Check in all,

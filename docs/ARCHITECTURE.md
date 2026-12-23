@@ -105,7 +105,7 @@ On a `TEAM` event `Event.capacity` counts units: each team and each solo RSVP is
 
 ### Analytics
 
-Organiser analytics are read models over existing rows, scoped to an event or organisation the caller has already resolved: `lib/eventDashboard/analytics.ts` (the event Analytics tab and the series per-date table), `lib/orgAnalytics.ts` with pure helpers in `lib/orgAnalyticsMetrics.ts` (organisation analytics and its CSV), and `lib/featureAdoption.ts` (super-admin Adoption). They return counts and times only; typed registration answers are reduced to an "Other" count in the loader. Page visits are the one new data source: daily totals per event in `EventPageDailyStat` and `EventTrafficSource`, read by `lib/pageAnalytics/read.ts` (see background work below and [Features](FEATURES.md), "Page visits").
+Organiser analytics are read models over existing rows, scoped to an event or organisation the caller has already resolved: `lib/eventDashboard/analytics.ts` (the event Analytics tab and the series per-date table), `lib/orgAnalytics.ts` with pure helpers in `lib/orgAnalyticsMetrics.ts` (organisation analytics and its CSV), and `lib/featureAdoption.ts` (super-admin Adoption). They return counts and times only; typed registration answers are reduced to an "Other" count in the loader. Page visits are the one new data source: daily totals per event in `EventPageDailyStat` and `EventTrafficSource`, and per event group page in `EventGroupPageDailyStat` and `EventGroupTrafficSource`, read by `lib/pageAnalytics/read.ts` (see background work below and [Features](FEATURES.md), "Page visits").
 
 ### Attendance confirmation
 

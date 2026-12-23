@@ -19,6 +19,9 @@ import { GroupLinkShare } from "@/components/event-groups/GroupLinkShare";
 import { GroupAnalyticsSection } from "@/components/event-groups/GroupAnalyticsSection";
 import { ShortLinkControl } from "@/components/event-dashboard/overview/ShortLinkControl";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
+import { loadGroupPageVisits } from "@/lib/pageAnalytics/read";
+import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
 
@@ -32,7 +35,13 @@ export default async function EventGroupPage({ params }: Props) {
   const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
-  const [candidates, personalData] = await Promise.all([listGroupCandidates(organisation.id), getGroupPersonalDataStatus(organisation.id, group.id)]);
+  const [candidates, personalData, visits, countingOn] = await Promise.all([
+    listGroupCandidates(organisation.id),
+    getGroupPersonalDataStatus(organisation.id, group.id),
+    // Page visits (docs/EVENT_GROUPS.md): owners and admins only, as this whole page is.
+    loadGroupPageVisits(group.id, new Date()),
+    isPageAnalyticsEnabled(),
+  ]);
   if (!personalData) notFound();
   const storedDetails = personalData.guardianDetails + personalData.consents + personalData.answers;
   const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
@@ -78,6 +87,8 @@ export default async function EventGroupPage({ params }: Props) {
           </p>
         </div>
       </div>
+
+      {visits ? <PageVisitsCard visits={visits} scope="group" countingOff={!countingOn} /> : null}
 
       <EventGroupDetailsForm
         organisationSlug={organisation.slug}

@@ -35,6 +35,7 @@ import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR, GUEST_CONFIRMATION_LATEST_BEFORE_START_MS, deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { enqueueFeedbackCertificateMail } from "@/lib/feedbackCertificateMail";
+import { clearOutboxQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const orgIds: string[] = [];
@@ -78,7 +79,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   // Only this file's rows are due: the queue order is what is tested.
-  await prisma.outboxMessage.deleteMany({ where: { status: { in: [OutboxStatus.PENDING, OutboxStatus.PROCESSING] } } });
+  await clearOutboxQueue();
   resetLocalSendBudget();
   vi.clearAllMocks();
 });

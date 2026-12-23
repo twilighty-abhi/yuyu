@@ -64,6 +64,10 @@ describe("certificate downloads", () => {
 });
 
 describe("default certificate", () => {
+  // A full render (SVG rasterised, text shaped, JPEG encoded) is a fixed amount
+  // of CPU work; in a full parallel run on a busy machine it once took more
+  // than the default 5 s. The wall clock is not what these tests check.
+  const RENDER_TIMEOUT_MS = 30_000;
   const values = certificateMergeValues({ name: "Alex", eventTitle: "Launch", eventStart: new Date("2026-10-13T20:00:00Z"), timeZone: "Asia/Kolkata", organisationName: "Community", issuedAt: new Date("2026-12-31T20:00:00Z") });
 
   /**
@@ -89,7 +93,7 @@ describe("default certificate", () => {
     expect(title.width).toBeLessThanOrEqual(1500);
     expect(title.left).toBeGreaterThan(5);
     expect(title.right).toBeLessThan(1505);
-  });
+  }, RENDER_TIMEOUT_MS);
 
   it("keeps a very long name and event title inside the frame", async () => {
     const long = { ...values, name: "Bartholomew Alexander Montgomery-Fitzwilliam the Third of Somewhere", event: "W".repeat(150) };
@@ -99,7 +103,7 @@ describe("default certificate", () => {
       expect(span.left).toBeGreaterThan(5);
       expect(span.right).toBeLessThan(1505);
     }
-  });
+  }, RENDER_TIMEOUT_MS);
 
   it("dates the certificate in the event's time zone", () => {
     // 20:00 UTC on 31 December is already 1 January in India.

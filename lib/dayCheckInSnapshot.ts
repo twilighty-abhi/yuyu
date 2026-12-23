@@ -1,6 +1,6 @@
 import "server-only";
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { MAX_CHECK_IN_DAYS, checkInDayForInstant, checkInDayFromDbDate, checkInDayToDbDate, eventCheckInDays, isCheckInDayDate } from "@/lib/checkInDays";
 
 /*

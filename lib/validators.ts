@@ -1,6 +1,6 @@
 import { BroadcastAttendanceFilter, EventPrivacyType, EventStatus, RegistrationMode, RsvpStatus, SoloPolicy } from "@prisma/client";
 import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
 import { isReservedEventSlug } from "@/lib/slug";
 import { isSupportedRecurrenceRule } from "@/lib/recurrence";
@@ -329,6 +329,19 @@ function validateEventScheduleAndLocation(
     });
   }
 }
+
+/**
+ * The organisation (and event) an image upload Server Action targets, read
+ * from its FormData. Only shape-checked here (a NUL is refused through
+ * `@/lib/zod`); the action still resolves and authorises both.
+ */
+export const uploadTargetSchema = z.object({
+  organisationSlug: z.string().trim().max(128),
+  eventId: z.string().trim().max(128),
+});
+
+/** The candidate slug of the organisation-creation availability check. */
+export const slugCandidateSchema = z.string().trim().toLowerCase().max(128);
 
 export const createOrganisationSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(120),

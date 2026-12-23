@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-// The real limiter (Redis when the test environment has one, else the
-// in-process store); only the verified-identity check is replaced.
+// The real limiter on its in-process store (REDIS_URL is cleared below); only
+// the verified-identity check is replaced. Not Redis: these tests make about
+// 2,000 limiter calls, which on a busy machine took over 5 s as Redis round
+// trips, and Redis keys outlive the run, so a later run could meet them.
 const mocks = vi.hoisted(() => ({ identity: vi.fn() }));
 vi.mock("@/lib/rateLimitIdentity", () => ({ verifiedRateLimitIdentity: mocks.identity }));
 
@@ -15,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.identity.mockResolvedValue(null);
   vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-real-ip");
+  vi.stubEnv("REDIS_URL", "");
   // A plain-HTTP deployment, where the session cookie has no prefix (lib/sessionCookieName.ts).
   vi.stubEnv("AUTH_URL", "http://localhost:3000");
   // A fresh documentation-range address per test, so buckets never carry over.

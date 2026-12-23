@@ -17,7 +17,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { enqueueEventInvite } from "@/lib/outbox";
 import { startOutboxWorker } from "@/lib/outboxWorker";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { listEventInvitesPage, type EventInvitesPage } from "@/lib/eventDashboard/invites";
 
 function normalizeEmail(email: string) {

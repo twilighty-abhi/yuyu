@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
   createOrganisationSchema,
+  slugCandidateSchema,
   updateOrganisationSchema,
 } from "@/lib/validators";
 import { flattenZodErrors } from "./utils";
@@ -209,7 +210,10 @@ export async function updateOrganisation(
 }
 
 export async function checkSlugAvailability(slug: string): Promise<boolean> {
-  const sanitized = slug.toLowerCase().trim();
+  // Server Action arguments are untrusted: a non-string or a NUL is "not available".
+  const candidate = slugCandidateSchema.safeParse(slug);
+  if (!candidate.success) return false;
+  const sanitized = candidate.data;
 
   if (!sanitized) {
     return false;

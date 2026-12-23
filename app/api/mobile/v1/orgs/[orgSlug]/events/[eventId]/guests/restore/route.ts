@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { restoreRsvpForUser } from "@/lib/core/rsvpAdmin";
 import { eventRoute } from "@/lib/mobile/eventRoute";

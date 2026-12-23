@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
 import { REGISTRATION_DAILY_LIMIT_MESSAGE, checkRateLimitById, checkRegistrationRateLimit, rateLimitSubject, registrationRateLimit } from "@/lib/rateLimit";
+
+// The limiter's in-process store, not Redis: the daily cap below takes 1,000
+// limiter calls, which on a busy machine took over 5 s as Redis round trips.
+beforeAll(() => { vi.stubEnv("REDIS_URL", ""); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 describe("mailbox key for sign-up rate limits", () => {
   it("treats +tags and Gmail dots as the same mailbox", () => {

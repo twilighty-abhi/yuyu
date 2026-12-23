@@ -15,7 +15,7 @@ import {
   type TeamMoveTargetsPage,
   type TeamTransition,
 } from "@/lib/core/teams";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import {
   organiserMoveTeamMemberSchema,
   organiserRenameTeamSchema,

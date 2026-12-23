@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { readBoundedText } from "@/lib/boundedBody";
 import { isSameOriginMutation } from "@/lib/sameOriginGuard";
 import { reportOpsAlert, sanitizeAlertPath } from "@/lib/opsAlerts";

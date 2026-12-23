@@ -27,7 +27,7 @@ import { badgeQrValue, NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib
 import { isScanCodeShape } from "@/lib/passPaths";
 import { mainEntryNoteFields } from "@/lib/core/mainEntryNote";
 import { offlineBookingKey } from "@/lib/offlineBookingKey";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { listRecentCheckIns, recentCheckInsCursorSchema, type RecentCheckInsPage } from "@/lib/checkInRecent";
 import { dayCheckInTime, dayCheckInTimes, deskCheckInDay } from "@/lib/checkInDayState";
 import { checkInDayInputSchema } from "@/lib/validators";

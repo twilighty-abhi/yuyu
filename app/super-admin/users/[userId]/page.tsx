@@ -7,6 +7,7 @@ import { AdminPanel, MetricRows, NameCell } from "@/components/super-admin/Admin
 import { AuditTable, auditRowSelect } from "@/components/super-admin/AuditTable";
 import { Avatar, Chip, EmptyState } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { hasPlainUploadPath } from "@/lib/uploadUrl";
 
 type Props = {
   params: Promise<{ userId: string }>;
@@ -78,7 +79,7 @@ export default async function SuperAdminUserDetailPage({ params }: Props) {
           Users
         </Link>
         <div className="flex items-center gap-4">
-          <Avatar name={displayName} src={user.profileImageUrl ?? user.image} size="lg" />
+          <Avatar name={displayName} src={(user.profileImageUrl && hasPlainUploadPath(user.profileImageUrl) ? user.profileImageUrl : null) ?? user.image} size="lg" />
           <div className="min-w-0">
             <h1 className="break-words text-h1 text-ink">{displayName}</h1>
             <p className="mt-0.5 text-sm text-ink-muted [overflow-wrap:anywhere]">{user.email ?? "No email"} · Joined {user.createdAt.toLocaleString()}</p>

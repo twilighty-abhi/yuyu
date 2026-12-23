@@ -106,9 +106,9 @@ describe("door station auto-off", () => {
     const expired = await makeEvent("expired", STATION_AUTO_OFF_AFTER_END_MS + 60_000);
     const off = await makeEvent("off", 60_000, { pin: false });
     const disabled = await call(off, { action: "unlock", pin: PIN });
-    expect(disabled.status).toBe(400);
+    expect(disabled.status).toBe(401);
     expect(await call(expired, { action: "unlock", pin: PIN })).toEqual(disabled);
-    // A wrong PIN gets the same answer too: the PIN is never checked.
+    // A wrong PIN gets the same answer too: the real PIN is never checked.
     expect(await call(expired, { action: "unlock", pin: "00000000" })).toEqual(disabled);
   });
 

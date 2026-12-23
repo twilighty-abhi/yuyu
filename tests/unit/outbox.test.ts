@@ -16,13 +16,14 @@ const mocks = vi.hoisted(() => ({
   broadcast: vi.fn(),
   broadcastFind: vi.fn(),
   eventFind: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: { outboxMessage: {
   updateMany: mocks.updateMany,
   findMany: mocks.findMany,
   deleteMany: mocks.deleteMany,
-}, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind }, event: { findUnique: mocks.eventFind } } }));
+}, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind }, event: { findUnique: mocks.eventFind }, $queryRaw: mocks.queryRaw } }));
 vi.mock("@/lib/email", () => ({
   sendRSVPConfirmation: mocks.rsvp,
   sendApprovalNotification: mocks.approval,
@@ -66,7 +67,9 @@ describe("outbox delivery", () => {
     // stale-claim recovery, then per-message claim/finalization
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.deleteMany.mockResolvedValue({ count: 1 });
-    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED });
+    // Delivery checks the recipient is still the registration's address.
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, guestEmail: "attendee@example.test" });
+    mocks.queryRaw.mockResolvedValue([]);
   });
 
   it("deletes ticket-bearing rows immediately after delivery and reuses a stable Message-ID", async () => {
@@ -85,7 +88,7 @@ describe("outbox delivery", () => {
   });
 
   it("words the confirmation from the RSVP's current crew flag", async () => {
-    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: true, guestName: "Asha" });
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: true, guestName: "Asha", guestEmail: null, crewMember: { email: "crew@example.test" } });
     mocks.findMany.mockResolvedValue([message({
       kind: "rsvp-confirmation",
       payload: { to: "crew@example.test", eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" },
@@ -97,7 +100,8 @@ describe("outbox delivery", () => {
     vi.clearAllMocks();
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.deleteMany.mockResolvedValue({ count: 1 });
-    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: false });
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: false, guestEmail: "crew@example.test" });
     await deliverOutboxBatch();
     expect(mocks.rsvp).toHaveBeenCalledWith(expect.objectContaining({ crew: false }));
   });
@@ -217,7 +221,7 @@ describe("event broadcast delivery", () => {
       eventId: "event_1",
       event: broadcastEvent,
     });
-    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", user: null });
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", guestEmail: "priya@example.test", user: null });
   });
 
   it("renders the template per recipient at send time and keeps a sent row without capabilities", async () => {
@@ -243,8 +247,9 @@ describe("event broadcast delivery", () => {
       checkedInAt: null,
       checkInToken: "ticket-secret",
       guestName: "Young Person",
+      guestEmail: null,
       user: null,
-      pass: { viewToken: "pass-view-token", booking: { contactName: "Priya" } },
+      pass: { viewToken: "pass-view-token", booking: { contactName: "Priya", contactEmail: "Priya@Example.test" } },
     });
     mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: "priya@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
 
@@ -266,7 +271,7 @@ describe("event broadcast delivery", () => {
       eventId: "event_1",
       event: broadcastEvent,
     });
-    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.WAITLISTED, checkedInAt: null, checkInToken: "ticket-secret", guestName: null, user: { name: "Asha" } });
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.WAITLISTED, checkedInAt: null, checkInToken: "ticket-secret", guestName: null, guestEmail: null, user: { name: "Asha", email: "asha@example.test" } });
     mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: "asha@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
 
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 1, failed: 0 });
@@ -276,7 +281,7 @@ describe("event broadcast delivery", () => {
   });
 
   it("drops a recipient whose registration left the audience after queuing", async () => {
-    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.REJECTED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", user: null });
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.REJECTED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", guestEmail: "priya@example.test", user: null });
     mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: "priya@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
 
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
@@ -285,7 +290,7 @@ describe("event broadcast delivery", () => {
   });
 
   it("drops a recipient whose registration belongs to a different event than the broadcast", async () => {
-    mocks.rsvpFind.mockResolvedValue({ eventId: "event_other", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", user: null });
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_other", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", guestEmail: "priya@example.test", user: null });
     mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: "priya@example.test", broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
 
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
@@ -320,37 +325,26 @@ describe("event broadcast delivery", () => {
     }));
   });
 
-  it("claims account emails, then other transactional email, then bulk, whatever was queued first", async () => {
-    const bulk = Array.from({ length: 3 }, (_, index) => message({ id: `bulk_${index}`, kind: "attendance-check", createdAt: new Date("2030-01-01T00:00:00Z") }));
-    const tickets = Array.from({ length: 3 }, (_, index) => message({ id: `ticket_${index}`, kind: "rsvp-confirmation", createdAt: new Date("2030-01-01T12:00:00Z") }));
+  it("claims account emails first, then the rest in the order of the per-organisation ranking", async () => {
     const reset = message({ id: "reset_1", kind: "password-reset", createdAt: new Date("2030-01-02T00:00:00Z") });
-    mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind: { in?: string[]; notIn?: string[] } }; take: number }) =>
-      (where.kind.notIn ? tickets : where.kind.in?.includes("password-reset") ? [reset] : bulk).slice(0, take),
+    const rest = ["ticket_0", "bulk_0", "ticket_1"].map((id) => message({ id, kind: id.startsWith("bulk") ? "attendance-check" : "rsvp-confirmation" }));
+    mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind?: { in?: string[] }; id?: { in: string[] } }; take?: number }) =>
+      where.id ? [...rest].reverse().filter((row) => where.id!.in.includes(row.id)) : [reset].slice(0, take),
     );
+    mocks.queryRaw.mockResolvedValue(rest.map(({ id }) => ({ id })));
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await deliverOutboxBatch(4);
-    const [account, transactional, bulkLane] = mocks.findMany.mock.calls.map(([args]) => args);
+    const account = mocks.findMany.mock.calls[0]![0];
     expect(account.where.kind.in).toEqual(expect.arrayContaining(["password-reset", "email-verification", "collaborator-invite"]));
     expect(account.where.kind.in).not.toContain("rsvp-confirmation");
-    expect(transactional.where.kind.notIn).toEqual(expect.arrayContaining(["password-reset", "email-verification", "attendance-check", "event-broadcast", "results-published"]));
-    expect(transactional.where.kind.notIn).not.toContain("rsvp-confirmation");
-    expect(transactional.take).toBe(3);
-    expect(bulkLane).toBeUndefined();
+    // One ranking query for the rest of the batch: turns per organisation, tiers within one.
+    expect(mocks.queryRaw).toHaveBeenCalledOnce();
+    const [strings, ...values] = mocks.queryRaw.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join("?")).toContain('PARTITION BY m."organisationId"');
+    expect(strings.join("?")).toContain('"lastServedAt" ASC NULLS FIRST');
+    expect(values.at(-1)).toBe(3);
     const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
-    expect(claimed).toEqual(["reset_1", "ticket_0", "ticket_1", "ticket_2"]);
-  });
-
-  it("fills the rest of the batch from bulk only after both transactional tiers", async () => {
-    const bulk = Array.from({ length: 3 }, (_, index) => message({ id: `bulk_${index}`, kind: "attendance-check", createdAt: new Date("2030-01-01T00:00:00Z") }));
-    const ticket = message({ id: "ticket_0", kind: "rsvp-confirmation", createdAt: new Date("2030-01-02T00:00:00Z") });
-    mocks.findMany.mockImplementation(async ({ where, take }: { where: { kind: { in?: string[]; notIn?: string[] } }; take: number }) =>
-      (where.kind.notIn ? [ticket] : where.kind.in?.includes("password-reset") ? [] : bulk).slice(0, take),
-    );
-    mocks.updateMany.mockResolvedValue({ count: 0 });
-    await deliverOutboxBatch(2);
-    expect(mocks.findMany.mock.calls[2]![0].take).toBe(1);
-    const claimed = mocks.updateMany.mock.calls.slice(2).map(([args]) => args.where.id);
-    expect(claimed).toEqual(["ticket_0", "bulk_0"]);
+    expect(claimed).toEqual(["reset_1", "ticket_0", "bulk_0", "ticket_1"]);
   });
 
   it("does not query later tiers when account email fills the batch", async () => {
@@ -358,6 +352,7 @@ describe("event broadcast delivery", () => {
     mocks.updateMany.mockResolvedValue({ count: 0 });
     await deliverOutboxBatch(2);
     expect(mocks.findMany).toHaveBeenCalledTimes(1);
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
   });
 
   it("returns new-kind emails an older release failed as unknown to the queue, once", async () => {

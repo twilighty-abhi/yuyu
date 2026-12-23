@@ -1,4 +1,7 @@
 {{- if .Values.ingress.enabled }}
+{{- if and (not .Values.ingress.tls) (not .Values.ingress.tlsTerminatedUpstream) }}
+{{- fail "ingress.enabled needs ingress.tls (Yuyu requires an HTTPS origin), or ingress.tlsTerminatedUpstream=true when TLS ends at a load balancer in front of the ingress controller" }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

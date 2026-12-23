@@ -66,6 +66,10 @@ Apply these with `npm run db:deploy` before rolling out the matching application
 | `20261229000000_privacy_settings` | [Privacy page settings](CONFIGURATION.md#privacy-page) and [removing personal details](EVENT_GROUPS.md#removing-personal-details): nullable `InstanceSetting.privacyOperatorName`, `privacyContactEmail`, `privacyChildrenText` and `privacyUpdatedAt`, `InstanceSetting.privacyChildrenEnabled` (`NOT NULL DEFAULT false`, a constant default, no rewrite), nullable `EventGroup.personalDataRemovedAt` and `PassBooking.dataRemovedAt`. No CHECKs, indexes or backfill. Each `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on `InstanceSetting`, `EventGroup` or `PassBooking` (none is a registration or check-in table). Additive; the previous release ignores the columns, and with nothing saved `/privacy` reads as before |
 | `20261230000000_walk_in_entry` | [Walk-in entry](EVENT_GROUPS.md#walk-in-entry): the `EventEntryMode` enum type, `Event.entryMode` (`NOT NULL DEFAULT 'REGISTRATION_ONLY'`), nullable `Event.walkInPlaces`, `Event.stationCanAdmitWalkIns` and `Event.stationCanOverrideCapacity` (`NOT NULL DEFAULT false`), and `RSVP.isWalkIn` (`NOT NULL DEFAULT false`), all stored without a rewrite, with the `Event_walk_in_places_range`, `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass` CHECKs added `NOT VALID` and validated in the same transaction. `ALTER TABLE` on `Event` and `RSVP` takes ACCESS EXCLUSIVE on each until commit, through one scan of each table; reads and writes of both, including registration and check-in, wait for it (see the lock checklist below). Additive |
 | `20270102000000_legal_pages` | [Editable legal pages](CONFIGURATION.md#legal-pages): nullable `InstanceSetting.privacyPolicyBody`, `privacyPolicyBodyUpdatedAt`, `termsBody` and `termsUpdatedAt` (no defaults, no rewrite, no CHECKs, indexes or backfill). Additive only; the brief `ALTER TABLE` lock is on the one-row settings table. With nothing saved, `/privacy` and `/terms` read exactly as before; the previous release ignores the columns |
+| `20270103000100_mfa_attempt_lockout` | `User.mfaFailedAttempts` (`NOT NULL DEFAULT 0`, a constant default, no rewrite) and nullable `User.mfaLastFailedAt` for the second-factor attempt lockout (docs/SECURITY.md). Additive; `ALTER TABLE "User"` takes a brief ACCESS EXCLUSIVE lock. The previous release ignores both columns, so an image-only rollback stays possible |
+| `20270103000200_mobile_refresh_token_history` | New `MobileRefreshTokenHistory` table (SHA-256 digest of each refresh token a mobile session rotated away; primary key on the digest, index on `sessionId`, cascades on `MobileSession`). Purely additive, no backfill; adding the foreign key briefly blocks writes to `MobileSession`. The previous release ignores the table, so an image-only rollback is safe. `db:verify` now requires the table. Growth: one row per refresh of an active session (about every 15 minutes of app use); the retention sweep (`lib/retention.ts`) drops rows of revoked or expired sessions and rows rotated away more than 60 days ago, so a session holds at most about 60 days of rows |
+| `20270103000500_outbox_organisation` | Outbox fairness ([DECISIONS](DECISIONS.md)): nullable `OutboxMessage.organisationId` (no default, no rewrite, no foreign key), `OutboxMessage_organisationId_idx` and `OutboxMessage_status_kind_createdAt_idx`. `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on `OutboxMessage`, and each plain `CREATE INDEX` blocks queueing new email until built; the table holds only pending and recent mail, so this is normally instant. With a large backlog, pre-build both with `CREATE INDEX CONCURRENTLY IF NOT EXISTS` (the migration uses `IF NOT EXISTS`). Also the `DeliveryTurn` table (when each queue last served an organisation) and `RSVP.guestSelfSignUp` (`NOT NULL DEFAULT false`, no rewrite); `ALTER TABLE "RSVP"` takes a brief ACCESS EXCLUSIVE lock, so registration and check-in wait for it until commit (run it outside doors-open hours). Additive; rows queued earlier keep NULL |
+| `20270103000600_broadcast_idempotency` | Broadcast double-send protection: nullable `EventBroadcast.idempotencyKey` and the unique index `EventBroadcast_eventId_createdByUserId_idempotencyKey_key` (NULLs never conflict, so existing broadcasts are unaffected). Brief ACCESS EXCLUSIVE lock on `EventBroadcast`; the index build blocks queueing a new broadcast for one scan of a table with one row per sent broadcast. Additive |
 | `20270103000900_series_schedule_delay_occurrence` | Recurring-series running order: nullable `EventScheduleItem.delayInstanceId` (no default, no foreign key), backfilled for items with a non-zero delay to their series' current or next occurrence. A brief ACCESS EXCLUSIVE lock on `EventScheduleItem` only (not a registration or check-in table). Additive; the previous release ignores the column and shows a delay on every occurrence again |
 
 #### Lock checklist for the team, judging and large-event migrations
@@ -109,7 +113,7 @@ whole upgrade takes well under a second. Before running the migration job:
 3. Give the migration job a lock timeout, so it fails fast instead of
    queueing the whole site behind a long transaction. Add it to the
    migrator's `DATABASE_URL` only (not the application's):
-   `…?sslmode=require&options=-c%20lock_timeout%3D5s`. A migration that
+   `…?sslmode=require&sslaccept=strict&options=-c%20lock_timeout%3D5s`. A migration that
    times out rolls back atomically (nothing from it is left behind); mark it
    with `npx prisma migrate resolve --rolled-back <migration_name>`, end the
    blocker, and run `npm run db:deploy` again.
@@ -155,8 +159,8 @@ These notes apply when the running release predates the migrations above
 **Do not run the old and new release side by side.** The old release's
 outbox worker does not know the new email kinds (`team-created`,
 `team-member-added`, `submission-received`, `submission-link`,
-`results-published`, `attendance-check`, and the event-group
-`group-booking`; the full list is `OUTBOX_KINDS_ADDED_AFTER_1_0` in
+`results-published`, `attendance-check`, the event-group
+`group-booking`, and the guest form's `registration-sign-in`; the full list is `OUTBOX_KINDS_ADDED_AFTER_1_0` in
 `lib/outbox.ts`): if it claims one, it marks it
 `FAILED` with `PermanentOutboxError`. Cut over in one step: the
 [Docker guide](DEPLOYMENT_DOCKER.md) already stops the old container before
@@ -206,21 +210,26 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
 
 ## Backup and incident minimums
 
-- The repository provides database archives for operator-initiated backups and restores. Install PostgreSQL `psql`, `pg_dump`, and `pg_restore` clients compatible with the managed PostgreSQL server in the production release environment. The commands use a temporary owner-only PostgreSQL password file rather than placing the database URL/password in child-process arguments. The `backups/` directory is gitignored, must reside on encrypted host storage, and retains the newest seven complete archive pairs.
+- The repository provides database archives for operator-initiated backups and restores. Install PostgreSQL `psql`, `pg_dump`, and `pg_restore` clients compatible with the managed PostgreSQL server in the production release environment. The commands use a temporary owner-only PostgreSQL password file rather than placing the database URL/password in child-process arguments. They run with a `077` umask, so archives, metadata and unfinished dumps are readable by the owner only, and they remove the password file, unfinished dumps and downloaded restore archives when they are interrupted (Ctrl-C, `kill`, a closed terminal). After a hard kill (`kill -9`, power loss) the next backup removes such leftovers once they are more than two hours old. The `backups/` directory is gitignored, must reside on encrypted host storage, and retains the newest seven complete archive pairs.
+- **Encrypt archives with age.** Set `BACKUP_AGE_RECIPIENT` to an [age](https://age-encryption.org) public key (`age1...`; several keys separated by commas, or an SSH public key) and `npm run db:backup` encrypts every archive to it before storing or uploading it: the plaintext dump is removed at once and the archive is `yuyu-backup-<time>.dump.age`, with its checksum and `"encryption": "age"` in the metadata sidecar. The backup host needs only the `age` command and the public key. Keep the private key off that host (for example in the secrets manager or offline with the disaster-recovery documents): whoever holds a copy of the backups cannot read them without it, and **a lost private key means the encrypted backups cannot be restored**. Generate a key pair with `age-keygen -o yuyu-backup.key` and use the `Public key:` line it prints. To restore an encrypted archive (from `--file` or `--s3-key`), set `BACKUP_AGE_IDENTITY_FILE` to the private key file for that command only; the decrypted copy is owner-only and removed when the command ends, also when it is interrupted. Without `BACKUP_AGE_RECIPIENT`, archives stay plaintext `.dump` files, each a complete, readable copy of the database protected only by file permissions, the disk and the bucket. The pre-restore safety backup is encrypted the same way when the variable is set.
 - Create a local backup from the repository directory with `npm run db:backup`. The command loads `.env` when that file is present for local operation, while explicitly injected environment values retain precedence in CI and production. It reads only `DATABASE_URL` for the database connection, requires its TLS setting, queries the live database size to require 20% plus 256 MiB of free-space headroom, and writes a compressed custom PostgreSQL archive plus a SHA-256 metadata sidecar.
-- To additionally copy an archive to a **dedicated private backup bucket**, pass all S3 settings only to the command (never save them in application settings or repository files):
+- To additionally copy an archive to a **dedicated private backup bucket**, give the command the bucket settings as arguments and the credential through the environment (never save either in application settings or repository files):
 
   ```bash
+  read -r -s BACKUP_S3_SECRET_ACCESS_KEY   # type or paste; not echoed, not in shell history
+  export BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ACCESS_KEY_ID=short-lived-access-key
   npm run db:backup -- \
     --s3-bucket yuyu-production-backups \
     --s3-region region-name \
     --s3-endpoint https://s3.example.com \
-    --s3-access-key-id short-lived-access-key \
-    --s3-secret-access-key short-lived-secret \
-    --s3-prefix yuyu-production
+    --s3-prefix yuyu-production \
+    --s3-server-side-encryption AES256
+  unset BACKUP_S3_SECRET_ACCESS_KEY BACKUP_S3_ACCESS_KEY_ID
   ```
 
-  Add `--s3-force-path-style` only for providers that require it. The bucket must be private, use provider-side encryption at rest, and grant this credential only the object operations needed for the selected prefix. Prefer short-lived bucket-scoped credentials; command-line secrets can be exposed through shell history or process inspection.
+  The credential is read from `BACKUP_S3_ACCESS_KEY_ID` and `BACKUP_S3_SECRET_ACCESS_KEY`. With neither set, the AWS SDK default chain applies (an instance or workload role, `AWS_*` variables, a shared profile). The application's own `S3_ACCESS_KEY_ID` is never used for backups. The older `--s3-access-key-id`/`--s3-secret-access-key` arguments still work but print a warning: a secret on the command line is visible to other users of the host through the process list and stays in the shell history.
+
+  `--s3-server-side-encryption AES256` (or `aws:kms`, optionally with `--s3-kms-key-id`) asks the provider to encrypt the uploaded archive and its metadata at rest. It is optional because some S3-compatible stores reject the request header; where it is not available, enable default encryption on the bucket instead. Add `--s3-force-path-style` only for providers that require it. The bucket must be private and grant this credential only the object operations needed for the selected prefix (plus use of the KMS key with `aws:kms`). Prefer short-lived bucket-scoped credentials.
 - Restore is deliberately destructive. It refuses development/test/localhost targets and requires both the parsed database name and an explicit production acknowledgement. To restore through a local proxy or tunnel to the production server (cloud-sql-proxy, an SSH port-forward), add `--via-local-tunnel`; development and test database names are still refused. It creates a local safety backup before replacing data, then runs the migration status and production schema verification checks:
 
   ```bash
@@ -230,7 +239,7 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
     --confirm-database yuyu
   ```
 
-  To restore a remote archive, replace `--file` with `--s3-key yuyu-production/yuyu-backup-2026-08-30T00-00-00-000Z.dump` and supply the same required S3 options used for upload. Archives are streamed for upload and download rather than loaded into process memory; remote restores are downloaded temporarily, checksum-verified, restored, and removed from local temporary storage. Keep the provider bucket as the disaster-recovery source and perform a documented restore drill at least quarterly.
+  To restore a remote archive, replace `--file` with `--s3-key yuyu-production/yuyu-backup-2026-08-30T00-00-00-000Z.dump`, supply the same bucket options used for upload, and export `BACKUP_S3_ACCESS_KEY_ID`/`BACKUP_S3_SECRET_ACCESS_KEY` as for the backup. An archive stored with provider-side encryption needs no extra option: the provider decrypts it for a credential that may read the object (and use the KMS key). Archives are streamed for upload, download and checksum rather than loaded into process memory; remote restores are downloaded temporarily, checksum-verified, restored, and removed from local temporary storage, also when the command is interrupted. Keep the provider bucket as the disaster-recovery source and perform a documented restore drill at least quarterly.
 
   ```bash
   npm run db:restore -- \
@@ -238,8 +247,6 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
     --s3-bucket yuyu-production-backups \
     --s3-region region-name \
     --s3-endpoint https://s3.example.com \
-    --s3-access-key-id short-lived-access-key \
-    --s3-secret-access-key short-lived-secret \
     --s3-prefix yuyu-production \
     --production \
     --confirm-database yuyu
@@ -255,3 +262,14 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
 - Users can download their own data from `/account/registrations` (`GET /api/exports/account`, audited as `ACCOUNT_DATA_EXPORTED`). Fulfil other access, correction, and deletion requests through audited administrator workflows.
 - Purge expired verification tokens, old offline rosters, unused assets, and guest registration data according to the published retention policy.
 - Do not place passwords, reset tokens, ticket tokens, full registration answers, or email addresses in application logs or audit metadata.
+- One person holds one registration per event (account or guest email; docs/SECURITY.md). Registrations made before that check may still pair an account registration with a guest registration of the same email. To list them (read-only; resolve each with the organiser, for example by removing the guest row from Guests):
+
+  ```sql
+  SELECT r."eventId", r."eventInstanceId", p."email", count(*) AS registrations
+  FROM "RSVP" r
+  LEFT JOIN "User" u ON u."id" = r."userId"
+  CROSS JOIN LATERAL (SELECT lower(coalesce(u."email", r."guestEmail")) AS "email") p
+  WHERE r."passId" IS NULL AND p."email" IS NOT NULL
+  GROUP BY r."eventId", r."eventInstanceId", p."email"
+  HAVING count(*) > 1;
+  ```

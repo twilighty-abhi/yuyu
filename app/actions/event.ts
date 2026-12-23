@@ -318,6 +318,9 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
   const teamSettings = normalizedTeamSettings(data);
   try {
     const saved = await prisma.$transaction(async (tx) => {
+      // Must stay an explicit FOR UPDATE: check-in commits read dates, time zone
+      // and per-day mode under FOR KEY SHARE (lib/checkInMutations.ts), which a
+      // plain UPDATE doesn't block.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
       const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
       if (!locked) return "missing" as const;

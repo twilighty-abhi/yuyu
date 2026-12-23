@@ -17,7 +17,7 @@ import type { ActionErrorCode, ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
-import { submitRsvpCore } from "@/lib/rsvpCore";
+import { findPersonRegistrationTx, submitRsvpCore } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { enqueueRsvpStatusNotification, enqueueTeamCreated, enqueueTeamMemberAdded } from "@/lib/outbox";
 import {
@@ -108,7 +108,7 @@ export type JoinRequestActor =
 const TEAM_NOT_FOUND = "Team not found.";
 const NOT_A_TEAM_EVENT = "This event does not use team registration.";
 /** Leader management that only matters for a team that can still take part (rename, links, leadership, matching). */
-const TEAM_DECLINED = "The organisers declined this team, so it can't be changed. You can still remove members or disband it.";
+const TEAM_DECLINED = "The organisers declined this team, so it can't be changed.";
 export const INVITE_ONLY_ADD_REFUSED =
   "This event is invite-only. Share your team's join link instead; each person signs in with their invited account to join.";
 
@@ -313,6 +313,8 @@ export function joinTeamByToken(
 // Leader actions
 // ---------------------------------------------------------------------------
 
+const ALREADY_REGISTERED = "This email is already registered for this event.";
+
 /**
  * The leader adds a member by name and email. Registration-open checks apply,
  * custom questions are skipped (as with organiser manual add), and the
@@ -343,6 +345,8 @@ export async function addTeamMemberByLeader(
       if (event.privacyType === EventPrivacyType.INVITE_ONLY) return fail(INVITE_ONLY_ADD_REFUSED);
       const size = await tx.rSVP.count({ where: { teamId: team.id } });
       if (!hasFreeSpace(event, size)) return fail("Your team is already full.");
+      // One person, one registration: also an account registration with this email (rsvpCore).
+      if (await findPersonRegistrationTx(tx, { eventId: event.id }, { email })) return fail(ALREADY_REGISTERED);
       const rsvp = await tx.rSVP.create({
         data: {
           eventId: event.id,
@@ -365,7 +369,7 @@ export async function addTeamMemberByLeader(
       return { ok: true, data: { rsvpId: rsvp.id, status: team.status } };
     });
   } catch (error) {
-    if (isUniqueViolation(error)) return fail("This email is already registered for this event.");
+    if (isUniqueViolation(error)) return fail(ALREADY_REGISTERED);
     console.error("[teams] add member failed");
     return fail("Could not add this member.");
   }
@@ -379,6 +383,9 @@ export async function removeTeamMember(auth: TeamLeaderAuth, rsvpId: string): Pr
     if (!event) return fail(TEAM_NOT_FOUND);
     const team = await lockedLeaderTeam(tx, auth);
     if (!team) return fail(TEAM_NOT_FOUND);
+    // Removing or disbanding would delete the declined rows and free the
+    // members' keys to register again (Y-25): only organisers remove them.
+    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
     if (team.leaderRsvpId === rsvpId) return fail("You can't remove yourself. Transfer leadership or disband the team instead.");
     const member = await tx.rSVP.findFirst({
       where: { id: rsvpId, eventId: event.id, teamId: team.id },
@@ -511,6 +518,7 @@ export async function disbandTeam(auth: TeamLeaderAuth): Promise<TeamResult<{ ca
     if (!event) return fail(TEAM_NOT_FOUND);
     const team = await lockedLeaderTeam(tx, auth);
     if (!team) return fail(TEAM_NOT_FOUND);
+    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
     const checkedIn = await tx.rSVP.count({ where: { teamId: team.id, checkedInAt: { not: null } } });
     if (checkedIn > 0) return fail("Someone in this team has already checked in, so it can't be disbanded.");
     const locked = await competitionRecordRemovalRefusalTx(tx, { eventId: event.id, teamId: team.id, rsvpId: null });

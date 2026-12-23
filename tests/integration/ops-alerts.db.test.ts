@@ -18,7 +18,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID, getEmailSettingsStatus } from "@/lib/instanceSettings";
-import { invalidateOpsAlertSettings } from "@/lib/opsAlerts";
+import { invalidateOpsAlertSettings, reportOpsAlert, resetOpsAlertThrottle } from "@/lib/opsAlerts";
+import { checkRateLimitById, rateLimitAddress } from "@/lib/rateLimit";
 import { deliverOutboxBatch } from "@/lib/outbox";
 import { saveInstanceServiceSettings, saveOpsWebhookSettings, sendInstanceTestEmail, sendOpsWebhookTest } from "@/app/actions/instance-settings";
 import { retryFailedOutboxMessages } from "@/app/actions/instance";
@@ -90,12 +91,15 @@ const waitFor = async (predicate: () => boolean, ms = 5_000) => {
 const settingsRow = () => prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID } });
 const audits = (action: string) => prisma.auditEvent.findMany({ where: { action, actorUserId: env.superAdmin.id }, orderBy: { createdAt: "asc" } });
 
+// What a same-origin fetch from the site's own pages sends.
+const siteOrigin = process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL).origin : "http://localhost:3000";
+
 function clientErrorRequest(body: unknown, headers: Record<string, string> = {}) {
   const text = typeof body === "string" ? body : JSON.stringify(body);
   return new Request("http://127.0.0.1/api/client-errors", {
     method: "POST",
     body: text,
-    headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "sec-fetch-site": "same-origin", "x-forwarded-for": "198.51.100.10", ...headers },
+    headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)), "sec-fetch-site": "same-origin", origin: siteOrigin, "x-forwarded-for": "198.51.100.10", ...headers },
   });
 }
 
@@ -114,6 +118,7 @@ beforeEach(() => {
   posts.length = 0;
   mails.length = 0;
   invalidateOpsAlertSettings();
+  resetOpsAlertThrottle();
 });
 
 afterAll(async () => {
@@ -155,9 +160,14 @@ describe("alert webhook settings (super-admin)", () => {
 });
 
 describe("POST /api/client-errors (public)", () => {
-  it("always answers an empty 204 and ignores cross-site, oversized and malformed reports", async () => {
+  it("always answers an empty 204 and ignores cross-site, scripted, oversized and malformed reports", async () => {
+    const scripted = clientErrorRequest({ boundary: "global", message: `scripted ${suffix}` });
+    scripted.headers.delete("sec-fetch-site");
     for (const request of [
       clientErrorRequest({ boundary: "route", message: `cross ${suffix}` }, { "sec-fetch-site": "cross-site" }),
+      // No Sec-Fetch-Site (a script, not a browser), or another site's Origin.
+      scripted,
+      clientErrorRequest({ boundary: "route", message: `foreign ${suffix}` }, { origin: "https://evil.example" }),
       clientErrorRequest({ boundary: "route", message: "x".repeat(5_000) }),
       clientErrorRequest("{not json"),
       clientErrorRequest({ boundary: "elsewhere", message: `bad boundary ${suffix}` }),
@@ -186,13 +196,41 @@ describe("POST /api/client-errors (public)", () => {
     expect(text).not.toContain("ref=mail");
   });
 
-  it("rate limits reports per client IP (10 per minute)", async () => {
+  it("rate limits reports per client IP (10 per minute) and posts at most 5 browser alerts a minute", async () => {
     for (let i = 0; i < 14; i++) {
       expect((await reportClientError(clientErrorRequest({ boundary: "global", message: `burst ${i} ${suffix}` }, { "x-forwarded-for": runIp(12) }))).status).toBe(204);
     }
-    await waitFor(() => posts.length >= 10);
+    await waitFor(() => posts.length >= 5);
     await new Promise((r) => setTimeout(r, 300));
-    expect(posts.length).toBe(10);
+    expect(posts.length).toBe(5);
+    // The address used its 10 reports.
+    await expect(checkRateLimitById("clientError", `ip:${rateLimitAddress(runIp(12))}`)).resolves.toBe(false);
+  });
+
+  it("neutralises mentions and links in reported text", async () => {
+    await reportClientError(clientErrorRequest(
+      { boundary: "global", message: `@channel urgent ${suffix}: reset your password at [the admin portal](//evil.example/login) or www.evil.example` },
+      { "x-forwarded-for": runIp(13) },
+    ));
+    expect(await waitFor(() => posts.some((text) => text.includes(suffix)))).toBe(true);
+    const text = posts.find((value) => value.includes(suffix))!;
+    expect(text).not.toContain("@channel");
+    expect(text).not.toContain("//evil.example");
+    expect(text).not.toContain("www.evil.example");
+    expect(text).toContain("unverified");
+  });
+
+  it("never lets anonymous reports crowd a real server alert out of the per-minute cap", async () => {
+    // Three addresses, ten distinct reports each (the per-address limit).
+    for (let ip = 0; ip < 3; ip += 1) {
+      for (let n = 0; n < 10; n += 1) {
+        await reportClientError(clientErrorRequest({ boundary: "route", name: "TypeError", message: `noise ${suffix} ${ip}-${n}` }, { "x-forwarded-for": runIp(20 + ip) }));
+      }
+    }
+    await waitFor(() => posts.length >= 5, 1_000);
+    reportOpsAlert({ level: "error", source: "email", title: `Email delivery failed permanently ${suffix}` });
+    expect(await waitFor(() => posts.some((text) => text.includes(`Email delivery failed permanently ${suffix}`)), 3_000)).toBe(true);
+    expect(posts.filter((text) => text.includes(`noise ${suffix}`))).toHaveLength(5);
   });
 });
 
@@ -239,6 +277,12 @@ describe("panel SMTP settings and the test email", () => {
     expect(await saveInstanceServiceSettings({ ...smtpBase, smtpPort: smtpPort, smtpPassword: "" })).toEqual({ ok: true });
     expect((await settingsRow())?.smtpPasswordEncrypted).toBe(stored);
     expect(await sendInstanceTestEmail()).toEqual({ ok: true });
+
+    // A different host, port, username or service needs the password again, so the saved one never reaches another server.
+    for (const change of [{ smtpHost: "localhost" }, { smtpPort: 25 }, { smtpUser: "someone-else@example.test" }, { smtpService: "gmail", smtpHost: "" }]) {
+      expect(await saveInstanceServiceSettings({ ...smtpBase, smtpPort: smtpPort, smtpPassword: "", ...change })).toMatchObject({ ok: false, error: expect.stringMatching(/Enter the SMTP password again/) });
+    }
+    expect(await settingsRow()).toMatchObject({ smtpService: null, smtpHost: "127.0.0.1", smtpPort: smtpPort, smtpUser: SMTP_USER, smtpPasswordEncrypted: stored });
 
     expect(await saveInstanceServiceSettings({ smtpSecure: false, smtpAllowUnauthenticated: false, smtpHost: "", smtpUser: "", smtpPassword: "" })).toEqual({ ok: true });
     expect(await settingsRow()).toMatchObject({ smtpHost: null, smtpUser: null, smtpPasswordEncrypted: null });

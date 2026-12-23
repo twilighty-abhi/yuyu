@@ -73,7 +73,7 @@ async function register(event: Event, label: string, team?: { mode: "create"; na
     { userId, ...(team ? { team } : {}) },
   );
   if (!result.ok || !result.data) throw new Error(`registration failed: ${result.ok ? "no data" : result.error}`);
-  return prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken } });
+  return prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken! } });
 }
 
 async function manageTokenFor(teamId: string) {
@@ -230,6 +230,8 @@ describe.sequential("judging core integration", () => {
 
     // A waitlisted team cannot submit.
     const leader = await register(event, "leader", { mode: "create", name: `Wait ${suffix}` });
+    // Registered before anyone waits: newcomers queue behind a waitlist.
+    const judgeLeader = await register(event, "judgeleader", { mode: "create", name: `Judge team ${suffix}` }, judgeId);
     await prisma.$transaction([
       prisma.team.update({ where: { id: leader.teamId! }, data: { status: RsvpStatus.WAITLISTED } }),
       prisma.rSVP.updateMany({ where: { teamId: leader.teamId! }, data: { status: RsvpStatus.WAITLISTED } }),
@@ -242,7 +244,6 @@ describe.sequential("judging core integration", () => {
 
     // The judge owns a registration on a team: never shown, never assignable.
     await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: judgeId, permissions: [EventPermission.JUDGE] } });
-    const judgeLeader = await register(event, "judgeleader", { mode: "create", name: `Judge team ${suffix}` }, judgeId);
     const judgeAuth = await resolveEntrantByTeamManageToken(await manageTokenFor(judgeLeader.teamId!));
     expect(await submitSubmission(judgeAuth!, content)).toMatchObject({ ok: true });
     const own = await prisma.submission.findFirstOrThrow({ where: { teamId: judgeLeader.teamId! } });

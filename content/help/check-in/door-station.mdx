@@ -46,9 +46,9 @@ The PIN unlocks the station on that device only. Each volunteer enters it once o
 
 Once unlocked, the station works like the [check-in desk](/help/check-in/check-in-desk). Volunteers can:
 
-- scan ticket QR codes, paste a ticket link or code, or search by name or email
+- scan ticket QR codes, paste a ticket link or code, or search by name or by a guest's whole email address
 - confirm each check-in with **Confirm** or <Kbd>Enter</Kbd>
-- let waitlisted guests in with **Override waitlist**, if you've told them to
+- let waitlisted guests in with **Override waitlist**, only if an owner or admin has turned on **Door station can add walk-ins when full** (without it the station has no **Override waitlist** switch and sends waitlisted guests to the signed-in desk)
 - see **Recent check-ins** and **Undo** a mistake
 - print a name badge after each check-in with **ID card printing** (see [Printing badges](/help/check-in/badges)), for guests whose ticket or pass they scanned
 - check in a family or group that registered together with **Check in all**, after scanning one of their passes (see below)
@@ -73,7 +73,8 @@ The station is deliberately limited, because the people using it don't have acco
 - **Always today.** On an event with a [separate check-in for each day](/help/check-in/daily-check-in), the station checks people in for today's event day. Volunteers can't choose another day there.
 - **No custom lists.** [Custom check-in lists](/help/check-in/check-in-lists) are only on the signed-in desk.
 - **Fast scan works here too.** Volunteers can turn on [fast scan](/help/check-in/check-in-desk#fast-scan-for-busy-doors) on the station's device to check people in without confirming each one.
-- **Masked emails.** Search results and **Recent check-ins** show emails shortened to the first letter and the domain, such as `a•••@example.com`, so volunteers can tell two guests apart but the station can't be used to collect contact details. A scanned guest's full email is shown.
+- **Masked emails.** Search results and **Recent check-ins** show emails shortened to the first letter and the domain, such as `a•••@example.com`, so volunteers can tell two guests apart but the station can't be used to collect contact details. A scanned guest's full email is shown. Searching by email needs the whole address; part of one finds nothing.
+- **Only door details for guests found by search.** The answers you mark to show at check-in are always shown. Other registration answers (a phone number, for example) appear only for a guest whose ticket or pass was scanned.
 - **Badges only after a scan.** The station prints an ID card only for a guest whose ticket or pass was scanned (or whose code was typed). For a guest found by search it shows "ID cards print only for guests whose ticket was scanned". Ask them for their ticket QR, or print the badge at the signed-in desk.
 - **Walk-ins only when allowed.** At an event that takes [walk-ins](/help/check-in/walk-ins), the station adds pass holders only when an owner or admin has turned on **Door station can add walk-ins**, and adds them over capacity only with **Door station can add walk-ins when full**.
 
@@ -81,6 +82,7 @@ The station is deliberately limited, because the people using it don't have acco
 
 - **New PIN** creates a fresh PIN straight away. Every device that used the old PIN is locked out and has to enter the new one. Use it if the PIN has been shared too widely.
 - **Turn off station** shuts the station. The link stops working and looks like a page that doesn't exist.
+- The station works only while the event is published. For a draft, offline or cancelled event the link looks like a page that doesn't exist.
 
 You can turn the station off yourself when the event is over. If you don't, it turns off automatically 7 days after the event ends: the link then looks like a page that doesn't exist, and devices that are still unlocked stop working. Once the event has ended, the **Door station** card shows the date and time this will happen, and afterwards it says the station turned off automatically.
 
@@ -88,6 +90,6 @@ After that, the station can't be turned on again or given a new PIN for this eve
 
 ## Good to know
 
-- After too many wrong PINs, the station asks the volunteer to wait a little before trying again. If there are very many wrong PINs for the event from anywhere (50 in an hour), the station locks for up to an hour for new devices; devices already unlocked keep working. If that happens without a reason, change the PIN.
+- After too many wrong PINs, the station asks the volunteer to wait a little before trying again. After 20 wrong PINs in an hour from one network (a venue's guest Wi-Fi, for example), devices on that network can't unlock for up to an hour and see "Too many wrong PINs from this network"; **New PIN** fixes that straight away too. If there are very many wrong PINs for the event from several places (50 in an hour), the station locks for up to an hour for new devices; devices already unlocked keep working. The **Door station** card then says so: **New PIN** reopens the station straight away, because the lock belongs to the old PIN.
 - Check-ins made at the station appear in **Recent check-ins** on every desk, and the post-event report counts them separately. See [The post-event report](/help/after/event-report).
 - If a volunteer needs more than the station gives them, invite them as a co-organiser with the **Check-in** permission. See [Event co-organisers](/help/organisations/co-organisers).

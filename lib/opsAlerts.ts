@@ -38,6 +38,10 @@ type State = {
   windowStart: number;
   sentInWindow: number;
   dropped: number;
+  /** Unauthenticated browser crash reports have their own, smaller budget. */
+  browserWindowStart: number;
+  browserSentInWindow: number;
+  browserDropped: number;
   consoleForwarding?: boolean;
   unreadableLogged?: boolean;
 };
@@ -45,8 +49,35 @@ type State = {
 const SETTINGS_TTL_MS = 60_000;
 const DEDUPE_WINDOW_MS = 5 * 60_000;
 const MAX_ALERTS_PER_MINUTE = 30;
+/**
+ * Browser crash reports (`POST /api/client-errors`) are sent by anyone, so
+ * they get their own small allowance and can never use up the one that real
+ * server alerts (an SMTP outage, a failed scheduler pass) depend on.
+ */
+const MAX_BROWSER_ALERTS_PER_MINUTE = 5;
 const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_TEXT = 600;
+/**
+ * Text beyond this is never shown, so it is not scanned either. Alerts show
+ * at most 600 characters; the patterns below are quadratic on adversarial
+ * input (a long run of `a-a-a-…`), so the scan stays short.
+ */
+const MAX_REDACTION_INPUT = 2_000;
+
+/**
+ * `name=value`, `name: value` and `"name":"value"` where the name says the
+ * value is a secret, whatever prefix it carries (`checkInToken`,
+ * `smtpPassword`, `client_secret`). `code` and `key` are left to the
+ * parameter rule in redactAlertText: `code: 'ECONNREFUSED'` and
+ * `key: organisations/…` are what an operator needs to read.
+ */
+const NAMED_SECRET = /(["']?)([A-Za-z0-9_-]{0,40}(?:password|passwd|pwd|passphrase|secret|token|authorization|signature|api[_-]?key))\1(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}&"']+)/gi;
+/** Short numeric secrets are only recognisable by their label. */
+const LABELLED_CODE = /\b(pin|otp|passcode)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}&"']+)/gi;
+/** International phone numbers (registration answers can end up in error text). */
+const PHONE_NUMBER = /(?<![\w.])\+\d(?:[\s().-]{0,2}\d){7,14}(?!\d)/g;
+/** Sources whose text is supplied by an unauthenticated client. */
+const UNVERIFIED_SOURCES = new Set(["browser"]);
 
 // Shared across Next.js bundles (instrumentation, Server Actions, route handlers).
 const STATE_KEY = Symbol.for("yuyu.opsAlerts.state");
@@ -54,8 +85,17 @@ const SCOPE_KEY = Symbol.for("yuyu.opsAlerts.scope");
 
 function state(): State {
   const g = globalThis as typeof globalThis & { [STATE_KEY]?: State };
-  g[STATE_KEY] ??= { recent: new Map(), windowStart: Date.now(), sentInWindow: 0, dropped: 0 };
+  g[STATE_KEY] ??= { recent: new Map(), windowStart: Date.now(), sentInWindow: 0, dropped: 0, browserWindowStart: Date.now(), browserSentInWindow: 0, browserDropped: 0 };
   return g[STATE_KEY];
+}
+
+/** For tests: forget repeats and per-minute counts in this process. */
+export function resetOpsAlertThrottle() {
+  const s = state();
+  s.recent.clear();
+  s.windowStart = s.browserWindowStart = Date.now();
+  s.sentInWindow = s.browserSentInWindow = 0;
+  s.dropped = s.browserDropped = 0;
 }
 
 /** Marks work done on behalf of alert delivery so its own logs never re-alert. */
@@ -80,15 +120,49 @@ export function parseOpsWebhookUrl(value: string): string | null {
 
 /** Redaction for any text that leaves the instance in an alert. */
 export function redactAlertText(value: string, max = MAX_TEXT): string {
-  const redacted = redactSensitiveText(value)
+  const redacted = redactSensitiveText(value.slice(0, Math.min(MAX_REDACTION_INPUT, Math.max(max, 0) * 4)))
     // Connection strings and other non-http URLs (postgres://, rediss://, smtp://).
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted URL]")
+    // Links without a scheme that chat clients still follow: protocol-relative
+    // (`//host/path`, also as a Markdown link target) and bare `www.` hosts.
+    .replace(/(?<![\w:/])\/\/[^\s"'<>()[\]]+/g, "[redacted URL]")
+    .replace(/\bwww\.[^\s"'<>()[\]]+/gi, "[redacted URL]")
     .replace(/\bBearer\s+[^\s"',]+/gi, "Bearer [redacted]")
+    .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/g, "Basic [redacted]")
     .replace(/\b(password|passwd|pwd|secret|token|key|code|signature|sig)=([^\s&"',]+)/gi, "$1=[redacted]")
-    // Opaque bearer capabilities (tickets, invites, resets, API keys) are long
+    // An error class name in front of its message (`MissingSecret: Please
+    // define …`) is not a field; leave multi-word PascalCase names alone.
+    .replace(NAMED_SECRET, (match: string, quote: string, name: string, separator: string) =>
+      !quote && /^[A-Z][a-z]+[A-Z]/.test(name) ? match : `${quote}${name}${quote}${separator}[redacted]`)
+    .replace(LABELLED_CODE, "$1$2[redacted]")
+    .replace(PHONE_NUMBER, "[redacted phone]")
+    // Opaque bearer capabilities (tickets, invites, resets, API keys) are
     // unbroken base64/hex runs; file paths keep their slashes and survive.
-    .replace(/[A-Za-z0-9_+=-]{32,}/g, "[redacted token]");
+    // Ticket and certificate tokens are only 24 characters, so shorter runs
+    // count too when they contain a digit; plain identifiers in stack frames
+    // (`commitCheckInProjection`) do not.
+    .replace(/[A-Za-z0-9_+=-]{20,}/g, (run) => (run.length >= 32 || /\d/.test(run) ? "[redacted token]" : run));
   return redacted.length > max ? `${redacted.slice(0, max - 1)}…` : redacted;
+}
+
+/**
+ * Alert text can come from outside (a browser crash report, a header echoed
+ * in a framework log line). Keep it on one line and make sure it cannot leave
+ * its code span, mention anyone, or hide its direction.
+ */
+function neutraliseAlertText(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, " ")
+    .replace(/`/g, "'")
+    // Mattermost `@channel`, `@here`, `@user`; Slack `<!channel>`, `<@U…>`.
+    .replace(/@/g, "@\u200b")
+    .replace(/<(?=[!#])/g, "<\u200b");
+}
+
+/** Untrusted text as an inline code span: chat clients render it literally. */
+function codeSpan(value: string): string {
+  const text = neutraliseAlertText(value).trim();
+  return text ? `\`${text}\`` : "";
 }
 
 /** Route paths can embed capabilities; keep only the shape of the path. */
@@ -141,18 +215,21 @@ const LEVEL_BADGE: Record<OpsAlertLevel, string> = {
 
 /** Builds the Markdown message body. Exported for tests. */
 export function formatOpsAlert(alert: OpsAlert, notes: string[] = [], now = new Date()): string {
-  const lines = [`${LEVEL_BADGE[alert.level]} · \`${redactAlertText(alert.source, 40)}\` — ${redactAlertText(alert.title, 200)}`];
+  // Every variable part is a code span. Titles are mostly fixed strings, but
+  // forwarded framework log lines can repeat request data.
+  const lines = [`${LEVEL_BADGE[alert.level]} · ${codeSpan(redactAlertText(alert.source, 40))} — ${codeSpan(redactAlertText(alert.title, 200))}`];
   const parts = errorParts(alert.error);
   if (parts) {
-    lines.push(`**Error:** \`${parts.label}\`${parts.message ? ` ${parts.message}` : ""}`);
-    if (parts.cause) lines.push(`**Cause:** ${parts.cause}`);
+    lines.push(`**Error:** \`${parts.label}\`${parts.message ? ` ${codeSpan(parts.message)}` : ""}`);
+    if (parts.cause) lines.push(`**Cause:** ${codeSpan(parts.cause)}`);
     if (parts.digest) lines.push(`**Digest:** \`${parts.digest}\``);
   }
   const context = Object.entries(alert.context ?? {})
     .filter(([, value]) => value !== undefined && value !== null && value !== "")
-    .map(([key, value]) => `${redactAlertText(key, 40)}: \`${redactAlertText(String(value), 200)}\``);
+    .map(([key, value]) => `${neutraliseAlertText(redactAlertText(key, 40))}: ${codeSpan(redactAlertText(String(value), 200))}`);
   if (context.length) lines.push(context.join(" · "));
-  if (parts?.frames.length) lines.push("```", ...parts.frames, "```");
+  if (parts?.frames.length) lines.push("```", ...parts.frames.map((frame) => frame.replace(/`/g, "'")), "```");
+  if (UNVERIFIED_SOURCES.has(alert.source)) lines.push("_Sent by a browser without authentication. Treat the quoted text as unverified._");
   lines.push(`_${instanceLabel()} · ${process.env.NODE_ENV ?? "unknown"} · ${now.toISOString()}_`);
   for (const note of notes) lines.push(`_${note}_`);
   return lines.join("\n");
@@ -189,10 +266,13 @@ export function invalidateOpsAlertSettings() {
 }
 
 function fingerprint(alert: OpsAlert) {
+  // A browser report can never share a fingerprint with a server alert, so a
+  // report that copies a server error's text cannot suppress the real one.
+  const origin = UNVERIFIED_SOURCES.has(alert.source) ? "browser:" : "";
   // An error that is logged by Next.js and reported by onRequestError shares
   // one fingerprint, so it reaches the channel once.
-  if (alert.error instanceof Error) return `err:${alert.error.name}:${alert.error.message.slice(0, 200)}`;
-  return `${alert.level}:${alert.source}:${alert.title.slice(0, 200)}`;
+  if (alert.error instanceof Error) return `${origin}err:${alert.error.name}:${alert.error.message.slice(0, 200)}`;
+  return `${origin}${alert.level}:${alert.source}:${alert.title.slice(0, 200)}`;
 }
 
 /** Decide whether to send now, and collect suppression notes. */
@@ -205,6 +285,24 @@ function admit(alert: OpsAlert, now: number): string[] | null {
     previous.suppressed += 1;
     return null;
   }
+  const notes: string[] = [];
+  if (UNVERIFIED_SOURCES.has(alert.source)) {
+    if (now - s.browserWindowStart >= 60_000) {
+      s.browserWindowStart = now;
+      s.browserSentInWindow = 0;
+    }
+    if (s.browserSentInWindow >= MAX_BROWSER_ALERTS_PER_MINUTE) {
+      s.browserDropped += 1;
+      return null;
+    }
+    s.browserSentInWindow += 1;
+    s.recent.set(key, { at: now, suppressed: 0 });
+    if (s.browserDropped) {
+      notes.push(`${s.browserDropped} earlier browser report(s) dropped by the per-minute cap.`);
+      s.browserDropped = 0;
+    }
+    return notes;
+  }
   if (now - s.windowStart >= 60_000) {
     s.windowStart = now;
     s.sentInWindow = 0;
@@ -215,7 +313,6 @@ function admit(alert: OpsAlert, now: number): string[] | null {
   }
   s.sentInWindow += 1;
   s.recent.set(key, { at: now, suppressed: 0 });
-  const notes: string[] = [];
   if (s.dropped) {
     notes.push(`${s.dropped} earlier alert(s) dropped by the per-minute cap.`);
     s.dropped = 0;

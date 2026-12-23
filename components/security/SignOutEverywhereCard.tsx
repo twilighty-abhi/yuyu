@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { signOut } from "next-auth/react";
+import { signOutAndClearDevice as signOut } from "@/lib/signOut.client";
 import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/display";

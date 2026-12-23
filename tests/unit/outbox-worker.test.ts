@@ -31,7 +31,7 @@ vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerFailure: mocks.failure,
 }));
 
-import { drainOutbox, OUTBOX_DRAIN_BUDGET_MS, runOutboxScheduler } from "@/lib/outboxWorker";
+import { drainOutbox, OUTBOX_DRAIN_BUDGET_MS, runOutboxScheduler, runWebhookPass } from "@/lib/outboxWorker";
 import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, resetLocalSendBudget, type SendCounter } from "@/lib/email/sendRate";
 
 describe("outbox scheduler", () => {
@@ -69,6 +69,19 @@ describe("outbox scheduler", () => {
     await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, webhooks: { delivered: 0, failed: 0 } });
     expect(mocks.purge).toHaveBeenCalledTimes(2);
     expect(mocks.failure).not.toHaveBeenCalled();
+  });
+
+  it("lets the in-process worker drain email without waiting for webhooks", async () => {
+    let release!: () => void;
+    mocks.webhooks.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ delivered: 1, failed: 0 }); }));
+    const slowWebhooks = runWebhookPass();
+    // Email finishes while a slow webhook pass is still running.
+    await expect(runOutboxScheduler({ webhooks: false })).resolves.toMatchObject({ sent: 2, failed: 0 });
+    // A second caller shares the running webhook pass instead of starting another.
+    const shared = runWebhookPass();
+    expect(mocks.webhooks).toHaveBeenCalledTimes(1);
+    release();
+    await expect(Promise.all([slowWebhooks, shared])).resolves.toEqual([{ delivered: 1, failed: 0 }, { delivered: 1, failed: 0 }]);
   });
 });
 

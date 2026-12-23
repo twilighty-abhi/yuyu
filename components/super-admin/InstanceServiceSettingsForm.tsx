@@ -30,8 +30,22 @@ function utcIso(value: string) {
   return value ? `${value.length === 16 ? `${value}:00` : value}Z` : undefined;
 }
 
+/** Mirrors the server: the saved SMTP password is kept only for the same service, host, port, TLS setting and username. */
+function smtpDestination(values: Values) {
+  const service = values.smtpService.trim().toLowerCase();
+  return [
+    service,
+    service ? "" : values.smtpHost.trim().toLowerCase(),
+    service ? "" : values.smtpPort.trim() || (values.smtpSecure ? "465" : "587"),
+    service ? "" : String(values.smtpSecure),
+    values.smtpUser.trim(),
+  ].join("\n");
+}
+
 export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Values; fallback: InstanceServiceSettingsFallback }) {
   const [values, setValues] = useState(initial);
+  const [savedSmtpDestination, setSavedSmtpDestination] = useState(() => smtpDestination(initial));
+  const [savedGoogleClientId, setSavedGoogleClientId] = useState(initial.googleClientId.trim());
   const [unreadable, setUnreadable] = useState({ smtp: Boolean(fallback.smtpPasswordUnreadable), google: Boolean(fallback.googleSecretUnreadable) });
   const [smtpPassword, setSmtpPassword] = useState("");
   const [googleClientSecret, setGoogleClientSecret] = useState("");
@@ -60,6 +74,8 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
           hasGoogleClientSecret: Boolean(current.googleClientId) && (current.hasGoogleClientSecret || Boolean(googleClientSecret)),
         }));
         setUnreadable((current) => ({ smtp: current.smtp && !smtpPassword, google: current.google && !googleClientSecret }));
+        setSavedSmtpDestination(smtpDestination(values));
+        setSavedGoogleClientId(values.googleClientId.trim());
         setSmtpPassword("");
         setGoogleClientSecret("");
       }
@@ -78,6 +94,11 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
       <Input type={type} value={values[key]} placeholder={fallback.placeholders[key]} onChange={(event) => set(key, event.target.value)} />
     </Field>
   );
+  // The server refuses a blank password once the saved destination changes.
+  const keepsSmtpPassword = values.hasSmtpPassword && smtpDestination(values) === savedSmtpDestination;
+  // Likewise the Google secret belongs to one client ID.
+  const keepsGoogleSecret = values.hasGoogleClientSecret && values.googleClientId.trim() === savedGoogleClientId;
+  const smtpPasswordNeeded = values.hasSmtpPassword && !keepsSmtpPassword && Boolean((values.smtpService.trim() || values.smtpHost.trim()) && values.smtpUser.trim());
 
   return (
     <form
@@ -99,7 +120,8 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
               {field("smtpUser", "Username")}
             </div>
             <Field
-              label={values.hasSmtpPassword ? "Password (leave blank to keep current)" : "Password"}
+              label={keepsSmtpPassword ? "Password (leave blank to keep current)" : "Password"}
+              helperText={smtpPasswordNeeded ? "The service, host, port, TLS setting, or username changed. Enter the password again." : undefined}
               error={values.hasSmtpPassword && unreadable.smtp ? "Saved but unreadable with this instance's MFA_ENCRYPTION_KEY. Re-enter the password." : undefined}
             >
               <PasswordInput value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
@@ -113,7 +135,8 @@ export function InstanceServiceSettingsForm({ initial, fallback }: { initial: Va
           <div className="flex flex-col gap-4">
             {field("googleClientId", "OAuth client ID")}
             <Field
-              label={values.hasGoogleClientSecret ? "OAuth client secret (leave blank to keep current)" : "OAuth client secret"}
+              label={keepsGoogleSecret ? "OAuth client secret (leave blank to keep current)" : "OAuth client secret"}
+              helperText={values.hasGoogleClientSecret && !keepsGoogleSecret && values.googleClientId.trim() ? "The client ID changed. Enter the client secret again." : undefined}
               error={values.hasGoogleClientSecret && unreadable.google ? "Saved but unreadable with this instance's MFA_ENCRYPTION_KEY. Re-enter the secret." : undefined}
             >
               <PasswordInput value={googleClientSecret} onChange={(event) => setGoogleClientSecret(event.target.value)} autoComplete="new-password" />

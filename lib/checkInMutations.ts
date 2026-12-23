@@ -73,10 +73,14 @@ export type CommittedInTx<T> = { result: T; afterCommit: () => void };
 type LockedCheckInMode = { daily: boolean; days: Map<CheckInDayDate, number> };
 
 /**
- * Re-reads the event's check-in mode under FOR SHARE, inside the commit
+ * Re-reads the event's check-in mode under FOR KEY SHARE, inside the commit
  * transaction. Turning per-day check-in on or off and editing dates take the
- * same Event row FOR UPDATE, so a scan resolved against stale settings either
- * waits for them and is checked here, or commits first and is seen by them.
+ * same Event row FOR UPDATE (which conflicts with FOR KEY SHARE), so a scan
+ * resolved against stale settings either waits for them and is checked here,
+ * or commits first and is seen by them. Capacity paths that only count
+ * places (group bookings, FOR NO KEY UPDATE) do not conflict with it, so a
+ * door scan never queues behind a booking. Every writer of these columns
+ * takes FOR UPDATE explicitly; a plain UPDATE would not be excluded.
  * Series-occurrence registrations have no Event row: whole-event only.
  */
 async function lockCheckInMode(tx: Prisma.TransactionClient, rsvpId: string): Promise<LockedCheckInMode | null> {
@@ -84,7 +88,7 @@ async function lockCheckInMode(tx: Prisma.TransactionClient, rsvpId: string): Pr
     SELECT e."dailyCheckIn", e."startDateTime", e."endDateTime", e."timezone", e."checkInDayStartMinute"
     FROM "Event" e INNER JOIN "RSVP" r ON r."eventId" = e."id"
     WHERE r."id" = ${rsvpId}
-    FOR SHARE OF e
+    FOR KEY SHARE OF e
   `;
   const event = rows[0];
   if (!event) return null;
@@ -287,8 +291,9 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
 /**
  * Undoing a walk-in's check-in may delete the registration and promote from
  * the waitlist, which counts places: take the Event row FOR UPDATE first (the
- * lock a walk-in admission and a booking take), before `lockCheckInMode`'s
- * FOR SHARE, so the lock is never upgraded mid-transaction. `isWalkIn` is set
+ * lock a walk-in admission takes; a booking's FOR NO KEY UPDATE also
+ * conflicts with it), before `lockCheckInMode`'s FOR KEY SHARE, so the lock
+ * is never upgraded mid-transaction. `isWalkIn` is set
  * when the registration is created and never changes.
  */
 async function lockWalkInEvent(tx: Prisma.TransactionClient, rsvpId: string): Promise<void> {

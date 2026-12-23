@@ -1,0 +1,73 @@
+# Dependabot version updates: one weekly check per ecosystem.
+#
+# Security updates are separate. They are switched on in the repository
+# settings (Settings > Advanced Security > Dependabot security updates) and,
+# once on, open one pull request per vulnerable dependency as soon as an
+# advisory is published. Every group below says `applies-to: version-updates`,
+# so a security fix is never folded into a weekly group or held back by it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Packages that must move together, whatever the size of the step.
+      prisma:
+        applies-to: version-updates
+        patterns:
+          - prisma
+          - "@prisma/*"
+      next:
+        applies-to: version-updates
+        patterns:
+          - next
+          - "@next/*"
+          - eslint-config-next
+      react:
+        applies-to: version-updates
+        patterns:
+          - react
+          - react-dom
+          - "@types/react"
+          - "@types/react-dom"
+      # Everything else: one pull request for all minor and patch updates.
+      # A major update stays one pull request per package.
+      minor-and-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # Actions are pinned to commit SHAs with the release in a comment; Dependabot
+  # updates both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
+
+  # Base images in the Dockerfile. With a digest-pinned tag this raises the
+  # digest when the tag moves.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        applies-to: version-updates
+        patterns:
+          - "*"
+    ignore:
+      # The Node major is changed by hand, together with `node-version` in the
+      # workflows, so that CI and the image stay on the same line.
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major

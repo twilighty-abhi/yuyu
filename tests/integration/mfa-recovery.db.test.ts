@@ -9,6 +9,7 @@ const userId = `mfa_recovery_${suffix}`;
 describe.sequential("MFA recovery-code concurrency", () => {
   beforeAll(async () => {
     process.env.AUTH_SECRET = "integration-auth-secret-with-at-least-32-characters";
+    process.env.MFA_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
     await prisma.user.create({
       data: {
         id: userId,
@@ -28,7 +29,7 @@ describe.sequential("MFA recovery-code concurrency", () => {
     const code = "AAAA-BBBB-CCCC";
     await prisma.user.update({
       where: { id: userId },
-      data: { recoveryCodeHashes: [hashRecoveryCode(code)] },
+      data: { recoveryCodeHashes: [hashRecoveryCode(userId, code)] },
     });
 
     const results = await Promise.all([
@@ -45,7 +46,7 @@ describe.sequential("MFA recovery-code concurrency", () => {
     const second = "4444-5555-6666";
     await prisma.user.update({
       where: { id: userId },
-      data: { recoveryCodeHashes: [hashRecoveryCode(first), hashRecoveryCode(second)] },
+      data: { recoveryCodeHashes: [hashRecoveryCode(userId, first), hashRecoveryCode(userId, second)] },
     });
 
     await expect(Promise.all([

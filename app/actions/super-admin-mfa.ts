@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/permissions";
 import { decryptMfaSecret, consumeMfaCode } from "@/lib/mfa";
+import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
 import { createSuperAdminMfaProof, SUPER_ADMIN_MFA_COOKIE, SUPER_ADMIN_MFA_MAX_AGE_SECONDS } from "@/lib/superAdminMfa";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import type { ActionResult } from "./org";
@@ -30,13 +31,18 @@ export async function verifySuperAdminMfa(input: unknown): Promise<ActionResult>
   const authenticatedAt = (session as typeof session & { authenticatedAt?: number }).authenticatedAt;
   if (typeof authenticatedAt !== "number") return { ok: false, error: "Sign in again before accessing super admin." };
 
-  let valid = false;
+  const email = user.email;
+  const mfaSecretEncrypted = user.mfaSecretEncrypted;
+  let attempt: Awaited<ReturnType<typeof attemptSecondFactor>>;
   try {
-    valid = await consumeMfaCode(decryptMfaSecret(user.mfaSecretEncrypted), user.email, parsed.data.code);
+    // Shares the per-account count of wrong codes with sign-in (lib/mfaLockout.ts).
+    attempt = await attemptSecondFactor(session.user.id, "super_admin_step_up", async () =>
+      consumeMfaCode(decryptMfaSecret(mfaSecretEncrypted, { userId: session.user.id, purpose: "seed" }), email, parsed.data.code));
   } catch {
     return { ok: false, error: "Could not verify the authenticator code. Start again or contact an administrator." };
   }
-  if (!valid) return { ok: false, error: "Invalid authenticator code." };
+  if (attempt.status === "locked") return { ok: false, error: mfaLockedMessage(attempt.retryAfterSeconds) };
+  if (attempt.status !== "ok") return { ok: false, error: "Invalid authenticator code." };
 
   const proof = createSuperAdminMfaProof(session.user.id, user.sessionVersion, authenticatedAt);
   (await cookies()).set(SUPER_ADMIN_MFA_COOKIE, proof, {

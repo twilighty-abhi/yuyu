@@ -41,13 +41,15 @@ function getPrisma(): PrismaClient {
     apiClient?: { findMany: unknown };
     apiCredential?: { findMany: unknown };
     mobileSession?: { findMany: unknown };
+    mobileRefreshTokenHistory?: { findMany: unknown };
   } | undefined;
   const delegateOk = Boolean(
     delegates &&
       typeof delegates.eventSeries?.findMany === "function" &&
       typeof delegates.apiClient?.findMany === "function" &&
       typeof delegates.apiCredential?.findMany === "function" &&
-      typeof delegates.mobileSession?.findMany === "function",
+      typeof delegates.mobileSession?.findMany === "function" &&
+      typeof delegates.mobileRefreshTokenHistory?.findMany === "function",
   );
 
   if (delegateOk && existing) {

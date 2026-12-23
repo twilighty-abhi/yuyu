@@ -5,7 +5,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { mobileActionError, mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";
 import { rsvpResultDtoSchema } from "@/lib/mobile/schemas";
-import { checkRegistrationRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
 
 function stringField(body: unknown, key: string) {
   return typeof body === "object" && body !== null && key in body && typeof (body as Record<string, unknown>)[key] === "string"
@@ -22,7 +22,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
   if ("response" in body) return body.response;
 
   const guestEmail = stringField(body.value, "guestEmail")?.trim().toLowerCase() ?? null;
-  if (!(await checkRegistrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail))) return mobileError("RATE_LIMITED", "Too many registration attempts. Please try again shortly.");
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  if (!limit.ok) return mobileError("RATE_LIMITED", limit.message, { retryAfter: limit.retryAfterSeconds });
 
   // No team intent: the app always registers solo (docs/TEAMS.md). A team
   // event that registers teams only fails with code TEAM_REQUIRED, which
@@ -41,13 +42,21 @@ export const POST = mobileRoute("POST /api/mobile/v1/rsvp", async (request, _par
     revalidatePath(`/${orgSlug}`);
   }
 
-  const rsvp = await prisma.rSVP.findUnique({ where: { checkInToken: result.data.ticketToken }, select: { id: true } });
-  if (!rsvp) return mobileError("INTERNAL_ERROR");
   const status = result.data.status;
   if (status === RsvpStatus.REJECTED) return mobileError("CONFLICT");
+  if (!auth) {
+    // A guest's ticket goes only to the email address, and a new registration,
+    // an address that is already registered and one that belongs to an account
+    // get the same answer (lib/rsvpPublicResult.ts): no registration
+    // id and no ticket.
+    return mobileOk(rsvpResultDtoSchema.parse({ rsvpId: "", status, ticketToken: null }));
+  }
+  const ticketToken = result.data.ticketToken;
+  const rsvp = ticketToken ? await prisma.rSVP.findUnique({ where: { checkInToken: ticketToken }, select: { id: true } }) : null;
+  if (!rsvp) return mobileError("INTERNAL_ERROR");
   return mobileOk(rsvpResultDtoSchema.parse({
     rsvpId: rsvp.id,
     status,
-    ticketToken: status === RsvpStatus.CONFIRMED ? result.data.ticketToken : null,
+    ticketToken: status === RsvpStatus.CONFIRMED ? ticketToken : null,
   }));
 }, { optionalAuth: true });

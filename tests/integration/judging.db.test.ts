@@ -140,8 +140,8 @@ async function register(event: Event, label: string, options: { team?: TeamRegis
     { userId: options.userId ?? null, ...(options.team ? { team: options.team } : {}) },
   );
   if (!result.ok || !result.data) throw new Error(`registration failed: ${result.ok ? "no data" : result.error}`);
-  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken } });
-  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken, teamId: rsvp.teamId, status: rsvp.status };
+  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken! } });
+  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken!, teamId: rsvp.teamId, status: rsvp.status };
 }
 
 async function createTeam(event: Event, name: string, userId?: string) {

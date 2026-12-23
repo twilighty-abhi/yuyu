@@ -3,41 +3,20 @@ import { NextResponse } from "next/server";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { submitFeedback } from "@/lib/feedback";
 import { withApiMonitoring } from "@/lib/apiMonitor";
+import { readBoundedJson } from "@/lib/boundedBody";
+import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 
 const MAX_FEEDBACK_BODY_BYTES = 128 * 1024;
 
-async function readFeedbackJson(request: Request): Promise<{ value: unknown } | { tooLarge: true } | { invalid: true }> {
-  const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_FEEDBACK_BODY_BYTES) return { tooLarge: true };
-  if (!request.body) return { invalid: true };
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_FEEDBACK_BODY_BYTES) {
-        await reader.cancel();
-        return { tooLarge: true };
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
-  } catch {
-    return { invalid: true };
-  }
-}
-
 export const POST = withApiMonitoring("POST /api/feedback", async (request: Request) => {
   const json = (body: unknown, status: number) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" } });
+  // Only the feedback page and the mobile apps post here; a request another
+  // site started in a visitor's browser is refused (lib/sameOriginGuard.ts).
+  const refused = refuseCrossSiteJsonMutation(request);
+  if (refused) return refused;
   const allowed = await checkRateLimitById("feedback", `ip:${getClientIpFromHeaders(request.headers)}`);
   if (!allowed) return json({ ok: false, error: "Too many attempts. Try again shortly." }, 429);
-  const parsedBody = await readFeedbackJson(request);
+  const parsedBody = await readBoundedJson(request, MAX_FEEDBACK_BODY_BYTES);
   if ("tooLarge" in parsedBody) return json({ ok: false, error: "Feedback request is too large." }, 413);
   if ("invalid" in parsedBody) return json({ ok: false, error: "Invalid request." }, 400);
   const body = parsedBody.value;

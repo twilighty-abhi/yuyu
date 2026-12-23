@@ -3,6 +3,7 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import nodemailer from "nodemailer";
 import { getEmailSettings } from "@/lib/instanceSettings";
+import { plaintextAllowedFor } from "../../scripts/transport-relaxations.mjs";
 
 const SMTP_CONNECTION_TIMEOUT_MS = 30_000;
 const SMTP_GREETING_TIMEOUT_MS = 30_000;
@@ -79,10 +80,13 @@ export async function getEmailTransport(options: { timeoutMs?: number } = {}): P
 async function buildEmailTransport(options: { timeoutMs?: number; pool?: boolean }) {
   const settings = await getEmailSettings();
   const production = process.env.NODE_ENV === "production";
-  // Same explicit CI/staging bypass as lib/env.ts (e.g. Mailpit on plain port
-  // 1025). Real production always requires verified TLS 1.2+.
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
-  const enforceTls = production && !insecureCiTest;
+  // Production always requires verified TLS 1.2+, with two explicit
+  // exceptions (scripts/transport-relaxations.mjs): the CI-only test mode, and
+  // ALLOW_PLAINTEXT_LOCAL_SERVICES=1 for a relay on the same host or container
+  // network (e.g. Mailpit on plain port 1025 in the staging stack). A relay on
+  // another machine never qualifies for the second one.
+  const plaintextAllowed = plaintextAllowedFor(settings.service ? "" : settings.host ?? "");
+  const enforceTls = production && !plaintextAllowed;
   const tls = enforceTls ? { minVersion: "TLSv1.2" as const, rejectUnauthorized: true } : undefined;
   const requireTLS = enforceTls && !settings.secure;
   if (!settings.service && !settings.host) {

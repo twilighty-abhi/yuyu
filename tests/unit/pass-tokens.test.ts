@@ -91,7 +91,7 @@ describe("group booking email", () => {
   it("queues one message with the booking id and raw manage token", async () => {
     const create = vi.fn().mockResolvedValue({ id: "msg_1" });
     const payload = { to: "contact@example.test", bookingId: "booking_1", manageToken: "m".repeat(43), reason: "booked" as const };
-    await enqueueGroupBooking({ outboxMessage: { create } } as never, payload);
-    expect(create).toHaveBeenCalledWith({ data: { kind: "group-booking", payload } });
+    await enqueueGroupBooking({ outboxMessage: { create }, passBooking: { findUnique: async () => null } } as never, payload);
+    expect(create).toHaveBeenCalledWith({ data: { kind: "group-booking", payload, organisationId: null } });
   });
 });

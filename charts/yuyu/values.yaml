@@ -15,18 +15,103 @@ updateStrategy:
 image:
   repository: ghcr.io/your-org/yuyu
   tag: ""
+  # Optional immutable reference, for example "sha256:0123...". When set, the pod
+  # runs repository@digest and `tag` is ignored.
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
 nameOverride: ""
 fullnameOverride: ""
 
+# Application pods run under their own ServiceAccount instead of the namespace's
+# `default` one. Set create=false and name="" to keep using `default`, or
+# create=false and a name to use an account you manage yourself. The migration
+# Job always uses `default`: it is a pre-install hook and runs before the chart
+# creates anything.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Yuyu never calls the Kubernetes API, so no API token is mounted into the
+# application pods or the migration Job.
+automountServiceAccountToken: false
+
+# Pod-level security context of the application pods. uid and gid 1001 are the
+# `nextjs` user and `nodejs` group that the Dockerfile's runner stage creates.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container-level security context of the application container.
+# `readOnlyRootFilesystem` is added from the block below; do not set it here.
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+# Mount the container's root filesystem read-only and give the application
+# emptyDir volumes for the paths it writes to. See "Pod hardening" in the chart
+# README; set enabled=false only if a path turns out to need writing.
+readOnlyRootFilesystem:
+  enabled: true
+  writablePaths:
+    # Next.js image optimiser and fetch cache.
+    - name: next-cache
+      mountPath: /app/.next/cache
+      sizeLimit: 1Gi
+    - name: tmp
+      mountPath: /tmp
+      sizeLimit: 256Mi
+
 # Create this Secret outside Helm (External Secrets, Sealed Secrets, or kubectl).
 # It must contain every production runtime variable in .env.example. It is
-# mounted with envFrom on every app pod and on the migration Job, so all of them
-# share one MFA_ENCRYPTION_KEY; keep that key stable, because it decrypts the
-# SMTP/Google/alert-webhook secrets saved in Super admin -> Settings.
+# mounted with envFrom on every app pod, so all of them share one
+# MFA_ENCRYPTION_KEY; keep that key stable, because it decrypts the
+# SMTP/Google/alert-webhook secrets saved in Super admin -> Settings. The
+# migration Job reads only the keys listed under `migration.secretKeys`.
+#
+# Two values in that Secret depend on the cluster:
+# - TRUSTED_PROXY_IP_HEADER names the header that carries the client address for
+#   rate limits. It must be one that the outermost proxy you trust overwrites;
+#   a header the client can set freely lets anyone pick a new rate-limit bucket
+#   per request. ingress-nginx with its defaults overwrites both X-Real-IP and
+#   X-Forwarded-For, so `x-real-ip` fits; with `use-forwarded-headers` or
+#   `compute-full-forwarded-for` enabled it passes the client's values on, and
+#   the load balancer in front must overwrite them. Traefik keeps and appends to
+#   X-Forwarded-For for peers listed in `forwardedHeaders.trustedIPs`. Behind
+#   Cloudflare use `cf-connecting-ip`, and accept origin traffic from Cloudflare
+#   only. See "Client address" in the chart README.
+# - DATABASE_URL should set Prisma's pool per pod, for example
+#   `...&connection_limit=10&pool_timeout=20`. Keep replicas x connection_limit
+#   (plus the migration Job) below the database's connection limit. It must
+#   also verify the server: `sslmode=require&sslaccept=strict`, with
+#   `sslcert=/etc/yuyu/db-ca/ca.pem` when `database.caSecret` is set.
+#
+# Never put ALLOW_PLAINTEXT_LOCAL_SERVICES in this Secret: it is for a
+# single-host Docker Compose stack only. In a cluster a single-label host name
+# is a Service whose pods may run on another node.
 existingSecret: yuyu-runtime
+
+# CA certificate of the database server, for providers that sign with their own
+# certificate authority (Amazon RDS, Google Cloud SQL and others publish a CA
+# bundle). Create a Secret holding the PEM bundle, set its name (and key) here,
+# and the chart mounts it read-only at /etc/yuyu/db-ca/ca.pem in the application
+# pods and the migration Job. Then use, in DATABASE_URL:
+#   ...?sslmode=require&sslaccept=strict&sslcert=/etc/yuyu/db-ca/ca.pem
+database:
+  caSecret:
+    name: ""
+    key: ca.pem
+
+# libuv thread pool size for the application container (sharp image rendering,
+# bcrypt, zlib, DNS). The image already sets 16; this keeps the value explicit
+# for images built from older Dockerfiles. Empty leaves the image's value.
+uvThreadpoolSize: "16"
 
 service:
   type: ClusterIP
@@ -36,8 +121,12 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
+  # Yuyu needs an HTTPS origin. With the Ingress enabled the chart refuses to
+  # render without a `tls` entry unless this is true, which says that TLS ends
+  # at a load balancer in front of the ingress controller.
+  tlsTerminatedUpstream: false
   hosts:
-    - host: events.dev.idliapps.com
+    - host: events.example.com
       paths:
         - path: /
           pathType: Prefix
@@ -68,14 +157,104 @@ migration:
   image:
     repository: ghcr.io/your-org/yuyu-migrator
     tag: ""
+    # Optional immutable reference; see image.digest.
+    digest: ""
     pullPolicy: IfNotPresent
   backoffLimit: 1
   activeDeadlineSeconds: 300
+  # Helm deletes the Job when it succeeds. A failed Job is kept this long so its
+  # log can be read, then Kubernetes removes it. Set to null to keep it.
+  ttlSecondsAfterFinished: 86400
   # After migrating, run scripts/check-instance-secrets.mjs and fail the release
   # if MFA_ENCRYPTION_KEY cannot decrypt secrets already saved in Super admin ->
   # Settings (rotated or mismatched key). Requires a migrator image built from a
   # Dockerfile that copies the script (this repository's, from this version on).
   checkInstanceSecrets: false
+  # Secret the Job reads its variables from. Empty means `existingSecret`.
+  existingSecret: ""
+  # The Job receives only these keys of that Secret. `prisma migrate deploy`
+  # needs DATABASE_URL and nothing else; MFA_ENCRYPTION_KEY is added
+  # automatically when checkInstanceSecrets is true.
+  secretKeys:
+    - DATABASE_URL
+  # true loads the whole Secret with envFrom, as chart 0.1.0 did.
+  envFromSecret: false
+  # uid and gid 1000 are the `node` user and group of the migrator image (its
+  # Dockerfile stage ends with `USER 1000:1000`), with /home/node as home.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Optional NetworkPolicy objects for the application pods and the migration Job.
+# Off by default: the right peers depend on the cluster (ingress controller
+# namespace, where PostgreSQL, Redis, object storage and SMTP live), and the
+# cluster's network plugin must enforce NetworkPolicy for it to have any effect.
+# See "Network policy" in the chart README before enabling.
+networkPolicy:
+  enabled: false
+  ingress:
+    # NetworkPolicyPeer entries that may reach the application port. Empty
+    # allows every source; set it to your ingress controller, for example:
+    #   - namespaceSelector:
+    #       matchLabels:
+    #         kubernetes.io/metadata.name: ingress-nginx
+    from: []
+  egress:
+    # DNS lookups (UDP and TCP 53) to any resolver.
+    allowDns: true
+    # NetworkPolicyEgressRule entries for the application pods, rendered as
+    # written. A list in your values file replaces this one completely.
+    rules:
+      # PostgreSQL and Redis on their default ports, any address. Add a `to`
+      # with your database and Redis pods or addresses to narrow it.
+      - ports:
+          - protocol: TCP
+            port: 5432
+          - protocol: TCP
+            port: 6379
+      # HTTPS (object storage, Google sign-in, the alert webhook, organisation
+      # webhooks on 443 or 8443) and SMTP submission, to public IPv4 addresses
+      # only. Private, link-local (cloud metadata) and carrier-grade NAT ranges
+      # are excluded. Add your own rule for an S3 endpoint or SMTP relay that
+      # lives inside the cluster or on a private network.
+      - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except:
+                - 10.0.0.0/8
+                - 100.64.0.0/10
+                - 169.254.0.0/16
+                - 172.16.0.0/12
+                - 192.168.0.0/16
+        ports:
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 8443
+          - protocol: TCP
+            port: 465
+          - protocol: TCP
+            port: 587
+  # Egress of the migration Job: DNS (when allowDns is true) plus these rules.
+  migrationEgress:
+    rules:
+      - ports:
+          - protocol: TCP
+            port: 5432
 
 nodeSelector: {}
 tolerations: []

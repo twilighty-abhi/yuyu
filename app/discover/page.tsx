@@ -153,7 +153,9 @@ export default async function DiscoverPage({
   const indexRows = await prisma.$queryRaw<Array<{ kind: "event" | "instance"; id: string }>>(Prisma.sql`
     WITH candidates AS (
       SELECT 'event'::text AS "kind", e."id", e."startDateTime",
-        (SELECT COUNT(*)::int FROM "RSVP" r WHERE r."eventId" = e."id" AND r."status" = 'CONFIRMED'::"RsvpStatus") AS "popularity"
+        -- An event that hides its registration count ranks as 0, so the order
+        -- next to its neighbours does not reveal the hidden number.
+        CASE WHEN e."showRegistrationCount" THEN (SELECT COUNT(*)::int FROM "RSVP" r WHERE r."eventId" = e."id" AND r."status" = 'CONFIRMED'::"RsvpStatus") ELSE 0 END AS "popularity"
       FROM "Event" e
       WHERE ${Prisma.join(eventFilters, " AND ")}
       UNION ALL

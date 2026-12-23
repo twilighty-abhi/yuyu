@@ -15,7 +15,7 @@ version stays 0.1.0, and outside contributions are still not accepted
 (`CONTRIBUTING.md`).
 
 To meet section 13 (users of a network service must be offered its
-corresponding source), every page offers a **Source code** link: the site
+corresponding source), every public page and the dashboard offer a **Source code** link: the site
 footer, the event footer and the dashboard account menu. It points to
 `SOURCE_CODE_URL`, a runtime server variable read by the root layout
 (`lib/openSource.ts`), defaulting to the official repository. An operator who

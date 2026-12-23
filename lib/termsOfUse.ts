@@ -90,7 +90,7 @@ export const BASE_TERMS_SECTIONS: readonly LegalSection[] = [
     title: "The service",
     body: [
       "The operator works to keep Yuyu available and secure, but it is provided “as is” and “as available”. Features may change, and the service may sometimes be unavailable for maintenance or for reasons outside the operator’s control. Keep your own copy of anything important, such as your guest list.",
-      "Yuyu’s source code is published under the GNU Affero General Public License, version 3 (AGPL-3.0). That licence governs your use of the code, and the “Source code” link at the foot of the site leads to it. These terms govern your use of this instance.",
+      "Yuyu’s source code is published under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). That licence governs your use of the code, and the “Source code” link at the foot of the site leads to it. These terms govern your use of this instance.",
     ],
   },
   {

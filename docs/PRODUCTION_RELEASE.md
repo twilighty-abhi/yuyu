@@ -834,3 +834,23 @@ if they really are invalid. A cleared image simply disappears from its page.
   resolving (they show not-found) and the control disappears from the group
   page. Rolling forward makes the same codes work again. The column can stay.
 
+### `20270110000000_page_analytics`
+
+- **What it adds.** Cookieless page visit counts ([Features](FEATURES.md),
+  "Page visits"): the tables `EventPageDailyStat` (primary key event and
+  day, CHECK `EventPageDailyStat_counts_non_negative`) and
+  `EventTrafficSource` (primary key event, day, source, medium and campaign,
+  CHECKs `EventTrafficSource_counts_non_negative` and
+  `EventTrafficSource_value_shape`), both with `ON DELETE CASCADE` foreign
+  keys to `Event`, and `InstanceSetting.pageAnalyticsEnabled`
+  (`NOT NULL DEFAULT true`). No enum changes and no existing row changes.
+- **Locks.** The new tables are empty, so their CHECKs and indexes cost
+  nothing; adding the two foreign keys takes a brief SHARE ROW EXCLUSIVE lock
+  on `Event` (reads go on; writes wait for the catalogue change only).
+  `ALTER TABLE "InstanceSetting"` has a constant default, so nothing is
+  rewritten.
+- **Rollback.** The previous release ignores the tables and the column, so
+  an image-only rollback keeps working; visits are not counted while it
+  runs, and the counts made before stay. Counters still waiting in Redis
+  (`yuyu:pa:*`) expire after three days.
+

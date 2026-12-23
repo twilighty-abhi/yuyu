@@ -184,4 +184,4 @@ Store secrets in a deployment secrets manager. Use a least-privileged database r
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately in the team's Mattermost channel for security issues, never in a public GitHub issue or discussion. Include the affected route or component, steps to reproduce and the impact, and allow time for a fix before disclosing. Never include real secrets, tokens or personal data in a report; rotate any credential that was exposed.
+Report vulnerabilities privately to the maintainers, never in a public GitHub issue, discussion or pull request. Include the affected route or component, steps to reproduce and the impact, and allow time for a fix before disclosing. Never include real secrets, tokens or personal data in a report; rotate any credential that was exposed.

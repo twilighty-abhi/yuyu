@@ -17,9 +17,11 @@ the open at [github.com/twilighty-abhi/yuyu](https://github.com/twilighty-abhi/y
 
 ## Security issues
 
-Please **don't** report vulnerabilities in a public issue. Report them in the
-team's private Mattermost channel for security issues and allow time for a fix
-before disclosing. The security model is described in
+Please **don't** report a vulnerability in a public issue, discussion or pull
+request. Report it privately to the maintainers, and give them time to fix it
+before you disclose it. Include the affected page, route or component, the
+steps to reproduce it and the impact, and never include real secrets, tokens or
+personal data. The security model is described in
 [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Local setup

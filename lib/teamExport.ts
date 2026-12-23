@@ -1,5 +1,5 @@
 import type { RsvpStatus, SubmissionStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { ORGANISER_TEAM_FILTERS, type OrganiserTeamFilter } from "@/lib/organiserTeamFilters";
 
 /*

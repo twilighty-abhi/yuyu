@@ -22,6 +22,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import { updateAccountProfile } from "@/app/actions/account";
+import { NUL_CHARACTER_MESSAGE } from "@/lib/nulCharacter";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -66,12 +67,19 @@ describe("account profile actions", () => {
 
   it.each([
     ["a line break", "Owner\r\nBcc: someone@example.test"],
-    ["a NUL character", "Owner\u0000"],
     ["angle brackets", "<b>Owner</b>"],
   ])("refuses a name with %s, as for attendee names", async (_label, name) => {
     await expect(updateAccountProfile({ name, profileImageUrl: "" })).resolves.toMatchObject({
       ok: false,
       fieldErrors: { name: ["Enter a valid name"] },
+    });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it("refuses a name with a NUL character with the shared message", async () => {
+    await expect(updateAccountProfile({ name: "Owner\u0000", profileImageUrl: "" })).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { name: [NUL_CHARACTER_MESSAGE] },
     });
     expect(mocks.userUpdate).not.toHaveBeenCalled();
   });

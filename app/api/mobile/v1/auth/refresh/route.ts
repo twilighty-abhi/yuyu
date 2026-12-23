@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { refreshMobileSession } from "@/lib/mobileAuth";
 import { mobileError, mobileOk, readJsonBody } from "@/lib/mobile/http";
 import { mobileRoute } from "@/lib/mobile/route";

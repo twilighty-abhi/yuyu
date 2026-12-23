@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { RESULTS_SCORE_FILTERS, SUBMISSION_VIEW_FILTERS, type ResultsScoreFilter, type SubmissionViewFilter } from "@/lib/judgingOrganiserPaging";
 
 /*

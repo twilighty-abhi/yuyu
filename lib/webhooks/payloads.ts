@@ -1,5 +1,5 @@
 import { EventStatus, RsvpStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 /**
  * Webhook payload DTOs (docs/WEBHOOKS.md#payloads).

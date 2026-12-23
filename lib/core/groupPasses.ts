@@ -1,6 +1,6 @@
 import "server-only";
 import { EventGroupRole, EventStatus, GroupQuestionScope, Prisma, RsvpStatus, type EventEntryMode, type RegistrationFieldType } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { decideRsvpStatus, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";

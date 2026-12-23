@@ -84,9 +84,11 @@ paths:
         Contract 1.6.0: send the `deviceToken` from this account's most
         recent `Session` in the `X-Yuyu-Device-Token` header. A token that is
         genuine, unexpired, issued for this email and still current (no
-        password change, reset, MFA change or "sign out everywhere" since)
-        exempts the attempt from the account-wide sign-in limit; anything else
-        is ignored. It never changes the credential checks.
+        password change, reset, two-step verification turned on or off, or
+        "sign out everywhere" since) exempts the attempt from the account-wide
+        sign-in limit; anything else is ignored. It never changes the
+        credential checks. Signing out one device, or that device's session
+        being revoked, does not retire its token.
       security: []
       parameters:
         - name: X-Yuyu-Device-Token

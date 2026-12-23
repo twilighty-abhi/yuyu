@@ -89,8 +89,9 @@ export function knownDeviceCookieOptions(authUrl = process.env.AUTH_URL ?? proce
  * returned as `deviceToken` with every mobile `Session` and sent back on
  * password sign-in in the `X-Yuyu-Device-Token` header. Unlike the cookie it
  * names one account and that account's `sessionVersion`, so a password change,
- * password reset, MFA change or "sign out everywhere" retires every token
- * issued before it. It is a different HMAC domain from the cookie, so neither
+ * password reset, turning two-step verification on or off, or "sign out
+ * everywhere" retires every token issued before it. Signing out or revoking a
+ * single mobile session does not (the app keeps its token across sign-out). It is a different HMAC domain from the cookie, so neither
  * can stand in for the other. Like the cookie it grants nothing on its own.
  */
 

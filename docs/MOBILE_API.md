@@ -152,9 +152,13 @@ a known-device cookie; the apps do the same with `deviceToken`:
   as `X-Yuyu-Device-Token`. If it is genuine, unexpired, for that email, and
   the `sessionVersion` is still current, the attempt skips only the
   account-wide key; the per-address keys and every credential check still
-  apply. A password change, password reset, MFA change or "sign out
-  everywhere" retires all earlier tokens. An invalid token is ignored, never
-  an error.
+  apply. A token stays valid until it expires or the account's
+  `sessionVersion` changes: a password change, password reset, turning
+  two-step verification on or off, or "sign out everywhere" retires all
+  earlier tokens. Signing out one device (`POST /auth/logout`) or the
+  revocation of one session (for example after refresh-token reuse) does not
+  retire that device's token; "sign out everywhere" does. An invalid token is
+  ignored, never an error.
 - It grants no access on its own. Never log it. It is a header rather than a
   body field so that a server before 1.6.0 ignores it instead of refusing an
   unknown field.

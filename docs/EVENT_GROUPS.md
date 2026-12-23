@@ -25,9 +25,12 @@ Everything on this page is built:
 - The public group page at `/{orgSlug}/g/{groupSlug}`, registering through
   it, one pass per person with its own QR code, the pass page, the booking's
   manage page, one confirmation email per booking, and lost-pass recovery.
-- Registering others: with **People per booking** above 1, one contact
-  registers several people, each with their own pass, places and events, and
-  can print every pass at once.
+- [Registering children](#registering-children): with **Allow registering
+  children** on, a parent registers themself and their own children in one
+  form, each child with their own pass, places and events, and can print
+  every pass at once. Registering other adults ("Me and others", the legacy
+  **People per booking**) is no longer offered; bookings made that way keep
+  working.
 - [Publishing](#publishing), and [scanning](#scanning) pass QR codes at the
   check-in desk, the PIN door station, check-in lists, offline check-in and
   the mobile API, with the [main-entry note](#main-entry-note).
@@ -68,7 +71,9 @@ sign-up for one person at a time.
 
 | Setting | Default | Limits | Meaning |
 | --- | --- | --- | --- |
-| `maxPeoplePerBooking` | 1 | 1–20 | How many people one contact may register in one booking. 1 turns off registering others. |
+| `allowChildren` | off | | A parent may also register their own children in the same booking ([Registering children](#registering-children)). |
+| `maxChildrenPerRegistration` | 3 | 1–10 | The most children one parent may add. |
+| `maxPeoplePerBooking` | 1 | 1–20 | **Legacy.** How many people one contact could register ("Me and others"). No longer shown in the dashboard or accepted for new bookings; kept so old values and bookings stay readable. Saving the group form leaves it unchanged. |
 | `collectMinorDetails` | off | | Ask whether each person is a minor, and then require guardian details and consent. |
 | `minorAgeLimit` | 18 | 1–25 | People under this age count as minors (age of majority differs by country). |
 | `activitiesNeedMainEntry` | off | | Registering for an activity also needs a main-entry event on the same date. |
@@ -76,7 +81,7 @@ sign-up for one person at a time.
 The limits are enforced by the input schema (`eventGroupInputSchema` in
 `lib/validators.ts`) and by CHECK constraints in the database. The settings
 apply when people register through the group (see [Registering
-others](#registering-others) for **People per booking**).
+children](#registering-children)).
 
 Group details mirror an event's: title, description, cover image (an upload
 in the organisation's `event-covers` category), start and end (wall-clock
@@ -142,11 +147,18 @@ a new one stores a new digest, so the old link stops working.
 ## Registering through a group
 
 The public group page (`/{orgSlug}/g/{groupSlug}`, `loadPublicGroup` in
-`lib/core/groupPasses.ts`) shows the group's details in its accent colour,
-then its open events: main entry first, then activities, each by start
-time. An event is listed while it is published with a released event page,
-has not ended and its registration cutoff has not passed. Each shows its
-places left, or **Full**.
+`lib/core/groupPasses.ts`) is **form first**: a compact header in the
+group's accent colour (organisation, title, dates and place on one or two
+lines, a cover thumbnail on wider screens, and the description folded to two
+lines behind **More**, `components/group-passes/GroupDescription.tsx`), then
+the registration form across the main width, then **Lost your pass?**. There
+is no separate events list: the open events are the form's choices
+(`GroupRegistrationForm`), main entry first, then activities, each by start
+time, each with its type chip (**Main entry** or **Activity**), day and time
+range, place, and places left or **Full**. Walk-in-only events are listed
+there too as **No registration needed** and can't be chosen. An event is
+listed while it is published with a released event page, has not ended and
+its registration cutoff has not passed.
 
 Registering (`bookGroupPasses`) takes the contact's name and email, the
 group's questions, and the events the person picks:
@@ -199,35 +211,45 @@ not check overlaps: it is advice, never a refusal. When registering
 others, each person's chosen activities are checked separately, including
 people with **Same events as me**.
 
-## Registering others
+## Registering children
 
-With **People per booking** (`maxPeoplePerBooking`) above 1, the form asks
-**Just me** or **Me and others**. At 1 (the default) the form is the
-one-person form above, unchanged.
+Everyone registers themselves. The only way to register someone else is a
+parent registering their own children, on a group with **Allow registering
+children** (`allowChildren`) on. Below their own events the form then offers
+**I'm also registering my child(ren)**. With it off (the default) the form is
+the one-person form above. The same rule applies to single events
+([Features](FEATURES.md), "Registering children").
 
-- **The contact gives their details once**: name, email, "once per
-  booking" questions and their own "each person" questions and events. Only
-  the contact gives an email; every pass registration in the booking carries
-  the contact's email and the person's own name.
-- **Each other person** has a name, the "each person" questions, guardian
-  details when the group asks about minors, and their own events. **Same
-  events as me** (on by default) follows the contact's choice; unticking it
-  starts from the contact's choice and lets the person pick their own.
-  People can be added up to the limit and removed before registering.
-- The same name twice in one booking (ignoring case and spaces) is refused,
-  as is a booking with more people than the limit.
+- **The parent gives their details once**: name, email, "once per
+  booking" questions, their own "each person" questions and events. Every
+  pass registration in the booking carries the parent's email and the
+  person's own name.
+- **Each child** has a name, the "each person" questions, their own events
+  (**Same events as me**, on by default, follows the parent's choice;
+  unticking it starts from the parent's choice) and, when the group collects
+  minor details, an **Age** in whole years that must be under the group's
+  minor age limit (`Pass.age`, CHECK 0–24). Children can be added up to
+  `maxChildrenPerRegistration` and removed before registering.
+- **Guardian**: each child's pass is a minor (`isMinor`) with the parent's
+  name as `guardianName`. When the group collects minor details the parent
+  gives **Your phone number** once (top-level `guardianPhone` in the booking
+  input), kept as each child's `guardianPhone`. Anything sent as a child's
+  own guardian details is ignored. The parent agrees to the consent once
+  (`guardianConsentAt` and `consentTextVersion` on the booking).
+- **Names**: a child with the parent's name, or two children with one name
+  (ignoring case and spaces), is refused.
+- **Server rules** (`bookGroupPasses`): `people[0]` is the parent and every
+  later entry a child. More than one person on a group with children off is
+  refused ("Register one person at a time."), whatever the legacy
+  `maxPeoplePerBooking` says, and so is more than `maxChildrenPerRegistration`
+  children.
 - **Size limits**: one booking creates at most 40 registrations (people ×
   their events, `MAX_REGISTRATIONS_PER_BOOKING`) and one person chooses at
   most 20 events (`MAX_EVENTS_PER_PERSON`; also the most the manage page
-  adds in one go). Both are refused before any lock with a message to book
-  the rest separately, so a public booking never holds its events' row locks
-  for long. Larger groups book in batches. The action also counts the
+  adds in one go). Both are refused before any lock, so a public booking
+  never holds its events' row locks for long. The action also counts the
   registrations a booking asks for against `groupBookingPlacesIp` (600 a
   minute per client address).
-- With **Collect details for minors**, each person is asked separately;
-  the consent is given once, by the contact, when anyone in the booking is a
-  minor. A newly marked minor starts with the guardian details already typed
-  for someone else in the booking, which can be changed.
 - **Places**: each person takes one place at each event they chose. A
   booking is **never split**: if an event has some places left but fewer
   than the people in this booking who chose it, the whole booking is refused
@@ -237,12 +259,19 @@ one-person form above, unchanged.
   waitlists everyone in the booking who chose it; their other events are
   unaffected. Waitlisted people then move up one at a time, like any other
   waitlist. Bookings that race for the last places lock the same rows in the
-  same order, so capacity is never exceeded and a pair that no longer fits is
-  refused rather than split.
+  same order, so capacity is never exceeded and a family that no longer fits
+  is refused rather than split.
 - After registering, the form lists every pass with its own link and a
   **Print all passes** link; a one-person booking still opens its pass.
-- **One email** goes to the contact with every pass (each with its own
+- **One email** goes to the parent with every pass (each with its own
   link) and, for several passes, a **Print all passes** link.
+
+**Legacy "Me and others".** Groups could earlier set **People per booking**
+above 1, letting one contact register other adults. The setting is no longer
+shown (the dashboard notes that earlier bookings keep working) and new
+bookings with other adults are refused, but bookings made that way keep
+working unchanged: their passes, manage page (cancel one person or all),
+**Print all passes**, check-in and **Check in all**.
 
 ### Print all passes
 
@@ -314,8 +343,8 @@ For registration managers (organisation owners and admins, or the event's
 **Registrations** grant), Guests · People shows on a pass registration who
 booked it (**Booked by**, for people other than the contact), **Minor**,
 **Walk-in** for someone added at the door (`RSVP.isWalkIn`), and under
-**Answers**: the contact's name and email, the guardian's name and
-phone for a minor, and the group's answers (the pass's "each person" answers
+**Answers**: the contact's name and email, a child's **Age** when the group
+asks for it, the guardian's name and phone for a minor, and the group's answers (the pass's "each person" answers
 and the booking's "once per booking" answers), in the group's question
 order.
 
@@ -329,8 +358,10 @@ answer.
 The attendee CSV of a grouped event appends, after the existing columns:
 **Pass holder**, **Booking contact**, **Booking contact email**, **Minor**,
 **Parent or guardian**, **Guardian phone**, then one column per group
-question, then **Walk-in** (`Yes`/`No`). Events outside a group keep their
-columns.
+question, then **Walk-in** (`Yes`/`No`), then **Age** (a child's age, empty
+otherwise; `Removed` after personal details were removed). Events outside a
+group keep their columns (plus **Child of** and **Parent email** when they
+allow registering children, see [Features](FEATURES.md)).
 
 ## The pass page
 
@@ -523,7 +554,8 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `Event.groupRole` | `MAIN_ENTRY` or `ACTIVITY`; set exactly when `eventGroupId` is. |
 | `EventGroup.accentColor` | Optional `#rrggbb` accent for the public group page and pass pages; null uses Yuyu's default. |
 | `PassBooking` | One contact in one group: name, normalised email (unique per group), optional signed-in `userId`, `manageTokenHash` (unique), guardian consent time and wording version. Cascades from the group. |
-| `Pass` | One person: booking, group, name, `isMinor`, guardian name and phone (only when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
+| `Pass` | One person: booking, group, name, `isMinor`, guardian name and phone (a minor's when the group collects minor details; a child's parent), `age` (a child's, when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
+| `EventGroup.allowChildren`, `EventGroup.maxChildrenPerRegistration` | [Registering children](#registering-children); off and 3 by default. |
 | `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
@@ -542,6 +574,15 @@ Migration `20261223000000_group_passes` is additive too: the `PassBooking`,
 `Pass` and `PassAnswer` tables, `RSVP.passId` and `EventGroup.accentColor`,
 with CHECK constraints `RSVP_pass_attendee_key` (a pass registration's key is
 `pass:<passId>`), `RSVP_crew_without_pass` and `EventGroup_accent_color_hex`.
+
+Migration `20270104000000_parent_child_registration` is additive: the
+`allowChildren` and `maxChildrenPerRegistration` columns on `Event` and
+`EventGroup` (off and 3, CHECKs `Event_max_children_range` and
+`EventGroup_max_children_range`, 1–10), `Pass.age` (CHECK `Pass_age_range`,
+null or 0–24) and `RSVP.guardianRsvpId` (single events, see
+[Features](FEATURES.md); `ON DELETE SET NULL`, indexed, CHECK
+`RSVP_guardian_child_key`). Every existing event and group keeps children
+off and `maxPeoplePerBooking` keeps its value.
 
 Migration `20261230000000_walk_in_entry` is additive: the `EventEntryMode`
 enum, the four `Event` columns and `RSVP.isWalkIn`, with CHECK constraints
@@ -876,7 +917,7 @@ personal details** at the foot of the group's page, behind a confirmation).
 
 | Removed | Kept |
 | --- | --- |
-| Each pass's minor flag (`isMinor` becomes false), guardian name and guardian phone | Bookings with the contact's name and email, passes and their names and QR codes |
+| Each pass's minor flag (`isMinor` becomes false), guardian name, guardian phone and a child's age | Bookings with the contact's name and email, passes and their names and QR codes |
 | Each booking's guardian consent time and wording version | Every registration, its status and check-in time |
 | Every answer to the group's questions (`PassAnswer`), per person and per booking | Check-in history, per-day check-ins and check-in list records, so attendance counts and reports don't change |
 
@@ -925,10 +966,11 @@ Nothing else is planned for event groups right now.
   and remove rules, questions), `tests/integration/group-passes.db.test.ts`
   (booking, places and waitlist under concurrent registrations, repeat
   emails, lost passes, the pass and manage pages),
-  `tests/integration/group-booking-others.db.test.ts` (several people per
-  booking, never splitting a booking, races for the last places, minors,
-  cancelling one person or the whole booking, print links, tenant
-  isolation) and
+  `tests/integration/group-booking-children.db.test.ts` (a parent and
+  children per booking, limits, names and consent, children off, never
+  splitting a booking, races for the last places, ages and the parent's
+  phone, legacy multi-adult bookings, cancelling one person or the whole
+  booking, print links, tenant isolation) and
   `tests/integration/group-pass-guards.db.test.ts` (`PASS_REQUIRED`, reserved
   slugs, guest edits, Undo, feedback, attendance confirmation).
 - PostgreSQL: `tests/integration/group-personal-data.db.test.ts` (removing
@@ -963,8 +1005,9 @@ Nothing else is planned for event groups right now.
 - End to end: `tests/e2e/event-groups.spec.ts` (the organiser screens) and
   `tests/e2e/group-passes.spec.ts` (registering on the group page, the pass,
   a waitlist for one full activity, cancelling from the manage link) and
-  `tests/e2e/group-booking-others.spec.ts` (a contact registers two others
-  with different activities; three passes and the print page).
+  `tests/e2e/group-booking-children.spec.ts` (the form-first page at 390 and
+  1280 px; a parent registers two children with different activities; three
+  passes and the print page).
 - Unit: `tests/unit/group-booking-places.test.ts` (the never-split rule and
   print links) and `tests/unit/booking-guest-list.test.ts` (the answer
   filter).

@@ -750,3 +750,49 @@ if they really are invalid. A cleared image simply disappears from its page.
 - **Rollback.** The previous release's Prisma client never selects the
   column, so an image-only rollback keeps working: a delay shows on every
   occurrence of the series again, as before. The column can stay.
+
+### `20270104000000_parent_child_registration`
+
+- **What it adds.** Parents registering their own children in one form
+  ([Features](FEATURES.md), "Registering children";
+  [Event groups](EVENT_GROUPS.md#registering-children)):
+  `Event.allowChildren` and `EventGroup.allowChildren` (default `false`),
+  `Event.maxChildrenPerRegistration` and
+  `EventGroup.maxChildrenPerRegistration` (default 3, CHECKs
+  `Event_max_children_range` and `EventGroup_max_children_range`, 1–10),
+  nullable `Pass.age` (CHECK `Pass_age_range`, 0–24), and nullable
+  `RSVP.guardianRsvpId` (foreign key to `RSVP` with `ON DELETE SET NULL`,
+  index `RSVP_guardianRsvpId_idx`, CHECK `RSVP_guardian_child_key`: only a
+  `child:%` attendee key may point at a parent's registration). No enum
+  changes. No existing row changes: every event and group keeps children off
+  until an organiser turns it on, and `EventGroup.maxPeoplePerBooking` keeps
+  its value as a legacy column (no longer shown or accepted for new
+  bookings; bookings made with it keep working).
+- **Locks.** `ALTER TABLE` on `Event`, `EventGroup`, `Pass` and `RSVP` takes
+  ACCESS EXCLUSIVE on each, held until commit through the CHECK validations
+  (one scan of each table); the new columns have constant defaults or none,
+  so nothing is rewritten. The `RSVP` index is built inside the same
+  transaction with one scan of `RSVP`. Registration and check-in wait for
+  the migration: run it outside doors-open hours and follow the lock
+  checklist in
+  [production operations](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Outbox.** No new email kind. The `rsvp-confirmation` payload gains an
+  optional `children` list of ticket tokens; a worker of the previous
+  release ignores it and sends the parent's ticket only while both releases
+  run.
+- **Rollback.** The previous release's Prisma client never selects the new
+  columns, so an image-only rollback keeps working, with these effects: the
+  children options disappear from the forms and dashboards (registrations
+  with children are no longer accepted), the group page shows the old
+  layout and offers **Me and others** again where `maxPeoplePerBooking` is
+  above 1, and children already registered stay as ordinary registrations
+  and passes (single-event children keep their `child:` keys and tickets;
+  their parent link is not shown). To see what uses it first:
+
+  ```sql
+  SELECT count(*) FROM "Event" WHERE "allowChildren";
+  SELECT count(*) FROM "EventGroup" WHERE "allowChildren";
+  SELECT count(*) FROM "RSVP" WHERE "guardianRsvpId" IS NOT NULL;
+  ```
+
+  The columns can stay; rolling forward picks the settings up again.

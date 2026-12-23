@@ -377,6 +377,13 @@ capacity); an event that registers teams only answers `TEAM_REQUIRED` (409).
 Send people to the event website to create a team or open a team join link.
 Any `team` field in the body is ignored.
 
+Children (a parent registering their own children in the same form,
+[Features](FEATURES.md), "Registering children") are **web only**: this
+endpoint takes no `children` option, and any `children` or `guardianConsent`
+field in the body is ignored, so it always registers one person. The
+response and DTOs are unchanged. Send parents who want to register children
+to the event website.
+
 Events in an event group ([Event groups](EVENT_GROUPS.md)) take
 registrations only through the group, so this endpoint answers
 `PASS_REQUIRED` (409) for them, and the event's public DTO already reports

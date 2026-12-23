@@ -199,6 +199,7 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/check-in/station/route.ts": "guarded",
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).
     "app/api/feedback/route.ts": "guarded",
+    "app/api/feedback/certificate/claim/route.ts": "guarded",
     // Anonymous browser crash reports; always an empty 204, so only the origin check applies.
     "app/api/client-errors/route.ts": "same-origin",
     // Auth.js verifies its own CSRF token on every POST.

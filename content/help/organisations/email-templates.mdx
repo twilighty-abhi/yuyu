@@ -1,0 +1,77 @@
+Email templates let your organisation change how the emails Yuyu sends for you look and read: tickets, waitlist and approval notices, invitations, "Are you still coming?" questions, team links, event group passes and hackathon emails. Start from a preset, edit the HTML, or upload a design made elsewhere.
+
+<Callout kind="permission">
+
+Owners and admins.
+
+</Callout>
+
+## How it fits together
+
+There are two parts.
+
+- **Layout**: the frame around every email, with the header, your brand colour and the footer. Change it once and every email follows.
+- **Each email**: the subject and the words and buttons inside the layout. Every email you leave alone keeps Yuyu's wording, inside your layout.
+
+Anything you never change keeps Yuyu's own design. You can go back to it at any time.
+
+## Design your layout
+
+<Steps>
+
+1. Open **Settings** and choose **Design emails** in the **Email templates** card.
+2. Choose **Layout**.
+3. Choose **Presets** and pick a starting point, such as **Brand band**, **Minimal** or **Classic (tables)**.
+4. Pick a **Brand colour**. Buttons in every email use it too.
+5. Check the preview on **Desktop** and **Phone**, then choose **Save and use**.
+
+</Steps>
+
+Your organisation's logo from **Settings** appears in layouts that show one.
+
+## Change one email
+
+<Steps>
+
+1. On **Email templates**, choose the email, for example **Registration confirmed**.
+2. Pick a preset (**Standard**, **Friendly** or **Short**) or edit the **Subject** and **HTML** yourself.
+3. Use **Insert value** to add things like the event title or the recipient's ticket link where your cursor is.
+4. Choose **Send test to me** to see it in your own inbox, then **Save changes**.
+
+</Steps>
+
+## Values you can insert
+
+Values are written in double curly brackets and are filled in for each recipient: `{{event}}` becomes the event title, `{{greeting}}` becomes "Hello Priya,", and so on. **Insert value** lists every value an email offers, with a short description.
+
+- **Links** such as `{{eventUrl}}` go in a link: `<a href="{{eventUrl}}">Open the event</a>`.
+- **Private links** such as `{{ticketUrl}}` open one person's ticket, booking or team page. They can only be a whole link or shown as text, never added to another address.
+- **Blocks** such as `{{childTickets}}` or `{{passes}}` are ready-made lists Yuyu builds, for example every child's ticket.
+- **Yes/no switches** show part of an email only sometimes: `{{#if isReminder}}This is a reminder.{{/if}}`. Use `{{else}}` for the other case, and `{{#if teamName}}…{{/if}}` to show something only when a value is there.
+
+Each email has one link it exists to deliver, such as the ticket in **Registration confirmed**. You can't save the email without it.
+
+## Upload your own HTML
+
+Choose **Upload HTML** to load an `.html` file from an email design tool. If it starts with `<html>` or `<body>`, it is sent exactly as designed, without your layout. Otherwise it is placed inside your layout.
+
+Before anything is saved, Yuyu checks and cleans the HTML:
+
+- **Errors** stop a save, for example an unknown value or an `{{#if}}` that is never closed. Choose a line number to jump to it.
+- **Worth a look** points out things like images without alt text.
+- **Cleaned up when saved** lists what is removed: scripts, forms, embedded frames, event handlers, external stylesheets, Outlook conditional comments, and links or images that are not full `https://` addresses.
+
+**Download** saves the editor's HTML as a file, so you can keep a copy or edit it elsewhere.
+
+## Go back to Yuyu's design
+
+Open the email or the layout and choose **Use Yuyu's email** or **Use Yuyu's layout**. Your version is deleted.
+
+## Good to know
+
+- A saved design is used from the next email Yuyu sends, including emails still waiting in the queue. Emails already delivered don't change.
+- If a saved design ever can't be used for one email, for example because a value it needs is missing, Yuyu sends its own version of that email instead, so nobody misses a ticket.
+- The plain-text version that some email apps show is made from your design automatically.
+- Emails over about 100 KB are cut short by Gmail, so templates are limited to that size.
+- Organiser emails sent from an event's **Emails** tab have their own designs and are not changed here.
+- Account emails (password resets, address checks and sign-in warnings) and co-organiser invitations belong to this Yuyu site, not your organisation, so they are not listed.

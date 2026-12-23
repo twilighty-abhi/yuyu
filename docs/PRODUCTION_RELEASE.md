@@ -854,3 +854,21 @@ if they really are invalid. A cleared image simply disappears from its page.
   runs, and the counts made before stay. Counters still waiting in Redis
   (`yuyu:pa:*`) expire after three days.
 
+### `20270115000000_organisation_email_templates`
+
+- **What it adds.** Organisation email templates ([Email templates](EMAIL_TEMPLATES.md)):
+  the table `OrganisationEmailTemplate` (unique `(organisationId, kind)`,
+  CHECKs `OrganisationEmailTemplate_kind_shape`, `_html_length`,
+  `_subject_length` and `_accent_shape`), with an `ON DELETE CASCADE` foreign
+  key to `Organisation` and an `ON DELETE SET NULL` key to `User`. No enum
+  changes and no existing row changes. The release also adds the outbox kind
+  `email-template-test` (listed in `OUTBOX_KINDS_ADDED_AFTER_1_0`).
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Organisation` and `User` for the catalogue
+  change only.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: every email goes out in Yuyu's built-in design
+  while it runs, and saved templates are used again after the roll-forward.
+  A test send queued just before the rollback fails once on the older
+  worker and is requeued by this release.
+

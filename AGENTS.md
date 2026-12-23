@@ -202,6 +202,14 @@ field, constraint, or cascade from a component alone.
   is configured, leave images out rather than sending `localhost` links.
   Organiser values in email designs are escaped and image/link URLs limited to
   absolute http(s).
+- Organisation email templates (`lib/emailTemplates/*`, `docs/EMAIL_TEMPLATES.md`)
+  are owner/admin only. Sanitise and check with `checkEmailTemplate` on every
+  save and again before sending (`organisationEmail` in
+  `lib/emailTemplates/store.ts`), which must never throw and must fall back
+  to the sender's built-in email. Private links are `secretUrl` values: only
+  a whole `href` or visible text. A new organisation email needs a catalogue
+  kind, a Standard preset that keeps the built-in wording, and its sender
+  passing `organisationId` from the outbox.
 - Instance settings override legacy environment fallbacks for SMTP, Google SSO,
   and backup posture; saved SMTP replaces the `SMTP_*` environment as a whole,
   and blank environment values count as unset. Backup settings are display-only; do not imply that the
@@ -304,3 +312,11 @@ production; `staging` exists but is not touched unless asked.
   build. Rotate it only deliberately because outstanding Server Action forms
   will no longer be valid. Never rotate MFA encryption without a seed
   re-encryption plan.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

@@ -4,6 +4,22 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-24: Organisation email templates use a small purpose-built template language
+
+Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).
+We did not adopt Handlebars or MJML: Handlebars helpers and partials are far
+more than an email needs and make it harder to prove where a value lands, and
+MJML would add a build step and a dependency for a feature that mostly takes
+pasted HTML. Instead `{{value}}`, `{{#if}}`/`{{#unless}}`/`{{else}}` are parsed
+by a small pure module, the value's declared type (not the brace count) decides
+escaping, and the sanitised HTML is parsed again to check where every value
+sits, so a private link can only be a whole link or visible text. Templates
+are stored sanitised, rechecked at every send, and any failure falls back to
+the built-in email rather than failing delivery. One layout plus per-kind
+content means one change restyles every email, while an uploaded full
+document opts out of the layout. Kinds are strings, not an enum, so new kinds
+need no migration the previous release cannot read.
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

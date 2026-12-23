@@ -68,6 +68,8 @@ Dynamic segments are shown as `:name` for readability.
 | `/dashboard/:orgSlug/groups` | [Event groups](EVENT_GROUPS.md) of the organisation, and **New event group** (owners and admins) |
 | `/dashboard/:orgSlug/groups/:groupId` | One event group: details and settings, its events with their role (add, change role, remove), the group questions, and delete (owners and admins; another organisation's id is a 404) |
 | `/dashboard/:orgSlug/settings/api` | Machine API clients (owners; fresh re-authentication for mutations) |
+| `/dashboard/:orgSlug/settings/email-templates` | [Organisation email templates](EMAIL_TEMPLATES.md): the layout and every organisation email with its status (owners and admins) |
+| `/dashboard/:orgSlug/settings/email-templates/:kind` | Template editor for `layout` or one kind: presets, HTML upload/download, live preview, test send, reset (owners and admins; an unknown kind is a 404) |
 | `/dashboard/:orgSlug/settings/webhooks` | Outgoing webhook endpoints (owners and admins); add, and the secret shown once |
 | `/dashboard/:orgSlug/settings/webhooks/:endpointId` | One endpoint: edit, rotate secret, send test, enable/disable, delete, and the last 50 deliveries with Redeliver (owners and admins; another organisation's id is a 404) |
 

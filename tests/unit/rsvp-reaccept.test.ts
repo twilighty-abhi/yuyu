@@ -82,6 +82,7 @@ describe("reacceptRsvpForUser", () => {
       rsvpId: "rsvp_1",
       eventId: "event_1",
       expectedStatuses: [RsvpStatus.REJECTED],
+      historyReason: "reaccept",
       requireOpen: true,
       whenFull: "waitlist",
       notification: { to: "guest@example.test", eventTitle: "Meetup", checkInToken: "token_1" },

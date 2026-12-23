@@ -4,6 +4,7 @@ import { EventPrivacyType, Prisma, RegistrationMode, RsvpStatus, TeamJoinRequest
 import { enqueueRsvpStatusNotification, enqueueTeamCreated } from "@/lib/outbox";
 import { generateTeamManageToken } from "@/lib/teamToken";
 import { emitWebhookEvent, type RsvpWebhookSnapshot, type WebhookEmission } from "@/lib/webhooks/emit";
+import { withRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 
 /**
  * Registration-unit helpers for TEAM events (docs/TEAMS.md). Every function
@@ -148,15 +149,23 @@ export async function setTeamStatusTx(
  * waitlisted unit (team or solo RSVP) becomes confirmed, but only when the
  * event is not approval-required and a unit is actually free. `webhooks`
  * lists the promoted registrations' status changes, to emit after commit.
+ * Recorded as 'auto-promote' in the status history (lib/rsvpStatusHistory.ts);
+ * the caller's reason comes back afterwards.
  */
 export async function promoteOldestWaitlistedUnit(
   tx: Prisma.TransactionClient,
-  event: { id: string; title: string; capacity: number | null; privacyType: EventPrivacyType },
-): Promise<
+  event: PromotionEvent,
+): Promise<PromotedUnit> {
+  return withRsvpChangeReason(tx, "auto-promote", () => promoteOldestWaitlistedUnitTx(tx, event));
+}
+
+type PromotionEvent = { id: string; title: string; capacity: number | null; privacyType: EventPrivacyType };
+type PromotedUnit =
   | { kind: "team"; teamId: string; webhooks: RegistrationStatusWebhook[] }
   | { kind: "rsvp"; rsvpId: string; webhooks: RegistrationStatusWebhook[] }
-  | null
-> {
+  | null;
+
+async function promoteOldestWaitlistedUnitTx(tx: Prisma.TransactionClient, event: PromotionEvent): Promise<PromotedUnit> {
   if (event.privacyType === EventPrivacyType.APPROVAL_REQUIRED) return null;
   if (event.capacity != null && (await countConfirmedUnits(tx, event.id)) >= event.capacity) return null;
   const team = await tx.team.findFirst({

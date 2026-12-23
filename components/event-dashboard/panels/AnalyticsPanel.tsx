@@ -3,12 +3,13 @@ import { EmptyState } from "@/components/ui/display";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { loadCapacityUsed, loadRsvpStatusCounts } from "@/lib/eventDashboard/data";
 import { teamCapacityLabel } from "@/lib/teamCapacityDisplay";
-import { loadAllSignupDates, loadFeedbackCount } from "@/lib/eventDashboard/overview";
+import { loadFeedbackCount } from "@/lib/eventDashboard/overview";
+import { loadSignupDays } from "@/lib/eventDashboard/timing";
 import { loadCheckInLists } from "@/lib/eventDashboard/checkInLists";
 import {
+  loadArrivalQuarters,
   loadAttendanceOutcome,
   loadCheckInSources,
-  loadCheckInTimes,
   loadDayCheckIns,
   loadRegistrationChoiceSummary,
   loadReturningGuests,
@@ -26,11 +27,15 @@ import {
   TimelineCard,
   type MixPart,
 } from "../analytics/AnalyticsSections";
-import { arrivalWindows, attendanceOutcomeSentence, busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
+import { arrivalWindowsFromQuarters, attendanceOutcomeSentence, busiestDayFromDays, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeekFromDays, signupTimelineFromDays } from "../analytics/metrics";
+import { TimingSection } from "../analytics/TimingSection";
+import { ComparisonSection } from "../analytics/ComparisonSection";
 import { NoPermission } from "./shared";
+import { DoorOpsSection } from "../analytics/DoorOpsSection";
 import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
 import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
+import { StatusHistorySection } from "../analytics/StatusHistorySection";
 import { EmailReachCard } from "../analytics/EmailReachCard";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
@@ -40,20 +45,23 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
 
   // TEAM events fill capacity in units (teams plus solo registrants), not people.
   const teamMode = event.registrationMode === "TEAM";
-  const [counts, feedback, signupDates, units, visits, countingOn] = await Promise.all([
+  const ended = event.endDateTime < now;
+  // Sign-ups are counted per local day in the database, up to now (or the event's end).
+  const until = ended ? event.endDateTime : now;
+  const [counts, feedback, signupDays, units, visits, countingOn] = await Promise.all([
     loadRsvpStatusCounts(event.id),
     loadFeedbackCount(event.id),
-    loadAllSignupDates(event.id),
+    loadSignupDays(event.id, until, event.timezone),
     teamMode ? loadCapacityUsed(event.id, event.registrationMode) : null,
     loadEventPageVisits(event.id, now),
     isPageAnalyticsEnabled(),
   ]);
   // The deeper sections are counts only (lib/eventDashboard/analytics.ts); the door ones load once check-in has started.
   const checkInStarted = counts.checkedIn > 0;
-  const [checkInTimes, sources, days, returning, lists, outcome, teams, questions] = counts.total === 0
+  const [checkInQuarters, sources, days, returning, lists, outcome, teams, questions] = counts.total === 0
     ? [[], null, null, null, [], null, null, []]
     : await Promise.all([
-        checkInStarted ? loadCheckInTimes(event.id) : [],
+        checkInStarted ? loadArrivalQuarters(event.id) : [],
         checkInStarted ? loadCheckInSources(event.id) : null,
         checkInStarted && event.dailyCheckIn ? loadDayCheckIns(event) : null,
         checkInStarted && event.dailyCheckIn ? loadReturningGuests(event.id) : null,
@@ -62,9 +70,8 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
         teamMode ? loadTeamMetrics(event.id) : null,
         loadRegistrationChoiceSummary(event.id),
       ]);
-  const arrivals = arrivalWindows(checkInTimes, event.timezone);
+  const arrivals = arrivalWindowsFromQuarters(checkInQuarters, event.timezone);
   const openLists = lists.filter((list) => !list.archived);
-  const ended = event.endDateTime < now;
   const steps = funnelSteps({ responded: counts.total, going: counts.confirmed, checkedIn: counts.checkedIn, feedback, ended });
   const checkedIn = steps.find((step) => step.key === "checkedIn")!.value;
   const summary = funnelSentence({ responded: counts.total, going: counts.confirmed, checkedIn, ended });
@@ -125,13 +132,9 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
     },
   ];
 
-  const until = ended ? event.endDateTime : now;
-  const timeline = signupTimeline(signupDates, until, event.timezone);
-  const busiest = busiestDay(
-    signupDates.filter((date) => date <= until),
-    event.timezone,
-  );
-  const lastWeek = ended ? null : signupsLastWeek(signupDates, until, event.timezone);
+  const timeline = signupTimelineFromDays(signupDays, until, event.timezone);
+  const busiest = busiestDayFromDays(signupDays, event.timezone);
+  const lastWeek = ended ? null : signupsLastWeekFromDays(signupDays, until, event.timezone);
 
   return (
     <div className="flex flex-col gap-6">
@@ -150,10 +153,13 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
             <StatusMixCard parts={parts} />
             {timeline ? <TimelineCard timeline={timeline} busiest={busiest} lastWeek={lastWeek} /> : null}
           </div>
+          <TimingSection ctx={ctx} />
+          <ComparisonSection ctx={ctx} />
           {arrivals && sources ? <ArrivalsCard arrivals={arrivals} sources={sources} days={days} returning={returning} going={counts.confirmed} /> : null}
+          <DoorOpsSection ctx={ctx} />
           {outcome || openLists.length > 0 || teams ? (
             <div className="grid gap-5 lg:grid-cols-2">
-              {outcome ? <AttendanceOutcomeCard outcome={outcome} sentence={attendanceOutcomeSentence(outcome, checkInStarted)} /> : null}
+              {outcome ? <AttendanceOutcomeCard outcome={outcome} sentence={attendanceOutcomeSentence(outcome, checkInStarted)} checkInStarted={checkInStarted} /> : null}
               {openLists.length > 0 ? <CheckInListsCard lists={openLists} /> : null}
               {teams ? <TeamsCard teams={teams} /> : null}
             </div>
@@ -161,6 +167,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
           {questions.length > 0 ? <RegistrationAnswersCard questions={questions} /> : null}
         </>
       )}
+      <StatusHistorySection ctx={ctx} />
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
       <EmailReachCard ctx={ctx} />
     </div>

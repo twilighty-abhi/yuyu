@@ -274,6 +274,27 @@ try {
     WHERE table_schema = 'public' AND table_name = 'EventScheduleItem' AND column_name = 'delayInstanceId'
   `;
   if (scheduleItemColumns.length === 0) missing.push("EventScheduleItem.delayInstanceId");
+  // Registration status history (20270113000000_rsvp_status_changes): the
+  // table, its CHECKs, the writer trigger on RSVP and the cleanup triggers.
+  const [historyTables, historyConstraints, historyTriggers] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'RsvpStatusChange'`,
+    prisma.$queryRaw`
+      SELECT conname FROM pg_constraint
+      WHERE conname IN ('RsvpStatusChange_one_target', 'RsvpStatusChange_changed', 'RsvpStatusChange_known_reason')
+    `,
+    prisma.$queryRaw`
+      SELECT t.tgname, c.relname FROM pg_trigger t INNER JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE NOT t.tgisinternal AND t.tgenabled <> 'D'
+        AND t.tgname IN ('rsvp_status_history', 'rsvp_status_history_cleanup_event', 'rsvp_status_history_cleanup_instance')
+    `,
+  ]);
+  const historyConstraintNames = new Set(historyConstraints.map((row) => row.conname));
+  const historyTriggerNames = new Set(historyTriggers.map((row) => `${row.relname}.${row.tgname}`));
+  missing.push(
+    ...(historyTables.length > 0 ? [] : ["RsvpStatusChange"]),
+    ...["RsvpStatusChange_one_target", "RsvpStatusChange_changed", "RsvpStatusChange_known_reason"].filter((name) => !historyConstraintNames.has(name)),
+    ...["RSVP.rsvp_status_history", "Event.rsvp_status_history_cleanup_event", "EventInstance.rsvp_status_history_cleanup_instance"].filter((name) => !historyTriggerNames.has(name)),
+  );
   // Per-broadcast delivery counts (20270113000100_broadcast_delivery_counts).
   const [broadcastCountColumns, broadcastCountConstraints] = await Promise.all([
     prisma.$queryRaw`

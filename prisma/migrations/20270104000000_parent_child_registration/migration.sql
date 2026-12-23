@@ -2,7 +2,8 @@
 -- "Registering children"; docs/EVENT_GROUPS.md, "Registering children").
 -- Additive only: every existing event and group keeps allowChildren false,
 -- so nothing changes until an organiser turns it on; every existing pass
--- keeps a null age and every existing registration a null guardianRsvpId.
+-- keeps a null age and isChild false, and every existing registration a
+-- null guardianRsvpId and no guardian details.
 -- EventGroup.maxPeoplePerBooking ("Me and others") stays as a legacy column.
 --
 -- Locks: Prisma applies this file in one transaction. ADD COLUMN on "Event",
@@ -23,10 +24,15 @@ ALTER TABLE "EventGroup" ADD COLUMN     "allowChildren" BOOLEAN NOT NULL DEFAULT
 ADD COLUMN     "maxChildrenPerRegistration" INTEGER NOT NULL DEFAULT 3;
 
 -- AlterTable
-ALTER TABLE "Pass" ADD COLUMN     "age" INTEGER;
+ALTER TABLE "Pass" ADD COLUMN     "age" INTEGER,
+ADD COLUMN     "isChild" BOOLEAN NOT NULL DEFAULT false;
 
 -- AlterTable
-ALTER TABLE "RSVP" ADD COLUMN     "guardianRsvpId" TEXT;
+ALTER TABLE "RSVP" ADD COLUMN     "guardianConsentAt" TIMESTAMP(3),
+ADD COLUMN     "guardianConsentVersion" TEXT,
+ADD COLUMN     "guardianEmail" TEXT,
+ADD COLUMN     "guardianName" TEXT,
+ADD COLUMN     "guardianRsvpId" TEXT;
 
 -- CreateIndex
 CREATE INDEX "RSVP_guardianRsvpId_idx" ON "RSVP"("guardianRsvpId");
@@ -52,3 +58,9 @@ ALTER TABLE "Pass" VALIDATE CONSTRAINT "Pass_age_range";
 ALTER TABLE "RSVP" ADD CONSTRAINT "RSVP_guardian_child_key"
   CHECK ("guardianRsvpId" IS NULL OR ("attendeeKey" LIKE 'child:%' AND "guardianRsvpId" <> "id")) NOT VALID;
 ALTER TABLE "RSVP" VALIDATE CONSTRAINT "RSVP_guardian_child_key";
+
+-- A child registration always keeps its parent's name and email (the link
+-- survives even if the parent's row is removed) and the consent record.
+ALTER TABLE "RSVP" ADD CONSTRAINT "RSVP_child_guardian_recorded"
+  CHECK ("attendeeKey" NOT LIKE 'child:%' OR ("guardianEmail" IS NOT NULL AND "guardianConsentAt" IS NOT NULL AND "guardianConsentVersion" IS NOT NULL)) NOT VALID;
+ALTER TABLE "RSVP" VALIDATE CONSTRAINT "RSVP_child_guardian_recorded";

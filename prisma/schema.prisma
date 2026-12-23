@@ -701,6 +701,10 @@ model Pass {
   isMinor       Boolean  @default(false)
   guardianName  String?
   guardianPhone String?
+  /// A child the booking's contact (their parent) registered
+  /// (docs/EVENT_GROUPS.md, "Registering children"). False for the contact
+  /// and for people on legacy "Me and others" bookings.
+  isChild       Boolean  @default(false)
   /// A child's age in years, asked when the group collects minor details
   /// (docs/EVENT_GROUPS.md, "Registering children"); null otherwise. CHECK 0..24.
   age           Int?
@@ -1173,42 +1177,50 @@ model EventInstance {
 }
 
 model RSVP {
-  id              String     @id @default(cuid())
-  eventId         String?
-  eventInstanceId String?
-  userId          String?
-  guestEmail      String?
-  guestName       String?
+  id                     String     @id @default(cuid())
+  eventId                String?
+  eventInstanceId        String?
+  userId                 String?
+  guestEmail             String?
+  guestName              String?
   /// Stable dedupe key: `user:${userId}` or `guest:${normalizedEmail}`
-  attendeeKey     String
-  status          RsvpStatus @default(CONFIRMED)
+  attendeeKey            String
+  status                 RsvpStatus @default(CONFIRMED)
   /// Opaque per-RSVP token for QR / manual check-in (never include PII).
-  checkInToken    String     @unique @default(cuid(2))
-  checkedInAt     DateTime?
+  checkInToken           String     @unique @default(cuid(2))
+  checkedInAt            DateTime?
   /// Team this registration belongs to (TEAM events only). Invariant: the
   /// RSVP status always equals the team status. Null means a solo unit.
-  teamId          String?
+  teamId                 String?
   /// The ticket of an event crew member (EventCrewMember). Always CONFIRMED,
   /// never in a team, and never counted against Event.capacity (docs/CREW.md).
-  isCrew          Boolean    @default(false)
+  isCrew                 Boolean    @default(false)
   /// The event-group pass this registration belongs to (docs/EVENT_GROUPS.md).
   /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
   /// booking can share the contact's email. One RSVP per pass per event.
-  passId          String?
+  passId                 String?
   /// Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry").
   /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
   /// check-in deletes it, which frees the place.
-  isWalkIn        Boolean    @default(false)
+  isWalkIn               Boolean    @default(false)
   /// A guest's own sign-up on a public form (no account, not added by an
   /// organiser, not a pass or crew registration). Counted per event and hour
   /// to spread confirmation emails of a flooded event (lib/outbox.ts).
-  guestSelfSignUp Boolean    @default(false)
+  guestSelfSignUp        Boolean    @default(false)
   /// A child registered by their parent in the same form (docs/FEATURES.md,
   /// "Registering children"): the parent's registration. Child registrations
   /// use attendeeKey `child:<parentRsvpId>:<n>` and the parent's email; a
   /// CHECK allows this only on such keys. Cleared if the parent's is deleted.
-  guardianRsvpId  String?
-  createdAt       DateTime   @default(now())
+  guardianRsvpId         String?
+  /// A child's parent as registered (name and email), kept even if the
+  /// parent's registration is removed, so the link is never lost.
+  guardianName           String?
+  guardianEmail          String?
+  /// When the parent agreed to the guardian consent for this child, and the
+  /// wording version (GUARDIAN_CONSENT_VERSION). Registration managers only.
+  guardianConsentAt      DateTime?
+  guardianConsentVersion String?
+  createdAt              DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   eventInstance      EventInstance?          @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)

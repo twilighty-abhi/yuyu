@@ -74,7 +74,8 @@ describe.sequential("machine API tenant boundary", () => {
 
   it("persists only digests and enforces rotation, scopes, disablement, revocation, and expiry immediately", async () => {
     const client = await prisma.apiClient.create({ data: { organisationId: orgA, name: "Integration client", scopes: { create: { scope: "events:read" } } } });
-    const primaryId = `cr${suffix.slice(0, 32)}`;
+    // One random stem with fixed, distinct endings: a random 32nd and 33rd character could equal "02".
+    const primaryId = `cr${suffix.slice(0, 30)}01`;
     const rotationId = `cr${suffix.slice(0, 30)}02`;
     const primary = generateApiCredential(primaryId);
     const rotation = generateApiCredential(rotationId);

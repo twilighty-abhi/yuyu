@@ -12,6 +12,15 @@ const template: CertificateTemplate = { version: 2, backgroundKey, elements: [de
 const values = { name: "Alex", event: "Launch night", eventDate: "14 Oct 2026", organisation: "Community", issueDate: "15 Oct 2026" };
 const withName = (patch: Record<string, unknown>) => ({ ...template, elements: [{ ...template.elements[0], ...patch }] });
 
+/**
+ * A render is a fixed amount of CPU work: an A4 canvas at 300 dpi (3508 × 2456),
+ * text shaped and fitted, a JPEG encode, on at most two libvips threads. Alone
+ * it takes about a second; in a full parallel run, with every core busy, it
+ * took more than the default 5 s once. The wall-clock limit is not what these
+ * tests check, so they get room for a loaded machine.
+ */
+const RENDER_TIMEOUT_MS = 30_000;
+
 /** Bounding box of dark pixels as fractions of the image. */
 async function inkBounds(jpeg: Buffer, test: (r: number, g: number, b: number) => boolean) {
   const { data, info } = await sharp(jpeg).raw().toBuffer({ resolveWithObject: true });
@@ -68,7 +77,7 @@ describe("certificate templates", () => {
     expect(ink.right).toBeLessThanOrEqual(0.551);
     expect(ink.top).toBeGreaterThanOrEqual(0.429);
     expect(ink.bottom).toBeLessThanOrEqual(0.481);
-  });
+  }, RENDER_TIMEOUT_MS);
 
   it("renders several text layers and an image layer in their boxes", async () => {
     const background = await sharp({ create: { width: 1000, height: 700, channels: 3, background: "#fff" } }).webp().toBuffer();
@@ -94,5 +103,5 @@ describe("certificate templates", () => {
     const black = (await inkBounds(jpeg, (r, g, b) => r < 80 && g < 80 && b < 80))!;
     expect(black.top).toBeGreaterThanOrEqual(0.099);
     expect(black.bottom).toBeLessThanOrEqual(0.201);
-  });
+  }, RENDER_TIMEOUT_MS);
 });

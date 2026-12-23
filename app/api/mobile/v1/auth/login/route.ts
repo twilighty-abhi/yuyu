@@ -21,7 +21,14 @@ export const POST = mobileRoute("POST /api/mobile/v1/auth/login", async (request
   if (!parsed.success) return mobileError("INVALID_REQUEST", INVALID);
 
   // Same verifier as web sign-in (rate limits, dummy bcrypt, verification, MFA).
-  const result = await verifyPasswordCredentials({ email: parsed.data.email, password: parsed.data.password, totp: parsed.data.totp });
+  // Contract 1.6.0: an app that signed in to this account before sends the
+  // `deviceToken` it was given in this header (a header, so a rolled-back
+  // server ignores it rather than refusing an unknown body field). It only
+  // exempts the attempt from the account-wide limit. Never log it.
+  const result = await verifyPasswordCredentials(
+    { email: parsed.data.email, password: parsed.data.password, totp: parsed.data.totp },
+    { deviceToken: request.headers.get("x-yuyu-device-token") },
+  );
   if (!result.ok) {
     if (result.reason === "rate_limited") return mobileError("RATE_LIMITED", "Too many sign-in attempts. Try again shortly.");
     if (result.reason === "mfa_required") return mobileError("MFA_REQUIRED");

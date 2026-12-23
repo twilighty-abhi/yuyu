@@ -49,15 +49,17 @@ beforeAll(async () => {
   }
 });
 
+// The large send queues 20,000 emails. Remove them in one indexed delete by
+// organisation: a JSON-path delete per broadcast scanned the whole outbox
+// table each time and, on a busy machine, ran past the hook's 10 s, leaving
+// 20,000 due emails for the next files' outbox tests. The cascade from the
+// organisation (20,000 registrations) is fixed work, so the hook gets room.
 afterAll(async () => {
-  for (const forEvent of [eventId, largeEventId]) {
-    const broadcasts = await prisma.eventBroadcast.findMany({ where: { eventId: forEvent }, select: { id: true } });
-    for (const b of broadcasts) await prisma.outboxMessage.deleteMany({ where: { kind: "event-broadcast", payload: { path: ["broadcastId"], equals: b.id } } });
-  }
+  if (organisationId) await prisma.outboxMessage.deleteMany({ where: { organisationId } });
   await prisma.organisation.deleteMany({ where: { id: organisationId } });
   await prisma.user.deleteMany({ where: { email: { endsWith: `-${suffix}@example.test` } } });
   await prisma.$disconnect();
-});
+}, 60_000);
 
 const input = (key?: string, forEvent = eventId) => ({
   organisationSlug: orgSlug, eventId: forEvent, statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", subject: "Doors open at 9", body: "<p>See you there</p>", design: "classic",

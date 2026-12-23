@@ -16,6 +16,7 @@ import {
   redactAlertText,
   sanitizeAlertPath,
 } from "@/lib/opsAlerts";
+import { cpuMs } from "../helpers/cpuTime";
 
 const WEBHOOK = "https://chat.example.test/hooks/abc123";
 const fetchMock = vi.fn();
@@ -127,21 +128,20 @@ describe("alert text redaction", () => {
 
   it("truncates before redacting, so adversarial input stays fast", () => {
     for (const input of ["1.".repeat(50_000), "a@".repeat(50_000), "a-".repeat(50_000) + "@", "http://".repeat(20_000)]) {
-      // Once to compile the patterns, then timed (about 5 ms; seconds before the input was cut).
+      // Once to compile the patterns, then timed in CPU time (about 5 ms; seconds before the input was cut).
       redactAlertText(input);
-      const started = performance.now();
-      redactAlertText(input);
-      expect(performance.now() - started, input.slice(0, 8)).toBeLessThan(50);
+      expect(cpuMs(() => redactAlertText(input)), input.slice(0, 8)).toBeLessThan(50);
     }
   });
 
   it("scans a bounded amount of text", () => {
-    const started = Date.now();
-    expect(redactAlertText(`${"a ".repeat(100_000)} password: hunter2-is-short`, 100)).toHaveLength(100);
-    expect(redactAlertText(`${"password=".repeat(50_000)}x`).length).toBeLessThanOrEqual(600);
-    expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("[redacted token]");
-    expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("[redacted token]");
-    expect(Date.now() - started).toBeLessThan(1_000);
+    const ms = cpuMs(() => {
+      expect(redactAlertText(`${"a ".repeat(100_000)} password: hunter2-is-short`, 100)).toHaveLength(100);
+      expect(redactAlertText(`${"password=".repeat(50_000)}x`).length).toBeLessThanOrEqual(600);
+      expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("[redacted token]");
+      expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("[redacted token]");
+    });
+    expect(ms).toBeLessThan(1_000);
   });
 });
 

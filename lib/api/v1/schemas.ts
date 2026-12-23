@@ -1,5 +1,5 @@
 import { EventPrivacyType, EventStatus } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 export const apiResourceIdSchema = z.string().trim().min(1).max(128);
 

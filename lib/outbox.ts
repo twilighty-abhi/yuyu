@@ -702,8 +702,8 @@ export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email
  * without one form one group): each organisation's oldest message, then each
  * one's second, and so on. Within one organisation the tiers still hold:
  * transactional kinds (tickets, bookings, team and submission emails), then
- * guests' own sign-up confirmations and "sign in to register" notices (sent
- * because someone typed an address on the public form),
+ * guests' own sign-up confirmations, "sign in to register" notices and
+ * certificate links (sent because someone typed an address on a public form),
  * then bulk kinds. Within a turn, organisations served least recently go
  * first. So one organisation's backlog, such as a flood of anonymous
  * sign-ups to one public event or a large broadcast, only delays that
@@ -721,6 +721,7 @@ async function dueMessages(take: number) {
     WHEN "kind" IN (${Prisma.join([...BULK_OUTBOX_KINDS])}) THEN 3
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
     WHEN "kind" = 'registration-sign-in' THEN 2
+    WHEN "kind" = 'feedback-certificate' THEN 2
     ELSE 1 END`;
   // Within a turn, the organisation served least recently goes first
   // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one

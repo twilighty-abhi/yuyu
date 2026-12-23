@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { decodeTimeCursor } from "@/lib/keysetCursor";
 import { ATTENDANCE_STATE_LABELS, attendanceStateOf, type AttendanceResponseValue, type AttendanceState } from "@/lib/attendanceCheck";
 

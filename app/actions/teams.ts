@@ -2,7 +2,7 @@
 
 import { TeamJoinRequestDirection, type RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";

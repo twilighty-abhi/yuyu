@@ -1,6 +1,6 @@
 "use server";
 
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { requireOrgRole } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";

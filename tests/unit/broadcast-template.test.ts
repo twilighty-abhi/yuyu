@@ -10,6 +10,7 @@ import {
   renderBroadcastTemplate,
   sampleBroadcastVariables,
 } from "@/lib/broadcastTemplate";
+import { cpuMs } from "../helpers/cpuTime";
 
 const variables = {
   name: "Priya Nair",
@@ -56,9 +57,8 @@ describe("broadcast HTML bodies", () => {
   it("strips tags in linear time, even from a body of unclosed angle brackets", () => {
     for (const body of ["<".repeat(20_000), "<a ".repeat(6_000), `<p>${"<b".repeat(9_000)}</p>`]) {
       broadcastHtmlToText(body);
-      const started = performance.now();
-      broadcastHtmlToText(body);
-      expect(performance.now() - started, body.slice(0, 6)).toBeLessThan(50);
+      // CPU time, so a busy machine's scheduling delay is not counted as backtracking.
+      expect(cpuMs(() => broadcastHtmlToText(body)), body.slice(0, 6)).toBeLessThan(50);
     }
     expect(broadcastHtmlToText("<p>Hello <strong>there</strong></p>")).toBe("Hello there");
   });

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacterDatabase";
 
 export type ApiRouteStats = {
   routeId: string;
@@ -83,12 +84,23 @@ export function withApiMonitoring<TArgs extends unknown[]>(
         s.lastErrorMessage = `HTTP ${res.status}`;
       }
       return res;
-    } catch {
+    } catch (error) {
       const dt = Math.max(0, Math.round(performance.now() - t0));
       s.total += 1;
       s.buckets[bucketKey(dt)] += 1;
-      s.errors += 1;
       s.lastSeenAt = new Date().toISOString();
+      // The database refused a NUL character the request carried: invalid
+      // input, not a server fault (lib/nulCharacter.ts).
+      if (isNulCharacterDatabaseError(error)) {
+        if (routeId.includes("/api/v1/")) {
+          return NextResponse.json(
+            { error: { code: "INVALID_REQUEST", message: "The request is invalid." } },
+            { status: 400, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
+      s.errors += 1;
       s.lastErrorAt = new Date().toISOString();
       // Monitoring must never retain exception text: upstream libraries can
       // include SQL details, request data, or other sensitive values.

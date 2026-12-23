@@ -21,6 +21,7 @@ import { INSTANCE_SETTINGS_ID, getEmailSettingsStatus } from "@/lib/instanceSett
 import { invalidateOpsAlertSettings, reportOpsAlert, resetOpsAlertThrottle } from "@/lib/opsAlerts";
 import { checkRateLimitById, rateLimitAddress } from "@/lib/rateLimit";
 import { deliverOutboxBatch } from "@/lib/outbox";
+import { clearOutboxQueue } from "../helpers/queues";
 import { saveInstanceServiceSettings, saveOpsWebhookSettings, sendInstanceTestEmail, sendOpsWebhookTest } from "@/app/actions/instance-settings";
 import { retryFailedOutboxMessages } from "@/app/actions/instance";
 import { POST as reportClientError } from "@/app/api/client-errors/route";
@@ -294,6 +295,10 @@ describe("panel SMTP settings and the test email", () => {
 });
 
 describe("outbox failures, alerts and requeue", () => {
+  // Only this test's message is due: another file's leftover row would be
+  // claimed first and named in the alert instead.
+  beforeEach(clearOutboxQueue);
+
   it("alerts on a failed delivery without the recipient address, then requeue resets attempts", async () => {
     expect(await saveInstanceServiceSettings({ ...smtpBase, smtpPort: smtpPort, smtpPassword: "wrong-password" })).toEqual({ ok: true });
     const recipient = `recipient-${suffix}@example.org`;

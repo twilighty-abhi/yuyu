@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { setRegistrationWindowForUser } from "@/lib/core/registrationWindow";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody } from "@/lib/mobile/http";

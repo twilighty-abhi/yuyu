@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { mobileOk, notFound, parseQuery } from "@/lib/mobile/http";
 import { listOrgEvents } from "@/lib/mobile/organiser";
 import { authedMobileRoute } from "@/lib/mobile/route";

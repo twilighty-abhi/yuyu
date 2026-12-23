@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "@/app/actions/org";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";

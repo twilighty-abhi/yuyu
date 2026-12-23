@@ -65,6 +65,7 @@ import { submitRsvpCore } from "@/lib/rsvpCore";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
 import { revalidatePath } from "next/cache";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
+import { clearOutboxQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replace(/-/g, "");
 const orgSlug = `attend-${suffix}`;
@@ -183,6 +184,10 @@ afterAll(async () => {
 });
 
 describe("nothing is ever sent automatically", () => {
+  // A scheduler tick drains the whole queue at the instance send rate (20 a
+  // minute by default): rows other files left behind would outlast the timeout.
+  beforeEach(clearOutboxQueue);
+
   it("a scheduler tick creates no attendance checks and queues no question", async () => {
     const event = await makeEvent();
     await guest(event.id);
@@ -585,10 +590,9 @@ describe("declining with release", () => {
 });
 
 describe("outbox delivery", () => {
-  beforeEach(async () => {
-    // Start from an empty attendance queue: earlier tests left their questions queued.
-    await prisma.$executeRaw`DELETE FROM "OutboxMessage" WHERE "kind" = 'attendance-check' AND "payload"->>'to' LIKE ${`%${suffix}@example.test`}`;
-  });
+  // Start from an empty queue: earlier tests (and other files) left messages
+  // queued, which a batch of 50 would claim ahead of, or instead of, this test's.
+  beforeEach(clearOutboxQueue);
 
   it("sends the current question once, then deletes the capability row", async () => {
     const event = await makeEvent();
@@ -642,9 +646,7 @@ describe("outbox delivery", () => {
 });
 
 describe("sharing one guest's link by hand", () => {
-  beforeEach(async () => {
-    await prisma.$executeRaw`DELETE FROM "OutboxMessage" WHERE "kind" = 'attendance-check' AND "payload"->>'to' LIKE ${`%${suffix}@example.test`}`;
-  });
+  beforeEach(clearOutboxQueue);
 
   const tokenOf = (path: string) => path.replace(/^\/attend\//, "");
 

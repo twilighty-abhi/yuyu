@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 /*
  * Response DTOs for /api/mobile/v1. Every route parses its payload through

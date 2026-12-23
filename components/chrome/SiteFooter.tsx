@@ -9,6 +9,7 @@ import { GITHUB_URL } from "@/lib/openSource";
 import type { HostingCredit } from "@/lib/hostingCredit";
 import { HostingCreditName, useHostingCredit } from "./HostingCredit";
 import { useInstanceBranding } from "./InstanceBranding";
+import { useSourceCodeUrl } from "./SourceCodeLink";
 import { InstanceMark } from "./SiteHeader";
 
 
@@ -55,6 +56,7 @@ export function SiteFooter() {
   const { status } = useAuthSession();
   const credit = useHostingCredit();
   const branding = useInstanceBranding();
+  const sourceCodeUrl = useSourceCodeUrl();
   const links = status === "authenticated" ? [{ label: "Dashboard", href: "/dashboard" }, { label: "Account", href: "/account" }, ...publicLinks] : publicLinks;
 
   return (
@@ -77,7 +79,8 @@ export function SiteFooter() {
                 </li>
               ))}
               <li>
-                <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className={linkClasses}>GitHub</a>
+                {/* AGPL-3.0 section 13: every visitor is offered this instance's source code (SOURCE_CODE_URL). */}
+                <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer" className={linkClasses}>Source code</a>
               </li>
             </ul>
           </nav>
@@ -89,13 +92,15 @@ export function SiteFooter() {
   );
 }
 
-/** Privacy · Terms · Hosted on …, for the compact event footer. */
-export function EventFooterLinks({ credit }: { credit: HostingCredit }) {
+/** Privacy · Terms · Source code · Hosted on …, for the compact event footer. */
+export function EventFooterLinks({ credit, sourceCodeUrl = GITHUB_URL }: { credit: HostingCredit; sourceCodeUrl?: string }) {
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
       <Link href="/privacy" className="underline underline-offset-4 hover:text-ink">Privacy</Link>
       <span aria-hidden>·</span>
       <Link href="/terms" className="underline underline-offset-4 hover:text-ink">Terms</Link>
+      <span aria-hidden>·</span>
+      <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-ink">Source code</a>
       {credit.enabled ? (
         <>
           <span aria-hidden>·</span>
@@ -112,6 +117,7 @@ export function EventFooterLinks({ credit }: { credit: HostingCredit }) {
 /** Compact footer for event-facing pages: the organiser leads, Yuyu steps back. */
 export function EventFooter() {
   const credit = useHostingCredit();
+  const sourceCodeUrl = useSourceCodeUrl();
   return (
     <footer className="mt-auto border-t border-line bg-canvas">
       <div className="mx-auto flex max-w-[1160px] flex-col gap-3 px-4 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -119,7 +125,7 @@ export function EventFooter() {
           <DotMark size={18} label={null} />
           <span>Free event, powered by Yuyu</span>
         </Link>
-        <EventFooterLinks credit={credit} />
+        <EventFooterLinks credit={credit} sourceCodeUrl={sourceCodeUrl} />
       </div>
     </footer>
   );

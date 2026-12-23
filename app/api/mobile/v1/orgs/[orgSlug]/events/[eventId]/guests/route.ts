@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { addManualRsvpForUser } from "@/lib/core/rsvpAdmin";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody, parseQuery } from "@/lib/mobile/http";

@@ -69,7 +69,8 @@ test.beforeAll(async () => {
     },
   });
 
-  primaryCredentialId = `cr${suffix.slice(0, 32)}`;
+  // One random stem with fixed, distinct endings (a random ending could equal "02", "03" or "04").
+  primaryCredentialId = `cr${suffix.slice(0, 30)}01`;
   const rotationCredentialId = `cr${suffix.slice(0, 30)}02`;
   const eventsOnlyCredentialId = `cr${suffix.slice(0, 30)}03`;
   const participantsOnlyCredentialId = `cr${suffix.slice(0, 30)}04`;

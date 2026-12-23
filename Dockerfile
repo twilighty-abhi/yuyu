@@ -19,7 +19,10 @@ RUN npm ci
 # Production dependencies only, for the migration image. The Prisma CLI is a
 # production dependency (package.json) because this image runs it against the
 # production database. Everything installed here is what `npm audit --omit=dev`
-# checks in CI; lint, test and build tooling is left out.
+# checks in CI; lint, test and build tooling is left out. `--omit=optional`
+# also leaves out packages that are only optional peers of production
+# packages (TypeScript for Prisma, Playwright for Next.js) and the platform
+# binaries of sharp and Next.js, none of which this image runs.
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS migrator-deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
@@ -27,12 +30,16 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 # `npm ci` runs the Prisma postinstall hook, which needs the schema available.
 COPY prisma/schema.prisma ./prisma/schema.prisma
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --omit=optional
 
 # A small, purpose-built target for CI/CD or Helm pre-upgrade migration Jobs.
 # Build and publish this target separately from the application runtime image.
 FROM migrator-deps AS migrator
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/twilighty-abhi/yuyu"
 WORKDIR /app
+# The AGPL text travels with every published image.
+COPY LICENSE ./LICENSE
 COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:
 # `node scripts/verify-production-schema.mjs` (schema contract) and
@@ -65,6 +72,8 @@ RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_AC
 
 # Stage 3: Production runner
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runner
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/twilighty-abhi/yuyu"
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -90,6 +99,8 @@ RUN chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+# The AGPL text travels with every published image.
+COPY LICENSE ./LICENSE
 
 # Next's standalone trace may include dotenv files when a build is performed
 # from a developer checkout. Secrets belong only in the runtime environment.

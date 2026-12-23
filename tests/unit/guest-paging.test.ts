@@ -48,6 +48,8 @@ describe("keyset cursors", () => {
     expect(decodeKeyCursor("not base64!")).toBeNull();
     expect(decodeKeyCursor(btoa(JSON.stringify({ key: "a", id: "b" })))).toBeNull();
     expect(decodeKeyCursor(encodeKeyCursor({ key: "a", id: "bad id" }))).toBeNull();
+    // PostgreSQL cannot compare a key with a NUL character (lib/nulCharacter.ts).
+    expect(decodeKeyCursor(encodeKeyCursor({ key: "a\u0000b", id: "team_1" }))).toBeNull();
     expect(decodeKeyCursor(encodeKeyCursor({ key: "x".repeat(300), id: "t1" }))).toBeNull();
     expect(decodeKeyCursor("a".repeat(700))).toBeNull();
   });

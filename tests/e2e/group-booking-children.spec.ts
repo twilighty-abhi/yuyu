@@ -169,7 +169,7 @@ test("a parent registers themself and two children with different activities", a
   await second.getByRole("checkbox", { name: new RegExp(robotsTitle) }).uncheck();
   await second.getByRole("checkbox", { name: new RegExp(paintingTitle) }).check();
 
-  await form.getByLabel("Your phone number").fill("+44 7700 900123");
+  await form.getByLabel("Your phone number", { exact: true }).fill("+44 7700 900123");
   // Registering without the consent is stopped on the form.
   await form.getByRole("button", { name: "Register me and 2 children" }).click();
   await expect(form.getByText("Agree to registering your children before you register.")).toBeVisible();

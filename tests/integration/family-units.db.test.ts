@@ -14,6 +14,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { prisma } from "@/lib/db";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
+import { deleteRsvpForUser, restoreRsvpForUser, updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
 import { approveRsvpForUser, promoteFromWaitlistForUser, rejectRsvpForUser } from "@/lib/core/rsvpLifecycle";
 import { respondToAttendanceCheck, resolveAttendanceCheckByToken, sendAttendanceChecksForUser, setAttendanceReleaseOnDeclineForUser } from "@/lib/core/attendanceCheck";
 import { resolveBroadcastRecipients } from "@/lib/eventBroadcast";
@@ -231,6 +232,53 @@ describe.sequential("families move as one unit", () => {
     expect((await registrationRateLimit(ip, fresh("rate-last"), 11)).ok).toBe(false);
   });
 
+  it("Undo after removing one child links them to the parent again, or restores them on their own when the parent has gone", async () => {
+    const event = await createEvent();
+    const family = await register(event, "undo", ["Kid L", "Kid M"]);
+    const [kidL, kidM] = family.children;
+    const removed = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: kidL!.id });
+    if (!removed.ok) throw new Error(removed.error);
+    expect(await restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: removed.data!.undoId })).toEqual({ ok: true });
+    expect((await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: kidL!.checkInToken } })).guardianRsvpId).toBe(family.parent.id);
+
+    // The parent (with Kid L) leaves after Kid M was removed: Kid M's Undo brings them back alone, with the parent recorded.
+    const removedM = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: kidM!.id });
+    if (!removedM.ok) throw new Error(removedM.error);
+    expect(await cancelRsvpForUser(null, { checkInToken: family.parent.checkInToken, withChildren: true })).toMatchObject({ ok: true });
+    expect(await restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: removedM.data!.undoId })).toEqual({ ok: true, data: { restoredWithoutParent: true } });
+    expect(await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: kidM!.checkInToken } })).toMatchObject({ guardianRsvpId: null, guardianEmail: family.email, guardianName: "undo Parent" });
+  });
+
+  it("Undo of a removed family restores the children's check-in list records too", async () => {
+    const event = await createEvent();
+    const family = await register(event, "lists", ["Kid N"]);
+    const list = await prisma.checkInList.create({ data: { eventId: event.id, name: "Workshop" } });
+    await prisma.checkInListRecord.create({ data: { listId: list.id, rsvpId: family.children[0]!.id, source: "online" } });
+    const removed = await deleteRsvpForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: family.parent.id, withChildren: true });
+    if (!removed.ok) throw new Error(removed.error);
+    expect(await prisma.checkInListRecord.count({ where: { listId: list.id } })).toBe(0);
+    expect(await restoreRsvpForUser(organiserId, { organisationSlug: orgSlug, undoId: removed.data!.undoId })).toEqual({ ok: true });
+    const child = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: family.children[0]!.checkInToken } });
+    expect(await prisma.checkInListRecord.count({ where: { listId: list.id, rsvpId: child.id } })).toBe(1);
+  });
+
+  it("moves the children to the parent's new address when an organiser corrects it", async () => {
+    const event = await createEvent();
+    const family = await register(event, "moved", ["Kid O"]);
+    const corrected = fresh("corrected");
+    expect(await updateRsvpRegistrationForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, rsvpId: family.parent.id, name: "moved Parent", guestEmail: corrected, answers: {} })).toEqual({ ok: true });
+    expect(await prisma.rSVP.findUniqueOrThrow({ where: { id: family.children[0]!.id } })).toMatchObject({ guestEmail: corrected, guardianEmail: corrected, guardianRsvpId: family.parent.id });
+  });
+
+  it("tells an already-registered signed-in parent they are registered, even when their children wouldn't fit", async () => {
+    const user = await prisma.user.create({ data: { email: fresh("account"), name: "Account Parent", emailVerified: new Date() } });
+    const event = await createEvent({ capacity: 2 });
+    expect(await submitRsvpCore({ orgSlug, eventSlug: event.slug, name: "", answers: {} }, { userId: user.id })).toMatchObject({ ok: true });
+    await register(event, "fills");
+    const again = await submitRsvpCore({ orgSlug, eventSlug: event.slug, name: "", answers: {} }, { userId: user.id, children: { children: [{ name: "Kid P" }, { name: "Kid Q" }], guardianConsent: true } });
+    expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/^You have already RSVP.d for this event\. Your children were not added/) });
+  });
+
   describe("event groups", () => {
     async function makeGroup(): Promise<EventGroup> {
       sequence += 1;
@@ -270,6 +318,16 @@ describe.sequential("families move as one unit", () => {
       // "Cancel all" for the parent cancels the whole family.
       expect(await cancelManyWithManageToken(token, { passId: parent!.id })).toMatchObject({ ok: true });
       expect(await prisma.rSVP.count({ where: { passId: { in: [parent!.id, child!.id] } } })).toBe(0);
+    });
+
+    it("finds the booking contact's own registration for a certificate, not a child's", async () => {
+      const group = await makeGroup();
+      const event = await makeGroupEvent(group);
+      const contactEmail = fresh("cert");
+      expect(await bookGroupPasses({ orgSlug, groupSlug: group.slug, contactName: "Ivy Parent", contactEmail, bookingAnswers: {}, guardianConsent: true, people: [{ name: "Ivy Parent", eventIds: [event.id] }, { name: "Jay Kid", eventIds: [event.id] }] }, { userId: null })).toMatchObject({ ok: true });
+      const contact = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, pass: { isChild: false } } });
+      const match = await prisma.$transaction((tx) => eligibleRegistrationByEmail(tx, event.id, contactEmail, { certificateRequiresCheckIn: false }));
+      expect(match?.id).toBe(contact.id);
     });
 
     it("leaves legacy 'Me and others' bookings as before: the contact cancels only their own place", async () => {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireSuperAdminMfa } from "@/lib/permissions";
 import { ACTIVE_DAYS, RECENT_DAYS, loadFeatureAdoption, type FeatureRow } from "@/lib/featureAdoption";
 import { formatShare } from "@/lib/superAdminInsights";
@@ -30,6 +31,15 @@ export default async function SuperAdminAdoptionPage() {
         <StatTile className="rounded-2xl" label="Active organisers" value={data.activeOrganisers.week.toLocaleString("en-GB")} hint={`Changed something this week · ${data.activeOrganisers.month.toLocaleString("en-GB")} in 4 weeks`} />
         <StatTile className="rounded-2xl" label="App users" value={data.appUsers.toLocaleString("en-GB")} hint={`Used the Yuyu app in the last ${ACTIVE_DAYS} days`} />
       </div>
+
+      <p className="text-body-ui text-ink-muted">
+        Page visit counting is <strong className="font-semibold text-ink">{data.pageAnalyticsEnabled ? "on" : "off"}</strong> on this instance
+        {data.pageAnalyticsEnabled ? "" : ", so no new visits are counted"}. Change it under{" "}
+        <Link href="/super-admin/settings" className="font-semibold text-ink underline underline-offset-2 hover:no-underline">
+          Settings → Page visits
+        </Link>
+        .
+      </p>
 
       <AdminPanel title="Features" description={`Organisations that have ever used each feature, as a share of the ${base.toLocaleString("en-GB")} with events, and how often it was used lately: events in the last ${RECENT_DAYS} days, or new ones for organisation-wide features.`}>
         <Table label="Feature adoption">

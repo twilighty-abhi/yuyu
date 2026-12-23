@@ -184,6 +184,10 @@ test("a super-admin edits the terms, the public page shows them, a reset restore
   const adoption = page.getByRole("region", { name: "Feature adoption" });
   await expect(adoption.getByRole("cell", { name: "Team registration" })).toBeVisible();
   await expect(adoption.getByRole("cell", { name: "Recurring series" })).toBeVisible();
+  await expect(adoption.getByRole("cell", { name: "Page visits counted" })).toBeVisible();
+  // The page says whether page visit counting is on and links to the switch in Settings.
+  await expect(page.getByText(/Page visit counting is (on|off) on this instance/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings → Page visits" })).toHaveAttribute("href", "/super-admin/settings");
 
   expect(errors).toEqual([]);
   await visitor.close();

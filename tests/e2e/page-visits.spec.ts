@@ -45,14 +45,15 @@ test.afterAll(async () => {
 
 const isVisit = (request: Request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/visits";
 
-test("a live event page sends one cookieless visit with its utm values, and the programme counts as a move", async ({ page, context }) => {
+test("a live event page sends one cookieless visit with its utm values, and the programme counts as a move", async ({ page }) => {
   const first = page.waitForRequest(isVisit);
   await page.goto(`/${orgSlug}/${eventSlug}?utm_source=Newsletter&utm_medium=email&utm_campaign=launch`);
   const request = await first;
   expect(JSON.parse(request.postData() ?? "{}")).toEqual({ e: eventId, s: "Newsletter", m: "email", c: "launch" });
   expect(request.headers()["cookie"]).toBeUndefined();
   expect((await request.response())?.status()).toBe(204);
-  expect((await context.cookies()).map((cookie) => cookie.name)).toEqual([]);
+  // The visit endpoint never sets a cookie (the page itself may set Auth.js security cookies).
+  expect((await request.response())?.headers()["set-cookie"]).toBeUndefined();
 
   const second = page.waitForRequest(isVisit);
   await page.goto(`/${orgSlug}/${eventSlug}/schedule`);

@@ -207,7 +207,8 @@ describe.sequential("mobile API integration", () => {
     const speaker = await prisma.eventSpeaker.create({ data: { eventId: ids.eventA, name: "Ada Lovelace", slug: `ada-${suffix}`, headline: "Founder", photoUrl: "/api/uploads/speakers/ada.webp" } });
     const first = await prisma.eventSession.create({ data: {
       eventId: ids.eventA, trackId: track.id, title: "Keynote", slug: `keynote-${suffix}`, type: "Keynote", visibility: "PUBLISHED",
-      startDateTime: at(0), endDateTime: at(45), delayMinutes: 10,
+      // 25 minutes late with a 15-minute break before the panel: it starts 10 minutes late.
+      startDateTime: at(0), endDateTime: at(45), delayMinutes: 25,
       speakers: { create: { speakerId: speaker.id } },
     } });
     const second = await prisma.eventSession.create({ data: {
@@ -221,7 +222,7 @@ describe.sequential("mobile API integration", () => {
       const sessions = (await response.json()).data.tracks.find((entry: { id: string }) => entry.id === track.id).sessions;
       expect(sessions).toEqual([
         expect.objectContaining({
-          id: first.id, type: "Keynote", visibility: "PUBLISHED", delayMinutes: 10,
+          id: first.id, type: "Keynote", visibility: "PUBLISHED", delayMinutes: 25,
           effectiveStartDateTime: at(0).toISOString(),
           speakers: [{ id: speaker.id, name: "Ada Lovelace", headline: "Founder", organisation: null, photoUrl: "https://yuyu.test/api/uploads/speakers/ada.webp" }],
         }),

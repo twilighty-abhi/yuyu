@@ -24,7 +24,7 @@ Builds on [team registration](TEAMS.md). This page is the design contract;
 | Field | Meaning |
 | --- | --- |
 | `submissionsEnabled` | Turns the feature on for the event (submission form, judging, results, gallery). It can't be turned off once judging has started or results are published; closing the window is how organisers stop new projects. |
-| `submissionsOpenAt`, `submissionsCloseAt` | Window, shown in the event timezone. Edits are refused outside it (server time, checked in the write transaction). |
+| `submissionsOpenAt`, `submissionsCloseAt` | Window, shown in the event timezone. Edits are refused outside it (server time, checked in the write transaction). Opening judging closes a window that is still open (`submissionsCloseAt` becomes the opening time), and once judging has started the closing time can't be moved back into the future. See [Submissions lock when judging opens](#submissions-lock-when-judging-opens). |
 | `judgingStatus` | `NOT_STARTED`, `OPEN`, `CLOSED`. Judges can only score while `OPEN`. Closing freezes scores. |
 | `projectGalleryPublic` | After the window closes, show submitted projects at `/{orgSlug}/{eventSlug}/projects`. |
 | `resultsPublishedAt` | Set when the organiser publishes results; clearing it unpublishes. |
@@ -33,8 +33,15 @@ Builds on [team registration](TEAMS.md). This page is the design contract;
 | `emailSubmissionReceipts` | **Email a receipt when a project is submitted.** Off by default. |
 | `reviewsPerProject` | Target judges per project (1 to 20, CHECK constraint; null uses the default of 3). Drives Judging → Progress and is the automatic assignment default; applying an automatic assignment stores its number here. |
 
-Settings changes, disqualification, closing judging, publishing or
-unpublishing results, and sending the results email write audit events.
+Settings changes, rubric changes (`JUDGING_CRITERION_CREATED`, `_UPDATED`,
+`_DELETED`, `JUDGING_CRITERIA_REORDERED`), judge assignment
+(`JUDGE_ASSIGNED`, `JUDGE_UNASSIGNED`, `JUDGES_AUTO_ASSIGNED`), award winners
+(`AWARD_WINNER_SET`, `AWARD_WINNER_REMOVED`, with `resultsPublished` saying
+whether the change was made after results went public), disqualification,
+opening and closing judging, publishing or unpublishing results, and sending
+the results email write audit events, in the same transaction as the change.
+Criterion and award names and disqualification reasons are organiser text and
+stay out of audit metadata.
 
 ## Hackathon emails
 
@@ -119,13 +126,49 @@ Who may edit an entrant's submission (always re-scoped by event):
   least 128 bits, stored as a SHA-256 hash on the RSVP-scoped row, and
   regenerating it retires the old one.
 
-Entrants can save a draft, submit, edit while the window is open, and withdraw.
+Entrants can save a draft, submit, edit while the window is open, and withdraw,
+until judging starts.
 The editor's window line says when submissions open or close, that they are
 closed, or, if the dates are missing, that the organisers haven't set them.
-A team that is disbanded or a solo RSVP that is cancelled has its submission
-deleted with it (cascade). An organiser's deletion of a team or registration
-keeps the submission and its judging record (scores, reviews, assignments,
-award places) in the undo snapshot, so undo restores them too.
+A team that is disbanded or a solo RSVP that is cancelled before judging
+starts has its submission deleted with it (cascade). An organiser's deletion
+of a team or registration keeps the submission and its judging record
+(scores, reviews, assignments, award places) in the undo snapshot, so undo
+restores them too.
+
+### Submissions lock when judging opens
+
+Judges must score what entrants submitted, and a published winner must stay
+as published. So once judging has started (`judgingStatus` is not
+`NOT_STARTED`) or results are published (`entrantChangesLocked` in
+`lib/core/judging.ts`, checked under the Event lock):
+
+- Entrants can no longer save, submit, edit or withdraw a project, whatever
+  the window says ("Judging has started, so projects can no longer be changed
+  or withdrawn. Contact the organisers."). The entrant page shows the project
+  read-only.
+- Opening judging closes a submission window that is still open: the closing
+  time becomes the moment judging opened (`JUDGING_STATUS_CHANGED` records
+  `submissionsClosedEarly`). Opening judging before the window has opened is
+  refused. After judging has started, settings can't move the closing time
+  back into the future.
+- An entrant can't erase a project that is in the competition (`SUBMITTED`
+  or `DISQUALIFIED`): disbanding the team, a solo entrant cancelling their
+  registration, and the last member leaving a team are refused and point to
+  the organisers (`competitionRecordRemovalRefusalTx` in
+  `lib/core/submissionLifecycle.ts`). A member who isn't the last can still
+  leave; the team and its project stay.
+- A team whose project is in the competition can't be changed from the
+  entrant side (`teamEntryLockedTx`): the leader can't add members or rename
+  the team, nobody can join by link or with an existing registration, and
+  invitations and requests can't be sent or accepted. A judge's conflict of
+  interest is matched by email, so this also stops a team from voiding a
+  judge's review by adding that judge's address after being scored. The team
+  name is what judges, results and awards show; organisers can still rename.
+
+Organisers keep their own controls: disqualify and reinstate, awards,
+reopening judging while results are unpublished, and deleting a team or
+registration (with undo, which restores the judging record).
 
 An entrant is a team or a single RSVP, never both. When a solo registration
 joins a team (accepting a join request or invitation, joining with a pasted
@@ -171,9 +214,19 @@ that lost awards are not given back (reassign them on the Awards tab).
   can also judge** (owners and admins). Inside the Judging tab, the **Score**
   view speaks to organisers as organisers: an empty rubric links to the rubric
   editor on Setup, and "not started" says to open judging there.
-- **Conflict of interest:** a judge whose own account owns an RSVP on that
-  entrant is never shown that submission and cannot score it (checked
-  server-side).
+- **Conflict of interest:** a judge with a registration on that entrant is
+  never shown that submission, can't be assigned to it and can't score it
+  (checked server-side, `conflictKeysFor`). A registration is the judge's when
+  their account owns it, or when it has no account and carries the judge's
+  account email: its attendee key is `guest:<that email>` or its guest email
+  is that address (any letter case). This covers teammates added by a
+  leader, guest sign-ups and organiser-added guests. A review such a judge
+  already submitted stops counting, except when the conflict comes only from
+  registrations without an account that were all created after the review
+  was submitted (`reviewCountsDespiteConflict`): entrants control those, so
+  the review keeps counting and the Results tab lists how many such reviews
+  there are for the organisers to check. A judge registered under a
+  different address can only be spotted by the organisers.
 - Judges see the submission content (title, summary, links, team name). They
   never see entrant emails, answers, or ticket links.
 - The **Score** list is paged on the server: 25 at a time with **Load more**

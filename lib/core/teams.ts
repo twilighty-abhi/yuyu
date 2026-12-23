@@ -22,7 +22,10 @@ import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { enqueueRsvpStatusNotification, enqueueTeamCreated, enqueueTeamMemberAdded } from "@/lib/outbox";
 import {
   captureSubmissionSnapshotTx,
+  competitionRecordRemovalRefusalTx,
   restoreSubmissionSnapshotTx,
+  TEAM_ENTRY_LOCKED,
+  teamEntryLockedTx,
   retireSoloSubmissionForTeamTx,
   submissionSnapshotSchema,
 } from "@/lib/core/submissionLifecycle";
@@ -180,6 +183,18 @@ function isOpenForRegistration(event: LockedEvent) {
   );
 }
 
+const NO_TEAM_CHANGES = "This event is no longer taking team changes.";
+
+/**
+ * Moving a registration into a team (a join link, or accepting an invitation
+ * or request) needs a published event whose website is released and which
+ * hasn't ended. A cancelled, unpublished or finished event takes no team
+ * changes, so a pending invitation can't be accepted after the fact.
+ */
+function takesTeamChanges(event: Pick<LockedEvent, "status" | "page" | "endDateTime">) {
+  return event.status === EventStatus.PUBLISHED && event.page?.isPublished === true && event.endDateTime > new Date();
+}
+
 function hasFreeSpace(event: { teamMaxSize: number | null }, size: number) {
   return event.teamMaxSize != null && size < event.teamMaxSize;
 }
@@ -322,6 +337,7 @@ export async function addTeamMemberByLeader(
       const team = await lockedLeaderTeam(tx, auth);
       if (!team) return fail(TEAM_NOT_FOUND);
       if (team.status === RsvpStatus.REJECTED) return fail("This team can no longer take new members.");
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       // Same rule as public guest registration (rsvpCore): an entered address
       // on the invite list proves nothing, so invite-only events never issue a
       // guest ticket here. Invitees sign in with the invited account and use
@@ -432,7 +448,9 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
       if (!event) return fail(TEAM_NOT_FOUND);
       const team = await lockedLeaderTeam(tx, auth);
       if (!team) return fail(TEAM_NOT_FOUND);
-    if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
+      if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
+      // The name is what judges, results and awards show (organiserRenameTeam stays open).
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       return renameTeamTx(tx, team, parsed.data.name);
     });
   } catch (error) {
@@ -503,6 +521,8 @@ export async function disbandTeam(auth: TeamLeaderAuth): Promise<TeamResult<{ ca
     if (team.status === RsvpStatus.REJECTED) return fail(TEAM_DECLINED);
     const checkedIn = await tx.rSVP.count({ where: { teamId: team.id, checkedInAt: { not: null } } });
     if (checkedIn > 0) return fail("Someone in this team has already checked in, so it can't be disbanded.");
+    const locked = await competitionRecordRemovalRefusalTx(tx, { eventId: event.id, teamId: team.id, rsvpId: null });
+    if (locked) return fail(locked);
     const members = await tx.rSVP.findMany({
       where: { teamId: team.id, eventId: event.id },
       select: { ...rsvpWebhookSnapshotSelect, status: true },
@@ -559,6 +579,7 @@ export async function createJoinRequest(
     return await prisma.$transaction(async (tx): Promise<TeamResult<{ requestId: string }>> => {
       const event = await lockEvent(tx, eventId);
       if (!event || !isMatchingEvent(event)) return fail("This event doesn't have a Looking for a team list.");
+      if (!takesTeamChanges(event)) return fail(NO_TEAM_CHANGES);
       let teamId: string;
       let rsvpId: string;
       if (params.direction === "INVITE") {
@@ -591,6 +612,7 @@ export async function createJoinRequest(
       }
       const size = await tx.rSVP.count({ where: { teamId } });
       if (!hasFreeSpace(event, size)) return fail("This team is already full.");
+      if (await teamEntryLockedTx(tx, { eventId: event.id, teamId })) return fail(TEAM_ENTRY_LOCKED);
       const request = await tx.teamJoinRequest.create({
         data: { teamId, rsvpId, direction: params.direction === "INVITE" ? TeamJoinRequestDirection.INVITE : TeamJoinRequestDirection.REQUEST },
         select: { id: true },
@@ -652,6 +674,7 @@ export async function respondToJoinRequest(params: {
       return { ok: true, data: { accepted: false } };
     }
     if (event.registrationMode !== RegistrationMode.TEAM) return fail(NOT_A_TEAM_EVENT);
+    if (!takesTeamChanges(event)) return fail(NO_TEAM_CHANGES);
     const team = await tx.team.findFirst({ where: { id: request.teamId, eventId: event.id }, select: { id: true, name: true, status: true } });
     if (!team || team.status === RsvpStatus.REJECTED) return fail("This team can no longer take new members.");
     const rsvp = await tx.rSVP.findFirst({ where: { id: request.rsvpId, eventId: event.id, isCrew: false }, select: soloRsvpSelect });
@@ -704,6 +727,7 @@ async function moveSoloRsvpIntoTeamTx(
   }
   const size = await tx.rSVP.count({ where: { teamId: team.id } });
   if (!hasFreeSpace(event, size)) return fail("This team is already full.");
+  if ((opts.by ?? "entrant") === "entrant" && (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id }))) return fail(TEAM_ENTRY_LOCKED);
   // An entrant is a team or a single RSVP: the solo project can't come along.
   const retired = await retireSoloSubmissionForTeamTx(tx, { rsvpId: rsvp.id, eventId: event.id, by: opts.by ?? "entrant" });
   if (!retired.ok) return fail(retired.error);
@@ -755,9 +779,7 @@ export async function joinTeamWithExistingRsvp(
     if (event.registrationMode !== RegistrationMode.TEAM) return fail(NOT_A_TEAM_EVENT);
     // Same gate as the join page: a withdrawn page or a draft event never
     // resolves a join link, so it can't be used to probe team names.
-    if (event.status !== EventStatus.PUBLISHED || event.page?.isPublished !== true || event.endDateTime <= new Date()) {
-      return fail("This event is no longer taking team changes.");
-    }
+    if (!takesTeamChanges(event)) return fail(NO_TEAM_CHANGES);
     const team = await tx.team.findFirst({ where: { joinToken, eventId: event.id }, select: { id: true, name: true, status: true } });
     if (!team || team.status === RsvpStatus.REJECTED) return fail(JOIN_LINK_INVALID);
     const rsvp = await tx.rSVP.findFirst({ where: { id: holder.rsvpId, eventId: event.id, isCrew: false }, select: soloRsvpSelect });

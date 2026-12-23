@@ -704,3 +704,19 @@ The report prints row ids only. `--apply` refuses to run without
 `NEXT_PUBLIC_BASE_URL` and stops without clearing anything when more than 10%
 of a column would be cleared; check those rows by hand and add `--force` only
 if they really are invalid. A cleared image simply disappears from its page.
+
+### `20270103000900_series_schedule_delay_occurrence`
+
+- **What it adds.** Nullable `EventScheduleItem.delayInstanceId`: the
+  recurring-series occurrence a running-order delay was set for. No enum
+  changes, no constraints and no foreign key. Existing non-zero delays are
+  attached to their series' current or next occurrence, so a delay on a
+  series running during the upgrade keeps showing there; on a series with no
+  upcoming occurrence they stay unattached and stop showing.
+- **Locks.** `ALTER TABLE "EventScheduleItem"` takes a brief ACCESS EXCLUSIVE
+  lock (nullable column without a default: no rewrite), and the backfill
+  updates only items with a non-zero delay. `EventScheduleItem` is not a
+  registration or check-in table.
+- **Rollback.** The previous release's Prisma client never selects the
+  column, so an image-only rollback keeps working: a delay shows on every
+  occurrence of the series again, as before. The column can stay.

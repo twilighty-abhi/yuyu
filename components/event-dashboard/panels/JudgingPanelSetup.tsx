@@ -44,7 +44,8 @@ export function JudgingPanelSetup({
 }) {
   return (
     <div className="flex flex-col gap-5">
-      <SettingsCard scope={scope} settings={settings} now={now} />
+      {/* Opening judging can close the window, so the form starts again from the saved values. */}
+      <SettingsCard key={`${settings.judgingStatus}:${settings.closesAtLocal}`} scope={scope} settings={settings} now={now} />
       <StatusCard scope={scope} settings={settings} criteriaCount={criteriaCount} submittedCount={submittedCount} />
     </div>
   );
@@ -318,7 +319,7 @@ function StatusCard({
       <ConfirmationDialog
         open={confirming === "OPEN"}
         title="Open judging?"
-        message={`Judges can start scoring the ${submittedCount} submitted project${submittedCount === 1 ? "" : "s"}. The rubric is locked while judging is open or closed.`}
+        message={`Judges can start scoring the ${submittedCount} submitted project${submittedCount === 1 ? "" : "s"}. The rubric is locked while judging is open or closed. Entrants can no longer change or withdraw their projects, and if submissions are still open, they close now.`}
         confirmLabel="Open judging"
         destructive={false}
         loading={busy === "OPEN"}

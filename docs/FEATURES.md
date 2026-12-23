@@ -46,7 +46,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Event page accent colour from presets or a custom picker (saturation/brightness area, hue slider, hex input, the system eyedropper where supported, and a live contrast-checked sample).
 - Public, hidden-link, approval-required, and invite-only privacy modes; approval-required events can also be listed publicly (organisation page, Discover, search) through `Event.listedPublicly`. Every listing uses the shared `listedEventAudienceWhere` rule, and sign-up approval still applies.
 - Optional display of confirmed registration counts.
-- Parallel programme tracks for rooms, stages, and streams; live delays cascade only within the affected track, while same-track time overlaps remain visible as organiser warnings.
+- Parallel programme tracks for rooms, stages, and streams; live delays cascade only within the affected track and only as far as they reach (a break or the night absorbs them), while same-track time overlaps remain visible as organiser warnings.
 - Event cloning, publishing, slug changes, and deletion.
 - Optional event short links (`/aB3x9Kq`): organisation owners and admins create one on demand from the event dashboard and can regenerate it, which retires the old code. The link follows slug changes, and the event page still applies its own privacy and invite rules.
 - An embeddable event card at `/embed/:orgSlug/:eventSlug`, with in-frame registration, framable only by the origins in `ALLOWED_EMBED_ORIGINS`.

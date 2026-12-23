@@ -142,6 +142,18 @@ export type EntrantAuth =
 const NOT_FOUND = "Submission not found.";
 const EVENT_NOT_FOUND = "Event not found.";
 const WINDOW_CLOSED = "Submissions are not open right now.";
+/** Docs: docs/HACKATHON.md, "Submissions lock when judging opens". */
+const JUDGING_STARTED = "Judging has started, so projects can no longer be changed or withdrawn. Contact the organisers.";
+
+/**
+ * Entrant changes stop once judging has started (or results are published):
+ * judges score what they saw, and a published winner can't be renamed or
+ * withdrawn by its entrant. Organisers keep their own controls
+ * (disqualify/reinstate, awards, deleting with undo).
+ */
+export function entrantChangesLocked(event: { judgingStatus: JudgingStatus; resultsPublishedAt: Date | null }): boolean {
+  return event.judgingStatus !== JudgingStatus.NOT_STARTED || event.resultsPublishedAt != null;
+}
 const NOT_CONFIRMED = "Only confirmed registrations can submit a project.";
 /** A REJECTED team or registration: final, like the team-side refusals in lib/core/teams.ts. */
 const DECLINED = "The organisers declined this registration, so its project can't be submitted or changed.";
@@ -396,6 +408,7 @@ async function writeSubmission(
       if (!entrant) return fail(NOT_FOUND);
       const refusal = entrantRefusal(entrant.status);
       if (refusal) return fail(refusal);
+      if (entrantChangesLocked(event)) return fail(JUDGING_STARTED);
       if (!isSubmissionWindowOpen(event, new Date())) return fail(WINDOW_CLOSED);
       const existing = await tx.submission.findFirst({ where: entrantWhere(entrant), select: submissionStateSelect });
       if (existing?.status === SubmissionStatus.DISQUALIFIED) return fail("This submission can no longer be changed. Contact the organisers.");
@@ -453,7 +466,10 @@ export function submitSubmission(auth: EntrantAuth, input: unknown) {
   return writeSubmission(auth, input, "submit");
 }
 
-/** Withdraw a draft or submitted project while the window is open. Withdrawn projects can be re-submitted. */
+/**
+ * Withdraw a draft or submitted project while the window is open and judging
+ * hasn't started. Withdrawn projects can be re-submitted.
+ */
 export async function withdrawSubmission(auth: EntrantAuth): Promise<JudgingResult<{ status: SubmissionStatus }>> {
   return prisma.$transaction(async (tx): Promise<JudgingResult<{ status: SubmissionStatus }>> => {
     const event = await lockEventShared(tx, auth.eventId);
@@ -463,6 +479,7 @@ export async function withdrawSubmission(auth: EntrantAuth): Promise<JudgingResu
     if (!entrant) return fail(NOT_FOUND);
     const refusal = entrantRefusal(entrant.status);
     if (refusal) return fail(refusal);
+    if (entrantChangesLocked(event)) return fail(JUDGING_STARTED);
     if (!isSubmissionWindowOpen(event, new Date())) return fail(WINDOW_CLOSED);
     const existing = await tx.submission.findFirst({ where: entrantWhere(entrant), select: submissionStateSelect });
     if (!existing) return fail(NOT_FOUND);
@@ -497,14 +514,18 @@ export async function loadEntrantSubmission(auth: EntrantAuth, now: Date = new D
     where: entrantWhere(entrant),
     select: { title: true, summary: true, repoUrl: true, demoUrl: true, videoUrl: true, status: true, submittedAt: true },
   });
-  const isOpen = isSubmissionWindowOpen(event, now);
+  const locked = entrantChangesLocked(event);
+  const isOpen = isSubmissionWindowOpen(event, now) && !locked;
+  // Judging has started: the entrant sees submissions as closed, even if a
+  // window from before that rule was left open.
+  const closesAt = locked && event.submissionsCloseAt && event.submissionsCloseAt > now ? now : event.submissionsCloseAt;
   const confirmed = entrant.status === RsvpStatus.CONFIRMED;
   return {
     entrantName: entrant.displayName,
     isTeam: entrant.teamId != null,
     eventTitle: event.title,
     timezone: event.timezone,
-    window: { opensAt: event.submissionsOpenAt, closesAt: event.submissionsCloseAt, isOpen },
+    window: { opensAt: event.submissionsOpenAt, closesAt, isOpen },
     confirmed,
     declined: entrant.status === RsvpStatus.REJECTED,
     canEdit: isOpen && confirmed && submission?.status !== SubmissionStatus.DISQUALIFIED,
@@ -613,6 +634,12 @@ export async function updateJudgingSettings(ctx: JudgingOrganiserContext, input:
     if (!event) return fail(EVENT_NOT_FOUND);
     const locked = parsed.data.submissionsEnabled ? null : submissionsLockedOnReason(event);
     if (locked) return fail(locked, { submissionsEnabled: [locked] });
+    // Submissions lock when judging opens: the window can't be moved back open afterwards.
+    const closeAt = parsed.data.submissionsCloseAt ?? null;
+    if (entrantChangesLocked(event) && closeAt && closeAt > new Date() && closeAt.getTime() !== event.submissionsCloseAt?.getTime()) {
+      const reopen = "Judging has started, so the submission window can't be reopened.";
+      return fail(reopen, { submissionsCloseAt: [reopen] });
+    }
     const updated = await tx.event.update({
       where: { id: event.id },
       data: {
@@ -656,6 +683,29 @@ async function withRubricLock<T>(ctx: JudgingOrganiserContext, run: (tx: Prisma.
   });
 }
 
+/**
+ * Audit row for an organiser's judging change, in the change's transaction.
+ * Names, descriptions and reasons are organiser free text and stay out of the
+ * metadata.
+ */
+function auditJudgingChange(
+  tx: Prisma.TransactionClient,
+  ctx: JudgingOrganiserContext,
+  action: string,
+  target: { type: string; id: string },
+  metadata: Record<string, string | number | boolean | null>,
+) {
+  return recordAuditEvent({
+    client: tx,
+    action,
+    actorUserId: ctx.userId,
+    organisationId: ctx.organisationId,
+    targetType: target.type,
+    targetId: target.id,
+    metadata: { eventId: ctx.eventId, ...metadata },
+  });
+}
+
 export async function createJudgingCriterion(ctx: JudgingOrganiserContext, input: unknown): Promise<JudgingResult<{ id: string }>> {
   const parsed = judgingCriterionSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
@@ -666,6 +716,7 @@ export async function createJudgingCriterion(ctx: JudgingOrganiserContext, input
       data: { eventId: event.id, ...parsed.data, position: (existing._max.position ?? -1) + 1 },
       select: { id: true },
     });
+    await auditJudgingChange(tx, ctx, "JUDGING_CRITERION_CREATED", { type: "JudgingCriterion", id: created.id }, { weight: parsed.data.weight, maxScore: parsed.data.maxScore });
     return ok({ id: created.id });
   });
 }
@@ -676,7 +727,9 @@ export async function updateJudgingCriterion(ctx: JudgingOrganiserContext, crite
   if (!parsed.success) return invalid(parsed.error);
   return withRubricLock(ctx, async (tx, event) => {
     const updated = await tx.judgingCriterion.updateMany({ where: { id: criterionId, eventId: event.id }, data: parsed.data });
-    return updated.count === 1 ? okEmpty() : fail("Criterion not found.");
+    if (updated.count !== 1) return fail("Criterion not found.");
+    await auditJudgingChange(tx, ctx, "JUDGING_CRITERION_UPDATED", { type: "JudgingCriterion", id: criterionId }, { weight: parsed.data.weight, maxScore: parsed.data.maxScore });
+    return okEmpty();
   });
 }
 
@@ -684,7 +737,9 @@ export async function deleteJudgingCriterion(ctx: JudgingOrganiserContext, crite
   if (!isId(criterionId)) return fail("Criterion not found.");
   return withRubricLock(ctx, async (tx, event) => {
     const deleted = await tx.judgingCriterion.deleteMany({ where: { id: criterionId, eventId: event.id } });
-    return deleted.count === 1 ? okEmpty() : fail("Criterion not found.");
+    if (deleted.count !== 1) return fail("Criterion not found.");
+    await auditJudgingChange(tx, ctx, "JUDGING_CRITERION_DELETED", { type: "JudgingCriterion", id: criterionId }, {});
+    return okEmpty();
   });
 }
 
@@ -698,6 +753,7 @@ export async function reorderJudgingCriteria(ctx: JudgingOrganiserContext, ids: 
     for (const [position, id] of parsed.data.entries()) {
       await tx.judgingCriterion.updateMany({ where: { id, eventId: event.id }, data: { position } });
     }
+    await auditJudgingChange(tx, ctx, "JUDGING_CRITERIA_REORDERED", { type: "Event", id: event.id }, { criteria: parsed.data.length });
     return okEmpty();
   });
 }
@@ -774,8 +830,13 @@ export async function setAwardWinner(ctx: JudgingOrganiserContext, input: unknow
     const submission = await tx.submission.findFirst({ where: { id: parsed.data.submissionId, eventId: event.id }, select: { id: true, status: true } });
     if (!submission) return fail(NOT_FOUND);
     if (submission.status !== SubmissionStatus.SUBMITTED) return fail("Only submitted projects can win an award.");
+    const replaced = await tx.eventAwardWinner.findMany({ where: { awardId: award.id, OR: [{ place: parsed.data.place }, { submissionId: submission.id }] }, select: { submissionId: true, place: true } });
     await tx.eventAwardWinner.deleteMany({ where: { awardId: award.id, OR: [{ place: parsed.data.place }, { submissionId: submission.id }] } });
     await tx.eventAwardWinner.create({ data: { awardId: award.id, submissionId: submission.id, place: parsed.data.place } });
+    // Who held this place before, and the place this project moved from, so the trail stays complete.
+    const displaced = replaced.find((row) => row.place === parsed.data.place && row.submissionId !== submission.id)?.submissionId ?? null;
+    const previousPlace = replaced.find((row) => row.submissionId === submission.id)?.place ?? null;
+    await auditJudgingChange(tx, ctx, "AWARD_WINNER_SET", { type: "Submission", id: submission.id }, { awardId: award.id, place: parsed.data.place, resultsPublished: event.resultsPublishedAt != null, replacedSubmissionId: displaced, previousPlace });
     return okEmpty();
   });
 }
@@ -784,8 +845,12 @@ export async function removeAwardWinner(ctx: JudgingOrganiserContext, input: unk
   const parsed = removeAwardWinnerSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.");
   return withOrganiserLock(ctx, async (tx, event) => {
-    const deleted = await tx.eventAwardWinner.deleteMany({ where: { place: parsed.data.place, award: { id: parsed.data.awardId, eventId: event.id } } });
-    return deleted.count === 1 ? okEmpty() : fail("Winner not found.");
+    const winner = await tx.eventAwardWinner.findFirst({ where: { place: parsed.data.place, award: { id: parsed.data.awardId, eventId: event.id } }, select: { id: true, submissionId: true } });
+    if (!winner) return fail("Winner not found.");
+    const deleted = await tx.eventAwardWinner.deleteMany({ where: { id: winner.id } });
+    if (deleted.count !== 1) return fail("Winner not found.");
+    await auditJudgingChange(tx, ctx, "AWARD_WINNER_REMOVED", { type: "Submission", id: winner.submissionId }, { awardId: parsed.data.awardId, place: parsed.data.place, resultsPublished: event.resultsPublishedAt != null });
+    return okEmpty();
   });
 }
 
@@ -849,23 +914,107 @@ async function isEligibleJudge(tx: Prisma.TransactionClient, organisationId: str
   return Boolean((membership && isOrgAdmin(membership.role)) || grant);
 }
 
-export type ConflictKeys = { rsvpIds: Set<string>; teamIds: Set<string> };
+export type ConflictKeys = {
+  rsvpIds: Set<string>;
+  teamIds: Set<string>;
+  /**
+   * Entrants (`team:<id>` or `rsvp:<id>`) the judge conflicts with only
+   * through registrations without an account, mapped to when the first such
+   * registration was created. Entrants control those registrations, so a
+   * conflict that appeared after a judge submitted their review must not void
+   * the review (see `reviewCountsDespiteConflict`).
+   */
+  emailOnlySince?: Map<string, Date>;
+};
 
-/** Registrations the judge's own account owns on this event: those entrants are off limits. */
+/**
+ * Registrations on this event that are the judge's own: those entrants are
+ * off limits. A registration is the judge's when their account owns it, or
+ * when it is a registration without an account under the judge's account
+ * email: its `attendeeKey` is `guest:<that email>`, or its `guestEmail` is
+ * that email (any letter case). Teammates added by a leader, public guest
+ * sign-ups and organiser-added guests carry no account id, so matching the
+ * account id alone would let a judge score their own team.
+ */
 export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: string, userIds: string[]): Promise<Map<string, ConflictKeys>> {
-  const result = new Map<string, ConflictKeys>(userIds.map((id) => [id, { rsvpIds: new Set<string>(), teamIds: new Set<string>() }]));
+  const result = new Map<string, ConflictKeys>(userIds.map((id) => [id, { rsvpIds: new Set<string>(), teamIds: new Set<string>(), emailOnlySince: new Map<string, Date>() }]));
   if (userIds.length === 0) return result;
-  const rows = await tx.rSVP.findMany({ where: { eventId, userId: { in: userIds } }, select: { id: true, teamId: true, userId: true } });
-  for (const row of rows) {
-    const keys = row.userId ? result.get(row.userId) : undefined;
-    if (!keys) continue;
+  const accountEntrants = new Map<string, Set<string>>(userIds.map((id) => [id, new Set<string>()]));
+  const [rows, judges] = await Promise.all([
+    tx.rSVP.findMany({ where: { eventId, userId: { in: userIds } }, select: { id: true, teamId: true, userId: true } }),
+    tx.user.findMany({ where: { id: { in: userIds }, email: { not: null } }, select: { id: true, email: true } }),
+  ]);
+  const add = (judgeId: string | null | undefined, row: { id: string; teamId: string | null }) => {
+    const keys = judgeId ? result.get(judgeId) : undefined;
+    if (!keys) return;
     keys.rsvpIds.add(row.id);
     if (row.teamId) keys.teamIds.add(row.teamId);
+  };
+  for (const row of rows) {
+    add(row.userId, row);
+    const owned = row.userId ? accountEntrants.get(row.userId) : undefined;
+    owned?.add(`rsvp:${row.id}`);
+    if (row.teamId) owned?.add(`team:${row.teamId}`);
+  }
+  const addEmailOnly = (judgeId: string | undefined, row: { id: string; teamId: string | null; createdAt: Date }) => {
+    add(judgeId, row);
+    const since = judgeId ? result.get(judgeId)?.emailOnlySince : undefined;
+    if (!since) return;
+    for (const entrant of [`rsvp:${row.id}`, ...(row.teamId ? [`team:${row.teamId}`] : [])]) {
+      const earlier = since.get(entrant);
+      if (!earlier || row.createdAt < earlier) since.set(entrant, row.createdAt);
+    }
+  };
+  // Registrations without an account, by the judges' account emails.
+  const judgeByEmail = new Map<string, string>();
+  for (const judge of judges) {
+    const email = judge.email?.trim().toLowerCase();
+    if (email) judgeByEmail.set(email, judge.id);
+  }
+  if (judgeByEmail.size > 0) {
+    const emails = [...judgeByEmail.keys()];
+    const guestRows = await tx.rSVP.findMany({
+      where: {
+        eventId,
+        userId: null,
+        OR: [
+          { attendeeKey: { in: emails.map((email) => `guest:${email}`) } },
+          ...emails.map((email) => ({ guestEmail: { equals: email, mode: "insensitive" as const } })),
+        ],
+      },
+      select: { id: true, teamId: true, attendeeKey: true, guestEmail: true, createdAt: true },
+    });
+    for (const row of guestRows) {
+      const byKey = row.attendeeKey.startsWith("guest:") ? judgeByEmail.get(row.attendeeKey.slice("guest:".length)) : undefined;
+      addEmailOnly(byKey, row);
+      const byEmail = row.guestEmail ? judgeByEmail.get(row.guestEmail.trim().toLowerCase()) : undefined;
+      if (byEmail !== byKey) addEmailOnly(byEmail, row);
+    }
+  }
+  // A judge's own account registration on the entrant is always a conflict.
+  for (const [judgeId, owned] of accountEntrants) {
+    const since = result.get(judgeId)?.emailOnlySince;
+    for (const entrant of owned) since?.delete(entrant);
   }
   return result;
 }
 
-/** True when the judge's own account owns an RSVP on this entrant. */
+/**
+ * Whether a submitted review still counts although its author now conflicts
+ * with the entrant: yes when the conflict comes only from registrations
+ * without an account that were all created after the review was submitted.
+ * Entrants decide who registers under which address, so otherwise a team could
+ * void a judge's review by adding that judge's email after being scored. Such
+ * reviews are reported to organisers (`lateConflictReviewKeys`).
+ */
+export function reviewCountsDespiteConflict(submission: { teamId: string | null; rsvpId: string | null }, keys: ConflictKeys | undefined, reviewSubmittedAt: Date | null): boolean {
+  if (!keys?.emailOnlySince || !reviewSubmittedAt) return false;
+  const entrant = submission.teamId ? `team:${submission.teamId}` : submission.rsvpId ? `rsvp:${submission.rsvpId}` : null;
+  const since = entrant ? keys.emailOnlySince.get(entrant) : undefined;
+  return Boolean(since && since > reviewSubmittedAt);
+}
+
+/** True when one of the judge's own registrations (see `conflictKeysFor`) is on this entrant. */
 export function hasConflictOfInterest(submission: { teamId: string | null; rsvpId: string | null }, keys: ConflictKeys | undefined): boolean {
   if (!keys) return false;
   return Boolean((submission.teamId && keys.teamIds.has(submission.teamId)) || (submission.rsvpId && keys.rsvpIds.has(submission.rsvpId)));
@@ -905,10 +1054,11 @@ export async function assignJudge(ctx: JudgingOrganiserContext, input: unknown):
     if (!(await isEligibleJudge(tx, event.organisationId, event.id, parsed.data.judgeUserId))) return fail("This person is not a judge for this event.");
     const conflicts = await conflictKeysFor(tx, event.id, [parsed.data.judgeUserId]);
     if (hasConflictOfInterest(submission, conflicts.get(parsed.data.judgeUserId))) return fail("This judge is registered on this entry, so they can't judge it.");
-    await tx.judgeAssignment.createMany({
+    const created = await tx.judgeAssignment.createMany({
       data: [{ eventId: event.id, judgeUserId: parsed.data.judgeUserId, submissionId: submission.id }],
       skipDuplicates: true,
     });
+    if (created.count > 0) await auditJudgingChange(tx, ctx, "JUDGE_ASSIGNED", { type: "User", id: parsed.data.judgeUserId }, { submissionId: submission.id });
     return okEmpty();
   });
 }
@@ -917,7 +1067,8 @@ export async function unassignJudge(ctx: JudgingOrganiserContext, input: unknown
   const parsed = judgeAssignmentSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.");
   return withOrganiserLock(ctx, async (tx, event) => {
-    await tx.judgeAssignment.deleteMany({ where: { eventId: event.id, judgeUserId: parsed.data.judgeUserId, submissionId: parsed.data.submissionId } });
+    const removed = await tx.judgeAssignment.deleteMany({ where: { eventId: event.id, judgeUserId: parsed.data.judgeUserId, submissionId: parsed.data.submissionId } });
+    if (removed.count > 0) await auditJudgingChange(tx, ctx, "JUDGE_UNASSIGNED", { type: "User", id: parsed.data.judgeUserId }, { submissionId: parsed.data.submissionId });
     return okEmpty();
   });
 }
@@ -927,7 +1078,8 @@ export async function unassignJudge(ctx: JudgingOrganiserContext, input: unknown
 // ---------------------------------------------------------------------------
 
 /**
- * NOT_STARTED -> OPEN (needs a rubric), OPEN -> CLOSED (freezes scores),
+ * NOT_STARTED -> OPEN (needs a rubric; closes the submission window if it is
+ * still open, since entrant changes stop once judging starts), OPEN -> CLOSED (freezes scores),
  * CLOSED -> OPEN (only while results are unpublished), and back to
  * NOT_STARTED only before anyone has scored. Audited (JUDGING_STATUS_CHANGED).
  */
@@ -938,11 +1090,19 @@ export async function setJudgingStatus(ctx: JudgingOrganiserContext, status: unk
   return withOrganiserLock(ctx, async (tx, event) => {
     const from = event.judgingStatus;
     if (from === next) return ok({ judgingStatus: from });
+    let submissionsClosedEarly = false;
     if (next === JudgingStatus.OPEN) {
       if (!event.submissionsEnabled) return fail("Turn on submissions first.");
       if (event.resultsPublishedAt) return fail("Unpublish the results before reopening judging.");
       const criteria = await tx.judgingCriterion.count({ where: { eventId: event.id } });
       if (criteria === 0) return fail("Add at least one rubric criterion before opening judging.");
+      // Opening judging closes submissions (docs/HACKATHON.md): judges score what entrants can no longer change.
+      const now = new Date();
+      if (event.submissionsCloseAt && event.submissionsCloseAt > now) {
+        if (!event.submissionsOpenAt || event.submissionsOpenAt >= now) return fail("Submissions haven't opened yet. Change the submission window before opening judging.");
+        await tx.event.update({ where: { id: event.id }, data: { submissionsCloseAt: now } });
+        submissionsClosedEarly = true;
+      }
     } else if (next === JudgingStatus.CLOSED) {
       if (from !== JudgingStatus.OPEN) return fail("Only open judging can be closed.");
     } else {
@@ -962,7 +1122,7 @@ export async function setJudgingStatus(ctx: JudgingOrganiserContext, status: unk
       organisationId: ctx.organisationId,
       targetType: "Event",
       targetId: event.id,
-      metadata: { from, to: next },
+      metadata: { from, to: next, submissionsClosedEarly },
     });
     return ok({ judgingStatus: next });
   });
@@ -1683,6 +1843,12 @@ export type JudgingResultsDto = {
   rows: ResultRowDto[];
   /** `submissionId\0judgeUserId` of every review counted in the scores (server-side only, for the CSV export). */
   countedReviewKeys: string[];
+  /**
+   * Counted reviews whose judge became registered on that entry (without an
+   * account, under the judge's email) only after submitting the review. They
+   * count, and organisers are told to check them.
+   */
+  lateConflictReviewKeys: string[];
 };
 
 /**
@@ -1765,9 +1931,9 @@ export async function judgeWorkOnSubmitted(client: Prisma.TransactionClient, eve
 }
 
 /** Submitted reviews of SUBMITTED projects with their scores (eligibility and conflicts still to apply). */
-async function submittedReviewScores(client: Prisma.TransactionClient, eventId: string): Promise<CountedReview[]> {
+async function submittedReviewScores(client: Prisma.TransactionClient, eventId: string): Promise<Array<CountedReview & { submittedAt: Date | null }>> {
   const pairs = await judgeWorkOnSubmitted(client, eventId, { withScores: true });
-  return pairs.filter((pair) => pair.submittedAt != null).map((pair) => ({ submissionId: pair.submissionId, judgeUserId: pair.judgeUserId, scores: pair.scores }));
+  return pairs.filter((pair) => pair.submittedAt != null).map((pair) => ({ submissionId: pair.submissionId, judgeUserId: pair.judgeUserId, scores: pair.scores, submittedAt: pair.submittedAt }));
 }
 
 export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization } = {}): Promise<JudgingResultsDto | null> {
@@ -1792,10 +1958,18 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   // checked in SQL above), by someone who can still judge this event, with no
   // conflict of interest now. A revoked JUDGE grant or a judge who later
   // registered on that entrant drops out of the score (their rows stay, for
-  // the organiser's record).
+  // the organiser's record), unless the conflict is only a registration
+  // without an account created after the review: that review keeps counting
+  // and is listed for the organisers.
+  const lateConflictReviewKeys: string[] = [];
   const submittedReviews = reviews.filter((review) => {
     const row = byId.get(review.submissionId);
-    return Boolean(row?.status === SubmissionStatus.SUBMITTED && eligibleIds.has(review.judgeUserId) && !hasConflictOfInterest(row, authorConflicts.get(review.judgeUserId)));
+    if (row?.status !== SubmissionStatus.SUBMITTED || !eligibleIds.has(review.judgeUserId)) return false;
+    const keys = authorConflicts.get(review.judgeUserId);
+    if (!hasConflictOfInterest(row, keys)) return true;
+    if (!reviewCountsDespiteConflict(row, keys, review.submittedAt)) return false;
+    lateConflictReviewKeys.push(`${review.submissionId}\u0000${review.judgeUserId}`);
+    return true;
   });
   // The saved method ranks, unless the caller names one (the Results CSV
   // passes the method the organiser's table is showing).
@@ -1823,7 +1997,7 @@ export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: 
   ];
 
   const countedReviewKeys = submittedReviews.map((review) => `${review.submissionId}\u0000${review.judgeUserId}`);
-  return { judgingStatus: event.judgingStatus, resultsPublishedAt: event.resultsPublishedAt, scoreNormalization: method, criteria, rows, countedReviewKeys };
+  return { judgingStatus: event.judgingStatus, resultsPublishedAt: event.resultsPublishedAt, scoreNormalization: method, criteria, rows, countedReviewKeys, lateConflictReviewKeys };
 }
 
 export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
@@ -1837,6 +2011,8 @@ export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
   scored: ResultsScoreFilter;
   /** Rows per score filter over the whole ranking (before the search), for the chips. */
   scoreCounts: Record<ResultsScoreFilter, number>;
+  /** Counted reviews whose judge was registered on the entry only after reviewing it (see `lateConflictReviewKeys`). */
+  lateConflictReviews: number;
 };
 
 /**
@@ -1859,6 +2035,7 @@ export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input
     rankedTotal: results.rows.length,
     scored,
     scoreCounts: countScoreFilters(results.rows),
+    lateConflictReviews: results.lateConflictReviewKeys.length,
   };
 }
 
@@ -1936,7 +2113,7 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
             teamId: true,
             rsvpId: true,
             assignments: { where: { judgeUserId: { in: [...counted] } }, select: { judgeUserId: true } },
-            reviews: { where: { judgeUserId: { in: [...counted] }, submittedAt: { not: null } }, select: { judgeUserId: true } },
+            reviews: { where: { judgeUserId: { in: [...counted] }, submittedAt: { not: null } }, select: { judgeUserId: true, submittedAt: true } },
           },
         });
   const formerNames =
@@ -1948,7 +2125,8 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
   const progress = (userId: string) => {
     const own = conflicted.filter((row) => hasConflictOfInterest(row, conflicts.get(userId)));
     const hidden = own.filter((row) => event.judgesSeeAll || row.assignments.some((assignment) => assignment.judgeUserId === userId)).length;
-    const hiddenReviews = own.filter((row) => row.reviews.some((review) => review.judgeUserId === userId)).length;
+    // A review written before the conflict appeared still counts (reviewCountsDespiteConflict).
+    const hiddenReviews = own.filter((row) => row.reviews.some((review) => review.judgeUserId === userId && !reviewCountsDespiteConflict(row, conflicts.get(userId), review.submittedAt))).length;
     return {
       visible: (event.judgesSeeAll ? submittedCount : assignedVisible.get(userId) ?? 0) - hidden,
       reviewsSubmitted: (reviewsCounted.get(userId) ?? 0) - hiddenReviews,

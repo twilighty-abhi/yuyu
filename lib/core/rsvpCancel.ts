@@ -10,6 +10,7 @@ import { RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
+import { competitionRecordRemovalRefusalTx } from "@/lib/core/submissionLifecycle";
 import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core/passMainEntry";
 
 export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
@@ -117,6 +118,11 @@ export async function cancelRsvpForUser(
     if (current.passId && current.eventId) {
       const blocking = await mainEntryCancelBlockTx(tx, { passId: current.passId, eventId: current.eventId });
       if (blocking) return { error: cancelActivitiesFirstMessage(blocking) };
+    }
+    if (current.eventId) {
+      // After judging starts, a cancellation must not erase a project in the competition (docs/HACKATHON.md).
+      const locked = await competitionRecordRemovalRefusalTx(tx, { eventId: current.eventId, teamId: current.teamId, rsvpId: current.id, leavingRsvpId: current.id });
+      if (locked) return { error: locked };
     }
     let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };

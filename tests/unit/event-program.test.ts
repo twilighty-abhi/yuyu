@@ -47,6 +47,34 @@ describe("effectiveEventProgram", () => {
     expect(result.find((item) => item.id === "workshop-two")?.effectiveStartDateTime.toISOString()).toBe("2030-01-01T11:00:00.000Z");
   });
 
+  it("lets a break absorb a delay instead of moving the rest of the day", () => {
+    const result = effectiveEventProgram([
+      session("before-lunch", "2027-03-01T11:00:00Z", "2027-03-01T12:00:00Z", 0, 10),
+      session("after-lunch", "2027-03-01T14:00:00Z", "2027-03-01T15:00:00Z", 1, 0),
+    ]);
+    expect(result.find((item) => item.id === "after-lunch")?.effectiveStartDateTime.toISOString()).toBe("2027-03-01T14:00:00.000Z");
+  });
+
+  it("does not carry the last overrun of day 1 into day 2", () => {
+    const result = effectiveEventProgram([
+      session("d1-am", "2027-03-01T09:00:00Z", "2027-03-01T10:00:00Z", 0, 0),
+      session("d1-pm", "2027-03-01T16:00:00Z", "2027-03-01T17:00:00Z", 1, 45),
+      session("d2-am", "2027-03-02T09:00:00Z", "2027-03-02T10:00:00Z", 2, 0),
+    ]);
+    const keynote = result.find((item) => item.id === "d2-am")!;
+    expect(keynote.effectiveStartDateTime.toISOString()).toBe("2027-03-02T09:00:00.000Z");
+    expect(keynote.cumulativeDelayMinutes).toBe(0);
+  });
+
+  it("carries only the part of a delay that a short break doesn't absorb", () => {
+    const result = effectiveEventProgram([
+      session("one", "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", 0, 30),
+      session("two", "2030-01-01T11:10:00Z", "2030-01-01T12:00:00Z", 1, 0),
+      session("three", "2030-01-01T12:00:00Z", "2030-01-01T13:00:00Z", 2, 0),
+    ]);
+    expect(result.map((item) => item.cumulativeDelayMinutes)).toEqual([0, 20, 20]);
+  });
+
   it("flags overlaps inside a track but permits parallel sessions across tracks", () => {
     const conflicts = conflictingTrackSessionIds([
       { ...session("main-one", "2030-01-01T10:00:00Z", "2030-01-01T11:00:00Z", 1, 0), trackId: "main" },

@@ -472,7 +472,7 @@ function AssignDialog({
   return (
     <Dialog open={submission !== null} onOpenChange={(next) => (!next ? onClose() : undefined)}>
       <DialogContent size="sm">
-        <DialogHeader title="Assign judges" description={submission ? `Who judges "${submission.title}". Judges registered on this entry can't be assigned.` : undefined} />
+        <DialogHeader title="Assign judges" description={submission ? `Who judges "${submission.title}". Judges registered on this entry can't be assigned. Unassigning a judge keeps a review they already submitted in the results; to exclude it, remove their Judge permission.` : undefined} />
         <DialogBody className="flex flex-col gap-3">
           {judges.length === 0 ? (
             <p className="text-body-ui text-ink-muted">No judges yet. Invite collaborators with the Judge permission in Settings.</p>

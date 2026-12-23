@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { effectiveSchedule } from "@/lib/schedule";
+import { effectiveSchedule, scheduleForOccurrence } from "@/lib/schedule";
 import { LiveSchedule } from "@/components/schedule/LiveSchedule";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
 import { accentStyle, INK_ACCENT } from "@/lib/theme/accent";
@@ -17,7 +17,9 @@ export default async function InstanceSchedulePage({ params }: { params: Promise
   if (!instance) notFound();
   const access = await resolvePublicEventAccess({ organisationId: org.id, eventSeriesId: instance.series.id, status: instance.series.status, privacyType: instance.series.privacyType });
   if (!access.allowed) notFound();
-  const items = effectiveSchedule(instance.series.scheduleItems).map((i) => ({ ...i, effectiveStart: i.effectiveStart.toISOString(), effectiveEnd: i.effectiveEnd.toISOString() }));
+  // Items are entered once for the series: shown at the same local times on this date, with only this date's live delays.
+  const occurrences = await prisma.eventInstance.findMany({ where: { eventSeriesId: instance.series.id }, select: { startDateTime: true } });
+  const items = effectiveSchedule(scheduleForOccurrence(instance.series.scheduleItems, instance, occurrences.map((o) => o.startDateTime), instance.series.timezone)).map((i) => ({ id: i.id, title: i.title, description: i.description, effectiveStart: i.effectiveStart.toISOString(), effectiveEnd: i.effectiveEnd.toISOString(), cumulativeDelayMinutes: i.cumulativeDelayMinutes }));
   return (
     <div style={accentStyle(INK_ACCENT)} className="yy-accent-scope mx-auto flex w-full max-w-[720px] flex-col gap-6">
       <Breadcrumb items={[{ label: org.name, href: `/${org.slug}` }, { label: instance.series.title, href: `/${org.slug}/i/${instance.id}` }, { label: "Running order" }]} />

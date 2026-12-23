@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Prisma, SubmissionStatus } from "@prisma/client";
+import { JudgingStatus, Prisma, SubmissionStatus } from "@prisma/client";
 import { z } from "zod";
 
 /**
@@ -51,6 +51,61 @@ export async function retireSoloSubmissionForTeamTx(
   }
   await tx.submissionLink.deleteMany({ where: { rsvpId: params.rsvpId } });
   return { ok: true };
+}
+
+/**
+ * Entrant-side removals that would delete a project in the competition
+ * record are refused once judging has started or results are published
+ * (docs/HACKATHON.md): a team disbanding, a solo entrant cancelling, or the
+ * last member of a team leaving. Deleting the project would cascade its
+ * scores, reviews and award places with no undo; organisers keep their own
+ * removal paths, which take an undo snapshot. A team member who isn't the
+ * last one can still leave: the team and its project stay.
+ *
+ * Call inside the removal's transaction, after the Event row lock. Returns the
+ * refusal message, or null when the removal may go ahead.
+ */
+export async function competitionRecordRemovalRefusalTx(
+  tx: Prisma.TransactionClient,
+  params: { eventId: string; teamId: string | null; rsvpId: string | null; leavingRsvpId?: string },
+): Promise<string | null> {
+  const event = await tx.event.findUnique({ where: { id: params.eventId }, select: { judgingStatus: true, resultsPublishedAt: true } });
+  if (!event || (event.judgingStatus === JudgingStatus.NOT_STARTED && !event.resultsPublishedAt)) return null;
+  if (params.teamId && params.leavingRsvpId) {
+    const others = await tx.rSVP.count({ where: { teamId: params.teamId, eventId: params.eventId, id: { not: params.leavingRsvpId } } });
+    if (others > 0) return null;
+  }
+  const entrant = params.teamId ? { teamId: params.teamId } : params.rsvpId ? { rsvpId: params.rsvpId } : null;
+  if (!entrant) return null;
+  const project = await tx.submission.findFirst({
+    where: { eventId: params.eventId, ...entrant, status: { in: [SubmissionStatus.SUBMITTED, SubmissionStatus.DISQUALIFIED] } },
+    select: { id: true },
+  });
+  return project ? "Judging has started and this entry's project is part of the competition, so it can't be removed now. Contact the organisers." : null;
+}
+
+/** Refusal for entrant-side roster changes and renames of a team in the competition. */
+export const TEAM_ENTRY_LOCKED = "Judging has started and this team's project is part of the competition, so the team can't be changed now. Contact the organisers.";
+
+/**
+ * Whether a team's entry is frozen for entrant-side changes: judging has
+ * started (or results are published) and the team has a project in the
+ * competition (`SUBMITTED` or `DISQUALIFIED`). Entrant-side roster additions
+ * (leader add, join link, joining with an existing registration, accepting
+ * an invitation or request) and renames are then refused: a judge's
+ * conflict of interest is matched by email (lib/core/judging.ts
+ * `conflictKeysFor`), so adding a judge's address after scoring would
+ * otherwise void their review, and the team name is what results and awards
+ * show. Organiser paths are unaffected. Call after the Event row lock.
+ */
+export async function teamEntryLockedTx(tx: Prisma.TransactionClient, params: { eventId: string; teamId: string }): Promise<boolean> {
+  const event = await tx.event.findUnique({ where: { id: params.eventId }, select: { judgingStatus: true, resultsPublishedAt: true } });
+  if (!event || (event.judgingStatus === JudgingStatus.NOT_STARTED && !event.resultsPublishedAt)) return false;
+  const project = await tx.submission.findFirst({
+    where: { eventId: params.eventId, teamId: params.teamId, status: { in: [SubmissionStatus.SUBMITTED, SubmissionStatus.DISQUALIFIED] } },
+    select: { id: true },
+  });
+  return project != null;
 }
 
 // ---------------------------------------------------------------------------

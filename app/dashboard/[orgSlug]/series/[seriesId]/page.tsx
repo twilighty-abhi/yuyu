@@ -72,6 +72,8 @@ export default async function SeriesManagePage({ params }: Props) {
   const now = new Date();
   const canDownloadReports = can.canDownloadReports;
   const finishedInstances = series.instances.filter((instance) => instance.endDateTime < now);
+  // Live delays apply to this date only (app/actions/schedule.ts setScheduleDelay).
+  const liveDate = await prisma.eventInstance.findFirst({ where: { eventSeriesId: series.id, endDateTime: { gt: now } }, orderBy: { startDateTime: "asc" }, select: { id: true, startDateTime: true } });
 
   return (
     <div className="flex flex-col gap-8">
@@ -108,7 +110,7 @@ export default async function SeriesManagePage({ params }: Props) {
       ) : null}
 
       {can.canManageSchedule ? (
-        <ScheduleManager organisationSlug={organisation.slug} eventSeriesId={series.id} items={series.scheduleItems.map((item) => ({ ...item, startDateTime: item.startDateTime.toISOString(), endDateTime: item.endDateTime.toISOString() }))} defaultDate={series.instances[0] ? eventDateInput(series.instances[0].startDateTime, series.timezone) : ""} />
+        <ScheduleManager organisationSlug={organisation.slug} eventSeriesId={series.id} timeZone={series.timezone} liveOccurrence={liveDate ? { id: liveDate.id, startDateTime: liveDate.startDateTime.toISOString() } : null} items={series.scheduleItems.map((item) => ({ ...item, startDateTime: item.startDateTime.toISOString(), endDateTime: item.endDateTime.toISOString() }))} defaultDate={series.instances[0] ? eventDateInput(series.instances[0].startDateTime, series.timezone) : ""} />
       ) : null}
 
       <section aria-labelledby="series-instances-title" className="flex flex-col gap-3">

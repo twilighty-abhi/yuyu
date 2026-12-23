@@ -3,6 +3,7 @@ import { ATTENDANCE_NOTE_MAX } from "@/lib/attendanceCheck";
 import { z } from "zod";
 import { isValidTimeZone, zonedInputToIso } from "@/lib/timeZone";
 import { isReservedEventSlug } from "@/lib/slug";
+import { isSupportedRecurrenceRule } from "@/lib/recurrence";
 import { isUploadedImageUrl } from "@/lib/uploadUrl";
 import { BROADCAST_DESIGN_IDS, DEFAULT_BROADCAST_DESIGN } from "@/lib/email/broadcastDesigns";
 import { BROADCAST_BODY_MAX, BROADCAST_STARTER_TEMPLATES, BROADCAST_SUBJECT_MAX } from "@/lib/broadcastTemplate";
@@ -673,7 +674,11 @@ export const createSeriesSchema = withZonedDateTimes(
         .trim()
         .min(1, "Recurrence rule is required")
         .max(2048)
-        .refine((value) => !/[\r\n]/.test(value), "Use a single RRULE line"),
+        .refine((value) => !/[\r\n]/.test(value), "Use a single RRULE line")
+        .refine(
+          isSupportedRecurrenceRule,
+          "Use FREQ=DAILY, WEEKLY, MONTHLY or YEARLY with INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS or WKST",
+        ),
       timezone: timeZoneSchema,
       capacity: z.preprocess((v) => {
         if (v === "" || v === null || v === undefined) return undefined;

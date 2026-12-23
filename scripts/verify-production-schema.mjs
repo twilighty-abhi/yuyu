@@ -239,6 +239,13 @@ try {
     ...(inviteConstraints.length > 0 ? [] : ["OrganisationInvite_token_hash_shape"]),
     ...(inviteIndexes.length > 0 ? [] : ["OrganisationInvite_tokenHash_key"]),
   );
+  // Per-occurrence series running-order delays (20270103000900_series_schedule_delay_occurrence).
+  const scheduleItemColumns = await prisma.$queryRaw`
+    SELECT column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'EventScheduleItem' AND column_name = 'delayInstanceId'
+  `;
+  if (scheduleItemColumns.length === 0) missing.push("EventScheduleItem.delayInstanceId");
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

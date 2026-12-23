@@ -4,7 +4,7 @@ import { EventPermission, JudgingStatus, Prisma, SubmissionStatus } from "@prism
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isOrgAdmin } from "@/lib/permissions";
-import { conflictKeysFor, judgeWorkOnSubmitted, listEligibleJudges, type ConflictKeys, type EligibleJudgeDto, type JudgingResult } from "@/lib/core/judging";
+import { conflictKeysFor, judgeWorkOnSubmitted, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingResult } from "@/lib/core/judging";
 import { entrantDisplayName } from "@/lib/judgingDto";
 import { judgeWeightedPercent } from "@/lib/judgingScore";
 import { pairKey, planAutoAssignment, type AssignmentPair, type AutoAssignMode } from "@/lib/judgingAssignment";
@@ -459,11 +459,17 @@ async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Prom
   // A pair counts only when the judge can still judge the event and has no conflict with that entrant.
   const valid = (judgeUserId: string, submissionId: string) =>
     projectById.has(submissionId) && judgeById.has(judgeUserId) && !conflicted.has(pairKey(judgeUserId, submissionId));
+  // A submitted review also counts when its conflict appeared only after it was written (as in loadJudgingResults).
+  const countedReview = (judgeUserId: string, submissionId: string, submittedAt: Date) => {
+    if (valid(judgeUserId, submissionId)) return true;
+    const project = projectById.get(submissionId);
+    return Boolean(project && judgeById.has(judgeUserId) && reviewCountsDespiteConflict(project, conflicts.get(judgeUserId), submittedAt));
+  };
 
   const submittedPairs = new Set<string>();
   const scoresByPair = new Map<string, ReadonlyMap<string, number>>();
   for (const pair of pairs) {
-    if (!pair.submittedAt || !valid(pair.judgeUserId, pair.submissionId)) continue;
+    if (!pair.submittedAt || !countedReview(pair.judgeUserId, pair.submissionId, pair.submittedAt)) continue;
     const key = pairKey(pair.judgeUserId, pair.submissionId);
     submittedPairs.add(key);
     scoresByPair.set(key, pair.scores);

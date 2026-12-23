@@ -870,16 +870,20 @@ model EventCollaboratorInvite {
 
 /// Agenda items retain their planned times; delay minutes cascade at display time.
 model EventScheduleItem {
-  id            String   @id @default(cuid())
-  eventSeriesId String
-  title         String
-  description   String   @default("")
-  startDateTime DateTime
-  endDateTime   DateTime
-  sortOrder     Int      @default(0)
-  delayMinutes  Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id              String   @id @default(cuid())
+  eventSeriesId   String
+  title           String
+  description     String   @default("")
+  startDateTime   DateTime
+  endDateTime     DateTime
+  sortOrder       Int      @default(0)
+  delayMinutes    Int      @default(0)
+  /// The occurrence (EventInstance id) `delayMinutes` was set for. Other
+  /// occurrences show planned times. No foreign key: a deleted occurrence
+  /// simply matches nothing.
+  delayInstanceId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   series EventSeries @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
 

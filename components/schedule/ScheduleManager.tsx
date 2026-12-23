@@ -7,29 +7,27 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/field";
+import { formatDayTime, formatTime } from "@/lib/format/datetime";
+import { zonedDatetimeLocalValue, zonedInputToIso } from "@/lib/timeZone";
 
-type ScheduleItem = { id: string; title: string; description: string; startDateTime: string; endDateTime: string; delayMinutes: number };
+type ScheduleItem = { id: string; title: string; description: string; startDateTime: string; endDateTime: string; delayMinutes: number; delayInstanceId?: string | null };
 
-function datetimeLocalValue(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function nextSessionTimes(items: ScheduleItem[], defaultDate: string) {
+function nextSessionTimes(items: ScheduleItem[], defaultDate: string, timeZone: string) {
   if (items.length === 0) return { start: defaultDate ? `${defaultDate}T09:00` : "", end: defaultDate ? `${defaultDate}T10:00` : "" };
-  let cumulativeDelay = 0;
-  let latestEnd = new Date(items[0]!.endDateTime);
-  for (const item of items) {
-    cumulativeDelay += item.delayMinutes;
-    latestEnd = new Date(item.endDateTime);
-  }
-  const start = new Date(latestEnd.getTime() + (cumulativeDelay + 5) * 60_000);
+  const latestEnd = new Date(items[items.length - 1]!.endDateTime);
+  const start = new Date(latestEnd.getTime() + 5 * 60_000);
   const end = new Date(start.getTime() + 60 * 60_000);
-  return { start: datetimeLocalValue(start), end: datetimeLocalValue(end) };
+  return { start: zonedDatetimeLocalValue(start, timeZone), end: zonedDatetimeLocalValue(end, timeZone) };
 }
 
-export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, items, defaultDate = "" }: { organisationSlug: string; eventId?: string; eventSeriesId?: string; items: Array<{ id: string; title: string; description: string; startDateTime: string; endDateTime: string; delayMinutes: number }>; defaultDate?: string }) {
-  const defaults = nextSessionTimes(items, defaultDate);
+/** Times are typed and shown in the series' time zone, whatever the browser's zone. */
+function addMinutesLocal(value: string, minutes: number, timeZone: string) {
+  const iso = zonedInputToIso(value, timeZone);
+  return iso ? zonedDatetimeLocalValue(new Date(new Date(iso).getTime() + minutes * 60_000), timeZone) : "";
+}
+
+export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, items, defaultDate = "", timeZone, liveOccurrence }: { organisationSlug: string; eventId?: string; eventSeriesId?: string; items: ScheduleItem[]; defaultDate?: string; timeZone: string; liveOccurrence: { id: string; startDateTime: string } | null }) {
+  const defaults = nextSessionTimes(items, defaultDate, timeZone);
   const router = useRouter(); const { showToast } = useToast(); const [pending, startTransition] = useTransition(); const [title, setTitle] = useState(""); const [start, setStart] = useState(defaults.start); const [end, setEnd] = useState(defaults.end);
   const target = { organisationSlug, eventId, eventSeriesId };
   return (
@@ -42,11 +40,10 @@ export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, item
             startTransition(async () => {
               const res = await saveScheduleItem({ ...target, title, startDateTime: start, endDateTime: end });
               if (!res.ok) return showToast(res.error, "error");
-              const nextStart = new Date(end);
-              nextStart.setMinutes(nextStart.getMinutes() + 5);
+              const nextStart = addMinutesLocal(end, 5, timeZone);
               setTitle("");
-              setStart(datetimeLocalValue(nextStart));
-              setEnd(datetimeLocalValue(new Date(nextStart.getTime() + 60 * 60_000)));
+              setStart(nextStart);
+              setEnd(nextStart ? addMinutesLocal(nextStart, 60, timeZone) : "");
               showToast("Schedule item added", "success");
               router.refresh();
             });
@@ -54,7 +51,7 @@ export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, item
         >
           <div>
             <h2 id="schedule-manager-title" className="text-h4 text-ink">Schedule</h2>
-            <p className="mt-1 text-body-ui text-ink-muted">New sessions begin five minutes after the previous session’s effective end time.</p>
+            <p className="mt-1 text-body-ui text-ink-muted">Enter times for one date of the series, in its time zone ({timeZone}). Every date shows the same local times. New sessions begin five minutes after the previous session ends. A delay you set applies to the next or current date only.</p>
           </div>
           <Field label="Session title" required>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -80,17 +77,20 @@ export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, item
             <li key={item.id} className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="font-semibold text-ink">{item.title}</p>
-                <p className="text-sm text-ink-muted">{new Date(item.startDateTime).toLocaleString()} – {new Date(item.endDateTime).toLocaleTimeString()}</p>
+                <p className="text-sm text-ink-muted">{formatDayTime(item.startDateTime, timeZone)} – {formatTime(item.endDateTime, timeZone)}</p>
               </div>
-              <Field label="Cascade delay (min)" className="sm:w-44">
+              {liveOccurrence ? (
+              <Field label={`Running late on ${formatDayTime(liveOccurrence.startDateTime, timeZone)} (min)`} className="sm:w-56">
                 <Input
                   type="number"
-                  defaultValue={item.delayMinutes}
+                  min={0}
+                  defaultValue={item.delayInstanceId === liveOccurrence.id ? item.delayMinutes : 0}
                   disabled={pending}
                   className="py-2"
                   onBlur={(e) => {
                     const delayMinutes = Number(e.target.value);
-                    if (!Number.isInteger(delayMinutes) || delayMinutes === item.delayMinutes) return;
+                    const current = item.delayInstanceId === liveOccurrence.id ? item.delayMinutes : 0;
+                    if (!Number.isInteger(delayMinutes) || delayMinutes < 0 || delayMinutes === current) return;
                     startTransition(async () => {
                       const res = await setScheduleDelay({ ...target, itemId: item.id, delayMinutes });
                       if (!res.ok) showToast(res.error, "error");
@@ -102,6 +102,7 @@ export function ScheduleManager({ organisationSlug, eventId, eventSeriesId, item
                   }}
                 />
               </Field>
+              ) : null}
             </li>
           ))}
         </ol>

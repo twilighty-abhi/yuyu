@@ -148,6 +148,8 @@ export type JudgingDashboardResultsPage = {
   scored: ResultsScoreFilter;
   /** Rows per score filter over the whole ranking, for the chips. */
   scoreCounts: Record<ResultsScoreFilter, number>;
+  /** Counted reviews whose judge was registered on the entry only after reviewing it. */
+  lateConflictReviews?: number;
 };
 
 /** A project the Awards winner picker offers (SUBMITTED only). */
@@ -286,6 +288,7 @@ export function toDashboardResultsPage(page: JudgingResultsPageDto): JudgingDash
     scoreNormalization: page.scoreNormalization,
     scored: page.scored,
     scoreCounts: { ...page.scoreCounts },
+    lateConflictReviews: page.lateConflictReviews,
   };
 }
 

@@ -100,6 +100,9 @@ const windowSettings = () => ({
   projectGalleryPublic: false,
 });
 
+/** Settings saved after judging has opened, which closed the window: the closing time stays in the past. */
+const closedWindowSettings = () => ({ ...windowSettings(), submissionsCloseAt: new Date(Date.now() - 60_000).toISOString() });
+
 async function openWindow(ctx: JudgingOrganiserContext, emails: { emailEntrantsOnResults?: boolean; emailSubmissionReceipts?: boolean } = {}) {
   const result = await updateJudgingSettings(ctx, { ...windowSettings(), ...emails });
   expect(result.ok).toBe(true);
@@ -213,7 +216,7 @@ describe.sequential("hackathon email toggles", () => {
   it("turning the switch on later and sending now emails each confirmed entrant member once, even with two concurrent sends", async () => {
     const { event, ctx, addresses } = await readyToPublish();
     expect(await publishResults(ctx)).toMatchObject({ ok: true, data: { queued: 0 } });
-    const turnOn = await updateJudgingSettings(ctx, { ...windowSettings(), emailEntrantsOnResults: true });
+    const turnOn = await updateJudgingSettings(ctx, { ...closedWindowSettings(), emailEntrantsOnResults: true });
     expect(turnOn).toMatchObject({ ok: true, data: { emailEntrantsOnResults: true, emailSubmissionReceipts: false } });
     const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: "JUDGING_SETTINGS_UPDATED", targetId: event.id }, orderBy: { createdAt: "desc" } });
     expect(audit.metadata).toMatchObject({ emailEntrantsOnResults: true, emailSubmissionReceipts: false, emailTogglesChanged: "emailEntrantsOnResults" });
@@ -255,7 +258,7 @@ describe.sequential("hackathon email toggles", () => {
     expect(await announcedTo(event.id)).toEqual([deliveredTo]);
 
     // Republish with the switch off: nothing queued, and the publication is not covered.
-    expect(await updateJudgingSettings(ctx, { ...windowSettings(), emailEntrantsOnResults: false })).toMatchObject({ ok: true });
+    expect(await updateJudgingSettings(ctx, { ...closedWindowSettings(), emailEntrantsOnResults: false })).toMatchObject({ ok: true });
     expect(await publishResults(ctx)).toMatchObject({ ok: true, data: { queued: 0, emailed: false } });
     const republished = await prisma.event.findUniqueOrThrow({ where: { id: event.id }, select: { resultsPublishedAt: true, resultsAnnouncedAt: true } });
     expect(republished.resultsAnnouncedAt!.getTime()).toBe(kept.resultsAnnouncedAt!.getTime());
@@ -266,7 +269,7 @@ describe.sequential("hackathon email toggles", () => {
     expect(await sendResultsAnnouncement(ctx)).toMatchObject({ ok: false });
 
     // Switch on: "Send results email now" is offered and reaches only the withdrawn entrants.
-    expect(await updateJudgingSettings(ctx, { ...windowSettings(), emailEntrantsOnResults: true })).toMatchObject({ ok: true });
+    expect(await updateJudgingSettings(ctx, { ...closedWindowSettings(), emailEntrantsOnResults: true })).toMatchObject({ ok: true });
     const setupOn = await loadJudgingSetup(ctx);
     expect(resultsAnnouncementState(setupOn!.settings)).toBe("ready");
     expect(await countResultsAnnouncementRecipients(ctx)).toBe(addresses.length - 1);
@@ -286,9 +289,9 @@ describe.sequential("hackathon email toggles", () => {
     expect(await publishResults(ctx)).toMatchObject({ ok: true, data: { queued: addresses.length } });
     await prisma.outboxMessage.updateMany({ where: announcementsFor(event.id), data: { status: "SENT", sentAt: new Date() } });
     expect(await unpublishResults(ctx)).toMatchObject({ ok: true });
-    expect(await updateJudgingSettings(ctx, { ...windowSettings(), emailEntrantsOnResults: false })).toMatchObject({ ok: true });
+    expect(await updateJudgingSettings(ctx, { ...closedWindowSettings(), emailEntrantsOnResults: false })).toMatchObject({ ok: true });
     expect(await publishResults(ctx)).toMatchObject({ ok: true, data: { queued: 0, emailed: false } });
-    expect(await updateJudgingSettings(ctx, { ...windowSettings(), emailEntrantsOnResults: true })).toMatchObject({ ok: true });
+    expect(await updateJudgingSettings(ctx, { ...closedWindowSettings(), emailEntrantsOnResults: true })).toMatchObject({ ok: true });
     expect(await countResultsAnnouncementRecipients(ctx)).toBe(0);
     expect(await sendResultsAnnouncement(ctx)).toMatchObject({ ok: true, data: { queued: 0, alreadyAnnounced: false } });
     expect(await prisma.outboxMessage.count({ where: announcementsFor(event.id) })).toBe(addresses.length);
@@ -369,9 +372,9 @@ describe.sequential("hackathon email toggles", () => {
 
     // The organiser can, through the same actions.
     identity.id = organiserId;
-    expect(await saveJudgingSettings({ ...scope, settings: { ...windowSettings(), emailEntrantsOnResults: false } })).toMatchObject({ ok: true });
+    expect(await saveJudgingSettings({ ...scope, settings: { ...closedWindowSettings(), emailEntrantsOnResults: false } })).toMatchObject({ ok: true });
     expect(await publishJudgingResults(scope)).toMatchObject({ ok: true, data: { queued: 0, emailed: false } });
-    expect(await saveJudgingSettings({ ...scope, settings: { ...windowSettings(), emailEntrantsOnResults: true } })).toMatchObject({ ok: true });
+    expect(await saveJudgingSettings({ ...scope, settings: { ...closedWindowSettings(), emailEntrantsOnResults: true } })).toMatchObject({ ok: true });
     expect(await sendResultsAnnouncementAction(scope)).toMatchObject({ ok: true, data: { queued: 3, alreadyAnnounced: false } });
     identity.id = "";
     expect(await prisma.outboxMessage.count({ where: announcementsFor(event.id) })).toBe(3);

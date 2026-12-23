@@ -14,8 +14,14 @@ import { RegistrationQuestions, focusQuestion, useRegistrationAnswers } from "@/
 import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/ChildrenFields";
+import { readVisitSource, visitKey } from "@/components/analytics/visitSource";
 
 type ChildTicket = { name: string; ticketToken: string | null };
+
+function visitPayload(orgSlug: string, eventSlug: string) {
+  const visit = readVisitSource(visitKey(orgSlug, eventSlug));
+  return visit ? { visit } : {};
+}
 
 async function postRsvp(body: unknown) {
   const res = await fetch("/api/rsvp", {
@@ -165,6 +171,8 @@ export function RsvpForm(props: {
         answers: questionsState.payload(),
         ...(teamIntent ? { team: teamIntent } : {}),
         ...childrenState.payload(),
+        // How this tab's visit began, so the registration is credited to it (docs/FEATURES.md, "Page visits").
+        ...(eventSlug && !eventInstanceId ? visitPayload(orgSlug, eventSlug) : {}),
       });
       if (!res.ok) setError(res.error);
       else {

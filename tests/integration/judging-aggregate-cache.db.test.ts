@@ -15,6 +15,7 @@ import {
   createJudgingCriterion,
   deleteJudgingCriterion,
   disqualifySubmission,
+  loadJudgeProgress,
   loadJudgingResults,
   loadJudgingResultsPage,
   loadPublicResults,
@@ -119,6 +120,8 @@ function expectOk(result: { ok: boolean; error?: string }) {
 }
 
 const row = async (ctx: JudgingOrganiserContext, submissionId: string) => (await loadJudgingResults(ctx))!.rows.find((entry) => entry.submissionId === submissionId);
+const judgeRow = async (ctx: JudgingOrganiserContext, userId: string) => (await loadJudgeProgress(ctx))?.find((entry) => entry.userId === userId);
+
 async function belowTarget(ctx: JudgingOrganiserContext, submissionId: string) {
   const result = await loadJudgingProgressPage(ctx, { section: "below-target", page: 1 });
   return result?.section === "below-target" ? result.page.rows.find((entry) => entry.submissionId === submissionId) : undefined;
@@ -175,8 +178,10 @@ describe.sequential("judging aggregate cache", () => {
       expect((await belowTarget(ctx, alpha.submissionId))?.inProgress).toBe(1);
 
       expect((await warm(() => row(ctx, alpha.submissionId)))?.judgesCounted).toBe(0);
+      expect((await warm(() => judgeRow(ctx, users.j1)))?.reviewsSubmitted).toBe(0);
       expectOk(await submitJudgeReview(judge, { submissionId: alpha.submissionId, comment: "", submit: true }));
       expect(await row(ctx, alpha.submissionId)).toMatchObject({ judgesCounted: 1, rawScore: 70 });
+      expect((await judgeRow(ctx, users.j1))?.reviewsSubmitted).toBe(1);
 
       // A changed score after submitting moves the ranking too.
       await warm(() => row(ctx, alpha.submissionId));
@@ -186,8 +191,10 @@ describe.sequential("judging aggregate cache", () => {
 
     it("assigning and unassigning a judge", async () => {
       expect((await warm(() => belowTarget(ctx, beta.submissionId)))?.assigned).toBe(0);
+      expect((await warm(() => judgeRow(ctx, users.j2)))?.assigned).toBe(0);
       expectOk(await assignJudge(ctx, { judgeUserId: users.j2, submissionId: beta.submissionId }));
       expect((await belowTarget(ctx, beta.submissionId))?.assigned).toBe(1);
+      expect((await judgeRow(ctx, users.j2))?.assigned).toBe(1);
       await warm(() => belowTarget(ctx, beta.submissionId));
       expectOk(await unassignJudge(ctx, { judgeUserId: users.j2, submissionId: beta.submissionId }));
       expect((await belowTarget(ctx, beta.submissionId))?.assigned).toBe(0);
@@ -280,8 +287,11 @@ describe.sequential("judging aggregate cache", () => {
 
     it("a judge's grant revoked, and given back", async () => {
       expect((await warm(() => row(ctx, alpha.submissionId)))?.judgesCounted).toBe(1);
+      expect((await warm(() => judgeRow(ctx, users.j1)))?.reviewsSubmitted).toBe(1);
       await prisma.eventCollaborator.deleteMany({ where: { eventId: open.id, userId: users.j1 } });
       expect((await row(ctx, alpha.submissionId))?.judgesCounted).toBe(0);
+      // A revoked judge stays listed for the record, with nothing counted.
+      expect(await judgeRow(ctx, users.j1)).toMatchObject({ reviewsSubmitted: 0, visible: 0 });
       await prisma.eventCollaborator.create({ data: { eventId: open.id, userId: users.j1, permissions: [EventPermission.JUDGE] } });
       expect((await row(ctx, alpha.submissionId))?.judgesCounted).toBe(1);
     });
@@ -360,6 +370,7 @@ describe.sequential("judging aggregate cache", () => {
       expect(await loadJudgingResults(forged)).toBeNull();
       expect(await loadJudgingResultsPage(forged)).toBeNull();
       expect(await loadJudgingProgress(forged)).toBeNull();
+      expect(await loadJudgeProgress(forged)).toBeNull();
       // Judges and plain members never get an organiser context.
       expect(await resolveJudgingOrganiser(users.j1, orgSlug, open.id)).toBeNull();
       expect(await resolveJudgingOrganiser(users.member, orgSlug, open.id)).toBeNull();

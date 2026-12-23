@@ -20,7 +20,7 @@ function dayLabel(day: string) {
 }
 
 function caption(scope: "event" | "group" | "organisation", withGroups: boolean) {
-  if (scope === "event") return "Visits to this event's public page and programme";
+  if (scope === "event") return "Visits to this event's public page, programme, speaker and session pages";
   if (scope === "group") return "Visits to this group's public registration page";
   return withGroups ? "Visits to these events' public pages and to their event groups' registration pages" : "Visits to these events' public pages";
 }

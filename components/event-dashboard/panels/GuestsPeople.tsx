@@ -30,7 +30,7 @@ import {
 } from "@/components/event-dashboard/guests/guestList";
 import { useDebouncedValue, useServerPages, type ServerPageResult } from "@/components/event-dashboard/guests/useServerPages";
 import { loadAttendeesPage } from "@/app/actions/guest-list";
-import { ATTENDEE_ATTENDANCE_FILTERS, attendeeViewSearchParams, groupAnswerParam, type AttendeeAttendanceFilter } from "@/lib/attendeeListQuery";
+import { ATTENDEE_ATTENDANCE_FILTERS, attendeeViewSearchParams, GROUP_ANSWER_PATTERN, groupAnswerParam, type AttendeeAttendanceFilter } from "@/lib/attendeeListQuery";
 import { ATTENDANCE_STATE_LABELS } from "@/lib/attendanceCheck";
 import { showingLabel } from "@/lib/keysetCursor";
 import type { AttendeeAttendanceCounts, AttendeeFilterCounts, AttendeesPage } from "@/lib/eventDashboard/attendees";
@@ -124,7 +124,8 @@ export function GuestsPeople({
   const checkInDays = initialPage.checkInDays ?? null;
   const [day, setDay] = useState(viewParam(fromUrl, "day"));
   const [answer, setAnswer] = useState(viewParam(fromUrl, "answer"));
-  const answerFilter = target.kind === "event" && groupChoiceQuestions.length > 0 ? answer : "";
+  // Only a well-formed `<fieldId>|<option>` is a filter; anything else (an old link) means any answer.
+  const answerFilter = target.kind === "event" && groupChoiceQuestions.length > 0 && GROUP_ANSWER_PATTERN.test(answer) ? answer : "";
   const { openTab } = useEventTabs();
   const [query, setQuery] = useState(viewParam(fromUrl, "q"));
   const [pending, startTransition] = useTransition();

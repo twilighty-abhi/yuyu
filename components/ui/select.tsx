@@ -4,6 +4,7 @@ import {
   Children,
   forwardRef,
   isValidElement,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -124,6 +125,10 @@ export const Dropdown = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLS
   ref,
 ) {
   const nativeRef = useRef<HTMLSelectElement>(null);
+  // The visible trigger takes `id` (labels point at it); the hidden select gets
+  // its own, so browsers don't flag a form field without an id or name.
+  // An id never changes what a form submits, unlike a made-up name.
+  const nativeId = useId();
   useImperativeHandle(ref, () => nativeRef.current as HTMLSelectElement);
   const options = collectOptions(children);
   const controlled = value !== undefined;
@@ -150,6 +155,7 @@ export const Dropdown = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLS
       <select
         ref={nativeRef}
         {...nativeRest}
+        id={nativeId}
         name={name}
         form={form}
         required={required}

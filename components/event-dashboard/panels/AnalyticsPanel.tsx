@@ -36,6 +36,7 @@ import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
 import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { StatusHistorySection } from "../analytics/StatusHistorySection";
+import { EmailReachCard } from "../analytics/EmailReachCard";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
 export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -168,6 +169,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
       )}
       <StatusHistorySection ctx={ctx} />
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
+      <EmailReachCard ctx={ctx} />
     </div>
   );
 }

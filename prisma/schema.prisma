@@ -767,6 +767,14 @@ model EventBroadcast {
   /// Visual design id from lib/email/broadcastDesigns.ts; content is the same for every design.
   design          String                    @default("classic")
   recipientCount  Int                       @default(0)
+  /// Delivery counts kept by the outbox worker (lib/outbox.ts): each queued
+  /// recipient adds one to exactly one of them, in the transaction that marks
+  /// its message sent, permanently failed, or dropped as no longer eligible
+  /// (skipped). 0 when sent; null for broadcasts sent before delivery was
+  /// counted (shown as "not tracked"). A CHECK keeps all three null or all set.
+  deliveredCount  Int?
+  failedCount     Int?
+  skippedCount    Int?
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast

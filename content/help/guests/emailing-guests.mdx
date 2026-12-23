@@ -75,6 +75,24 @@ Drafts are private: other organisers never see yours. Your draft is cleared once
 
 **Sent before** lists recent emails for this event, with their audience and how many people they went to. Choose **Reuse** to load one, with its design and audience, into the editor.
 
+## How far an email reached
+
+Each email in **Sent before** also shows:
+
+- **Delivered**: messages the mail server accepted.
+- **Failed**: messages the mail server still refused after every retry. This usually means the address doesn't exist.
+- **Skipped**: people who cancelled, left the audience you picked, or changed their email address before their message went out. They weren't emailed.
+- **Sending**: messages still waiting in the queue. A large audience takes a few minutes.
+- **Visits and sign-ups from this email's links**: visits to your event page or programme that started from a link in this email, and the registrations made during them. They update every minute.
+
+Emails sent before Yuyu counted delivery say "Delivery not tracked". The same numbers, added up, are on the [Analytics tab](/help/after/analytics#emails).
+
+### How visits are counted
+
+In the email Yuyu sends, links to your event page and programme (`{{eventUrl}}`, `{{scheduleUrl}}`, the **Open the event page** button, and `{{ticketLink}}` for people without a ticket) get a campaign label, for example `?utm_source=yuyu&utm_medium=email&utm_campaign=b-…`. The label is shown under each email in **Sent before**. When someone opens your event from that link, the visit is counted for that email, the same way as other [page visits](/help/after/analytics#page-visits).
+
+Ticket, pass and feedback links, links you typed yourself, and test emails never get a label. Yuyu doesn't track opens or clicks, and a visit is never tied to the person it was sent to.
+
 ## Test emails
 
 **Send a test to me** sends the current email to your own address, which must be verified. In a test, `{{ticketLink}}` opens your own ticket if you're going to the event, and otherwise the event page. Tests don't affect your draft.
@@ -83,7 +101,7 @@ Drafts are private: other organisers never see yours. Your draft is cleared once
 
 - For people who registered through an [event group](/help/events/event-groups), `{{name}}` is the person who made the booking and `{{ticketLink}}` opens their pass, because everyone in a booking shares one email.
 - Only guests who are going get a working ticket link. Everyone else's `{{ticketLink}}` and **View your ticket** button opens the event page.
-- If a guest's status changes before their email is delivered so they no longer match the audience, they're skipped.
+- If a guest's status changes before their email is delivered so they no longer match the audience, they're skipped, and counted as **Skipped** under the email.
 - If you send several emails in a short time, Yuyu asks you to wait before sending another.
 - Some emails go out without you doing anything, such as tickets and approval decisions. See [Automatic emails](/help/guests/automatic-emails).
 - If guests say an email never arrived, see [Common problems](/help/troubleshooting/common-problems).

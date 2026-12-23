@@ -216,6 +216,14 @@ one-person form above, unchanged.
   People can be added up to the limit and removed before registering.
 - The same name twice in one booking (ignoring case and spaces) is refused,
   as is a booking with more people than the limit.
+- **Size limits**: one booking creates at most 40 registrations (people ×
+  their events, `MAX_REGISTRATIONS_PER_BOOKING`) and one person chooses at
+  most 20 events (`MAX_EVENTS_PER_PERSON`; also the most the manage page
+  adds in one go). Both are refused before any lock with a message to book
+  the rest separately, so a public booking never holds its events' row locks
+  for long. Larger groups book in batches. The action also counts the
+  registrations a booking asks for against `groupBookingPlacesIp` (600 a
+  minute per client address).
 - With **Collect details for minors**, each person is asked separately;
   the consent is given once, by the contact, when anyone in the booking is a
   minor. A newly marked minor starts with the guardian details already typed
@@ -557,12 +565,24 @@ change on the same event. All of them lock the same `Event` row:
   `eventGroupId`.
 - Group question changes and reordering lock the `EventGroup` row.
 - Registering through a group, and adding events from the manage page, lock
-  every chosen `Event` row in one statement ordered by id, then count places
-  and create the registrations in the same transaction.
+  every chosen `Event` row in one statement ordered by id
+  (`FOR NO KEY UPDATE`: exclusive against every path above and walk-ins, but
+  not against a check-in's `FOR KEY SHARE`, so the door never waits for a
+  booking), count places once per event (two grouped counts), and create
+  all the registrations in one statement, in the same transaction. They
+  wait up to 10 s for a pool connection and answer "Registration is busy,
+  please try again" instead of an error when they can't get one
+  (`lib/transactionBusy.ts`).
+- Adding events from the manage page and cancelling a pass registration (the
+  manage page or the pass's ticket) lock the `Pass` row `FOR NO KEY UPDATE`
+  before reading what the pass holds, so "activities need main entry" is
+  checked and applied in one transaction (`lib/core/passMainEntry.ts`); the
+  ticket's own cancel refuses a main entry an activity still needs.
 - A walk-in scan locks the one `Event` row `FOR UPDATE`, counts places and
   creates and checks in the registration in the same transaction. Undoing a
   walk-in's check-in takes the `Event` row `FOR UPDATE` before anything else
-  (other check-ins and undos hold it `FOR SHARE`), because it deletes the
+  (other check-ins and undos hold it `FOR KEY SHARE`, which only settings
+  changes taking `FOR UPDATE` exclude), because it deletes the
   registration and may promote from the waitlist. Walk-in paths take no
   group lock.
 - Removing personal details locks the `EventGroup` row, then every member
@@ -616,13 +636,17 @@ Where it applies:
 | Check-in desk and mobile API scan/preview | `resolveRsvpForToken` in `lib/core/checkin.ts` |
 | PIN venue station | `previewToken` in `app/api/check-in/station/route.ts` |
 | Food, swag and other check-in lists | `checkInToListForUser` in `lib/core/checkinLists.ts` |
-| Offline roster | `downloadOfflineCheckInRosterForUser` adds `passScanCode` to pass registrations; `matchOfflineAttendee` in `lib/offline-checkin.client.ts` matches it |
+| Offline roster | `downloadOfflineCheckInRosterForUser` adds `passScanCodeHash` (SHA-256) to pass registrations (the raw `passScanCode` only in the mobile roster, deprecated); `matchOfflineAttendee` in `lib/offline-checkin.client.ts` matches the hash of the scan |
 | Printed badges | the desk result's `checkInQrToken` is the pass scan code for a pass registration (`badgeQrValue`) |
 
 Offline rosters saved before this change carry no pass codes (and no
 `version`); scanning a pass against one asks the operator to refresh the
 roster instead of saying the ticket is unknown. The mobile roster DTO gains
-an optional `passScanCode`, handled like `ticketToken`.
+an optional `passScanCode`, handled like `ticketToken`. Since roster version
+5 (mobile contract 1.4.0) rows carry `ticketTokenHash` and `passScanCodeHash`
+instead: the web desk receives only the hashes and hashes each scan with Web
+Crypto before matching; the mobile roster keeps the raw values, deprecated,
+until the Android release that matches hashes.
 
 Offline check-in: a cancelled registration is not in the offline roster, so
 a pass whose registration for this event was cancelled shows "This pass isn't

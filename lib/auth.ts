@@ -25,6 +25,11 @@ class MfaRequiredError extends CredentialsSignin {
   code = "mfa_required";
 }
 
+/** Only after a valid password: second-factor attempts are paused (lib/mfaLockout.ts). */
+class MfaLockedError extends CredentialsSignin {
+  code = "mfa_locked";
+}
+
 class EmailVerificationRequiredError extends CredentialsSignin {
   code = "email_verification_required";
 }
@@ -90,6 +95,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         if (result.reason === "rate_limited") throw new RateLimitedError();
         if (result.reason === "email_verification_required") throw new EmailVerificationRequiredError();
         if (result.reason === "mfa_required") throw new MfaRequiredError();
+        if (result.reason === "mfa_locked") throw new MfaLockedError();
         return null;
       },
     }),

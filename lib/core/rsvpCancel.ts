@@ -10,6 +10,7 @@ import { RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteOldestWaitlistedTx } from "@/lib/eventPlaces";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft } from "@/lib/teamUnits";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
+import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core/passMainEntry";
 
 export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
 
@@ -112,6 +113,11 @@ export async function cancelRsvpForUser(
     // decision and free the person's key for a new registration, so it stays;
     // organisers remove it from Guests (lib/core/rsvpAdmin.ts) if they want.
     if (current.status === RsvpStatus.REJECTED) return { error: DECLINED_REGISTRATION };
+    // An event-group pass: a main entry an activity still needs stays (docs/EVENT_GROUPS.md).
+    if (current.passId && current.eventId) {
+      const blocking = await mainEntryCancelBlockTx(tx, { passId: current.passId, eventId: current.eventId });
+      if (blocking) return { error: cancelActivitiesFirstMessage(blocking) };
+    }
     let promotedId: string | null = null;
     const snapshot: RsvpWebhookSnapshot = { id: current.id, eventId: current.eventId, eventInstanceId: current.eventInstanceId, userId: current.userId, guestName: current.guestName, createdAt: current.createdAt, checkedInAt: current.checkedInAt };
     await tx.rSVP.delete({ where: { id: current.id } });

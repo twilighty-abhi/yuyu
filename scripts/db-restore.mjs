@@ -1,12 +1,21 @@
-import { createBackup, databaseDetails, downloadBackup, isUnsafeRestoreDatabase, parseOptions, readVerifiedBackup, restoreArchive, runNpmScript } from "./db-backup-lib.mjs";
+import { commandLineSecretWarning, createBackup, databaseDetails, downloadBackup, installInterruptCleanup, isUnsafeRestoreDatabase, parseOptions, readVerifiedBackup, restoreArchive, runNpmScript } from "./db-backup-lib.mjs";
 import { rm } from "node:fs/promises";
+
+// Everything this command and the PostgreSQL tools create is readable by the
+// owner only, and the password file and the downloaded archive do not survive
+// Ctrl-C, `kill`, or a closed terminal.
+process.umask(0o077);
+installInterruptCleanup();
 
 /** Our own refusal text: safe to print, and says what to change. */
 class RestoreRefused extends Error {}
 
 let temporaryArchive;
+let decryptedArchive;
 try {
   const options = parseOptions(process.argv.slice(2));
+  const warning = commandLineSecretWarning(options);
+  if (warning) console.warn(warning);
   const database = databaseDetails();
   const hasFile = typeof options.file === "string";
   const hasS3 = typeof options["s3-key"] === "string";
@@ -16,7 +25,10 @@ try {
     throw new RestoreRefused("Restore refused: the target looks like a development, test, or local database. Through a local proxy or SSH tunnel to the production server, add --via-local-tunnel.");
   }
   const source = hasFile ? await readVerifiedBackup(options.file) : await downloadBackup(options["s3-key"], options);
-  temporaryArchive = hasS3 ? source.archive : undefined;
+  // A downloaded archive, and the decrypted copy of an encrypted one, are
+  // temporary; an archive named with --file stays where it is.
+  temporaryArchive = hasS3 ? (source.encryptedArchive ?? source.archive) : undefined;
+  if (source.decryptedCopy) decryptedArchive = source.archive;
   const safety = await createBackup({ purpose: "pre-restore-safety" });
   await restoreArchive(source.archive);
   await runNpmScript("db:status");
@@ -32,4 +44,5 @@ try {
     await rm(temporaryArchive, { force: true }).catch(() => undefined);
     await rm(`${temporaryArchive}.json`, { force: true }).catch(() => undefined);
   }
+  if (decryptedArchive) await rm(decryptedArchive, { force: true }).catch(() => undefined);
 }

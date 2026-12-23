@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -7,12 +8,12 @@ import { prisma } from "@/lib/db";
 import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanceCheck";
-import { getClientIpFromHeaders, checkRateLimitById, hasRateLimitRoom, recordRateLimitHit } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, checkRateLimitById, recordRateLimitHit, releaseRateLimitHit } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { maskNameForStation, maskOptionalEmail, maskRecentRowsForStation, stationDisplayName } from "@/lib/stationPrivacy";
 import { CHECK_IN_STATION_COOKIE, createCheckInStationProof, hasValidCheckInStationProof, isStationExpired, stationProofExpiresAt, verifyStationPin } from "@/lib/checkInStation";
-import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
+import { gateCheckInForStatus, parseCheckInPayload, type CheckInGate } from "@/lib/checkIn";
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
@@ -42,7 +43,21 @@ const bodySchema = z.object({
   if (value.action === "lookup" && !value.query) ctx.addIssue({ code: "custom", path: ["query"], message: "Search query is required." });
 });
 
-function failure(error = "Station access is unavailable.", status = 400) { return NextResponse.json({ ok: false, error }, { status }); }
+/** Both station limiters use one-minute windows; a 429 says when to try again. */
+function failure(error = "Station access is unavailable.", status = 400) { return NextResponse.json({ ok: false, error }, { status, headers: status === 429 ? { "Retry-After": "60", "Cache-Control": "no-store" } : undefined }); }
+const WRONG_PIN = "Unable to open this check-in station.";
+const NO_ACCESS = "Station access has expired.";
+const STATION_NO_OVERRIDE = "Guest is on the waitlist. This door station can't check in waitlisted guests; ask an organiser to check them in.";
+/**
+ * The station's waitlist override follows the organiser's "Door station can
+ * add walk-ins when full" switch (`stationCanOverrideCapacity`): without it a
+ * waitlisted guest is refused with no Override offered.
+ */
+function stationGate(status: StationRsvp["status"], force: boolean, canOverride: boolean): CheckInGate {
+  const gate = gateCheckInForStatus(status, canOverride && force);
+  if (!gate.ok && gate.needsForce && !canOverride) return { ok: false, reason: STATION_NO_OVERRIDE, needsForce: false, blocked: true };
+  return gate;
+}
 /**
  * Station privacy (lib/stationPrivacy.ts): full email only for a guest whose
  * ticket or pass this request scanned; everyone found by search or listed in
@@ -82,19 +97,81 @@ function stationBadgeQrValue(rsvp: StationRsvp, supplied: string | null): string
 /**
  * `shown` is the check-in the station reports: for events with per-day
  * check-in (docs/DAILY_CHECK_IN.md) today's, otherwise `RSVP.checkedInAt`.
- * `supplied` is the ticket code this request carried, if any.
+ * `supplied` is the ticket code this request carried, if any. Door details
+ * (the organiser's "show at check-in" answers) always; every other
+ * registration answer only for the guest this request scanned, never for
+ * one found by search or Recent.
  */
-function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, supplied: string | null, force = false) {
+function toData(rsvp: StationRsvp, shown: Date | null, day: CheckInDay | null, supplied: string | null, force = false, canOverride = false) {
   const scanned = wasScanned(rsvp, supplied);
-  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp, scanned), email: attendeeEmail(rsvp, scanned), status: rsvp.status, alreadyCheckedIn: Boolean(shown), checkedInAt: shown?.toISOString() ?? null, checkInQrToken: stationBadgeQrValue(rsvp, supplied), checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: getRegistrationDetails(rsvp.answers), teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), ...(day ? { checkInDay: day, firstCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null } : {}), gate: gateCheckInForStatus(rsvp.status, force) };
+  return { rsvpId: rsvp.id, displayName: attendeeLabel(rsvp, scanned), email: attendeeEmail(rsvp, scanned), status: rsvp.status, alreadyCheckedIn: Boolean(shown), checkedInAt: shown?.toISOString() ?? null, checkInQrToken: stationBadgeQrValue(rsvp, supplied), checkInDetails: getCheckInDetails(rsvp.answers), registrationDetails: scanned ? getRegistrationDetails(rsvp.answers) : [], teamName: rsvp.team?.name ?? null, attendance: stationAttendance(rsvp.attendanceCheck), ...(day ? { checkInDay: day, firstCheckedInAt: rsvp.checkedInAt?.toISOString() ?? null } : {}), gate: stationGate(rsvp.status, force, canOverride) };
+}
+
+/**
+ * Station search: names (contains), or one exact, whole email address. A
+ * part of an email never matches, so the masked emails the station shows
+ * can't be rebuilt one character at a time.
+ */
+function stationLookupWhere(query: string): Prisma.RSVPWhereInput[] {
+  if (query.includes("@")) {
+    const email = query.trim().toLowerCase();
+    return [{ guestEmail: { equals: email, mode: "insensitive" } }, { user: { email: { equals: email, mode: "insensitive" } } }];
+  }
+  return [{ guestName: { contains: query, mode: "insensitive" } }, { user: { name: { contains: query, mode: "insensitive" } } }];
 }
 
 const STATION_LOCKED_MESSAGE = "This check-in station is locked for up to an hour after too many wrong PINs. Devices that are already open keep working.";
 
+/**
+ * Wrong-PIN buckets are keyed by the PIN version, so an organiser's PIN
+ * rotation (audited, recent sign-in) reopens a locked station at once: the
+ * new PIN is unknown to whoever locked it.
+ */
+function pinFailureKey(event: { id: string; checkInStationSecretVersion: number }) {
+  return `event:${event.id}:v${event.checkInStationSecretVersion}`;
+}
+
+const PIN_ATTEMPTS_FROM_ADDRESS = "Too many wrong PINs from this network. Try again later, or ask an organiser to set a new PIN.";
+
+/**
+ * The limiters every unlock attempt passes, in the same order and with the
+ * same answers whether or not the station exists (`subject` is the event id,
+ * or a digest of the requested slugs when there is no station):
+ * - `checkinStationUnlockIp`: unlock attempts per client address across all
+ *   events, which bounds the bcrypt work one address can cause;
+ * - `checkinStationPin`: attempts per address and event, per minute;
+ * - the two wrong-PIN caps for this PIN version, per address (below the event
+ *   ceiling, so one address can never lock the station) and per event from all
+ *   addresses together, each reserved atomically before the PIN is compared
+ *   (parallel guesses can't overshoot) and given back by `release` when the
+ *   PIN is right.
+ * Returns the refusal, or the reservation.
+ */
+async function reservePinAttempt(ip: string, subject: string, failureKey: string): Promise<NextResponse | { eventCount: number; eventMax: number; release: () => Promise<void> }> {
+  if (!(await checkRateLimitById("checkinStationUnlockIp", `ip:${ip}`))) return failure("Too many attempts. Please try again shortly.", 429);
+  if (!(await checkRateLimitById("checkinStationPin", `ip:${ip}:event:${subject}`))) return failure("Too many attempts. Please try again shortly.", 429);
+  const ipFailureKey = `ip:${ip}:${failureKey}`;
+  const [eventHit, ipHit] = await Promise.all([recordRateLimitHit("checkinStationPinFailures", failureKey), recordRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]);
+  if (!eventHit || eventHit.count > eventHit.max) {
+    if (ipHit) await releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey);
+    return failure(STATION_LOCKED_MESSAGE, 429);
+  }
+  if (!ipHit || ipHit.count > ipHit.max) {
+    await releaseRateLimitHit("checkinStationPinFailures", failureKey);
+    return failure(PIN_ATTEMPTS_FROM_ADDRESS, 429);
+  }
+  return {
+    eventCount: eventHit.count,
+    eventMax: eventHit.max,
+    release: async () => { await Promise.all([releaseRateLimitHit("checkinStationPinFailures", failureKey), releaseRateLimitHit("checkinStationPinIpFailures", ipFailureKey)]); },
+  };
+}
+
 /** The moment an event's station locks: an audit record for the organisation and a warning for the operator. */
-async function reportStationLocked(event: { id: string; organisationId: string }) {
+async function reportStationLocked(event: { id: string; organisationId: string; checkInStationSecretVersion: number }) {
   try {
-    await recordAuditEvent({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: event.organisationId, targetType: "Event", targetId: event.id });
+    // `version` lets the Check-in tab say "rotate the PIN to reopen" only while this PIN is the one locked.
+    await recordAuditEvent({ action: "CHECK_IN_STATION_PIN_LOCKED", organisationId: event.organisationId, targetType: "Event", targetId: event.id, metadata: { version: event.checkInStationSecretVersion } });
   } catch {
     console.warn("[check-in station] could not record the PIN lock");
   }
@@ -111,20 +188,32 @@ export async function POST(request: Request) {
   if ("tooLarge" in body) return failure("Request is too large.", 413);
   try { input = bodySchema.parse("value" in body ? body.value : undefined); } catch { return failure("Invalid request."); }
   const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
-  // Off, or switched off automatically 7 days after the event ended: the same answer.
-  if (!event || !event.checkInStationPinHash || isStationExpired(event)) return failure();
+  const ip = getClientIpFromHeaders(request.headers);
+  // No station: unknown event, station off, switched off automatically 7
+  // days after the event ended, or an event that isn't published (draft,
+  // offline or cancelled). Answered exactly like a wrong PIN or a missing
+  // proof: the same limiters, keyed the same way (by a digest of the
+  // requested slugs instead of the event id), and one bcrypt comparison, so
+  // a caller can't tell which events have a station.
+  if (!event || !event.checkInStationPinHash || event.status !== "PUBLISHED" || isStationExpired(event)) {
+    if (input.action !== "unlock") return failure(NO_ACCESS, 401);
+    const subject = `s${createHash("sha256").update(`${input.organisationSlug}/${input.eventSlug}`).digest("hex").slice(0, 24)}`;
+    const attempt = await reservePinAttempt(ip, subject, `event:${subject}:v0`);
+    if (attempt instanceof NextResponse) return attempt;
+    await verifyStationPin(input.pin ?? "", null);
+    return failure(WRONG_PIN, 401);
+  }
   if (input.action === "unlock") {
-    const allowed = await checkRateLimitById("checkinStationPin", `ip:${getClientIpFromHeaders(request.headers)}:event:${event.id}`);
-    if (!allowed) return failure("Too many attempts. Please try again shortly.", 429);
-    // Wrong PINs per event from all addresses together: checked before the PIN
-    // and counted only when it is wrong. Devices already unlocked keep working.
-    const failureKey = `event:${event.id}`;
-    if (!(await hasRateLimitRoom("checkinStationPinFailures", failureKey))) return failure(STATION_LOCKED_MESSAGE, 429);
+    const attempt = await reservePinAttempt(ip, event.id, pinFailureKey(event));
+    if (attempt instanceof NextResponse) return attempt;
     if (!input.pin || !(await verifyStationPin(input.pin, event.checkInStationPinHash))) {
-      const hit = await recordRateLimitHit("checkinStationPinFailures", failureKey);
-      if (hit && hit.count === hit.max) await reportStationLocked(event);
-      return failure("Unable to open this check-in station.", 401);
+      if (attempt.eventCount === attempt.eventMax) await reportStationLocked(event);
+      return failure(WRONG_PIN, 401);
     }
+    await attempt.release();
+    // A station has no user: the unlock is audited for the event (no PIN, no
+    // address) before the proof is handed out.
+    await recordAuditEvent({ action: "CHECK_IN_STATION_UNLOCKED", organisationId: event.organisationId, targetType: "Event", targetId: event.id });
     // No opening hours: the PIN works whenever the station is on.
     const now = Date.now();
     const proof = createCheckInStationProof(event.id, event.checkInStationSecretVersion, now);
@@ -138,7 +227,7 @@ export async function POST(request: Request) {
   // Match the same cookie-selection behavior used by the server-rendered
   // station page rather than manually parsing a duplicate-cookie header.
   const proof = (await cookies()).get(CHECK_IN_STATION_COOKIE)?.value;
-  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return failure("Station access has expired.", 401);
+  if (!hasValidCheckInStationProof(proof, event.id, event.checkInStationSecretVersion)) return failure(NO_ACCESS, 401);
   // Per unlocked device, not per venue IP (docs/SECURITY.md). The proof is
   // valid for this event, so its device key is too.
   const signed = readSignedStationProof(proof);
@@ -178,7 +267,7 @@ export async function POST(request: Request) {
       case "closed": return failure(WALK_IN_CLOSED, 409);
       case "settings-changed": return failure(CHECK_IN_SETTINGS_CHANGED, 409);
       case "ineligible": {
-        const gate = gateCheckInForStatus(outcome.status, false);
+        const gate = stationGate(outcome.status, false, event.stationCanOverrideCapacity);
         return failure(gate.ok ? "Check-in could not be completed." : gate.reason, 409);
       }
     }
@@ -213,7 +302,7 @@ export async function POST(request: Request) {
     rsvp = await prisma.rSVP.findFirst({ where: { id: input.rsvpId, eventId: event.id }, include: rsvpInclude });
   }
   if (input.action === "lookup") {
-    const rows = await prisma.rSVP.findMany({ where: { eventId: event.id, OR: [{ guestName: { contains: input.query!, mode: "insensitive" } }, { guestEmail: { contains: input.query!, mode: "insensitive" } }, { user: { name: { contains: input.query!, mode: "insensitive" } } }, { user: { email: { contains: input.query!, mode: "insensitive" } } }] }, take: 12, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } } } });
+    const rows = await prisma.rSVP.findMany({ where: { eventId: event.id, OR: stationLookupWhere(input.query!) }, take: 12, orderBy: { createdAt: "desc" }, include: { user: { select: { name: true, email: true } }, team: { select: { name: true } }, attendanceCheck: { select: { response: true } } } });
     const dayTimes = day ? await dayCheckInTimes(event.id, rows.map((r) => r.id), day.date) : null;
     return NextResponse.json({ ok: true, data: { rows: rows.map((r) => ({ rsvpId: r.id, displayName: attendeeLabel(r), email: attendeeEmail(r), status: r.status, checkedInAt: (dayTimes ? dayTimes.get(r.id) ?? null : r.checkedInAt)?.toISOString() ?? null, teamName: r.team?.name ?? null, attendance: stationAttendance(r.attendanceCheck) })) } });
   }
@@ -260,7 +349,9 @@ export async function POST(request: Request) {
   }
   const shown = await dayCheckInTime(event.id, rsvp, day);
   // Event-group activities: one boolean about today's main entry, nothing else about other events.
-  const data = { ...toData(rsvp, shown, day, supplied, Boolean(input.force)), ...(await mainEntryNoteFields(event, rsvp.passId)) };
+  // The waitlist override only with the organiser's station override switch.
+  const force = Boolean(input.force) && event.stationCanOverrideCapacity;
+  const data = { ...toData(rsvp, shown, day, supplied, force, event.stationCanOverrideCapacity), ...(await mainEntryNoteFields(event, rsvp.passId)) };
   if (input.action.startsWith("preview")) {
     // A waitlisted pass at an event that takes walk-ins: the station can confirm them at the door.
     const walkInPromotion = input.action === "previewToken" && rsvp.status === "WAITLISTED" && rsvp.pass && event.stationCanAdmitWalkIns ? await previewWalkIn(event, rsvp.pass.scanCode, { kind: "station" }) : null;
@@ -274,7 +365,7 @@ export async function POST(request: Request) {
   if (!gate.ok) return NextResponse.json({ ok: false, error: gate.reason, needsForce: !gate.blocked });
   if (!shown) {
     const now = new Date();
-    const updated = await commitCheckInProjection({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", checkedInAt: now, force: Boolean(input.force), day: day?.date ?? null });
+    const updated = await commitCheckInProjection({ rsvpId: rsvp.id, actorUserId: null, source: "venue-station", checkedInAt: now, force, day: day?.date ?? null });
     if (updated.state === "checked-in") {
       data.checkedInAt = updated.checkedInAt.toISOString(); data.alreadyCheckedIn = false;
       if (day && !data.firstCheckedInAt) data.firstCheckedInAt = data.checkedInAt;
@@ -283,7 +374,7 @@ export async function POST(request: Request) {
       if (updated.state === "missing") return failure("RSVP not found.", 404);
       if (updated.state === "settings-changed") return failure(CHECK_IN_SETTINGS_CHANGED, 409);
       if (updated.state === "ineligible") {
-        const currentGate = gateCheckInForStatus(updated.status, Boolean(input.force));
+        const currentGate = stationGate(updated.status, force, event.stationCanOverrideCapacity);
         return failure(currentGate.ok ? "Check-in could not be completed." : currentGate.reason, 409);
       }
       data.checkedInAt = updated.checkedInAt.toISOString(); data.alreadyCheckedIn = true;

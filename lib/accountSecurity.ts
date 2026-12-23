@@ -8,10 +8,13 @@
 export const SECURITY_ACTIVITY_LABELS = {
   MFA_ENABLED: "Two-step verification turned on",
   MFA_DISABLED: "Two-step verification turned off",
+  MFA_CHALLENGE_LOCKED: "Code entry paused after repeated incorrect codes",
   ACCOUNT_PASSWORD_ADDED: "Password added",
   ACCOUNT_PASSWORD_CHANGED: "Password changed",
   ACCOUNT_PASSWORD_RESET: "Password reset by email link",
   SESSIONS_REVOKED: "Signed out everywhere",
+  MFA_RECOVERY_CODE_USED: "Recovery code used",
+  MFA_RECOVERY_CODES_REGENERATED: "Recovery codes replaced",
   GOOGLE_ACCOUNT_LINKED: "Google sign-in linked",
 } as const satisfies Record<string, string>;
 

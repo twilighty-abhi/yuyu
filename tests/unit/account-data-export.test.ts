@@ -178,6 +178,7 @@ describe("account data export: event-group bookings", () => {
         answers: [{ question: "T-shirt size", answer: "M" }],
         events: [{ event: "Day one", startsAt: "2030-03-01T09:00:00.000Z", status: "CONFIRMED", checkedInAt: null }],
       }],
+      contactIsYou: true,
     }]);
     const json = JSON.stringify(data);
     for (const value of Object.values(passSecrets)) expect(json).not.toContain(value);
@@ -215,6 +216,29 @@ describe("account data export: event-group bookings", () => {
     }]);
   });
 
+  it("leaves out later per-event state of a booking made for someone else's email", () => {
+    const source = pollutedSource();
+    (source as unknown as { passBookings: unknown }).passBookings = [{
+      contactName: "Grace Hopper",
+      contactEmail: "grace@example.test",
+      createdAt: new Date("2030-02-10T00:00:00Z"),
+      guardianConsentAt: null,
+      eventGroup: { title: "Science Weekend", organisation: { name: "Analytical Society" } },
+      answers: [],
+      passes: [{
+        id: "pass_1",
+        name: "Grace Hopper",
+        isMinor: false,
+        guardianName: null,
+        guardianPhone: null,
+        rsvps: [{ status: "CANCELLED", checkedInAt: new Date("2030-03-01T09:30:00Z"), event: { title: "Added later", startDateTime: new Date("2030-03-01T09:00:00Z") } }],
+      }],
+    }];
+    const [booking] = buildAccountDataExport(source, new Date("2030-04-01T00:00:00Z")).eventGroupBookings;
+    expect(booking).toMatchObject({ contactEmail: "grace@example.test", contactIsYou: false, people: [{ name: "Grace Hopper", events: [] }] });
+    expect(JSON.stringify(booking)).not.toContain("Added later");
+  });
+
   it("is an empty list for older sources without bookings", () => {
     expect(buildAccountDataExport(pollutedSource()).eventGroupBookings).toEqual([]);
   });
@@ -250,6 +274,12 @@ describe("account data export route", () => {
     expect(mocks.rateLimit).toHaveBeenCalledWith("dataExport", "user:user_1");
     expect(mocks.rsvps).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  it("also exports bookings whose contact email is the user's verified email", async () => {
+    mocks.user.mockResolvedValue({ name: "Ada", email: "Ada@Example.test", emailVerified: new Date("2030-01-01T00:00:00Z"), createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
+    expect((await GET()).status).toBe(200);
+    expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { contactEmail: "ada@example.test" }] });
   });
 
   it("queries only the session user's rows and returns an audited, private attachment", async () => {

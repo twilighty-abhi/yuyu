@@ -25,6 +25,7 @@ import { countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { generateTeamManageToken, generateTeamToken } from "@/lib/teamToken";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
+import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 import { groupPagePath } from "@/lib/passTokens";
 import {
   isValidInternationalPhone,
@@ -350,6 +351,11 @@ async function reserveRsvp(params: {
     }
     await params.afterCreate?.(tx, rsvp.id);
     return { ...rsvp, status, teamId: team?.id ?? null, created: true as const };
+  }, CAPACITY_TRANSACTION_OPTIONS).catch((error: unknown) => {
+    // A burst of sign-ups queues on the event row lock; one that cannot get a
+    // connection or finish in time gets a "try again", never a server error.
+    if (isTransactionBusyError(error)) throw new RegistrationRuleError(REGISTRATION_BUSY_MESSAGE);
+    throw error;
   });
   if (reservation.created) emitWebhookEvent({ type: "registration.created", rsvpId: reservation.id });
   return reservation;
@@ -1114,6 +1120,7 @@ async function submitInstanceRsvp(params: {
     };
   } catch (e: unknown) {
     if (isRsvpTargetClosedError(e)) return { ok: false, error: EVENT_NOT_OPEN };
+    if (e instanceof RegistrationRuleError) return registrationRuleFailure(e);
     // Only a signed-in caller is told about their own registration; a guest's
     // address is checked under the lock and answered as new (reserveRsvp).
     if (

@@ -96,9 +96,16 @@ export async function hashStationPin(pin: string) {
   return bcrypt.hash(pin, 12);
 }
 
+/** A fixed, non-secret bcrypt hash (cost 12, like real PIN hashes) for stations without a PIN. */
+const NO_STATION_PIN_HASH = "$2b$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW";
+
+/**
+ * Always performs one bcrypt comparison, also when there is no station, so
+ * the time an unlock attempt takes does not show whether a station is on.
+ */
 export async function verifyStationPin(pin: string, hash: string | null) {
-  if (!hash) return false;
-  return bcrypt.compare(pin, hash);
+  const matches = await bcrypt.compare(pin, hash ?? NO_STATION_PIN_HASH);
+  return Boolean(hash) && matches;
 }
 
 /** Encrypt separately from MFA values; only organisation admins may decrypt it. */

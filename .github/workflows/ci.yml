@@ -5,20 +5,39 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+# No token permissions by default; each job asks for what it needs.
+permissions: {}
+
+# A new push to a pull request cancels the run for the previous push. Runs for
+# pushes to main are keyed by commit, so they are never cancelled or queued.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 jobs:
   quality:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Third-party actions are pinned to a full commit SHA; the comment names
+      # the release the SHA belongs to. Update both together.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
+      # A new migration must sort after every migration on the base branch,
+      # or fresh and upgraded databases apply them in different orders.
+      - name: New migrations sort after the existing ones
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          node scripts/check-migration-order.mjs "origin/${BASE_REF}"
       - run: npx prisma validate
         env:
           # Prisma resolves datasource URLs while validating the schema, even
@@ -36,6 +55,8 @@ jobs:
   migration-integrity:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     services:
       postgres:
         image: postgres:16-alpine
@@ -50,10 +71,10 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run db:deploy

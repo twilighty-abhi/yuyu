@@ -37,10 +37,13 @@ import {
   type WalkInPreviewData,
   type WalkInResultData,
 } from "@/app/actions/checkin";
-import { gateCheckInForStatus, parseCheckInPayload } from "@/lib/checkIn";
+import { gateCheckInForStatus, OFFLINE_SYNC_RATE_LIMITED, parseCheckInPayload } from "@/lib/checkIn";
 import {
   getOfflineRoster,
+  hashOfflineCode,
   matchOfflineAttendee,
+  offlineBadgeQr,
+  purgeExpiredOfflineRosters,
   OFFLINE_ROSTER_VERSION,
   getPendingOfflineCheckIns,
   queueOfflineCheckIn,
@@ -83,6 +86,8 @@ import {
 } from "@/components/checkin/fastScan";
 
 /** Shown when the PIN station has no ticket code to print for a guest found by search. */
+/** Offline check-ins sent per sync call; each counts against the operator's check-in rate limit. */
+const OFFLINE_SYNC_BATCH = 200;
 const STATION_NO_BADGE_HINT = "ID cards print only for guests whose ticket was scanned. Scan their ticket QR to print one.";
 
 export type CheckInRecentRow = {
@@ -212,10 +217,13 @@ export function EventCheckInClient(props: {
    * a scan never adds anyone. The server decides again on every scan.
    */
   walkIns?: { canOverride: boolean } | null;
+  /** Station only: whether this door station may check in waitlisted guests (the organiser's station override switch). */
+  stationCanOverride?: boolean;
   /** The event's capacity, for the fast scan count ("18 of 20") at events that take walk-ins. */
   capacity?: number | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false } = props;
+  const showOverride = !stationMode || stationCanOverride;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
   const selectedDate = !stationMode && checkInDay ? checkInDay.date : null;
@@ -275,6 +283,8 @@ export function EventCheckInClient(props: {
 
   const refreshOfflineState = useCallback(async () => {
     if (stationMode) return;
+    // Rosters of other events left on this device past their 24 hours go too.
+    await purgeExpiredOfflineRosters().catch(() => undefined);
     const [roster, pendingCheckIns] = await Promise.all([
       getOfflineRoster(eventId),
       getPendingOfflineCheckIns(eventId),
@@ -326,8 +336,8 @@ export function EventCheckInClient(props: {
         eventId,
         ...res.data!,
         version: OFFLINE_ROSTER_VERSION,
-        // Attendee data and bearer ticket tokens must not persist on a shared
-        // device beyond the event-day operational window.
+        // Attendee data must not persist on a shared device beyond the
+        // event-day operational window (rows hold token hashes, not tokens).
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
       };
       await saveOfflineRoster(roster);
@@ -342,7 +352,8 @@ export function EventCheckInClient(props: {
         showToast("You are offline. Check-ins will sync when connected.", "warning");
         return;
       }
-      const pendingCheckIns = await getPendingOfflineCheckIns(eventId);
+      // Batches the server takes in one go; the rest follow on the next sync.
+      const pendingCheckIns = (await getPendingOfflineCheckIns(eventId)).slice(0, OFFLINE_SYNC_BATCH);
       if (pendingCheckIns.length === 0) return;
       const res = await syncOfflineCheckIns({
         organisationSlug,
@@ -356,8 +367,12 @@ export function EventCheckInClient(props: {
       await removeQueuedOfflineCheckIns(completedOfflineQueueIds(pendingCheckIns, res.data!));
       await refreshOfflineState();
       router.refresh();
-      if (res.data!.failed.length > 0) {
-        showToast(`${res.data!.failed.length} check-in${res.data!.failed.length === 1 ? "" : "s"} need attention.`, "warning");
+      const waiting = res.data!.failed.filter((item) => item.error === OFFLINE_SYNC_RATE_LIMITED).length;
+      const attention = res.data!.failed.length - waiting;
+      if (attention > 0) {
+        showToast(`${attention} check-in${attention === 1 ? "" : "s"} need attention.`, "warning");
+      } else if (waiting > 0) {
+        showToast(`${waiting} check-in${waiting === 1 ? "" : "s"} will sync in a minute.`, "info");
       } else {
         showToast("Offline check-ins synced.", "success");
       }
@@ -404,7 +419,7 @@ export function EventCheckInClient(props: {
    * badge, sound and toast to the caller. Resolves "queued", or "already"
    * when this device already holds one.
    */
-  const queueLocalCheckIn = useCallback(async (attendee: OfflineAttendee, options: { quiet?: boolean; force?: boolean } = {}): Promise<"queued" | "already" | "none"> => {
+  const queueLocalCheckIn = useCallback(async (attendee: OfflineAttendee, options: { quiet?: boolean; force?: boolean; qrToken?: string | null } = {}): Promise<"queued" | "already" | "none"> => {
     const checkedInAt = new Date().toISOString();
     const roster = await getOfflineRoster(eventId);
     if (!roster) {
@@ -429,7 +444,7 @@ export function EventCheckInClient(props: {
       status: attendee.status,
       alreadyCheckedIn: false,
       checkedInAt,
-      checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
+      checkInQrToken: options.qrToken !== undefined ? options.qrToken : offlineBadgeQr(attendee, null),
       checkInDetails: attendee.checkInDetails ?? [],
       registrationDetails: attendee.registrationDetails ?? [],
       teamName: attendee.teamName ?? null,
@@ -444,7 +459,7 @@ export function EventCheckInClient(props: {
       status: attendee.status,
       alreadyCheckedIn: false,
       checkedInAt,
-      checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
+      checkInQrToken: options.qrToken !== undefined ? options.qrToken : offlineBadgeQr(attendee, null),
       checkInDetails: attendee.checkInDetails ?? [],
       registrationDetails: attendee.registrationDetails ?? [],
       teamName: attendee.teamName ?? null,
@@ -466,7 +481,7 @@ export function EventCheckInClient(props: {
             return;
           }
           const token = parseCheckInPayload(text);
-          const match = matchOfflineAttendee(roster, token);
+          const match = matchOfflineAttendee(roster, token, await hashOfflineCode(token));
           if (match.kind !== "found") {
             showToast(
               match.kind === "stale-roster"
@@ -492,7 +507,7 @@ export function EventCheckInClient(props: {
             alreadyCheckedIn: Boolean(dayCheckedInAt),
             checkedInAt: dayCheckedInAt,
             ...(day ? { checkInDay: day } : {}),
-            checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
+            checkInQrToken: offlineBadgeQr(attendee, token),
             checkInDetails: attendee.checkInDetails ?? [],
             registrationDetails: attendee.registrationDetails ?? [],
             teamName: attendee.teamName ?? null,
@@ -642,7 +657,7 @@ export function EventCheckInClient(props: {
   const fastScanOffline = useCallback(async (token: string): Promise<FastScanResult> => {
     const roster = await getOfflineRoster(eventId);
     if (!roster) return { outcome: "error", name: null, detail: "No offline list on this device. Connect and select Make available offline.", rsvpId: null };
-    const match = matchOfflineAttendee(roster, token);
+    const match = matchOfflineAttendee(roster, token, await hashOfflineCode(token));
     if (match.kind !== "found") {
       if (match.kind === "pass-not-in-roster") {
         return { outcome: "not-registered", name: null, detail: roster.walkIns ? "Walk-ins need a connection. Nothing was saved." : "Not in the offline list. Check it in when you're connected.", rsvpId: null };
@@ -816,7 +831,7 @@ export function EventCheckInClient(props: {
           setLastResult({ ...scanPreview, kind: "already" });
           showToast("Already checked in on this device", "info");
         } else {
-          await queueLocalCheckIn(attendee);
+          await queueLocalCheckIn(attendee, { qrToken: scanPreview.checkInQrToken });
         }
         setScanOpen(false);
         setScanPreview(null);
@@ -939,7 +954,7 @@ export function EventCheckInClient(props: {
           status: attendee.status,
           alreadyCheckedIn: false,
           checkedInAt: null,
-          checkInQrToken: attendee.passScanCode ?? attendee.ticketToken,
+          checkInQrToken: offlineBadgeQr(attendee, null),
           checkInDetails: attendee.checkInDetails ?? [],
           registrationDetails: attendee.registrationDetails ?? [],
           teamName: attendee.teamName ?? null,
@@ -1138,13 +1153,15 @@ export function EventCheckInClient(props: {
             {fastScanOn ? "Each scan checks in straight away, with no confirm step. At walk-in events a free place also confirms a waitlisted pass; otherwise waitlisted and full need the normal flow." : "Check in on each scan without confirming. Saved on this device."}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Switch id="check-in-override" checked={override} onCheckedChange={setOverride} />
-          <label htmlFor="check-in-override" className="text-label text-ink">Override waitlist</label>
-          <Tooltip content="Allows check-in for waitlisted attendees only. Pending approval and rejected registrations remain blocked.">
-            <IconButton label="About override check-in" size="sm"><Info /></IconButton>
-          </Tooltip>
-        </div>
+        {showOverride ? (
+          <div className="flex items-center gap-2.5">
+            <Switch id="check-in-override" checked={override} onCheckedChange={setOverride} />
+            <label htmlFor="check-in-override" className="text-label text-ink">Override waitlist</label>
+            <Tooltip content="Allows check-in for waitlisted attendees only. Pending approval and rejected registrations remain blocked.">
+              <IconButton label="About override check-in" size="sm"><Info /></IconButton>
+            </Tooltip>
+          </div>
+        ) : null}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="flex items-center gap-2.5">
             <Switch id="check-in-id-cards" checked={idCardPrintingEnabled} onCheckedChange={(enabled) => { setIdCardPrintingEnabled(enabled); if (!enabled) setIdCardOpen(false); }} aria-describedby="check-in-id-cards-help" />

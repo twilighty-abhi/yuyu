@@ -103,6 +103,14 @@ templates and "show only if" rules of event registration forms
 - **Once per booking** (`BOOKING`): asked once, of the contact, such as a
   phone number to reach the family or the group.
 
+An "each person" question has one more setting, **Also ask children**
+(`settings.askChildren`, off by default; dropped for "once per booking"
+questions). Only questions with it ticked are asked of the children a parent
+registers ([Registering children](#registering-children)), so a question
+meant for adults, such as "Which best describes you?" with *Professional*
+among its answers, is never put to a child. The flag is kept out of
+`settingsForType`, so event forms and the mobile API never carry it.
+
 A question's internal key is generated from its text and stays fixed, so
 answers keep pointing at the same question. Up to 100 questions per group.
 Questions such as school, class, company or age group are ordinary questions
@@ -218,10 +226,13 @@ people with **Same events as me**.
 
 Everyone registers themselves. The only way to register someone else is a
 parent registering their own children, on a group with **Allow registering
-children** (`allowChildren`) on. Below their own events the form then offers
-**I'm also registering my child(ren)**. With it off (the default) the form is
-the one-person form above. The same rule applies to single events
-([Features](FEATURES.md), "Registering children").
+children** (`allowChildren`) on. A short line at the top of the form then
+says "You can register your own children in this form (up to N).", so
+parents see it even while the description is folded behind **More**, and
+below their own events the form offers **I'm also registering my
+child(ren)**. With it off (the default) the form is the one-person form
+above. The same rule applies to single events ([Features](FEATURES.md),
+"Registering children").
 
 - **The parent gives their details once**: name, email, "once per
   booking" questions, their own "each person" questions and events. Every
@@ -229,18 +240,31 @@ the one-person form above. The same rule applies to single events
   person's own name.
 - **Each child** gets their own pass, marked `Pass.isChild` (false for the
   contact and for everyone on a legacy booking), with a name, the "each
-  person" questions, their own events
+  person" questions marked **Also ask children** (`questionsForChildren` in
+  `lib/childRegistration.ts`; a question that shows only for some answers to
+  a question children aren't asked is left out too), their own events
   (**Same events as me**, on by default, follows the parent's choice;
   unticking it starts from the parent's choice) and, when the group collects
   minor details, an **Age** in whole years that must be under the group's
   minor age limit (`Pass.age`, CHECK 0–24). Children can be added up to
   `maxChildrenPerRegistration` and removed before registering.
-- **Guardian**: each child's pass is a minor (`isMinor`) with the parent's
-  name as `guardianName`. When the group collects minor details the parent
-  gives **Your phone number** once (top-level `guardianPhone` in the booking
-  input), kept as each child's `guardianPhone`. Anything sent as a child's
-  own guardian details is ignored. The parent agrees to the consent once
-  (`guardianConsentAt` and `consentTextVersion` on the booking).
+- **Children's answers**: the server validates a child's answers against the
+  "once per booking" questions and the questions asked of children only. A
+  required question not asked of children is never required of them, and an
+  answer sent for a child to such a question is ignored (not saved). The
+  guest list, booking details and CSV export leave those cells blank.
+- **Guardian**: the parent is never asked for their details again. Each
+  child's pass is a minor (`isMinor`) with the parent's name as
+  `guardianName`, and the form shows "You're recorded as their parent or
+  guardian." When the group collects minor details, the guardian phone is
+  the parent's answer to the group's first phone question that always shows
+  (`parentPhoneQuestion`; either scope): that question becomes required while
+  children are added, and the server reads it from the parent's own answers,
+  ignoring any top-level `guardianPhone`. Only a group with no such question
+  asks **Your phone number** once (top-level `guardianPhone`). Anything sent
+  as a child's own guardian details is ignored. The parent agrees to the
+  consent once (`guardianConsentAt` and `consentTextVersion` on the
+  booking).
 - **Names**: a child with the parent's name, or two children with one name
   (ignoring case and spaces), is refused.
 - **Server rules** (`bookGroupPasses`): `people[0]` is the parent and every

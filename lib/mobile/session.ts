@@ -13,14 +13,16 @@ export const deviceFieldsSchema = {
 };
 
 export async function sessionDto(issued: IssuedMobileSession, userId: string, baseUrl: string) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { ...mobileUserSelect, sessionVersion: true } });
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: mobileUserSelect });
   return sessionDtoSchema.parse({
     accessToken: issued.accessToken,
     accessTokenExpiresAt: issued.accessTokenExpiresAt.toISOString(),
     refreshToken: issued.refreshToken,
     refreshTokenExpiresAt: issued.refreshTokenExpiresAt.toISOString(),
     user: toUserDto(user, baseUrl),
-    ...deviceTokenField(user),
+    // Minted for the version the session was issued for, not a fresh read: a
+    // "sign out everywhere" in between leaves both the session and token stale.
+    ...deviceTokenField(user.id, user.email, issued.sessionVersion),
   });
 }
 
@@ -29,10 +31,10 @@ export async function sessionDto(issued: IssuedMobileSession, userId: string, ba
  * (lib/knownDevice.ts), fresh with every sign-in and refresh. Best effort:
  * without a usable signing secret the session is still returned, without it.
  */
-function deviceTokenField(user: { id: string; email: string | null; sessionVersion: number }) {
-  if (!user.email) return {};
+function deviceTokenField(userId: string, email: string | null, sessionVersion: number) {
+  if (!email) return {};
   try {
-    return { deviceToken: mobileDeviceToken(user.id, user.email, user.sessionVersion) };
+    return { deviceToken: mobileDeviceToken(userId, email, sessionVersion) };
   } catch {
     return {};
   }

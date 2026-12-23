@@ -27,6 +27,8 @@ export type IssuedMobileSession = {
   accessTokenExpiresAt: Date;
   refreshToken: string;
   refreshTokenExpiresAt: Date;
+  /** The user's `sessionVersion` this session is bound to (the device token is minted for it). */
+  sessionVersion: number;
 };
 
 export type MobileAuthContext = {
@@ -84,7 +86,7 @@ export async function issueMobileSession(params: {
         accessExpiresAt: tokens.accessExpiresAt,
         refreshExpiresAt: tokens.refreshExpiresAt,
       },
-      select: { id: true },
+      select: { id: true, sessionVersion: true },
     });
     await recordAuditEvent({
       action: "MOBILE_SIGNED_IN",
@@ -103,6 +105,7 @@ export async function issueMobileSession(params: {
     accessTokenExpiresAt: tokens.accessExpiresAt,
     refreshToken: tokens.refreshToken,
     refreshTokenExpiresAt: tokens.refreshExpiresAt,
+    sessionVersion: created.sessionVersion,
   };
 }
 
@@ -202,6 +205,8 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
       accessTokenExpiresAt: tokens.accessExpiresAt,
       refreshToken: tokens.refreshToken,
       refreshTokenExpiresAt: tokens.refreshExpiresAt,
+      // The rotation above only matched a session still at this version.
+      sessionVersion: session.user.sessionVersion,
     },
   };
 }

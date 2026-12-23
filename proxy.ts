@@ -196,15 +196,33 @@ function badRequest() {
  */
 function routingPath(rawPathname: string): string | null {
   try {
-    return decodeURIComponent(rawPathname).toLowerCase();
+    const decoded = decodeURIComponent(rawPathname);
+    // No route or slug contains a control character; a NUL byte would also reach
+    // PostgreSQL, which refuses it with an error (a 500 and an ops alert) instead of
+    // a plain miss. Treat such a path like an undecodable one.
+    return CONTROL_CHARACTER.test(decoded) ? null : decoded.toLowerCase();
   } catch {
     return null;
   }
 }
 
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
+
+/**
+ * True when a query parameter name or value carries a NUL byte. PostgreSQL
+ * text cannot hold one, so a search term such as `?q=a%00b` would fail the
+ * query with a 500 (and an ops alert) rather than find nothing.
+ */
+function hasNulInQuery(searchParams: URLSearchParams): boolean {
+  for (const [name, value] of searchParams) {
+    if (name.includes("\u0000") || value.includes("\u0000")) return true;
+  }
+  return false;
+}
+
 export async function proxy(request: NextRequest) {
   const pathname = routingPath(request.nextUrl.pathname);
-  if (pathname === null) return badRequest();
+  if (pathname === null || hasNulInQuery(request.nextUrl.searchParams)) return badRequest();
   // Route handlers live under `/api/`. A page path that only starts with the
   // letters "api" (an organisation slug such as `apidays`) is a page and gets
   // the page headers and limits below.

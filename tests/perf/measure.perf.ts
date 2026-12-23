@@ -55,7 +55,7 @@ import {
 import { countUnsubmittedEntrants, listUnsubmittedEntrants } from "@/lib/core/judgingEntrants";
 import { loadJudgingProgress, loadJudgingProgressPage, previewAutoAssignment } from "@/lib/core/judgingOps";
 import type { JudgeContext, JudgingOrganiserContext } from "@/lib/judgingAccess";
-import { loadJudgingDashboard } from "@/lib/eventDashboard/judging";
+import * as dashboardJudging from "@/lib/eventDashboard/judging";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { judgingCacheStats, resetJudgingCache } from "@/lib/judgingCache";
 import { encodeTimeCursor } from "@/lib/keysetCursor";
@@ -265,7 +265,11 @@ describe("large event", () => {
       now: new Date(),
       permissions: { canManageJudging: true },
     } as unknown as EventDashboardContext;
-    const judgingTab = () => Promise.all([loadJudgingDashboard(ctx), loadJudgingProgress(organiser, new Date()), listEligibleJudges(organiser)]);
+    // `loadJudgingTab` reads the judges once for every loader; before it existed the panel ran these three in parallel.
+    const tabLoader = (dashboardJudging as { loadJudgingTab?: (context: EventDashboardContext) => Promise<unknown> }).loadJudgingTab;
+    const judgingTab = tabLoader
+      ? () => tabLoader(ctx)
+      : () => Promise.all([dashboardJudging.loadJudgingDashboard(ctx), loadJudgingProgress(organiser, new Date()), listEligibleJudges(organiser)]);
     // Every view computes the aggregates (what each view cost before the cache).
     await measure("dashboard", "Judging tab, cache empty on every view", () => {
       resetJudgingCache();

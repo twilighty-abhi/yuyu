@@ -274,11 +274,15 @@ still matches, all read fresh on each request:
 | Judges digest | eligible judges (with name and email) and each judge's conflicts of interest, which the computation needs anyway | grants given or revoked, owners and admins added, removed or demoted, a judge registering on an entrant, deleted accounts |
 
 Events with fewer than 100 projects are not cached: their aggregates take a
-few milliseconds, so they are computed on every request as before. What
-none of the key parts see, an entrant renaming their own account, shows
-within 30 seconds, when every entry expires. Concurrent requests for the same key
-share one computation. Cached values are frozen and shared, so callers must
-not change them; the judging CSV export computes the ranking fresh.
+few milliseconds, so they are computed on every request as before and never
+read Redis. What none of the key parts see shows within 30 seconds, when
+every entry expires: an entrant renaming their own account, and on large
+events any change made outside the application (a direct SQL fix to a score,
+a script or an import that writes the judging tables). The Judging tab reads
+the judges and their conflicts of interest once per request and shares them
+between its loaders. Concurrent requests for the same key
+share one computation. Cached values are deep-frozen and shared, so callers
+must not change them; the judging CSV export computes the ranking fresh.
 
 Multi-replica correctness rests on the version living in Redis: a write on
 one replica changes the key every replica builds. Without `REDIS_URL`

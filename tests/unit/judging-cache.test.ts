@@ -90,10 +90,17 @@ describe("judging aggregate cache", () => {
   });
 
   it("freezes a shared value so a caller can't change it for everyone", async () => {
-    const value = await cachedJudgingAggregate({ kind: "results:RAW", eventId: "e1", key: "k", compute: async () => ({ rows: [{ rank: 1 }], keys: ["a"] }) });
+    const value = await cachedJudgingAggregate({ kind: "results:RAW", eventId: "e1", key: "k", compute: async () => ({ rows: [{ rank: 1, averages: [{ average: 2 }] }], keys: ["a"], at: new Date(0), scores: new Map([["c", 1]]) }) });
     expect(Object.isFrozen(value)).toBe(true);
     expect(Object.isFrozen(value.rows)).toBe(true);
     expect(() => value.keys.push("b")).toThrow();
+    expect(() => {
+      (value.rows[0] as { rank: number }).rank = 2;
+    }).toThrow();
+    expect(Object.isFrozen(value.rows[0]!.averages[0])).toBe(true);
+    // Dates and Maps keep working.
+    expect(value.at.getTime()).toBe(0);
+    expect(value.scores.get("c")).toBe(1);
   });
 
   it("keeps separate entries per kind, event and key", async () => {
@@ -160,6 +167,14 @@ describe("judging aggregate cache", () => {
     await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
     await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
     expect(compute).toHaveBeenCalledTimes(3);
+  });
+
+  it("never reads the version for a small event, so a Redis outage can't slow it down", async () => {
+    resetJudgingCache(store);
+    const read = vi.spyOn(store, "read");
+    db.stamp = { submissions: "5:100", teams: "0:0" };
+    await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute: counter(() => ({})) });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("computes without the cache when the version can't be read", async () => {

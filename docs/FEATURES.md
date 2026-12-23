@@ -226,6 +226,12 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 - A recurring series' page shows **How each date went** to viewers with the registrations permission: going, waitlist, checked in and turnout for the 12 latest finished dates and the next 3.
 - After an event or occurrence ends, owners and admins can download a post-event PDF report (sign-up timeline, arrivals by time and device, programme, speakers and sponsors, answer counts, emails sent, and team). Typed answers, emails, and phone numbers are counted, never copied into the report.
 
+## Organisation analytics
+
+- **Analytics** in the sidebar (owners and admins, `/dashboard/:orgSlug/analytics`) adds up every event and series date that started in the chosen period (last 90 days, last 12 months, this year or all time; drafts, cancelled and future events left out): events and registrations, going and checked in, turnout and no-shows at finished events, and feedback responses with the share of checked-in guests who replied at events with a feedback form.
+- **Guests over time** shows going and checked-in guests per month (per year past 24 months) by the events' start in UTC, with an accessible table. **People who come back** counts distinct people with a confirmed place at two or more events and those checked in at two or more, told apart by registration key (account or guest email, so close, not exact), without crew; the "how many events" groups show "fewer than 5" for small groups.
+- **Every event** lists up to 100 events with going, checked in, turnout, how full and feedback, sortable by each, linking to the event's Analytics tab. **Download CSV** has every row of the period (counts and titles only), is audited and rate limited. Up to 2,000 events and 2,000 series dates are read per period; a longer period says so (`lib/orgAnalytics.ts`, `lib/orgAnalyticsMetrics.ts`).
+
 ## Discovery and public pages
 
 - Landing, About, and Features pages, organisation pages, event pages, and recurring-instance pages.

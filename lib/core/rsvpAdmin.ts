@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";

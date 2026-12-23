@@ -1,7 +1,7 @@
 import "server-only";
 
 import { EventEntryMode, Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";

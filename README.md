@@ -164,7 +164,9 @@ See [Testing](docs/TESTING.md) and [Production operations](docs/production-opera
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome:
+Bug reports and ideas are welcome. The code is public under the AGPL, but outside
+pull requests are not accepted for now; code changes come from the core team (see
+the contributing guide):
 
 - [Report a bug](https://github.com/twilighty-abhi/yuyu/issues/new)
 - [Suggest an idea or ask a question](https://github.com/twilighty-abhi/yuyu/discussions)
@@ -174,5 +176,12 @@ Please report security issues privately rather than in a public issue (see the c
 
 ## License
 
-No license file is currently included. Do not redistribute the project as open
-source until a license is added.
+Yuyu is licensed under the [GNU Affero General Public License v3.0 only](LICENSE)
+(`AGPL-3.0-only`). Copyright (C) 2026 Abhiram. See [LICENSE](LICENSE) for the
+full text.
+
+If you run a modified version of Yuyu as a network service, the AGPL requires you
+to offer its users the corresponding source code of your version; set
+`SOURCE_CODE_URL` so the "Source code" link on every public page and in the
+dashboard points to it (see
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md#source-code-link)).

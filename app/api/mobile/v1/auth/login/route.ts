@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { mfaLockedMessage } from "@/lib/mfaLockout";
 import { issueMobileSession } from "@/lib/mobileAuth";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 export const certificateFonts = {
   serif: { label: "Classic serif", family: "DejaVu Serif", css: '"DejaVu Serif", Georgia, serif' },

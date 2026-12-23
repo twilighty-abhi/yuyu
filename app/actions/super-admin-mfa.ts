@@ -1,6 +1,6 @@
 "use server";
 
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/permissions";

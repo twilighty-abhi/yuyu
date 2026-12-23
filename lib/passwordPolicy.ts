@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 /** bcrypt compares only the first 72 UTF-8 bytes. Never silently truncate new passwords. */
 export const newPasswordSchema = z.string()

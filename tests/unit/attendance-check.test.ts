@@ -154,8 +154,10 @@ describe("attendance validators", () => {
   });
 
   it("accepts a reply with a trimmed, control-free note", () => {
-    const parsed = attendanceReplySchema.parse({ token, response: "NOT_ATTENDING", note: "  Ill\u0000 today\u001b \n" });
+    const parsed = attendanceReplySchema.parse({ token, response: "NOT_ATTENDING", note: "  Ill\u0007 today\u001b \n" });
     expect(parsed).toEqual({ token, response: "NOT_ATTENDING", note: "Ill  today" });
+    // A NUL character is refused, like in every other text field (lib/nulCharacter.ts).
+    expect(attendanceReplySchema.safeParse({ token, response: "NOT_ATTENDING", note: "Ill\u0000 today" }).success).toBe(false);
     expect(attendanceReplySchema.parse({ token, response: "ATTENDING" }).note).toBe("");
     // Newlines and tabs are kept inside the note.
     expect(attendanceReplySchema.parse({ token, response: "ATTENDING", note: "a\nb\tc" }).note).toBe("a\nb\tc");

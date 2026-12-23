@@ -1,6 +1,6 @@
 import "server-only";
 import { EventGroupRole, GroupQuestionScope, Prisma, RegistrationFieldType } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";

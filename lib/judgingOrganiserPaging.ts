@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 /*
  * Paging for the organiser Judging tab (docs/HACKATHON.md), as pure

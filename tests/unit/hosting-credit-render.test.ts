@@ -80,7 +80,9 @@ describe("footer hosting credit", () => {
     const event = eventFooter(hidden);
     expect(event).toContain("Terms");
     expect(event).not.toContain("Hosted on");
-    expect(event.match(/·/g)).toHaveLength(1);
+    // Privacy · Terms · Source code, with no separator left for the credit.
+    expect(event).toContain("Source code");
+    expect(event.match(/·/g)).toHaveLength(2);
   });
 
   it("shows a custom provider's escaped name, linked only when it has a link", () => {

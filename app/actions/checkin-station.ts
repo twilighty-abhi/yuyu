@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { requireOrgRole } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { createStationPin, decryptStationPin, encryptStationPin, hashStationPin, isStationExpired, STATION_EXPIRED_MESSAGE } from "@/lib/checkInStation";

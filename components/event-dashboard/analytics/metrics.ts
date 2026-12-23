@@ -101,9 +101,37 @@ function localDay(date: Date, timeZone: string): number {
   return Date.UTC(pick("year"), pick("month") - 1, pick("day")) / DAY_MS;
 }
 
+/** Days since the epoch for a "YYYY-MM-DD" calendar date (as the database returns local days). */
+export function dayIndexFromIso(day: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  return Date.UTC(year!, month! - 1, date!) / DAY_MS;
+}
+
 /** "14 Oct" for a local day index. */
 function dayLabel(day: number): string {
   return cachedDateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }).format(new Date(day * DAY_MS));
+}
+
+/**
+ * Sign-ups (or any dated rows) counted per calendar day in the event's
+ * timezone: `day` is the local day index, `first` the earliest instant that
+ * day (epoch ms). The database returns the same shape (lib/eventDashboard/timing.ts),
+ * so a large event never ships one row per registration into Node.
+ */
+export type DayCount = { day: number; count: number; first: number };
+
+/** Groups instants into local-day counts; the array helpers below run on this. */
+export function dayCountsFromDates(dates: Date[], timeZone: string): DayCount[] {
+  const byDay = new Map<number, DayCount>();
+  for (const date of dates) {
+    const day = localDay(date, timeZone);
+    const entry = byDay.get(day);
+    if (entry) {
+      entry.count += 1;
+      entry.first = Math.min(entry.first, date.getTime());
+    } else byDay.set(day, { day, count: 1, first: date.getTime() });
+  }
+  return [...byDay.values()];
 }
 
 /**
@@ -113,67 +141,122 @@ function dayLabel(day: number): string {
  * `until`'s day. Null when nobody signed up.
  */
 export function signupTimeline(dates: Date[], until: Date, timeZone: string, maxColumns = 14): SignupTimeline | null {
-  const inRange = dates.filter((date) => date.getTime() <= until.getTime());
-  if (inRange.length === 0) return null;
-  const days = inRange.map((date) => localDay(date, timeZone));
+  return signupTimelineFromDays(
+    dayCountsFromDates(
+      dates.filter((date) => date.getTime() <= until.getTime()),
+      timeZone,
+    ),
+    until,
+    timeZone,
+    maxColumns,
+  );
+}
+
+/** `signupTimeline` over day counts that already stop at `until`. */
+export function signupTimelineFromDays(days: DayCount[], until: Date, timeZone: string, maxColumns = 14): SignupTimeline | null {
   const lastDay = localDay(until, timeZone);
-  const firstDay = Math.min(...days);
+  const counted = days.filter((entry) => entry.count > 0 && entry.day <= lastDay);
+  if (counted.length === 0) return null;
+  const firstDay = Math.min(...counted.map((entry) => entry.day));
   const spanDays = lastDay - firstDay + 1;
   const intervalDays = Math.max(1, Math.ceil(spanDays / maxColumns));
   const buckets = Math.ceil(spanDays / intervalDays);
   const startDay = lastDay - buckets * intervalDays + 1;
   const counts = Array.from({ length: buckets }, () => 0);
-  for (const day of days) counts[Math.floor((day - startDay) / intervalDays)]! += 1;
+  for (const entry of counted) counts[Math.floor((entry.day - startDay) / intervalDays)]! += entry.count;
   const columns = counts.map((count, index) => {
     const from = startDay + index * intervalDays;
     const to = from + intervalDays - 1;
     return { count, label: intervalDays === 1 ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}` };
   });
-  return { columns, intervalDays, spanDays, total: inRange.length, largest: Math.max(...counts) };
+  const total = counted.reduce((sum, entry) => sum + entry.count, 0);
+  return { columns, intervalDays, spanDays, total, largest: Math.max(...counts) };
 }
 
 /** Sign-ups in the seven days up to `until` (inclusive of today in the event's timezone). */
 export function signupsLastWeek(dates: Date[], until: Date, timeZone: string): number {
+  return signupsLastWeekFromDays(
+    dayCountsFromDates(
+      dates.filter((date) => date.getTime() <= until.getTime()),
+      timeZone,
+    ),
+    until,
+    timeZone,
+  );
+}
+
+/** `signupsLastWeek` over day counts that already stop at `until`. */
+export function signupsLastWeekFromDays(days: DayCount[], until: Date, timeZone: string): number {
   const lastDay = localDay(until, timeZone);
-  return dates.filter((date) => date.getTime() <= until.getTime() && localDay(date, timeZone) > lastDay - 7).length;
+  return days.filter((entry) => entry.day > lastDay - 7 && entry.day <= lastDay).reduce((sum, entry) => sum + entry.count, 0);
 }
 
 /** The calendar day (in the event's timezone) with the most sign-ups; earliest wins a tie. */
 export function busiestDay(dates: Date[], timeZone: string): { day: string; count: number } | null {
-  const byDay = new Map<string, { count: number; first: number }>();
-  for (const date of dates) {
-    const key = formatDate(date, timeZone);
-    const entry = byDay.get(key);
+  return busiestDayFromDays(dayCountsFromDates(dates, timeZone), timeZone);
+}
+
+/** `busiestDay` over day counts. */
+export function busiestDayFromDays(days: DayCount[], timeZone: string): { day: string; count: number } | null {
+  let best: DayCount | null = null;
+  for (const entry of days) {
+    if (entry.count <= 0) continue;
+    if (!best || entry.count > best.count || (entry.count === best.count && entry.first < best.first)) best = entry;
+  }
+  return best ? { day: formatDate(new Date(best.first), timeZone), count: best.count } : null;
+}
+
+const QUARTER_MS = 15 * 60_000;
+
+/**
+ * Check-ins counted per 15-minute slot since the epoch (`quarter`), with the
+ * earliest and latest instant in each slot (epoch ms). Every arrival window
+ * (15 minutes to 8 hours) is a whole number of quarters, so the database can
+ * count quarters (lib/eventDashboard/analytics.ts) and the windows are built
+ * here exactly as from the raw times.
+ */
+export type QuarterCount = { quarter: number; count: number; first: number; last: number };
+
+/** Groups check-in instants into quarter-hour counts. */
+export function quarterCountsFromTimes(times: Date[]): QuarterCount[] {
+  const byQuarter = new Map<number, QuarterCount>();
+  for (const time of times) {
+    const at = time.getTime();
+    const quarter = Math.floor(at / QUARTER_MS);
+    const entry = byQuarter.get(quarter);
     if (entry) {
       entry.count += 1;
-      entry.first = Math.min(entry.first, date.getTime());
-    } else byDay.set(key, { count: 1, first: date.getTime() });
+      entry.first = Math.min(entry.first, at);
+      entry.last = Math.max(entry.last, at);
+    } else byQuarter.set(quarter, { quarter, count: 1, first: at, last: at });
   }
-  let best: { day: string; count: number; first: number } | null = null;
-  for (const [day, entry] of byDay) {
-    if (!best || entry.count > best.count || (entry.count === best.count && entry.first < best.first)) best = { day, ...entry };
-  }
-  return best ? { day: best.day, count: best.count } : null;
+  return [...byQuarter.values()];
 }
 
 /** Groups arrival times into 15, 30 or 60 minute windows (longer for long days), up to 16 columns. */
 export function arrivalWindows(times: Date[], timeZone: string) {
-  if (times.length === 0) return null;
-  const sorted = [...times].sort((a, b) => a.getTime() - b.getTime());
-  const first = sorted[0]!.getTime();
-  const last = sorted[sorted.length - 1]!.getTime();
+  return arrivalWindowsFromQuarters(quarterCountsFromTimes(times), timeZone);
+}
+
+/** `arrivalWindows` over quarter-hour counts. */
+export function arrivalWindowsFromQuarters(quarters: QuarterCount[], timeZone: string) {
+  const counted = quarters.filter((entry) => entry.count > 0);
+  if (counted.length === 0) return null;
+  const first = Math.min(...counted.map((entry) => entry.first));
+  const last = Math.max(...counted.map((entry) => entry.last));
   const minutes = [15, 30, 60, 120, 240].find((size) => (last - first) / 60_000 / size < 16) ?? 480;
   const size = minutes * 60_000;
+  const perWindow = size / QUARTER_MS;
   const start = Math.floor(first / size) * size;
   const count = Math.floor((last - start) / size) + 1;
   const columns = Array.from({ length: count }, (_, index) => ({ start: new Date(start + index * size), count: 0 }));
-  for (const time of sorted) columns[Math.floor((time.getTime() - start) / size)]!.count += 1;
+  for (const entry of counted) columns[Math.floor(entry.quarter / perWindow) - start / size]!.count += entry.count;
   const peak = columns.reduce((best, column) => (column.count > best.count ? column : best), columns[0]!);
   return {
     minutes,
     columns: columns.map((column) => ({ label: formatTime(column.start, timeZone), count: column.count })),
     peak: { label: formatTimeRange(peak.start, new Date(peak.start.getTime() + size), timeZone, { withZone: false }), count: peak.count },
-    first: sorted[0]!,
+    first: new Date(first),
   };
 }
 
@@ -260,7 +343,29 @@ export type AttendanceOutcome = {
   comingCheckedIn: number;
   /** Of those who never replied, how many were checked in. */
   noReplyCheckedIn: number;
+  /** Of those who said no, how many were checked in anyway. */
+  notComingCheckedIn: number;
+  /** Middle reply time in minutes, from the latest question or reminder to the reply; null before any reply. */
+  medianReplyMinutes: number | null;
 };
+
+/** Share of asked guests who replied either way, as a whole percentage. */
+export function attendanceReplyRate(outcome: Pick<AttendanceOutcome, "coming" | "notComing" | "noReply">): number | null {
+  return percentOf(outcome.coming + outcome.notComing, outcome.coming + outcome.notComing + outcome.noReply);
+}
+
+/** A duration in minutes in plain words: "under a minute", "45 min", "3 h", "2 days". */
+export function formatDurationMinutes(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes < 1) return "under a minute";
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const hours = minutes / 60;
+  if (hours < 48) {
+    const rounded = hours < 10 ? Math.round(hours * 10) / 10 : Math.round(hours);
+    return `${String(rounded).replace(/\.0$/, "")} h`;
+  }
+  const days = Math.round(hours / 24);
+  return `${days} days`;
+}
 
 /**
  * One sentence comparing "Are you still coming?" replies with the door, e.g.
@@ -273,7 +378,15 @@ export function attendanceOutcomeSentence(outcome: AttendanceOutcome, checkInSta
   return `${outcome.comingCheckedIn} of ${outcome.coming} who said yes ${outcome.comingCheckedIn === 1 ? "was" : "were"} checked in${percent != null ? ` (${percent}%)` : ""}.`;
 }
 
-export type OccurrenceStats = { id: string; start: Date; going: number; waitlisted: number; checkedIn: number };
+export type OccurrenceStats = {
+  id: string;
+  start: Date;
+  going: number;
+  waitlisted: number;
+  checkedIn: number;
+  /** Middle number of days between sign-up and the date's start (crew, walk-ins and children left out); null without sign-ups. */
+  medianLeadDays: number | null;
+};
 
 /** Turnout for one series date, or null before anyone could be checked in. */
 export function occurrenceTurnout(row: Pick<OccurrenceStats, "going" | "checkedIn">, ended: boolean): string {

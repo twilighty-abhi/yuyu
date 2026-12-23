@@ -107,7 +107,9 @@ Grants and invites follow changes to the people behind them:
 | Check-in: Export attendance | attendee CSV route | Yes | — | — | —¹ | — | — | — | — | Yes |
 | Feedback: form, settings, certificate builder | `app/actions/feedback-form.ts`, `app/actions/certificate.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |
-| Analytics: numbers (key numbers, funnel, sign-ups, at the door, check-in list progress, attendance replies, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
+| Feedback: response summary (response rate, responses per day, rating and choice counts, latest written answers) | page render; `canViewFeedbackResponses`: admin; answers only, never joined to registrations (`lib/eventDashboard/feedback.ts`) | Yes | — | — | — | — | — | — | — | — |
+| Analytics: numbers (key numbers, funnel, sign-ups, sign-up heatmap, lead time and pace estimate, at the door, check-in list progress, attendance replies and reply times, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`, `lib/eventDashboard/timing.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
+| Analytics: compared with your other events (titles and counts of the organisation's other events) | page render; `permissions.isAdmin` (owner/admin), every query scoped by the organisation id (`lib/eventDashboard/benchmarks.ts`); a collaborator's grant covers this event only, so they don't see it | Yes | — | — | — | — | — | — | — | — |
 | Analytics: How the door ran (check-ins and undos, busiest minute, best five minutes, desk / app / station / offline, number of staff, each day, check-in lists) | page render; `canViewAnalytics`; counted in PostgreSQL, no guest data (`lib/eventDashboard/doorOps.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: Who checked people in (check-ins and undos per team member, by name, never email) | page render; organisation owner/admin only (`permissions.isAdmin`, names loaded only then); others with Analytics see the number of people | Yes | — | — | — | — | — | — | — | — |
 | Analytics: Live now (`GET /api/events/:eventId/analytics/live`, polled every 15 seconds while visible) | route: session, organisation from the event row, `eventCapabilities(...).canViewAnalytics` (owner/admin or the exact `MANAGE_REGISTRATIONS` grant on the event), `analyticsLive` limit (60 a minute per user), counts only, `private, no-store`; the same empty 404 for every refusal | Yes | — | — | Yes | — | — | — | — | Yes |
@@ -193,6 +195,7 @@ series grant never reaches a standalone event.
 | Invites | `addSeriesInvite`, `removeSeriesInvite`: `MANAGE_INVITATIONS` on the series | Yes | — | — | Yes | — | — |
 | Schedule items | `app/actions/schedule.ts`: `PUBLISH_AND_SCHEDULE` on the series | Yes | — | — | — | Yes | — |
 | Attendees (first occurrence): approve, decline, give spot, edit, remove | RSVP cores: `MANAGE_REGISTRATIONS` on the series | Yes | — | Yes | — | — | — |
+| How each date went (going, waitlist, checked in, turnout, signed up ahead) | page render; `canManageRegistrations` on the series; counts only, kept to the series (`loadSeriesOccurrenceStats`, `loadSeriesLeadTimes`) | Yes | — | Yes | — | — | — |
 | Occurrence report PDFs | `GET /api/reports/instance/:id`: admin | Yes | — | — | — | — | — |
 
 ## Dashboard home and organisation overview
@@ -236,6 +239,7 @@ collaborator grant reaches.
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: short link create, regenerate and copy | `createEventGroupShortLink`/`regenerateEventGroupShortLink` in `app/actions/shortLink.ts`: `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents`, `action` rate limit, audited with counts only | Yes | Yes | — | — |
+| Event groups: **How the group is going** analytics on the group page | the page's `requireOrgRole(ADMIN)`; `loadGroupAnalytics` (`lib/eventGroupAnalytics.ts`) finds the group inside the organisation (another organisation's group is a 404) and returns counts only, with buckets of 1–4 people shown as "fewer than 5" | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id
 from another organisation is "not found" (a 404 page, or the action error

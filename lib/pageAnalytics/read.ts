@@ -5,9 +5,10 @@ import { prisma } from "@/lib/db";
 import { sourceLabel, utcDay, type TrafficSource } from "@/lib/pageAnalytics/normalize";
 
 /*
- * Page visit numbers for the event Analytics tab and organisation analytics.
- * The caller has already resolved the event (or the organisation's events)
- * and checked the viewer may see registration numbers. Only daily counts are
+ * Page visit numbers for the event Analytics tab, the event group page and
+ * organisation analytics. The caller has already resolved the event (or the
+ * group, or the organisation's events and groups) and checked the viewer may
+ * see registration numbers. Only daily counts are
  * stored, so only counts can come out.
  */
 
@@ -55,33 +56,107 @@ export function rankSources(rows: Array<TrafficSource & { views: number; registr
   };
 }
 
-async function loadVisits(eventIds: string[], now: Date): Promise<PageVisits | null> {
-  if (eventIds.length === 0) return null;
-  const chartFrom = new Date(Date.parse(`${utcDay(now)}T00:00:00Z`) - (VISIT_CHART_DAYS - 1) * DAY_MS);
+type Totals = { views: number; visitors: number; mobileViews: number; shortLinkVisits: number; rows: number };
+type SourceSum = TrafficSource & { views: number; registrations: number };
+type Loaded = { totals: Totals; daily: Array<{ day: Date; views: number; visitors: number }>; sources: SourceSum[] };
+const NOTHING: Loaded = { totals: { views: 0, visitors: 0, mobileViews: 0, shortLinkVisits: 0, rows: 0 }, daily: [], sources: [] };
+
+async function loadEventRows(eventIds: string[], chartFrom: Date): Promise<Loaded> {
+  if (eventIds.length === 0) return NOTHING;
   const [totals, daily, sources] = await Promise.all([
     prisma.eventPageDailyStat.aggregate({ where: { eventId: { in: eventIds } }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
     prisma.eventPageDailyStat.groupBy({ by: ["day"], where: { eventId: { in: eventIds }, day: { gte: chartFrom } }, _sum: { views: true, visitors: true } }),
     prisma.eventTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { eventId: { in: eventIds } }, _sum: { views: true, registrations: true } }),
   ]);
-  const sourceRows = sources.map((row) => ({ source: row.source, medium: row.medium, campaign: row.campaign, views: row._sum.views ?? 0, registrations: row._sum.registrations ?? 0 }));
-  if (totals._count._all === 0 && sourceRows.length === 0) return null;
+  return {
+    totals: { views: totals._sum.views ?? 0, visitors: totals._sum.visitors ?? 0, mobileViews: totals._sum.mobileViews ?? 0, shortLinkVisits: totals._sum.shortLinkVisits ?? 0, rows: totals._count._all },
+    daily: daily.map((row) => ({ day: row.day, views: row._sum.views ?? 0, visitors: row._sum.visitors ?? 0 })),
+    sources: sources.map((row) => ({ source: row.source, medium: row.medium, campaign: row.campaign, views: row._sum.views ?? 0, registrations: row._sum.registrations ?? 0 })),
+  };
+}
+
+async function loadGroupRows(groupIds: string[], chartFrom: Date): Promise<Loaded> {
+  if (groupIds.length === 0) return NOTHING;
+  const [totals, daily, sources] = await Promise.all([
+    prisma.eventGroupPageDailyStat.aggregate({ where: { groupId: { in: groupIds } }, _sum: { views: true, visitors: true, mobileViews: true, shortLinkVisits: true }, _count: { _all: true } }),
+    prisma.eventGroupPageDailyStat.groupBy({ by: ["day"], where: { groupId: { in: groupIds }, day: { gte: chartFrom } }, _sum: { views: true, visitors: true } }),
+    prisma.eventGroupTrafficSource.groupBy({ by: ["source", "medium", "campaign"], where: { groupId: { in: groupIds } }, _sum: { views: true, registrations: true } }),
+  ]);
+  return {
+    totals: { views: totals._sum.views ?? 0, visitors: totals._sum.visitors ?? 0, mobileViews: totals._sum.mobileViews ?? 0, shortLinkVisits: totals._sum.shortLinkVisits ?? 0, rows: totals._count._all },
+    daily: daily.map((row) => ({ day: row.day, views: row._sum.views ?? 0, visitors: row._sum.visitors ?? 0 })),
+    sources: sources.map((row) => ({ source: row.source, medium: row.medium, campaign: row.campaign, views: row._sum.views ?? 0, registrations: row._sum.registrations ?? 0 })),
+  };
+}
+
+/** Adds up event and group numbers: totals, the same day, and the same source. */
+function combine(parts: Loaded[]): Loaded {
+  if (parts.length === 1) return parts[0]!;
+  const totals = { ...NOTHING.totals };
+  const days = new Map<string, { day: Date; views: number; visitors: number }>();
+  const sources = new Map<string, SourceSum>();
+  for (const part of parts) {
+    for (const key of Object.keys(totals) as Array<keyof Totals>) totals[key] += part.totals[key];
+    for (const row of part.daily) {
+      const existing = days.get(utcDay(row.day));
+      if (existing) {
+        existing.views += row.views;
+        existing.visitors += row.visitors;
+      } else days.set(utcDay(row.day), { ...row });
+    }
+    for (const row of part.sources) {
+      const key = `${row.source}\t${row.medium}\t${row.campaign}`;
+      const existing = sources.get(key);
+      if (existing) {
+        existing.views += row.views;
+        existing.registrations += row.registrations;
+      } else sources.set(key, { ...row });
+    }
+  }
+  return { totals, daily: [...days.values()], sources: [...sources.values()] };
+}
+
+async function loadVisits(eventIds: string[], groupIds: string[], now: Date): Promise<PageVisits | null> {
+  if (eventIds.length === 0 && groupIds.length === 0) return null;
+  const chartFrom = new Date(Date.parse(`${utcDay(now)}T00:00:00Z`) - (VISIT_CHART_DAYS - 1) * DAY_MS);
+  const parts = await Promise.all([...(eventIds.length ? [loadEventRows(eventIds, chartFrom)] : []), ...(groupIds.length ? [loadGroupRows(groupIds, chartFrom)] : [])]);
+  const { totals, daily, sources: sourceRows } = combine(parts);
+  if (totals.rows === 0 && sourceRows.length === 0) return null;
   const ranked = rankSources(sourceRows);
   return {
-    views: totals._sum.views ?? 0,
-    visitors: totals._sum.visitors ?? 0,
-    mobileViews: totals._sum.mobileViews ?? 0,
-    shortLinkVisits: totals._sum.shortLinkVisits ?? 0,
+    views: totals.views,
+    visitors: totals.visitors,
+    mobileViews: totals.mobileViews,
+    shortLinkVisits: totals.shortLinkVisits,
     entries: sourceRows.reduce((sum, row) => sum + row.views, 0),
     registrations: sourceRows.reduce((sum, row) => sum + row.registrations, 0),
-    days: fillDays(daily.map((row) => ({ day: row.day, views: row._sum.views ?? 0, visitors: row._sum.visitors ?? 0 })), now),
+    days: fillDays(daily, now),
     ...ranked,
   };
 }
 
 /** One event's page visits, or null before anything was counted. */
-export const loadEventPageVisits = cache(async (eventId: string, now: Date) => loadVisits([eventId], now));
+export const loadEventPageVisits = cache(async (eventId: string, now: Date) => loadVisits([eventId], [], now));
 
-/** Page visits across the given events of one organisation (organisation analytics). */
-export async function loadOrgPageVisits(eventIds: string[], now: Date) {
-  return loadVisits(eventIds, now);
+/** One event group page's visits, or null before anything was counted. */
+export const loadGroupPageVisits = cache(async (groupId: string, now: Date) => loadVisits([], [groupId], now));
+
+/**
+ * Page visits across the given events of one organisation (organisation
+ * analytics), plus the pages of the given event groups (the groups of those
+ * events: see `groupIdsOfEvents`).
+ */
+export async function loadOrgPageVisits(eventIds: string[], now: Date, groupIds: string[] = []) {
+  return loadVisits(eventIds, groupIds, now);
+}
+
+/** The event groups, in this organisation, that any of these events belongs to. */
+export async function groupIdsOfEvents(organisationId: string, eventIds: string[]): Promise<string[]> {
+  if (eventIds.length === 0) return [];
+  const rows = await prisma.event.findMany({
+    where: { organisationId, id: { in: eventIds }, eventGroupId: { not: null } },
+    select: { eventGroupId: true },
+    distinct: ["eventGroupId"],
+  });
+  return rows.map((row) => row.eventGroupId).filter((id): id is string => Boolean(id));
 }

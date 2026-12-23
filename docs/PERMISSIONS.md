@@ -109,6 +109,7 @@ Grants and invites follow changes to the people behind them:
 | Feedback: responses (paged, `loadFeedbackResponsesPage`) and CSV | `GET /api/exports/events/:id/feedback`: admin | Yes | — | — | — | — | — | — | — | — |
 | Analytics: numbers (key numbers, funnel, sign-ups, at the door, check-in list progress, attendance replies, teams, choice-answer counts) | page render; `canViewAnalytics`; counts only, never names, tokens or typed answers (`lib/eventDashboard/analytics.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: page visits (views, visitors, sources, sign-ups during a visit) | page render; `canViewAnalytics`; daily counts only (`lib/pageAnalytics/read.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
+| Analytics: sign-ups, cancellations and the waitlist (registration status history) | page render; `canViewAnalytics`; one event's rows only, counts and durations, never registration ids, names or emails (`lib/eventDashboard/statusHistory.ts`) | Yes | — | — | Yes | — | — | — | — | Yes |
 | Analytics: report PDF | report route: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: co-organisers (invite, grants, remove, cancel invite) | `app/actions/event-collaborators.ts`: admin | Yes | — | — | — | — | — | — | — | — |
 | Settings: event address (slug) | `updateEventSlug`: admin | Yes | — | — | — | — | — | — | — | — |

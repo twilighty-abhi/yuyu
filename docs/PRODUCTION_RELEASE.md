@@ -854,3 +854,52 @@ if they really are invalid. A cleared image simply disappears from its page.
   runs, and the counts made before stay. Counters still waiting in Redis
   (`yuyu:pa:*`) expire after three days.
 
+### `20270113000000_rsvp_status_changes`
+
+- **What it adds.** The registration status history ([Architecture](ARCHITECTURE.md),
+  "Registration status history"): the `RsvpStatusChange` table (opaque ids,
+  the two statuses, a text `reason` with the CHECK
+  `RsvpStatusChange_known_reason`, `RsvpStatusChange_one_target` and
+  `RsvpStatusChange_changed`, the crew and walk-in flags and the time; two
+  indexes; no foreign keys), the functions `record_rsvp_status_change` and
+  `delete_rsvp_status_history`, the trigger `rsvp_status_history` on `RSVP`
+  and the cleanup triggers `rsvp_status_history_cleanup_event` on `Event`
+  and `rsvp_status_history_cleanup_instance` on `EventInstance`. No enum
+  changes, no existing row changes and no backfill: history starts at the
+  upgrade, and the Analytics tab says from when.
+- **Locks.** Creating the table and its indexes touches no existing table.
+  Each `CREATE TRIGGER` takes a SHARE ROW EXCLUSIVE lock on `RSVP`, `Event`
+  and `EventInstance` and holds it until the migration commits: reads go on,
+  but registrations, cancellations, check-ins and event edits wait. Nothing
+  is scanned, so the wait is the migration's own few milliseconds plus any
+  long transaction already holding those tables. **Run it outside
+  doors-open hours** and, as for every migration here, see the
+  [lock checklist](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Grants.** The trigger runs as the role that writes the registration. If
+  the runtime role is separate from the migration role and does not get
+  default privileges on new tables, grant it
+  `SELECT, INSERT, DELETE ON "RsvpStatusChange"`. Without the grant nothing
+  fails: the trigger logs `rsvp_status_history: change not recorded
+  (SQLSTATE 42501)` as a warning and the registration write goes ahead
+  unrecorded.
+- **Rollback.** Image-only rollback is safe: the previous release never
+  reads the table, and the trigger keeps recording its changes (with reason
+  `unknown`, since the old code names none). A full rollback deletes the
+  history only:
+
+  ```sql
+  DROP TRIGGER IF EXISTS "rsvp_status_history" ON "RSVP";
+  DROP TRIGGER IF EXISTS "rsvp_status_history_cleanup_event" ON "Event";
+  DROP TRIGGER IF EXISTS "rsvp_status_history_cleanup_instance" ON "EventInstance";
+  DROP FUNCTION IF EXISTS "record_rsvp_status_change"();
+  DROP FUNCTION IF EXISTS "delete_rsvp_status_history"();
+  DROP TABLE IF EXISTS "RsvpStatusChange";
+  DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20270113000000_rsvp_status_changes';
+  ```
+
+  Drop the triggers first: a writer trigger without its table would only
+  log warnings, but there is no reason to leave it.
+- **Audit unchanged.** `AuditEvent` keeps its current rows: `RSVP_CANCELLED`
+  still has no event id, and the `DB_RSVP_*` fallback rows are still
+  written. The history is a separate read model, not an audit trail.
+

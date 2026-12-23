@@ -44,7 +44,6 @@ export function emailSenderName(branding: InstanceBranding = peekInstanceBrandin
 
 /** The two-line footer text (HTML) inside each template's footer box. */
 export function emailFooterHtml(branding: InstanceBranding = peekInstanceBranding()): string {
-  const year = new Date().getFullYear();
-  if (!branding.custom) return `This email was sent by Yuyu Events.<br>\n            © ${year} Yuyu. All rights reserved.`;
+  if (!branding.custom) return `This email was sent by Yuyu Events.<br>\n            Yuyu is free software under the GNU AGPL v3.0 only.`;
   return `This email was sent by ${escapeHtml(emailSenderName(branding))}.<br>\n            Powered by Yuyu.`;
 }

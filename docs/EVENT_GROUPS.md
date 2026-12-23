@@ -36,8 +36,9 @@ Everything on this page is built:
   the mobile API, with the [main-entry note](#main-entry-note).
 - The [organiser side of bookings](#organiser-side-of-bookings) (**Check in
   all**, booking columns and filters), [walk-in entry](#walk-in-entry),
-  [fast scan mode](#fast-scan-mode) and [removing personal
-  details](#removing-personal-details) after a group ends.
+  [fast scan mode](#fast-scan-mode), [removing personal
+  details](#removing-personal-details) after a group ends, and [group
+  analytics](#group-analytics) on the group's dashboard page.
 - Rules that keep a grouped event compatible with the group, and the
   `PASS_REQUIRED` refusal for registrations that bypass the group.
 
@@ -1017,6 +1018,50 @@ anything. The privacy page's optional children's section (super-admin
 settings, see [Configuration](CONFIGURATION.md#privacy-page)) describes this
 step to the people registering.
 
+## Group analytics
+
+The group's dashboard page (`/dashboard/:orgSlug/groups/:groupId`, owners and
+admins only, like the rest of the page) has a **How the group is going**
+section (`components/event-groups/GroupAnalyticsSection.tsx`). The loader,
+`loadGroupAnalytics` in `lib/eventGroupAnalytics.ts`, finds the group inside
+the organisation (another organisation's group id gives nothing, and the
+page is a 404) and aggregates everything in PostgreSQL; the pure helpers
+are in `lib/eventGroupAnalyticsMetrics.ts`. It shows:
+
+| Part | What it counts |
+| --- | --- |
+| Key numbers | Bookings (with the average people per booking), passes, places taken (with the average events per pass) and walk-ins (with their share of places). |
+| **From pass to activity** | Every pass, then passes checked in at a main entry, then those of them also checked in at an activity. A group without a main entry goes straight to passes checked in at an activity; one without activities stops at the main entry. Passes holding no place right now (every place cancelled, or walk-in only so far) are counted beside it. |
+| **Walk-ins and pre-booked** | Confirmed places added at the door by a pass scan (`RSVP.isWalkIn`) against places registered online, and how many of those pre-booked places were checked in. |
+| **Bookings over time** | Bookings and passes per day by when they were created, in the group's timezone, from the first booking day to the last (runs of days once the span passes 28 columns). |
+| **People per booking** | Bookings by how many passes they hold: 1, 2, 3, 4, 5 or more. |
+| **Children and minors** | Passes marked `isChild` and `isMinor`, and children's ages (`Pass.age`) in buckets 0–4, 5–9, 10–14, 15–17, 18 or over, and "age not given". |
+| **Each event** | Every member event: places taken against capacity (with the share full), waitlist, pre-booked places, walk-ins, check-ins, and for an activity its **uptake**: the share of passes holding a main-entry place that also hold a place at the activity. Each title links to the event's Analytics tab. |
+| **Check-ins per day** | Check-ins at main entries and at activities per day in the group's timezone. A per-day check-in event counts each operating day (`RsvpDayCheckIn`); any other event counts the day of `RSVP.checkedInAt`. |
+
+Rules:
+
+- **Counts only.** The loader never selects names, contact emails, scan
+  codes, view or manage tokens, guardian details or answers.
+- **Small groups are hidden.** In people per booking, children, minors and
+  age buckets, a count of 1–4 shows as "fewer than 5", so a bucket never
+  points at one or two people. Totals already on the page (passes, places
+  per event) are shown as they are.
+- **Crew are left out** everywhere. **Draft and cancelled events** are
+  listed in the events table, marked "not in totals", and left out of every
+  total, the funnel, uptake and check-ins per day. Bookings, passes,
+  children and ages belong to the group and are counted whatever their
+  events' status.
+- **Current numbers, not history.** Cancelling a place deletes its
+  registration, so cancellations can't be counted; the section says so.
+  Waitlist and places are as they are now.
+- **After personal details are removed** ([Removing personal
+  details](#removing-personal-details)), bookings, passes, places and
+  check-ins are still counted; the card says minor flags and ages may no
+  longer be.
+- Each query is bounded by the group: at most 200 member events, one row
+  per pass for the funnel, and at most 731 days of bookings and check-ins.
+
 ## Planned
 
 Nothing else is planned for event groups right now.
@@ -1090,6 +1135,14 @@ Nothing else is planned for event groups right now.
   offline companions and queueing). End to end:
   `tests/e2e/station-check-in-all.spec.ts` (one scanned pass, Check in all,
   three checked in).
+- Unit: `tests/unit/event-group-analytics.test.ts` (small-count
+  suppression, uptake, fill, walk-ins against pre-booked places, the
+  funnel, the bookings timeline). PostgreSQL:
+  `tests/integration/event-group-analytics.db.test.ts` (organisation
+  scoping, crew and cancelled events left out, walk-ins, children and age
+  buckets, days in the group's timezone, per-day events, no names, emails or
+  secrets). End to end: `tests/e2e/group-analytics.spec.ts` (an owner opens
+  the group page and sees the section).
 
 ## Known limits
 

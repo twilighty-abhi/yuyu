@@ -16,6 +16,7 @@ import { RemoveGroupPersonalDataButton } from "@/components/event-groups/RemoveG
 import { getGroupPersonalDataStatus } from "@/lib/core/groupPersonalData";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 import { GroupLinkShare } from "@/components/event-groups/GroupLinkShare";
+import { GroupAnalyticsSection } from "@/components/event-groups/GroupAnalyticsSection";
 import { ShortLinkControl } from "@/components/event-dashboard/overview/ShortLinkControl";
 import { getRequestOrigin } from "@/lib/publicUrl";
 
@@ -120,6 +121,8 @@ export default async function EventGroupPage({ params }: Props) {
           isPublished: candidate.isPublished,
         }))}
       />
+
+      <GroupAnalyticsSection organisationId={organisation.id} organisationSlug={organisation.slug} groupId={group.id} />
 
       <section aria-labelledby="group-questions-title" className="flex flex-col gap-3">
         <div>

@@ -141,9 +141,16 @@ export function sameViewParams(surface: SavedViewSurfaceKey, a: ViewParams, b: V
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
 }
 
-/** The value of one param, or the surface default ("all", or "" for text). */
+/**
+ * Params without a fixed list of choices: the search text, a check-in day and
+ * an event-group answer (`<fieldId>|<option>`). Their default is "", never
+ * "all", which would be sent as a real (and invalid) filter value.
+ */
+const FREE_FORM_PARAMS: ReadonlySet<string> = new Set(["q", "day", "answer"]);
+
+/** The value of one param, or the surface default ("all" for a choice, "" for free-form params). */
 export function viewParam(params: ViewParams, key: string): string {
-  return params[key] ?? (key === "q" || key === "day" ? "" : "all");
+  return params[key] ?? (FREE_FORM_PARAMS.has(key) ? "" : "all");
 }
 
 export type ViewPreset = { id: string; label: string; params: ViewParams; teamModeOnly?: boolean };

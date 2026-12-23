@@ -4,15 +4,16 @@ import { z } from "@/lib/zod";
  * Pure rules for cookieless page visit counting (docs/FEATURES.md, "Page
  * visits"). Free of Prisma, Redis and React so they can be unit-tested.
  *
- * What a browser may tell us is deliberately small: the event id, the host
- * name it came from (never the referring URL), whether it moved between the
- * event's own pages, and the link's utm_source, utm_medium and utm_campaign.
+ * What a browser may tell us is deliberately small: the event or event group
+ * id, the host name it came from (never the referring URL), whether it moved
+ * between the event's own pages, and the link's utm_source, utm_medium and
+ * utm_campaign.
  * Nothing here identifies a person, and nothing is kept per visitor.
  */
 
 /** Longest stored source, medium or campaign. */
 export const TRAFFIC_VALUE_MAX = 64;
-/** Sources kept per event and day; later ones are added to OTHER_SOURCE. */
+/** Sources kept per event (or event group) and day; later ones are added to OTHER_SOURCE. */
 export const MAX_SOURCES_PER_DAY = 50;
 export const OTHER_SOURCE = "other";
 
@@ -92,17 +93,32 @@ export function entrySource(input: VisitSourceInput, ownHost: string | null): Tr
   return { source: host, medium: "", campaign: "" };
 }
 
-/** The body of `POST /api/visits`: one event page view. */
-export const pageViewBodySchema = z
-  .object({
-    /** The event id (a cuid). */
-    e: z.string().regex(/^[a-z0-9]{20,40}$/),
-    /** True when the visitor moved here from another page of this site: a view, not an entry. */
-    i: z.boolean().optional(),
-  })
-  .merge(visitSourceSchema)
-  .strict();
-export type PageViewBody = z.infer<typeof pageViewBodySchema>;
+const recordId = z.string().regex(/^[a-z0-9]{20,40}$/);
+/** True when the visitor moved here from another page of this site: a view, not an entry. */
+const internalMove = z.boolean().optional();
+
+/** One view of an event's public pages: the event id (a cuid). */
+export const eventPageViewSchema = z.object({ e: recordId, i: internalMove }).merge(visitSourceSchema).strict();
+/** One view of an event group's public page: the group id (a cuid). */
+export const groupPageViewSchema = z.object({ g: recordId, i: internalMove }).merge(visitSourceSchema).strict();
+
+/**
+ * The body of `POST /api/visits`: one page view of exactly one target, an
+ * event (`e`) or an event group (`g`). Both objects are strict, so a body
+ * naming both (or neither) matches neither and is refused.
+ */
+export const pageViewBodySchema = z.union([eventPageViewSchema, groupPageViewSchema]);
+export type EventPageViewBody = z.infer<typeof eventPageViewSchema>;
+export type GroupPageViewBody = z.infer<typeof groupPageViewSchema>;
+export type PageViewBody = EventPageViewBody | GroupPageViewBody;
+
+/** What a page visit counts towards: an event's pages or an event group's page. */
+export type PageTarget = { kind: "event" | "group"; id: string };
+
+/** The target a parsed view body names. */
+export function viewTarget(body: PageViewBody): PageTarget {
+  return "g" in body ? { kind: "group", id: body.g } : { kind: "event", id: body.e };
+}
 
 /**
  * Crawlers, link previews and headless browsers. They rarely run the page's

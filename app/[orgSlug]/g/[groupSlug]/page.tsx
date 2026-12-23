@@ -2,9 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CalendarDays, MapPin } from "lucide-react";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
-import { canManageEvents, getMembership } from "@/lib/permissions";
-import { loadPublicGroup, type PublicGroup } from "@/lib/core/groupPasses";
+import { loadGroupPageForViewer } from "@/lib/groupPageViewer";
 import { accentStyle } from "@/lib/theme/accent";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
 import { formatDayLong, formatTimeRange } from "@/lib/format/datetime";
@@ -12,6 +10,7 @@ import { Callout, Card } from "@/components/ui/display";
 import { GroupRegistrationForm, type GroupFormEvent } from "@/components/group-passes/GroupRegistrationForm";
 import { LostPassForm } from "@/components/group-passes/LostPassForm";
 import { GroupDescription } from "@/components/group-passes/GroupDescription";
+import { GroupPageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 
 type Props = { params: Promise<{ orgSlug: string; groupSlug: string }> };
 
@@ -22,16 +21,9 @@ export const dynamic = "force-dynamic";
  * visible only to the organisation's owners and admins, as a preview; anyone
  * else gets the same not-found as an unknown address.
  */
-async function loadForViewer(orgSlug: string, groupSlug: string): Promise<{ group: PublicGroup; preview: boolean } | null> {
-  const group = await loadPublicGroup(orgSlug, groupSlug);
-  if (group) return { group, preview: false };
+async function loadForViewer(orgSlug: string, groupSlug: string) {
   const session = await auth();
-  const userId = session?.user?.id;
-  if (!userId) return null;
-  const organisation = await prisma.organisation.findUnique({ where: { slug: orgSlug }, select: { id: true } });
-  if (!organisation || !canManageEvents(await getMembership(userId, organisation.id))) return null;
-  const preview = await loadPublicGroup(orgSlug, groupSlug, { preview: true });
-  return preview ? { group: preview, preview: true } : null;
+  return loadGroupPageForViewer(orgSlug, groupSlug, session?.user?.id ?? null);
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -53,7 +45,7 @@ export default async function EventGroupPage({ params }: Props) {
   const { orgSlug, groupSlug } = await params;
   const loaded = await loadForViewer(orgSlug, groupSlug);
   if (!loaded) notFound();
-  const { group, preview } = loaded;
+  const { group, preview, countVisit } = loaded;
   const mapUrl = group.mapLinkUrl ? safeHttpUrl(group.mapLinkUrl) : null;
   // Every open event is listed in the form as a choice; walk-in-only events
   // are shown there too, as "No registration needed", but can't be chosen.
@@ -79,6 +71,7 @@ export default async function EventGroupPage({ params }: Props) {
   // the group's events listed inside it as the choices.
   return (
     <div style={accentStyle(group.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[880px] flex-col gap-5 py-2 sm:py-6">
+      {countVisit ? <GroupPageVisitBeacon groupId={group.id} orgSlug={group.organisationSlug} groupSlug={group.slug} /> : null}
       {preview ? (
         <Callout tone="warning" role="status" title="Preview — not published">
           Only owners and admins of {group.organisationName} can see this page. Registering here creates real passes.

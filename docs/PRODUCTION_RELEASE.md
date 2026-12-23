@@ -854,6 +854,28 @@ if they really are invalid. A cleared image simply disappears from its page.
   runs, and the counts made before stay. Counters still waiting in Redis
   (`yuyu:pa:*`) expire after three days.
 
+### `20270111000000_event_group_page_analytics`
+
+- **What it adds.** Page visit counts for event group pages
+  ([Event groups](EVENT_GROUPS.md#page-visits)): the tables
+  `EventGroupPageDailyStat` (primary key group and day, CHECK
+  `EventGroupPageDailyStat_counts_non_negative`) and `EventGroupTrafficSource`
+  (primary key group, day, source, medium and campaign, CHECKs
+  `EventGroupTrafficSource_counts_non_negative` and
+  `EventGroupTrafficSource_value_shape`), both with `ON DELETE CASCADE`
+  foreign keys to `EventGroup`. No new columns, no enum changes and no
+  existing row changes.
+- **Locks.** The new tables are empty, so their CHECKs and primary keys cost
+  nothing; adding the two foreign keys takes a brief SHARE ROW EXCLUSIVE lock
+  on `EventGroup` (reads go on; group edits and bookings wait for the
+  catalogue change only). No registration or check-in table is touched.
+- **Rollback.** The previous release ignores the tables, so an image-only
+  rollback keeps working: group page visits are no longer counted (its
+  `POST /api/visits` refuses a body with `g` and still answers an empty
+  204), and the counts made before stay. Group counters still waiting in
+  Redis (`yuyu:pa:g:*`, queued in `yuyu:pa:g:dirty`, which the previous
+  release never reads) expire after three days. Event page counting is
+  unchanged in both directions. The tables can stay.
 ### `20270113000000_rsvp_status_changes`
 
 - **What it adds.** The registration status history ([Architecture](ARCHITECTURE.md),

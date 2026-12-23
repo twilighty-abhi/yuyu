@@ -8,7 +8,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { groupPagePath } from "@/lib/passPaths";
 import { isShortCodeShape } from "@/lib/shortLink";
-import { recordShortLinkVisit } from "@/lib/pageAnalytics/record";
+import { recordGroupShortLinkVisit, recordShortLinkVisit } from "@/lib/pageAnalytics/record";
 
 /** Where a live short code points: an event page or an event group page. */
 export type ShortLinkTarget =
@@ -77,11 +77,15 @@ export const resolveShortLinkSegment = cache(async (segment: string): Promise<st
   if (await isActionRateLimited("shortLink")) return null;
   const target = await resolveShortLinkTarget(segment);
   if (!target) return null;
-  // Page visits (docs/FEATURES.md): count a visit through an event's short
-  // link after the redirect is sent. Best effort, once per request (memoised).
+  // Page visits (docs/FEATURES.md, docs/EVENT_GROUPS.md): count a visit
+  // through an event's or event group's short link after the redirect is
+  // sent. Best effort, once per request (memoised).
+  const requestHeaders = await headers();
   if (target.kind === "event") {
-    const requestHeaders = await headers();
     after(() => recordShortLinkVisit(target.eventId, requestHeaders));
+  } else {
+    const { orgSlug, groupSlug } = target;
+    after(() => recordGroupShortLinkVisit({ orgSlug, groupSlug }, requestHeaders));
   }
   return targetPath(target);
 });

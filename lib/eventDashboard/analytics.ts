@@ -1,10 +1,11 @@
 import "server-only";
 
 import { cache } from "react";
-import { AttendanceResponse, RsvpStatus } from "@prisma/client";
+import { RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { checkInDayFromDbDate, eventCheckInDays, type CheckInDayEvent } from "@/lib/checkInDays";
 import { calculateReportTeamMetrics, type ReportTeamMetrics } from "@/lib/eventReport";
+import { loadSeriesLeadTimes } from "@/lib/eventDashboard/timing";
 import {
   foldCheckInSources,
   summariseChoiceCounts,
@@ -12,6 +13,7 @@ import {
   type CheckInSourceCounts,
   type ChoiceSummary,
   type OccurrenceStats,
+  type QuarterCount,
 } from "@/components/event-dashboard/analytics/metrics";
 
 /*
@@ -22,13 +24,24 @@ import {
  * times: no names, emails, ticket tokens or typed answers.
  */
 
-/** When each confirmed guest was checked in at entry (their earliest day on per-day events). */
-export const loadCheckInTimes = cache(async (eventId: string): Promise<Date[]> => {
-  const rows = await prisma.rSVP.findMany({
-    where: { eventId, status: RsvpStatus.CONFIRMED, checkedInAt: { not: null } },
-    select: { checkedInAt: true },
-  });
-  return rows.map((row) => row.checkedInAt!);
+/**
+ * When confirmed guests were checked in at entry (their earliest day on
+ * per-day events), counted per quarter hour in the database so a large event
+ * never loads one row per guest. `arrivalWindowsFromQuarters` builds the
+ * windows exactly as from the raw times.
+ */
+export const loadArrivalQuarters = cache(async (eventId: string): Promise<QuarterCount[]> => {
+  // checkedInAt is a UTC wall-clock timestamp(3): its epoch is read as UTC whatever the session TimeZone.
+  const rows = await prisma.$queryRaw<Array<{ quarter: number; count: number; first: number; last: number }>>`
+    SELECT FLOOR(EXTRACT(EPOCH FROM r."checkedInAt") / 900)::int AS "quarter",
+      COUNT(*)::int AS "count",
+      (EXTRACT(EPOCH FROM MIN(r."checkedInAt")) * 1000)::float8 AS "first",
+      (EXTRACT(EPOCH FROM MAX(r."checkedInAt")) * 1000)::float8 AS "last"
+    FROM "RSVP" r
+    WHERE r."eventId" = ${eventId} AND r."status" = 'CONFIRMED' AND r."checkedInAt" IS NOT NULL
+    GROUP BY 1
+  `;
+  return rows.map((row) => ({ quarter: row.quarter, count: row.count, first: Math.round(row.first), last: Math.round(row.last) }));
 });
 
 /**
@@ -116,18 +129,27 @@ export const loadRegistrationChoiceSummary = cache(async (eventId: string): Prom
 /**
  * "Are you still coming?" replies set against the door. Null until someone
  * was asked. "No reply" covers still-confirmed guests, as on the Emails card.
+ * One grouped query; the reply time runs from the latest question or
+ * reminder (`sentAt`) to the reply, so a reply before a later reminder is
+ * left out of the median.
  */
 export const loadAttendanceOutcome = cache(async (eventId: string): Promise<AttendanceOutcome | null> => {
-  const checkedIn = { status: RsvpStatus.CONFIRMED, checkedInAt: { not: null } };
-  const [coming, notComing, noReply, comingCheckedIn, noReplyCheckedIn] = await Promise.all([
-    prisma.attendanceCheck.count({ where: { eventId, response: AttendanceResponse.ATTENDING } }),
-    prisma.attendanceCheck.count({ where: { eventId, response: AttendanceResponse.NOT_ATTENDING } }),
-    prisma.attendanceCheck.count({ where: { eventId, response: null, rsvp: { status: RsvpStatus.CONFIRMED } } }),
-    prisma.attendanceCheck.count({ where: { eventId, response: AttendanceResponse.ATTENDING, rsvp: checkedIn } }),
-    prisma.attendanceCheck.count({ where: { eventId, response: null, rsvp: checkedIn } }),
-  ]);
-  if (coming + notComing + noReply === 0) return null;
-  return { coming, notComing, noReply, comingCheckedIn, noReplyCheckedIn };
+  const [row] = await prisma.$queryRaw<Array<Omit<AttendanceOutcome, "medianReplyMinutes"> & { medianReplyMinutes: number | null }>>`
+    SELECT
+      COUNT(*) FILTER (WHERE a."response" = 'ATTENDING')::int AS "coming",
+      COUNT(*) FILTER (WHERE a."response" = 'NOT_ATTENDING')::int AS "notComing",
+      COUNT(*) FILTER (WHERE a."response" IS NULL AND r."status" = 'CONFIRMED')::int AS "noReply",
+      COUNT(*) FILTER (WHERE a."response" = 'ATTENDING' AND r."status" = 'CONFIRMED' AND r."checkedInAt" IS NOT NULL)::int AS "comingCheckedIn",
+      COUNT(*) FILTER (WHERE a."response" IS NULL AND r."status" = 'CONFIRMED' AND r."checkedInAt" IS NOT NULL)::int AS "noReplyCheckedIn",
+      COUNT(*) FILTER (WHERE a."response" = 'NOT_ATTENDING' AND r."checkedInAt" IS NOT NULL)::int AS "notComingCheckedIn",
+      (PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM a."respondedAt" - a."sentAt") / 60)
+        FILTER (WHERE a."response" IS NOT NULL AND a."respondedAt" IS NOT NULL AND a."respondedAt" >= a."sentAt"))::float8 AS "medianReplyMinutes"
+    FROM "AttendanceCheck" a
+    JOIN "RSVP" r ON r."id" = a."rsvpId"
+    WHERE a."eventId" = ${eventId}
+  `;
+  if (!row || row.coming + row.notComing + row.noReply === 0) return null;
+  return { ...row, medianReplyMinutes: row.medianReplyMinutes == null ? null : Number(row.medianReplyMinutes) };
 });
 
 /** Team and solo counts for TEAM events (docs/TEAMS.md). Never team names or members. */
@@ -148,9 +170,10 @@ export const loadSeriesOccurrenceStats = cache(async (seriesId: string, now: Dat
   ]);
   const ids = [...finished, ...upcoming].map((instance) => instance.id);
   if (ids.length === 0) return { finished: [], upcoming: [] };
-  const [byStatus, checkedIn] = await Promise.all([
+  const [byStatus, checkedIn, leadTimes] = await Promise.all([
     prisma.rSVP.groupBy({ by: ["eventInstanceId", "status"], where: { eventInstanceId: { in: ids }, status: { in: [RsvpStatus.CONFIRMED, RsvpStatus.WAITLISTED] } }, _count: { _all: true } }),
     prisma.rSVP.groupBy({ by: ["eventInstanceId"], where: { eventInstanceId: { in: ids }, status: RsvpStatus.CONFIRMED, checkedInAt: { not: null } }, _count: { _all: true } }),
+    loadSeriesLeadTimes(seriesId, ids),
   ]);
   const count = (id: string, status: RsvpStatus) => byStatus.find((row) => row.eventInstanceId === id && row.status === status)?._count._all ?? 0;
   const checked = new Map(checkedIn.map((row) => [row.eventInstanceId, row._count._all]));
@@ -160,6 +183,7 @@ export const loadSeriesOccurrenceStats = cache(async (seriesId: string, now: Dat
     going: count(instance.id, RsvpStatus.CONFIRMED),
     waitlisted: count(instance.id, RsvpStatus.WAITLISTED),
     checkedIn: checked.get(instance.id) ?? 0,
+    medianLeadDays: leadTimes.get(instance.id) ?? null,
   });
   return { finished: finished.map(stats), upcoming: upcoming.map(stats) };
 });

@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -21,6 +23,8 @@ import {
   type PassResult,
 } from "@/lib/core/groupPasses";
 import { groupPagePath } from "@/lib/passTokens";
+import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
+import { recordGroupRegistrationSource } from "@/lib/pageAnalytics/record";
 
 /*
  * Public event-group actions (docs/EVENT_GROUPS.md). Booking and lost-pass
@@ -47,7 +51,11 @@ async function canPreview(userId: string | null, orgSlug: string): Promise<boole
   return canManageEvents(await getMembership(userId, organisation.id));
 }
 
-export async function bookGroupPassesAction(input: unknown): Promise<PassResult<BookingOutcome>> {
+export async function bookGroupPassesAction(rawInput: unknown): Promise<PassResult<BookingOutcome>> {
+  // Page visits (docs/EVENT_GROUPS.md): the optional `visit` is how this tab's
+  // visit to the group page began. It is taken off before the strict booking
+  // schema, and a malformed one is ignored, so it never changes the booking.
+  const { visit: rawVisit, ...input } = rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? (rawInput as Record<string, unknown>) : { visit: undefined };
   const target = slugs.safeParse(input);
   if (!target.success) return { ok: false, error: "Invalid registration." };
   const email = typeof (input as { contactEmail?: unknown }).contactEmail === "string" ? (input as { contactEmail: string }).contactEmail : undefined;
@@ -66,6 +74,14 @@ export async function bookGroupPassesAction(input: unknown): Promise<PassResult<
     allowManageLinkEmail: async (contactEmail) => !(await isPassManageLinkRateLimited(contactEmail)),
   });
   if (result.ok) revalidatePath(groupPagePath(target.data.orgSlug, target.data.groupSlug));
+  // Credit a booking that was actually created (not "you already have a
+  // booking"), once per booking, after the answer is sent. Best effort.
+  const visit = rawVisit === undefined ? null : visitSourceSchema.safeParse(rawVisit);
+  if (result.ok && result.data.kind === "created" && visit?.success) {
+    const requestHeaders = await headers();
+    const { orgSlug, groupSlug } = target.data;
+    after(() => recordGroupRegistrationSource({ orgSlug, groupSlug }, visit.data, requestHeaders));
+  }
   return result;
 }
 

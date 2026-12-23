@@ -5,6 +5,7 @@ import { FEEDBACK_RESPONSES_PAGE_SIZE, listFeedbackResponsesPage } from "@/lib/e
 import { formatDate } from "@/lib/format/datetime";
 import { FeedbackFormEditor } from "@/components/feedback/FeedbackFormEditor";
 import { ResponsesCard } from "@/components/event-dashboard/feedback/ResponsesCard";
+import { EMPTY_FEEDBACK_INSIGHTS } from "@/components/event-dashboard/feedback/helpers";
 import { NoPermission } from "./shared";
 
 export async function FeedbackPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -25,9 +26,9 @@ export async function FeedbackPanel({ ctx }: { ctx: EventDashboardContext }) {
   const [responsesPage, insights] = canViewResponses && record
     ? await Promise.all([
         listFeedbackResponsesPage({ eventId: event.id, organisationId: organisation.id }),
-        loadFeedbackInsights(record.id, fields),
+        loadFeedbackInsights(record.id, fields, { eventId: event.id, timeZone: event.timezone, now: ctx.now }),
       ])
-    : [{ responses: [], page: 1, pageCount: 1, total: 0, pageSize: FEEDBACK_RESPONSES_PAGE_SIZE }, { responseCount: 0, ratings: [], texts: [] }];
+    : [{ responses: [], page: 1, pageCount: 1, total: 0, pageSize: FEEDBACK_RESPONSES_PAGE_SIZE }, EMPTY_FEEDBACK_INSIGHTS];
 
   return (
     <FeedbackFormEditor

@@ -30,6 +30,7 @@ import { commitCheckInProjection, commitUndoCheckInProjection } from "@/lib/chec
 import { submitFeedback } from "@/lib/feedback";
 import { flushWebhookEmits, enqueueWebhookPing } from "@/lib/webhooks/emit";
 import { WEBHOOK_AUTO_DISABLE_AFTER, deliverWebhookBatch, deliverWebhookNow } from "@/lib/webhooks/delivery";
+import { clearWebhookQueue } from "../helpers/queues";
 import { decryptWebhookSecret, encryptWebhookSecret } from "@/lib/webhooks/secrets";
 import { verifyWebhookSignature } from "@/lib/webhooks/signature";
 import { setWebhookResolverForTests } from "@/lib/webhooks/urlSafety";
@@ -82,6 +83,8 @@ async function deliverAll() {
 
 describe.sequential("organisation webhooks", () => {
   beforeAll(async () => {
+    // Batches below count every due row: start with only this file's.
+    await clearWebhookQueue();
     process.env.WEBHOOKS_ALLOW_PRIVATE_TARGETS = "1";
     server = http.createServer((request, response) => {
       const chunks: Buffer[] = [];

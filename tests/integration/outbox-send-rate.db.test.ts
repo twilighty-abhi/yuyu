@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { OutboxStatus } from "@prisma/client";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ collaborator: vi.fn() }));
 vi.mock("@/lib/email", async (importOriginal) => ({
@@ -16,10 +16,15 @@ import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { getEmailSendRate } from "@/lib/email/sendRate";
 import { deliverOutboxBatchWithCount } from "@/lib/outbox";
+import { clearOutboxQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const createdIds: string[] = [];
 let previousRate: number | null | undefined;
+
+// Only this file's messages are due: a batch of three that also claimed rows
+// other files left in the queue would not show what these tests check.
+beforeEach(clearOutboxQueue);
 
 afterAll(async () => {
   if (createdIds.length) await prisma.outboxMessage.deleteMany({ where: { id: { in: createdIds } } });
@@ -50,7 +55,6 @@ describe("outbox send rate setting", () => {
 
 describe("outbox batch on an SMTP login failure", () => {
   it("returns the message to the queue without using an attempt and leaves the rest unclaimed", async () => {
-    // Older than anything else in the queue, so these three are claimed first.
     for (let i = 0; i < 3; i += 1) {
       const row = await prisma.outboxMessage.create({
         data: {

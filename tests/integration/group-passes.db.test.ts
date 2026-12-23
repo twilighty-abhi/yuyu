@@ -358,6 +358,23 @@ describe.sequential("event-group passes", () => {
       expect(stored.passes[0]).toMatchObject({ isMinor: true, guardianName: "Meera Guardian", guardianPhone: "+14155550123" });
     });
 
+    it("accepts a guardian phone from any country and checks only Indian numbers for format", async () => {
+      const group = await makeGroup({ collectMinorDetails: true });
+      const event = await makeEvent(group);
+      const ask = (guardianPhone: string, contactEmail = email("phone")) =>
+        bookGroupPasses(booking(group, [{ eventIds: [event.id], isMinor: true, guardianName: "Meera Guardian", guardianPhone }], { guardianConsent: true, contactEmail }), { userId: null });
+
+      await expect(ask("+91 58765 43210")).resolves.toMatchObject({ ok: false, error: expect.stringContaining("10-digit Indian mobile") });
+      await expect(ask("+91 98765 4321")).resolves.toMatchObject({ ok: false, error: expect.stringContaining("10-digit Indian mobile") });
+      await expect(ask("+44")).resolves.toMatchObject({ ok: false, error: expect.stringContaining("phone number") });
+      for (const [typed, stored] of [["+91 98765 43210", "+919876543210"], ["00971 50 123 4567", "+971501234567"], ["+44 7700 900123", "+447700900123"], ["+1 415.555.0123", "+14155550123"]] as const) {
+        const contactEmail = email("phone");
+        await expect(ask(typed, contactEmail)).resolves.toMatchObject({ ok: true });
+        const booked = await prisma.passBooking.findUniqueOrThrow({ where: { eventGroupId_contactEmail: { eventGroupId: group.id, contactEmail } }, include: { passes: true } });
+        expect(booked.passes[0]?.guardianPhone).toBe(stored);
+      }
+    });
+
     it("ignores minor details when the group doesn't collect them", async () => {
       const group = await makeGroup();
       const event = await makeEvent(group);

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { CheckboxField, FilterChip, RadioCard, RadioGroup } from "@/components/ui/choice";
 import { Callout } from "@/components/ui/display";
 import { Field, Input, Dropdown, Textarea } from "@/components/ui/field";
+import { PhoneNumberInput } from "@/components/rsvp/PhoneNumberInput";
 import { cn } from "@/lib/cn";
 
 function OptionalTag({ optional }: { optional: boolean }) {
@@ -22,14 +23,19 @@ function FeedbackQuestion({ field, value, onChange }: { field: RegistrationField
           <Textarea rows={4} value={typeof value === "string" ? value : ""} onChange={(event) => onChange(event.target.value)} />
         </Field>
       );
+    case "PHONE":
+      return (
+        <Field label={field.label} optional={optional} required={field.required}>
+          <PhoneNumberInput value={typeof value === "string" ? value : ""} onChange={onChange} />
+        </Field>
+      );
     case "NUMBER":
     case "DATE":
     case "EMAIL":
-    case "PHONE":
     case "TEXT":
       return (
         <Field label={field.label} optional={optional} required={field.required}>
-          <Input type={field.type === "TEXT" ? "text" : field.type === "PHONE" ? "tel" : field.type.toLowerCase()} value={typeof value === "string" || typeof value === "number" ? value : ""} onChange={(event) => onChange(event.target.value)} />
+          <Input type={field.type === "TEXT" ? "text" : field.type.toLowerCase()} value={typeof value === "string" || typeof value === "number" ? value : ""} onChange={(event) => onChange(event.target.value)} />
         </Field>
       );
     case "CHECKBOX":

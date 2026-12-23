@@ -1,6 +1,6 @@
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, fieldTypeMeta, visibleFieldKeys } from "@/lib/registrationFields";
-import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/phone";
+import { isValidInternationalPhone, normalizeInternationalPhone, phoneFormatError } from "@/lib/phone";
 
 /*
  * Pure helpers behind the registration question form (public sign-up and the
@@ -208,8 +208,7 @@ export function validateQuestion(field: Question, raw: unknown, other?: OtherAns
     case "PHONE": {
       const text = typeof value === "string" ? normalizeInternationalPhone(value) : "";
       if (!text) return field.required ? "Please enter a phone number." : null;
-      if (isValidInternationalPhone(text)) return null;
-      return text.startsWith("+91") ? "Enter a valid 10-digit Indian mobile number." : "Enter a valid phone number, including the country code.";
+      return isValidInternationalPhone(text) ? null : phoneFormatError(text);
     }
     case "RADIO":
     case "SELECT": {

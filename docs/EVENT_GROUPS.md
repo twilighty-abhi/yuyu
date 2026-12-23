@@ -156,7 +156,8 @@ group's questions, and the events the person picks:
    booking, "each person" questions against the person.
 2. With **Collect details for minors** on, the form asks whether the person
    is under the group's age limit. For a minor it requires a parent or
-   guardian's name and phone number (with country code), and the contact's
+   guardian's name and phone number (any country code; only +91 numbers are
+   format-checked, see `lib/phone.ts`), and the contact's
    consent. The consent time and wording version (`GUARDIAN_CONSENT_VERSION`)
    are kept on the booking.
 3. With **Activities need main entry** on, every chosen activity needs a

@@ -528,7 +528,9 @@ export async function bookGroupPasses(
       if (isMinor) {
         if (!person.guardianName || !isValidAttendeeName(person.guardianName)) return fail(`Enter the name of ${person.name}'s parent or guardian.`);
         const phone = normalizeInternationalPhone(person.guardianPhone);
-        if (!isValidInternationalPhone(phone)) return fail(`Enter a phone number for ${person.name}'s parent or guardian, with the country code.`);
+        if (!isValidInternationalPhone(phone)) {
+          return fail(phone.startsWith("+91") ? `Enter a valid 10-digit Indian mobile number for ${person.name}'s parent or guardian.` : `Enter a phone number for ${person.name}'s parent or guardian, with the country code.`);
+        }
         guardianName = person.guardianName;
         guardianPhone = phone;
         anyMinor = true;

@@ -80,7 +80,9 @@ field, constraint, or cascade from a component alone.
 - Prefer server-side domain helpers in `lib/` over duplicating business rules
   in actions, route handlers, or components.
 - Validate all boundary inputs with the existing Zod validators. Return UI-safe
-  errors; do not leak internal details.
+  errors; do not leak internal details. Import `z` from `@/lib/zod`, never
+  from `zod` (ESLint enforces it): its `string()` and `unknown()` refuse
+  U+0000, which PostgreSQL cannot store (`lib/nulCharacter.ts`).
 - Client animations must be restart-safe under React's development
   double-invoked effects (mount, cleanup, mount). With `useAnimate`, do not use
   a one-shot "started" ref guard; give each effect run its own local

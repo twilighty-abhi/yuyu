@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { checkInByRsvpIdForUser, checkInByTokenForUser } from "@/lib/core/checkin";
 import { toCheckInResult } from "@/lib/mobile/checkIn";
 import { eventRoute } from "@/lib/mobile/eventRoute";

@@ -1,6 +1,6 @@
 import "server-only";
 import { EventPermission, Prisma } from "@prisma/client";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { canAccessEvent } from "@/lib/eventAccess";
 import { recordAuditEvent } from "@/lib/audit";

@@ -158,7 +158,9 @@ time, each with its type chip (**Main entry** or **Activity**), day and time
 range, place, and places left or **Full**. Walk-in-only events are listed
 there too as **No registration needed** and can't be chosen. An event is
 listed while it is published with a released event page, has not ended and
-its registration cutoff has not passed.
+its registration cutoff has not passed. When no event is open for
+registration, the form shows the events as a plain list (no checkboxes) under
+"Registration isn't open for any event in this group right now".
 
 Registering (`bookGroupPasses`) takes the contact's name and email, the
 group's questions, and the events the person picks:
@@ -224,7 +226,9 @@ the one-person form above. The same rule applies to single events
   booking" questions, their own "each person" questions and events. Every
   pass registration in the booking carries the parent's email and the
   person's own name.
-- **Each child** has a name, the "each person" questions, their own events
+- **Each child** gets their own pass, marked `Pass.isChild` (false for the
+  contact and for everyone on a legacy booking), with a name, the "each
+  person" questions, their own events
   (**Same events as me**, on by default, follows the parent's choice;
   unticking it starts from the parent's choice) and, when the group collects
   minor details, an **Age** in whole years that must be under the group's
@@ -239,10 +243,13 @@ the one-person form above. The same rule applies to single events
 - **Names**: a child with the parent's name, or two children with one name
   (ignoring case and spaces), is refused.
 - **Server rules** (`bookGroupPasses`): `people[0]` is the parent and every
-  later entry a child. More than one person on a group with children off is
+  later entry a child; one booking holds at most 11 people (the parent and
+  10 children). More than one person on a group with children off is
   refused ("Register one person at a time."), whatever the legacy
   `maxPeoplePerBooking` says, and so is more than `maxChildrenPerRegistration`
-  children.
+  children. Every person counts against the registration limits
+  (`rsvpIp`, `rsvpIpDaily`), as well as the registrations against
+  `groupBookingPlacesIp`.
 - **Size limits**: one booking creates at most 40 registrations (people ×
   their events, `MAX_REGISTRATIONS_PER_BOOKING`) and one person chooses at
   most 20 events (`MAX_EVENTS_PER_PERSON`; also the most the manage page
@@ -257,10 +264,24 @@ the one-person form above. The same rule applies to single events
   (`lib/groupBookingPlaces.ts`, checked under the event row locks; the form
   warns first from the places it was shown). An event that is already full
   waitlists everyone in the booking who chose it; their other events are
-  unaffected. Waitlisted people then move up one at a time, like any other
-  waitlist. Bookings that race for the last places lock the same rows in the
-  same order, so capacity is never exceeded and a family that no longer fits
-  is refused rather than split.
+  unaffected. Bookings that race for the last places lock the same rows in
+  the same order, so capacity is never exceeded and a family that no longer
+  fits is refused rather than split.
+- **A family is one unit at each event** (`lib/familyUnits.ts`): the
+  registrations at one event of a booking that holds children. The waitlist
+  moves a family up only when all of its waiting members there fit, passing
+  it over for the next unit that fits ([Features](FEATURES.md), "Registering
+  children"), with one status email to the parent. Legacy bookings without
+  child passes move one person at a time, as before.
+- **Cancelling** from the manage page: cancelling the contact's place at an
+  event also cancels the children's places at that event, after a
+  confirmation naming them (`withChildren` on `cancelEventWithManageToken`;
+  without it the answer is `HAS_CHILDREN`). A child's place can be cancelled
+  on its own. For the contact of a family, **Cancel the whole family**
+  (`cancelManyWithManageToken` with the contact's pass) cancels everyone's
+  events in the booking, children first; places already checked in stay and
+  are listed. On a legacy booking the contact cancels only their own places,
+  as before.
 - After registering, the form lists every pass with its own link and a
   **Print all passes** link; a one-person booking still opens its pass.
 - **One email** goes to the parent with every pass (each with its own
@@ -270,8 +291,9 @@ the one-person form above. The same rule applies to single events
 above 1, letting one contact register other adults. The setting is no longer
 shown (the dashboard notes that earlier bookings keep working) and new
 bookings with other adults are refused, but bookings made that way keep
-working unchanged: their passes, manage page (cancel one person or all),
-**Print all passes**, check-in and **Check in all**.
+working unchanged: their passes, manage page (cancel one person or all, the
+contact's cancellation never taking the others along), **Print all passes**,
+check-in and **Check in all**.
 
 ### Print all passes
 
@@ -554,7 +576,7 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `Event.groupRole` | `MAIN_ENTRY` or `ACTIVITY`; set exactly when `eventGroupId` is. |
 | `EventGroup.accentColor` | Optional `#rrggbb` accent for the public group page and pass pages; null uses Yuyu's default. |
 | `PassBooking` | One contact in one group: name, normalised email (unique per group), optional signed-in `userId`, `manageTokenHash` (unique), guardian consent time and wording version. Cascades from the group. |
-| `Pass` | One person: booking, group, name, `isMinor`, guardian name and phone (a minor's when the group collects minor details; a child's parent), `age` (a child's, when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
+| `Pass` | One person: booking, group, name, `isChild` (a child the contact registered), `isMinor`, guardian name and phone (a minor's when the group collects minor details; a child's parent), `age` (a child's, when the group collects minor details), `scanCode` and `viewToken` (both unique), order in the booking. Cascades from the booking. |
 | `EventGroup.allowChildren`, `EventGroup.maxChildrenPerRegistration` | [Registering children](#registering-children); off and 3 by default. |
 | `EventGroup.personalDataRemovedAt`, `PassBooking.dataRemovedAt` | When personal details were [removed](#removing-personal-details); null if never. Migration `20261229000000_privacy_settings`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
@@ -579,10 +601,14 @@ Migration `20270104000000_parent_child_registration` is additive: the
 `allowChildren` and `maxChildrenPerRegistration` columns on `Event` and
 `EventGroup` (off and 3, CHECKs `Event_max_children_range` and
 `EventGroup_max_children_range`, 1–10), `Pass.age` (CHECK `Pass_age_range`,
-null or 0–24) and `RSVP.guardianRsvpId` (single events, see
-[Features](FEATURES.md); `ON DELETE SET NULL`, indexed, CHECK
-`RSVP_guardian_child_key`). Every existing event and group keeps children
-off and `maxPeoplePerBooking` keeps its value.
+null or 0–24), `Pass.isChild` (default false), and on `RSVP` (single events,
+see [Features](FEATURES.md)) `guardianRsvpId` (`ON DELETE SET NULL`,
+indexed, CHECK `RSVP_guardian_child_key`) with the parent snapshot and
+consent record `guardianName`, `guardianEmail`, `guardianConsentAt` and
+`guardianConsentVersion` (CHECK `RSVP_child_guardian_recorded`: every
+`child:` registration has the parent's email and the consent). Every existing
+event and group keeps children off, every pass `isChild` false, and
+`maxPeoplePerBooking` keeps its value.
 
 Migration `20261230000000_walk_in_entry` is additive: the `EventEntryMode`
 enum, the four `Event` columns and `RSVP.isWalkIn`, with CHECK constraints

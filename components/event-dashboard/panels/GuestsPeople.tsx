@@ -8,6 +8,7 @@ import { Callout, EmptyState } from "@/components/ui/display";
 import { Dropdown, SearchInput } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
 import type { AttendeeRow } from "@/components/attendees/types";
+import { namesList, onlyThisPersonOption as onlyThis, rowInFamily } from "@/components/attendees/familyText";
 import { ManualRsvpDialog } from "@/components/attendees/ManualRsvpDialog";
 import { EditRsvpDialog } from "@/components/attendees/EditRsvpDialog";
 import type { RegistrationFieldRow } from "@/components/registration/EventRegistrationFormEditor";
@@ -130,6 +131,10 @@ export function GuestsPeople({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editGuest, setEditGuest] = useState<AttendeeRow | null>(null);
   const [removeGuest, setRemoveGuest] = useState<AttendeeRow | null>(null);
+  // Removing a parent removes the children registered with them (the server requires the confirmation).
+  const removeChildren = removeGuest?.family?.children ?? [];
+  const removeName = removeGuest?.user?.name ?? removeGuest?.guestName ?? removeGuest?.guestEmail ?? "this attendee";
+  const inFamily = (guest: AttendeeRow, options?: { onlyThisPerson?: boolean }) => !options?.onlyThisPerson && rowInFamily(guest);
   const [undoGuest, setUndoGuest] = useState<AttendeeRow | null>(null);
   const [moveGuest, setMoveGuest] = useState<AttendeeRow | null>(null);
   const [linkGuest, setLinkGuest] = useState<AttendeeRow | null>(null);
@@ -215,11 +220,12 @@ export function GuestsPeople({
   }
 
   const actions: GuestRowActions = {
-    approve: (guest) => run(guest, () => approveRsvp({ organisationSlug, rsvpId: guest.id, ...scope }), "Approved"),
-    decline: (guest) => run(guest, () => rejectRsvp({ organisationSlug, rsvpId: guest.id, ...scope }), "Declined"),
-    promote: (guest) => run(guest, () => promoteFromWaitlist({ organisationSlug, rsvpId: guest.id, ...scope }), "Spot given"),
-    reaccept: (guest) =>
-      run(guest, () => reacceptRsvp({ organisationSlug, rsvpId: guest.id, ...scope }), (res) =>
+    // Status actions on a parent or child act on the whole family unless `onlyThisPerson` (docs/FEATURES.md, "Registering children").
+    approve: (guest, options) => run(guest, () => approveRsvp({ organisationSlug, rsvpId: guest.id, ...scope, ...onlyThis(options) }), inFamily(guest, options) ? "Family approved" : "Approved"),
+    decline: (guest, options) => run(guest, () => rejectRsvp({ organisationSlug, rsvpId: guest.id, ...scope, ...onlyThis(options) }), inFamily(guest, options) ? "Family declined" : "Declined"),
+    promote: (guest, options) => run(guest, () => promoteFromWaitlist({ organisationSlug, rsvpId: guest.id, ...scope, ...onlyThis(options) }), inFamily(guest, options) ? "Spots given to the family" : "Spot given"),
+    reaccept: (guest, options) =>
+      run(guest, () => reacceptRsvp({ organisationSlug, rsvpId: guest.id, ...scope, ...onlyThis(options) }), (res) =>
         res.data?.status === "WAITLISTED" ? "Re-accepted. The event is full, so they are on the waitlist." : "Re-accepted",
       ),
     copyTicket: async (guest) => {
@@ -469,8 +475,12 @@ export function GuestsPeople({
 
       <ConfirmationDialog
         open={Boolean(removeGuest)}
-        title="Remove Attendee"
-        message={`Are you sure you want to remove ${removeGuest?.user?.name ?? removeGuest?.guestName ?? removeGuest?.guestEmail ?? "this attendee"}'s RSVP registration?`}
+        title={removeChildren.length > 0 ? "Remove family" : "Remove Attendee"}
+        message={
+          removeChildren.length > 0
+            ? `Removing ${removeName} also removes ${namesList(removeChildren.map((child) => child.name))}, registered with them. Remove all ${removeChildren.length + 1} registrations?`
+            : `Are you sure you want to remove ${removeName}'s RSVP registration?`
+        }
         confirmLabel="Remove"
         loading={pending}
         onCancel={() => setRemoveGuest(null)}
@@ -479,13 +489,13 @@ export function GuestsPeople({
           const guest = removeGuest;
           setRemoveGuest(null);
           startTransition(async () => {
-            const res = await deleteRsvp({ organisationSlug, rsvpId: guest.id, ...scope });
+            const res = await deleteRsvp({ organisationSlug, rsvpId: guest.id, ...scope, ...(guest.family?.children.length ? { withChildren: true } : {}) });
             if (!res.ok) {
               showToast(res.error, "error");
               return;
             }
             showToast(
-              "Attendee removed",
+              guest.family?.children.length ? "Family removed" : "Attendee removed",
               "success",
               {
                 label: "Undo",

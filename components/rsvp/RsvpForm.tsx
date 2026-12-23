@@ -103,6 +103,8 @@ export function RsvpForm(props: {
   // Children: one-off individual events only (never teams or series dates).
   const childrenState = useChildren(!team && !eventInstanceId ? props.maxChildren ?? null : null);
   const [childTickets, setChildTickets] = useState<ChildTicket[]>([]);
+  // A guest who ticked children: the answer never says whether they were added.
+  const [guestAddedChildren, setGuestAddedChildren] = useState(false);
   const router = useRouter();
   const { data: session, status } = useAuthSession();
   const lsKey = storageKey({ orgSlug, eventSlug, eventInstanceId });
@@ -169,6 +171,7 @@ export function RsvpForm(props: {
         setRegisteredAs(teamIntent?.mode ?? null);
         setEmailDelayed(res.emailDelayed);
         setChildTickets(res.children);
+        setGuestAddedChildren(isGuest && childrenState.active.length > 0);
         saveSuccessfulRsvp({ ticketToken: res.ticketToken, status: res.status }, teamIntent?.mode ?? null);
       }
     });
@@ -210,10 +213,10 @@ export function RsvpForm(props: {
       <div role="status" className="flex flex-col items-start gap-3 rounded-lg bg-success-bg p-5 text-success-fg">
         <CheckCircle2 aria-hidden className="yy-success-in size-8" />
         <p className="text-body font-semibold">Check your email.</p>
-        {childTickets.length > 0 ? (
-          <p className="text-body-ui">
-            {childTickets.length === 1 ? `Your ticket and ${childTickets[0]!.name}'s are` : `Your ticket and your ${childTickets.length} children's tickets are`} in one email.
-          </p>
+        {guestAddedChildren ? (
+          // The same words for every address: the email says which tickets were issued
+          // (an address already registered gets no new children, docs/FEATURES.md).
+          <p className="text-body-ui">If you added children, the email says which tickets were issued.</p>
         ) : null}
         {emailDelayed ? (
           // Many guests registered for this event in the last hour: their

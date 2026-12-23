@@ -32,12 +32,19 @@ const ATTENDANCE_TONES: Record<AttendanceState, ChipTone> = {
   notAsked: "outline",
 };
 
+/**
+ * `onlyThisPerson`: act on this one registration. Without it, a status action
+ * on a parent or a child acts on the whole family (docs/FEATURES.md,
+ * "Registering children"); the server decides who that is.
+ */
+export type GuestStatusActionOptions = { onlyThisPerson?: boolean };
+
 export type GuestRowActions = {
-  approve: (guest: AttendeeRow) => void;
-  decline: (guest: AttendeeRow) => void;
-  promote: (guest: AttendeeRow) => void;
+  approve: (guest: AttendeeRow, options?: GuestStatusActionOptions) => void;
+  decline: (guest: AttendeeRow, options?: GuestStatusActionOptions) => void;
+  promote: (guest: AttendeeRow, options?: GuestStatusActionOptions) => void;
   /** Reverses a decline: confirmed when there is room, otherwise waitlisted. */
-  reaccept: (guest: AttendeeRow) => void;
+  reaccept: (guest: AttendeeRow, options?: GuestStatusActionOptions) => void;
   copyTicket: (guest: AttendeeRow) => void;
   /** One-off events, for people who may email guests, before the start: share this guest's attendance link by hand. */
   shareAttendanceLink?: (guest: AttendeeRow) => void;
@@ -68,6 +75,10 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
   const crew = guest.isCrew === true;
   const attendanceState = guest.attendance?.state ?? null;
   const attendanceNote = guest.attendance?.note ?? null;
+  // A parent and the children they registered move together (docs/FEATURES.md, "Registering children").
+  const familyChildren = guest.family?.children ?? [];
+  const inFamily = guest.isChild === true || familyChildren.length > 0;
+  const familyLabel = (action: string) => (inFamily ? `${action} family` : action);
 
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-2.5 rounded-xl border border-line bg-canvas px-4 py-3">
@@ -92,13 +103,18 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
             {ATTENDANCE_STATE_LABELS[attendanceState]}
           </Chip>
         ) : null}
-        {guest.pass && !guest.pass.isContact ? (
+        {guest.pass && !guest.pass.isContact && !guest.isChild ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[220px]">
             <span className="truncate">Booked by {guest.pass.contactName}</span>
           </Chip>
         ) : null}
         {guest.pass?.isMinor ? <Chip size="sm" tone="neutral">Minor</Chip> : null}
-        {guest.childOf ? (
+        {familyChildren.length > 0 ? (
+          <Chip size="sm" tone="accent" icon={<Users />}>
+            Family of {familyChildren.length + 1}
+          </Chip>
+        ) : null}
+        {guest.isChild && guest.childOf ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[220px]">
             <span className="truncate">Child of {guest.childOf.name}</span>
           </Chip>
@@ -139,22 +155,22 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
         ) : null}
         {!teamManaged && guest.status === "PENDING_APPROVAL" ? (
           <>
-            <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.approve(guest)} aria-label={`Approve ${name}`}>
-              Approve
+            <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.approve(guest)} aria-label={inFamily ? `Approve ${name}'s family` : `Approve ${name}`}>
+              {familyLabel("Approve")}
             </Button>
-            <Button size="sm" variant="dangerQuiet" disabled={disabled} onClick={() => actions.decline(guest)} aria-label={`Decline ${name}`}>
-              Decline
+            <Button size="sm" variant="dangerQuiet" disabled={disabled} onClick={() => actions.decline(guest)} aria-label={inFamily ? `Decline ${name}'s family` : `Decline ${name}`}>
+              {familyLabel("Decline")}
             </Button>
           </>
         ) : null}
         {!teamManaged && guest.status === "WAITLISTED" ? (
-          <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.promote(guest)} aria-label={`Give ${name} a spot`}>
-            Give a spot
+          <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.promote(guest)} aria-label={inFamily ? `Give ${name}'s family a spot` : `Give ${name} a spot`}>
+            {inFamily ? "Give family a spot" : "Give a spot"}
           </Button>
         ) : null}
         {!teamManaged && guest.status === "REJECTED" ? (
-          <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.reaccept(guest)} aria-label={`Re-accept ${name}`}>
-            Re-accept
+          <Button size="sm" variant="secondary" disabled={disabled} loading={busy} onClick={() => actions.reaccept(guest)} aria-label={inFamily ? `Re-accept ${name}'s family` : `Re-accept ${name}`}>
+            {familyLabel("Re-accept")}
           </Button>
         ) : null}
         <Menu>
@@ -189,20 +205,46 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
             ) : null}
             {!teamManaged && guest.status === "WAITLISTED" ? (
               <MenuItem danger icon={<UserX />} onSelect={() => actions.decline(guest)}>
-                Decline
+                {familyLabel("Decline")}
+              </MenuItem>
+            ) : null}
+            {guest.isChild && guest.status === "PENDING_APPROVAL" ? (
+              <MenuItem icon={<Check />} onSelect={() => actions.approve(guest, { onlyThisPerson: true })}>
+                Approve only this child
+              </MenuItem>
+            ) : null}
+            {guest.isChild && guest.status === "WAITLISTED" ? (
+              <MenuItem icon={<Check />} onSelect={() => actions.promote(guest, { onlyThisPerson: true })}>
+                Give only this child a spot
+              </MenuItem>
+            ) : null}
+            {guest.isChild && guest.status === "REJECTED" ? (
+              <MenuItem icon={<RotateCcw />} onSelect={() => actions.reaccept(guest, { onlyThisPerson: true })}>
+                Re-accept only this child
+              </MenuItem>
+            ) : null}
+            {guest.isChild && (guest.status === "PENDING_APPROVAL" || guest.status === "WAITLISTED") ? (
+              <MenuItem danger icon={<UserX />} onSelect={() => actions.decline(guest, { onlyThisPerson: true })}>
+                Decline only this child
               </MenuItem>
             ) : null}
             {!crew ? (
               <>
                 <MenuSeparator />
                 <MenuItem danger icon={<Trash2 />} onSelect={() => actions.remove(guest)}>
-                  Remove RSVP
+                  {familyChildren.length > 0 ? "Remove RSVP and children" : "Remove RSVP"}
                 </MenuItem>
               </>
             ) : null}
           </MenuContent>
         </Menu>
       </div>
+      {familyChildren.length > 0 ? (
+        <p className="basis-full break-words text-caption text-ink-secondary">
+          <span className="font-semibold text-ink">Registered with {name}: </span>
+          {familyChildren.map((child) => `${child.name} (${GUEST_STATUS_LABELS[child.status]})`).join(", ")}
+        </p>
+      ) : null}
       {guest.dayCheckIns && guest.dayCheckIns.length > 0 ? (
         <ul aria-label={`Days ${name} was checked in`} className="flex basis-full flex-wrap gap-1.5">
           {guest.dayCheckIns.map((entry) => (

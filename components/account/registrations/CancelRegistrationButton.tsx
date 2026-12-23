@@ -33,13 +33,19 @@ export function CancelRegistrationButton({ cancelToken, eventTitle }: { cancelTo
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The server names the children registered with this ticket (HAS_CHILDREN); a second confirmation cancels the whole family.
+  const [familyNotice, setFamilyNotice] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   function handleConfirm() {
     setError(null);
     startTransition(async () => {
-      const result = await cancelRsvp({ checkInToken: cancelToken });
+      const result = await cancelRsvp({ checkInToken: cancelToken, ...(familyNotice ? { withChildren: true } : {}) });
       if (!result.ok) {
+        if (result.code === "HAS_CHILDREN" && !familyNotice) {
+          setFamilyNotice(result.error);
+          return;
+        }
         setError(result.error);
         return;
       }
@@ -56,14 +62,15 @@ export function CancelRegistrationButton({ cancelToken, eventTitle }: { cancelTo
       </Button>
       <ConfirmDialog
         open={open}
-        title="Cancel your registration?"
-        message={`Your place at ${eventTitle} will be released and offered to the next person on the waitlist, if there is one. This can't be undone.`}
+        title={familyNotice ? "Cancel your family's registration?" : "Cancel your registration?"}
+        message={familyNotice ?? `Your place at ${eventTitle} will be released and offered to the next person on the waitlist, if there is one. This can't be undone.`}
         cancelLabel="Keep registration"
-        confirmLabel={pending ? "Cancelling…" : "Cancel registration"}
+        confirmLabel={pending ? "Cancelling…" : familyNotice ? "Cancel everyone" : "Cancel registration"}
         loading={pending}
         onConfirm={handleConfirm}
         onCancel={() => {
           setError(null);
+          setFamilyNotice(null);
           setOpen(false);
         }}
       >

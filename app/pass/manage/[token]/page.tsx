@@ -50,6 +50,8 @@ export default async function ManageBookingPage({ params }: Props) {
         passes={view.passes.map((pass) => ({
           id: pass.id,
           name: pass.name,
+          isChild: pass.isChild,
+          isContact: pass.isContact,
           passHref: passViewPath(pass.viewToken),
           events: pass.events.map((event) => ({
             eventId: event.eventId,

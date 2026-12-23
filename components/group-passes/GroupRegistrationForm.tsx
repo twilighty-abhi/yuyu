@@ -1,6 +1,6 @@
 "use client";
 
-import { useImperativeHandle, useMemo, useRef, useState, useTransition, type Ref } from "react";
+import { useId, useImperativeHandle, useMemo, useRef, useState, useTransition, type Ref } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarDays, CheckCircle2, MapPin, Plus, Printer, Trash2 } from "lucide-react";
@@ -109,12 +109,16 @@ function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend
   const choosable = events.filter((event) => !event.noRegistration);
   const hasMainEntry = choosable.some((event) => event.role === "MAIN_ENTRY");
   const activities = choosable.filter((event) => event.role === "ACTIVITY");
+  const id = useId();
+  const mainEntryRule = activitiesNeedMainEntry && activities.length > 0 && hasMainEntry;
+  // The hint, the main-entry rule and any error describe the whole group of choices.
+  const describedBy = [hint ? `${id}-hint` : null, mainEntryRule ? `${id}-rule` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
-    <fieldset className="flex min-w-0 flex-col gap-2.5" data-question-key="__events">
+    <fieldset className="flex min-w-0 flex-col gap-2.5" data-question-key="__events" aria-describedby={describedBy} aria-invalid={error ? true : undefined}>
       <legend className="mb-1 text-label text-ink">{legend}</legend>
-      {hint ? <p className="-mt-1 text-caption text-ink-muted">{hint}</p> : null}
-      {activitiesNeedMainEntry && activities.length > 0 && hasMainEntry ? (
-        <p className="text-caption text-ink-muted">To join an activity, also choose a main-entry event on the same day.</p>
+      {hint ? <p id={`${id}-hint`} className="-mt-1 text-caption text-ink-muted">{hint}</p> : null}
+      {mainEntryRule ? (
+        <p id={`${id}-rule`} className="text-caption text-ink-muted">To join an activity, also choose a main-entry event on the same day.</p>
       ) : null}
       <ul className="flex flex-col gap-2.5">
         {events.map((event) =>
@@ -138,8 +142,28 @@ function EventPicker({ events, chosen, onToggle, activitiesNeedMainEntry, legend
         )}
       </ul>
       <OverlapWarning activities={activities.filter((event) => chosen.has(event.id))} />
-      {error ? <p className="text-caption text-danger-fg">{error}</p> : null}
+      {error ? <p id={`${id}-error`} className="text-caption text-danger-fg">{error}</p> : null}
     </fieldset>
+  );
+}
+
+/**
+ * The group's events when none can be chosen (registration closed): a plain
+ * list with the same details, so nothing looks or announces as a choice.
+ */
+function EventList({ events }: { events: GroupFormEvent[] }) {
+  return (
+    <section aria-label="Events in this group" className="flex flex-col gap-2.5">
+      <h3 className="text-label text-ink">Events</h3>
+      <ul className="flex flex-col gap-2.5">
+        {events.map((event) => (
+          <li key={event.id} className="rounded-lg border border-line bg-canvas p-4">
+            <span className="block text-label text-ink"><EventSummary event={event} /></span>
+            <span className="block text-caption text-ink-muted">{eventDetails(event)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -433,7 +457,7 @@ export function GroupRegistrationForm(props: {
     return (
       <div className="flex flex-col gap-4">
         <Callout tone="info">Registration isn&apos;t open for any event in this group right now.</Callout>
-        {events.length > 0 ? <EventPicker events={events} chosen={chosen} onToggle={() => undefined} activitiesNeedMainEntry={false} legend="Events" /> : null}
+        {events.length > 0 ? <EventList events={events} /> : null}
       </div>
     );
   }

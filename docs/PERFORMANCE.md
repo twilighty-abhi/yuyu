@@ -249,6 +249,86 @@ statements, and `npm run db:verify` checks the indexes exist.
   Progress list, the Judges tab, both previews and all 19,788 judging CSV
   rows identical before and after.
 
+## Judging aggregate cache
+
+The event dashboard renders only the open tab (`?tab=`), but each view of
+the Judging tab on a large hackathon still ranked every project and built
+the Progress and Judges lists from every judge's work: several hundred
+milliseconds of CPU per view, per "Load more" page and per Awards search
+(LOAD-01 in the December 2026 load test; issue #120).
+
+### How it works
+
+`lib/judgingCache.ts` keeps three organiser aggregates per event in each
+process's memory: the results ranking (`loadJudgingResults`, behind
+Results, the Awards picker and saved-view presets), the Progress model
+(`loadJudgingProgress`, `loadJudgingProgressPage`) and the Judges list
+(`loadJudgeProgress`). An entry is used only when everything in its key
+still matches, all read fresh on each request:
+
+| Key part | Read per request | Catches |
+| --- | --- | --- |
+| Event judging settings | the event row the loader already reads | judging status, results publication, score method, judges-see-all, review target |
+| Judging version | one Redis `GET` (`yuyu:judging-version:<eventId>`) | every write through the judging cores: scores, reviews, assignments and automatic assignment, rubric, awards and winners, disqualification and reinstatement, settings, status, publication, entrant submissions and withdrawals; also an organiser's edit of a guest's name. The core bumps it after its transaction commits, so web Server Actions and the mobile API (which share the cores) both invalidate |
+| Projects and teams stamp | one statement: count and the sum of `updatedAt` of the event's `Submission` and `Team` rows | projects removed or restored with their registration or team (cancellation, removal, Undo, moves), team renames, by any code path and whatever the replicas' clocks |
+| Judges digest | eligible judges (with name and email) and each judge's conflicts of interest, which the computation needs anyway | grants given or revoked, owners and admins added, removed or demoted, a judge registering on an entrant, deleted accounts |
+
+What none of these see, an entrant renaming their own account, shows within
+30 seconds, when every entry expires. Concurrent requests for the same key
+share one computation. Cached values are frozen and shared, so callers must
+not change them; the judging CSV export computes the ranking fresh.
+
+Multi-replica correctness rests on the version living in Redis: a write on
+one replica changes the key every replica builds. Without `REDIS_URL`
+(development, a single process) the version is kept in the process. If
+Redis can't be read, the aggregates are computed without the cache rather
+than served stale; if a bump fails, the writing process still drops its own
+entries and other replicas catch up within 30 seconds. Next.js's own data
+cache (`unstable_cache`, `"use cache"`) was not used: it is per instance
+unless a shared cache handler is deployed, and it would serialise the Maps
+and Dates these models use.
+
+The cache never crosses tenants or roles: each loader checks the event
+against the caller's organisation before it looks at the cache, only
+organisation owners and admins reach these loaders, and the judge
+workspace, the mobile judging API and the public results and gallery use
+their own loaders, which are not cached.
+
+The same change made `conflictKeysFor` read registrations without an
+account with one equality on the lower-cased email per row instead of one
+case-insensitive pattern per judge, which on the large event took 70 to 100
+ms per call. Matching to a judge is unchanged.
+
+### Measurements
+
+`tests/perf/measure.perf.ts` → "event dashboard judging tab" renders the
+organiser Judging tab's server data (`loadJudgingDashboard`, the Progress
+tab and the auto-assignment judge list, as `JudgingPanel` does) on the
+seeded hackathon. "Before" is the same build with `main`'s judging cores
+(commit b770fe66); both ran back to back on the test laptop, twice, while
+it carried other work (load average 6 to 50), so read the ranges rather
+than single numbers. `tests/perf/golden.perf.ts` recorded the judging
+outputs with `main`'s cores and found this branch's identical (ranking
+under both methods, every Progress list, the Judges tab, both
+auto-assignment previews, all judging CSV rows).
+
+| Scenario | Before (ms) | After (ms) | SQL statements before → after |
+| --- | ---: | ---: | ---: |
+| Judging tab, repeated view | 696–1,840 | 57–77 | 68 → 47 |
+| Judging tab, cache empty on every view | 731–844 | 837–937 | 68 → 73 |
+| Results page 3 ("Load more"), repeated | 393–1,343 | 51–57 | 15 → 9 |
+| Progress outliers page, repeated | 453–718 | 50–64 | 16 → 9 |
+| Results page 1 (ranking) | 446–1,086 | 21–32 | 15 → 9 |
+| Award candidates search | 442–592 | 42–50 | 15 → 9 |
+| Judges tab | 151–214 | 40–47 | 17 → 9 |
+| Progress summary (all lists) | 542–923 | 26–46 | 16 → 9 |
+
+A view after a write computes the aggregates again, at about the cost of
+the "cache empty" row. While judges are scoring, each saved score
+invalidates the event's entries, so the cache helps most between bursts of
+judging and once judging is closed, which is when organisers review
+results; concurrent views during scoring still share one computation.
+
 ## Known limits
 
 - Name and email search on Guests · People, Teams and the check-in lookup

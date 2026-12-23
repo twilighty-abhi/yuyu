@@ -106,7 +106,7 @@ It reports which stored values cannot be decrypted, never printing them, and exi
 
 | Variable | Production | Purpose |
 | --- | --- | --- |
-| `REDIS_URL` | Required | Distributed rate limiter and pub/sub for live ticket check-in across replicas; production requires `rediss://` |
+| `REDIS_URL` | Required | Distributed rate limiter, pub/sub for live ticket check-in across replicas, and the version counter that keeps each replica's cached judging aggregates current ([Performance](PERFORMANCE.md#judging-aggregate-cache)); production requires `rediss://` |
 | `TRUSTED_PROXY_IP_HEADER` | Required | The header in which a trusted proxy reports the client address: `x-forwarded-for`, `x-real-ip`, or `cf-connecting-ip`. See [Client address behind proxies](#client-address-behind-proxies) |
 | `TRUSTED_PROXY_HOPS` | Optional | Only with `x-forwarded-for`: the number of trusted proxies that append to it, a whole number from 1 to 10. Default 1 |
 | `ALLOWED_ACTION_ORIGINS` | Optional | Comma-separated extra hosts (`cdn.example.com`, `*.example.com`) whose pages may invoke Server Actions, on the scheme of `NEXT_PUBLIC_BASE_URL`. Read by the build (Next's own check) and at runtime (`proxy.ts`) |

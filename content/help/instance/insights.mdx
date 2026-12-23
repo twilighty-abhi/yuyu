@@ -36,6 +36,17 @@ The instance super-admin only, with a current super-admin check. See [The super-
 - **Starting in the next 7 days:** published one-off events, soonest first, with how many people are confirmed against capacity. Team events count teams and solo registrants, with people shown underneath.
 - **Organisations without events:** organisations with no events or series yet, newest first. Useful for spotting abandoned sign-ups or groups that need a hand getting started.
 
+## Adoption
+
+**Adoption** shows which Yuyu features organisations use, counted from their events when you open the page. Nothing is tracked for it.
+
+- **Organisations with events**, and how many ran one in the last 30 days.
+- **Events, last 90 days**: events that started in that time.
+- **Active organisers**: people who changed something in an organisation this week, and in the last four weeks.
+- **App users**: people who used the Yuyu app in the last 30 days.
+
+The **Features** table lists each feature, from registration questions and team registration to door stations, certificates, webhooks and API access, with how many organisations have ever used it, their share of all organisations with events, and how many events used it in the last 90 days (for organisation-wide features such as series and webhooks, how many were added). Drafts and cancelled events are left out.
+
 ## Monitoring
 
 **Monitoring** checks that the database is reachable and that `DATABASE_URL`, `AUTH_SECRET` and `SUPER_ADMIN_EMAIL` are set. It also lists API request counts and errors by route.

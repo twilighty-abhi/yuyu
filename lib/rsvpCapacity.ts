@@ -1,5 +1,6 @@
 import { EventEntryMode, EventStatus, Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { countConfirmedForCapacity, countConfirmedUnits, takesCapacity } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
@@ -97,10 +98,13 @@ export async function confirmRsvpWithinCapacity(params: {
    * later promote it like any other waitlisted guest.
    */
   whenFull?: "reject" | "waitlist";
+  /** Why, for the status history (lib/rsvpStatusHistory.ts); unnamed changes are recorded as 'unknown'. */
+  historyReason?: "approve" | "promote" | "reaccept";
 }): Promise<"confirmed" | "waitlisted" | "full" | "changed" | "closed"> {
   const target = params.eventId ? { eventId: params.eventId } : { eventInstanceId: params.eventInstanceId! };
   const ids = [params.rsvpId, ...(params.companionIds ?? [])];
   const outcome = await prisma.$transaction(async (tx): Promise<"confirmed" | "waitlisted" | "full" | "changed" | "closed"> => {
+    if (params.historyReason) await setRsvpChangeReason(tx, params.historyReason);
     let capacity: number | null;
     let isOpen: boolean;
     let teamMode = false;

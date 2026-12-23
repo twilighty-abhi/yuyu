@@ -13,6 +13,7 @@ import {
 import { z } from "@/lib/zod";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import type { ActionErrorCode, ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
@@ -163,7 +164,11 @@ type LockedEvent = Prisma.EventGetPayload<{ select: typeof lockedEventSelect }>;
  */
 async function teamTransaction<T>(fn: (tx: Prisma.TransactionClient, webhooks: WebhookEmission[]) => Promise<T>): Promise<T> {
   const webhooks: WebhookEmission[] = [];
-  const result = await prisma.$transaction((tx) => fn(tx, webhooks));
+  // Status history (lib/rsvpStatusHistory.ts): 'team' unless the mutation names its own reason.
+  const result = await prisma.$transaction(async (tx) => {
+    await setRsvpChangeReason(tx, "team");
+    return fn(tx, webhooks);
+  });
   emitTeamWebhooks(webhooks);
   return result;
 }
@@ -827,6 +832,7 @@ export async function transitionTeamStatus(
   return teamTransaction(async (tx, webhooks): Promise<TeamResult<{ status: RsvpStatus }>> => {
     const event = await lockEvent(tx, ctx.eventId);
     if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
+    await setRsvpChangeReason(tx, action === "reject" ? "decline" : action === "approve" ? "approve" : "promote");
     const team = await tx.team.findFirst({ where: { id: teamId, eventId: event.id }, select: { id: true, status: true } });
     if (!team) return fail(TEAM_NOT_FOUND);
     const changed = fail("This team was changed by another organiser.");
@@ -1075,6 +1081,7 @@ export async function organiserDeleteTeam(ctx: OrganiserEventContext, teamId: st
     });
     if (!team) return fail(TEAM_NOT_FOUND);
     const snapshot = await teamDeletionSnapshot(tx, team, event.id);
+    await setRsvpChangeReason(tx, "organiser-remove");
     await tx.rsvpDeletionUndo.deleteMany({ where: { expiresAt: { lte: new Date() } } });
     // An empty team (should not exist) is deleted without an undo snapshot.
     const undo = snapshot.rsvps.length > 0
@@ -1115,6 +1122,7 @@ export async function restoreTeamDeletionSnapshot(
     return await teamTransaction(async (tx, webhooks): Promise<TeamResult<{ eventId: string; eventSlug: string; teamId: string }>> => {
       const event = await lockEvent(tx, data.eventId);
       if (!event || event.organisationId !== organisationId) return fail("The original event no longer exists.");
+      await setRsvpChangeReason(tx, "restore");
       if (event.registrationMode !== RegistrationMode.TEAM) return fail("This event no longer uses team registration.");
       const taken = await tx.team.findUnique({ where: { eventId_nameKey: { eventId: event.id, nameKey: data.team.nameKey } }, select: { id: true } });
       if (taken) return fail("Another team now uses this name, so it can't be restored.");

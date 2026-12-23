@@ -3,6 +3,7 @@ import "server-only";
 import { Prisma, RsvpStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { confirmRsvpWithinCapacity } from "@/lib/rsvpCapacity";
 import { rsvpTransitionSchema } from "@/lib/validators";
@@ -165,6 +166,7 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
       rsvpId: rsvp.id,
       eventId: ctx.event.id,
       expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
+      historyReason: "approve",
       requireOpen: true,
       ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
       ...family.notification(ctx.event.title),
@@ -197,6 +199,7 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
     rsvpId: rsvp.id,
     eventInstanceId: instance.id,
     expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
+    historyReason: "approve",
     requireOpen: true,
     ...(to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
   });
@@ -262,6 +265,7 @@ export async function reacceptRsvpForUser(
     rsvpId: rsvp.id,
     ...(ctx.event ? { eventId: ctx.event.id } : { eventInstanceId: ctx.instance!.id }),
     expectedStatuses: [RsvpStatus.REJECTED],
+    historyReason: "reaccept",
     requireOpen: true,
     whenFull: "waitlist",
     ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
@@ -334,6 +338,7 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
   const family = await actingFamily(rsvp, declinable, parsed.data.onlyThisPerson);
   const ids = family.members.length > 0 ? family.members.map((member) => member.id) : [rsvp.id];
   const rejected = await prisma.$transaction(async (tx) => {
+    await setRsvpChangeReason(tx, "decline");
     const result = await tx.rSVP.updateMany({
       // `teamId: null`: an RSVP that joined a team meanwhile moves only with its team.
       where: { id: { in: ids }, teamId: null, status: { in: declinable } },
@@ -410,6 +415,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
       rsvpId: rsvp.id,
       eventId: ctx.event.id,
       expectedStatuses: [RsvpStatus.WAITLISTED],
+      historyReason: "promote",
       ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
       ...family.notification(ctx.event.title),
     });
@@ -438,6 +444,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
     rsvpId: rsvp.id,
     eventInstanceId: instance.id,
     expectedStatuses: [RsvpStatus.WAITLISTED],
+    historyReason: "promote",
     ...(to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
   });
   if (result === "full") {

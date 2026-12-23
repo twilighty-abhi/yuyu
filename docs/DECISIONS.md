@@ -4,6 +4,24 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Registration form use is counted first-party, as daily totals, without answers
+
+Organisers asked how many people start the registration form and leave
+without registering, and where. Yuyu counts this itself, next to page
+visits, instead of using an outside analytics service: browser tabs (not
+people) that open the form, start it, are asked to fix an answer, send it,
+or leave it, and per question only the last and the furthest question
+touched by those who left and the questions that needed a fix. No answer,
+keystroke, timing, page address, cookie or identifier is collected, not even
+a daily-salted hash: each step is sent once per tab in `sessionStorage`, and
+the server-side steps are counted in `POST /api/rsvp` only for requests the
+event page's form marked. The page-visits switch, Do Not Track / Global
+Privacy Control and the organiser rule apply; team join links and series
+dates are not tracked. Per-person session replay and saved partial answers
+("resume your registration") were rejected: they would store personal data
+nobody chose to send, and would need consent and a retention policy first.
+Revisit only with both.
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

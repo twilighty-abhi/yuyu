@@ -103,6 +103,12 @@ The **About** page has a "Hosted on" card, and the site and event footers end wi
 
 Only the default provider has a logo, and you can switch it off with **Show the built-in IdliStack logo**. Another provider is shown by its name, because the credit never loads images from other websites. Choose **Reset to default** to go back to the built-in credit. The server you saved on shows the change straight away; other servers pick it up within a minute.
 
+## Source code link
+
+Every public page and the dashboard offer a **Source code** link: in the site footer, in the event footer and in the account menu of the dashboard. Yuyu is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). If this instance runs a modified version of Yuyu, the licence requires you to offer the people who use it the source code of that version.
+
+There is no panel setting for this link. Whoever runs the server sets `SOURCE_CODE_URL` to the `https://` address where your version's source code is published, then restarts the app (no rebuild is needed). Left unset, the link goes to the official Yuyu repository, which is right for an unmodified copy.
+
 ## Privacy page
 
 The public **Privacy** page is a general policy that every instance starts with. Under **Privacy page** you can say who runs this instance and how to reach them, and add a section about children. With everything blank and the children's section off, the page reads exactly as the built-in policy.

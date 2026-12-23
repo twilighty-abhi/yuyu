@@ -548,6 +548,8 @@ export async function seedHelpScreens(prisma: PrismaClient) {
       data: {
         formId: feedbackForm.id,
         rsvpId: pastRsvps.filter((rsvp) => rsvp.checkedIn)[index]!.id,
+        // A linked response always carries an explicit token (no schema default).
+        certificateToken: crypto.randomBytes(32).toString("hex"),
         certificateTemplate,
         submittedAt: new Date(pastStart.getTime() + (1 + index) * DAY),
         answers: {

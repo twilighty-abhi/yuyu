@@ -87,7 +87,7 @@ describe.sequential("attendee data on the dashboard home and organisation overvi
     await guest({ eventId: live.id }, DOOR, 4, { checkedInAt: new Date(now - 5 * 60_000) });
     const author = await guest({ eventId: live.id }, FEEDBACK, 5);
     const liveForm = await prisma.eventFeedbackForm.create({ data: { eventId: live.id, isOpen: true } });
-    await prisma.eventFeedbackResponse.create({ data: { formId: liveForm.id, rsvpId: author.id } });
+    await prisma.eventFeedbackResponse.create({ data: { formId: liveForm.id, rsvpId: author.id, certificateToken: randomUUID().replace(/-/g, "") } });
 
     const next = await event("Scope next event", "scope-next", now + 24 * hour, now + 26 * hour, { capacity: 10 });
     nextEventId = next.id;

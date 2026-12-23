@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { knownDeviceCookieName, knownDeviceCookieOptions, knownDeviceCookieValue, knownDeviceUserId, KNOWN_DEVICE_MAX_AGE_SECONDS } from "@/lib/knownDevice";
+import { knownDeviceCookieName, knownDeviceCookieOptions, knownDeviceCookieValue, knownDeviceUserId, KNOWN_DEVICE_MAX_AGE_SECONDS, mobileDeviceToken, readMobileDeviceToken } from "@/lib/knownDevice";
 
 const original = process.env.AUTH_SECRET;
 beforeEach(() => { process.env.AUTH_SECRET = "k".repeat(40); });
@@ -41,5 +41,41 @@ describe("known-device proof", () => {
     expect(knownDeviceCookieOptions("https://events.example.test")).toMatchObject({ httpOnly: true, secure: true, path: "/" });
     expect(knownDeviceCookieName("http://localhost:3000")).toBe("yuyu.known-device.v1");
     expect(knownDeviceCookieOptions("http://localhost:3000")).toMatchObject({ httpOnly: true, secure: false });
+  });
+});
+
+describe("mobile device token", () => {
+  it("names the account, user id and session version it was issued for", () => {
+    const token = mobileDeviceToken("user_1", "Owner@Example.test", 3);
+    expect(token.startsWith("ykd_")).toBe(true);
+    expect(readMobileDeviceToken(token, " owner@example.test ")).toEqual({ userId: "user_1", sessionVersion: 3 });
+    expect(readMobileDeviceToken(token, "someone-else@example.test")).toBeNull();
+    // The token carries no email.
+    expect(Buffer.from(token.slice(4).split(".")[0]!, "base64url").toString("utf8")).not.toContain("example.test");
+  });
+
+  it("refuses forged, tampered, expired, oversized and foreign-key tokens", () => {
+    const now = Date.now();
+    const token = mobileDeviceToken("user_1", "owner@example.test", 0, now);
+    const [payload, signature] = token.slice(4).split(".");
+    const forged = Buffer.from(JSON.stringify({ a: "x", u: "user_2", v: 0, e: now + 1000 })).toString("base64url");
+    expect(readMobileDeviceToken(`ykd_${forged}.${signature}`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(`${token}x`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(`ykd_${payload}`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(`${payload}.${signature}`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(`${token}.${signature}`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(`${token}${"a".repeat(600)}`, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(null, "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken("", "owner@example.test")).toBeNull();
+    expect(readMobileDeviceToken(token, "owner@example.test", now + KNOWN_DEVICE_MAX_AGE_SECONDS * 1000 + 1)).toBeNull();
+    process.env.AUTH_SECRET = "o".repeat(40);
+    expect(readMobileDeviceToken(token, "owner@example.test")).toBeNull();
+  });
+
+  it("is not interchangeable with the browser cookie", () => {
+    const cookie = knownDeviceCookieValue(undefined, "user_1", "owner@example.test");
+    expect(readMobileDeviceToken(`ykd_${cookie}`, "owner@example.test")).toBeNull();
+    const token = mobileDeviceToken("user_1", "owner@example.test", 0);
+    expect(knownDeviceUserId(token.slice(4), "owner@example.test")).toBeNull();
   });
 });

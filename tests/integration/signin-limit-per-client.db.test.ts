@@ -24,9 +24,10 @@ vi.mock("next/headers", () => ({
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 
 import { POST as mobileLogin } from "@/app/api/mobile/v1/auth/login/route";
+import { POST as mobileRefresh } from "@/app/api/mobile/v1/auth/refresh/route";
 import { verifyPasswordCredentials } from "@/lib/credentialsAuth";
 import { prisma } from "@/lib/db";
-import { knownDeviceCookieName, knownDeviceCookieValue } from "@/lib/knownDevice";
+import { KNOWN_DEVICE_MAX_AGE_SECONDS, knownDeviceCookieName, knownDeviceCookieValue, mobileDeviceToken } from "@/lib/knownDevice";
 
 const run = randomUUID().replace(/-/g, "").slice(0, 12);
 const PASSWORD = "owner-correct-password-1";
@@ -44,17 +45,32 @@ function signInFrom(ip: string, email: string, password: string) {
   return verifyPasswordCredentials({ email, password });
 }
 
-async function mobileSignInFrom(ip: string, email: string, password: string) {
+type MobileBody = { ok: boolean; error?: { code: string }; data?: { refreshToken: string; deviceToken?: string } };
+
+async function mobileSignInFrom(ip: string, email: string, password: string, deviceToken?: string) {
   edge.ip = ip;
   const response = await mobileLogin(
     new Request("https://yuyu.test/api/mobile/v1/auth/login", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(deviceToken === undefined ? {} : { "x-yuyu-device-token": deviceToken }) },
       body: JSON.stringify({ email, password, deviceName: "Test phone", platform: "android" }),
     }),
     { params: Promise.resolve({}) },
   );
-  return { status: response.status, body: await response.json() as { ok: boolean; error?: { code: string } } };
+  return { status: response.status, body: await response.json() as MobileBody };
+}
+
+async function mobileRefreshFrom(ip: string, refreshToken: string) {
+  edge.ip = ip;
+  const response = await mobileRefresh(
+    new Request("https://yuyu.test/api/mobile/v1/auth/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-real-ip": ip },
+      body: JSON.stringify({ refreshToken }),
+    }),
+    { params: Promise.resolve({}) },
+  );
+  return { status: response.status, body: await response.json() as MobileBody };
 }
 
 const limitEvents = (userId: string) => prisma.auditEvent.findMany({ where: { action: "SIGN_IN_ACCOUNT_LIMIT_REACHED", targetId: userId } });
@@ -129,5 +145,51 @@ describe.sequential("password sign-in limit per client address", () => {
     edge.cookies.set(knownDeviceCookieName(), `${knownDeviceCookieValue(undefined, target.id, target.email!)}x`);
     expect(await signInFrom("198.51.100.66", target.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
     edge.cookies.clear();
+  }, 120_000);
+
+  it("lets an app that signed in to the account before through the account-wide limit with its device token", async () => {
+    const owner = await createAccount("app-owner");
+    const other = await createAccount("app-other");
+
+    // The app signs in once while all is quiet and keeps the device token it is given.
+    const first = await mobileSignInFrom("198.51.100.80", owner.email!, PASSWORD);
+    expect(first).toMatchObject({ status: 200, body: { ok: true } });
+    const deviceToken = first.body.data!.deviceToken!;
+    expect(deviceToken).toMatch(/^ykd_/);
+    // Refreshing returns a fresh one for the same account.
+    const refreshed = await mobileRefreshFrom("198.51.100.80", first.body.data!.refreshToken);
+    expect(refreshed).toMatchObject({ status: 200, body: { ok: true } });
+    expect(refreshed.body.data!.deviceToken).toMatch(/^ykd_/);
+    const otherToken = (await mobileSignInFrom("198.51.100.81", other.email!, PASSWORD)).body.data!.deviceToken!;
+
+    // Many other addresses reach the account-wide limit of 600 an hour.
+    for (let n = 1; n <= 60; n += 1) {
+      for (let i = 0; i < 10; i += 1) await signInFrom(`198.18.${n}.1`, owner.email!, `app-guess-${n}-${i}`);
+    }
+    expect(await signInFrom("198.51.100.82", owner.email!, PASSWORD)).toEqual({ ok: false, reason: "rate_limited" });
+
+    // An app without a token (an older release) is refused, as before.
+    expect(await mobileSignInFrom("198.51.100.83", owner.email!, PASSWORD)).toMatchObject({ status: 429, body: { error: { code: "RATE_LIMITED" } } });
+    // Forged, tampered, another account's and expired tokens do not exempt anyone.
+    expect(await mobileSignInFrom("198.51.100.84", owner.email!, PASSWORD, `${deviceToken}x`)).toMatchObject({ status: 429 });
+    expect(await mobileSignInFrom("198.51.100.85", owner.email!, PASSWORD, otherToken)).toMatchObject({ status: 429 });
+    expect(await mobileSignInFrom("198.51.100.86", owner.email!, PASSWORD, "ykd_not-a-token")).toMatchObject({ status: 429 });
+    const expired = mobileDeviceToken(owner.id, owner.email!, 0, Date.now() - KNOWN_DEVICE_MAX_AGE_SECONDS * 1000 - 1000);
+    expect(await mobileSignInFrom("198.51.100.87", owner.email!, PASSWORD, expired)).toMatchObject({ status: 429 });
+    // A browser cookie value is not a device token.
+    expect(await mobileSignInFrom("198.51.100.88", owner.email!, PASSWORD, `ykd_${knownDeviceCookieValue(undefined, owner.id, owner.email!)}`)).toMatchObject({ status: 429 });
+
+    // The owner's app, with its own token, still signs in...
+    expect(await mobileSignInFrom("198.51.100.89", owner.email!, PASSWORD, deviceToken)).toMatchObject({ status: 200, body: { ok: true } });
+    // ...but a token is no way past the per-(account, address) limit or a wrong password.
+    const fromApp = [];
+    for (let i = 0; i < 10; i += 1) fromApp.push((await mobileSignInFrom("198.51.100.90", owner.email!, `app-wrong-${i}`, deviceToken)).body.error?.code);
+    expect(fromApp).toEqual([...Array(10).fill("INVALID_REQUEST")]);
+    expect(await mobileSignInFrom("198.51.100.90", owner.email!, PASSWORD, deviceToken)).toMatchObject({ status: 429 });
+
+    // "Sign out everywhere" (or a password change or reset) retires every earlier token.
+    await prisma.user.update({ where: { id: owner.id }, data: { sessionVersion: { increment: 1 } } });
+    expect(await mobileSignInFrom("198.51.100.91", owner.email!, PASSWORD, deviceToken)).toMatchObject({ status: 429 });
+    expect(await mobileSignInFrom("198.51.100.92", owner.email!, PASSWORD, refreshed.body.data!.deviceToken)).toMatchObject({ status: 429 });
   }, 120_000);
 });

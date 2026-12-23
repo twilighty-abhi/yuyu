@@ -71,12 +71,14 @@ export default async function EventGroupPage({ params }: Props) {
           timezone: group.timezone,
           location: group.location,
           mapLinkUrl: group.mapLinkUrl ?? "",
-          maxPeoplePerBooking: group.maxPeoplePerBooking,
+          allowChildren: group.allowChildren,
+          maxChildrenPerRegistration: group.maxChildrenPerRegistration,
           collectMinorDetails: group.collectMinorDetails,
           minorAgeLimit: group.minorAgeLimit,
           activitiesNeedMainEntry: group.activitiesNeedMainEntry,
           accentColor: group.accentColor ?? "",
         }}
+        legacyPeoplePerBooking={group.maxPeoplePerBooking}
       />
 
       <GroupEventsManager

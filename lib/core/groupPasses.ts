@@ -100,7 +100,9 @@ export type PublicGroup = {
   location: string;
   mapLinkUrl: string | null;
   isPublished: boolean;
-  maxPeoplePerBooking: number;
+  /** A parent may also register their own children (docs/EVENT_GROUPS.md, "Registering children"). */
+  allowChildren: boolean;
+  maxChildrenPerRegistration: number;
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
@@ -196,7 +198,8 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
     location: group.location,
     mapLinkUrl: group.mapLinkUrl,
     isPublished: group.isPublished,
-    maxPeoplePerBooking: group.maxPeoplePerBooking,
+    allowChildren: group.allowChildren,
+    maxChildrenPerRegistration: group.maxChildrenPerRegistration,
     collectMinorDetails: group.collectMinorDetails,
     minorAgeLimit: group.minorAgeLimit,
     activitiesNeedMainEntry: group.activitiesNeedMainEntry,
@@ -244,7 +247,9 @@ export const MAX_REGISTRATIONS_PER_BOOKING = 40;
 /** Events one person may choose in one booking, or add in one go from the manage page. */
 export const MAX_EVENTS_PER_PERSON = 20;
 const TOO_MANY_EVENTS = `Choose at most ${MAX_EVENTS_PER_PERSON} events for one person at a time.`;
-const TOO_MANY_REGISTRATIONS = `One booking can hold at most ${MAX_REGISTRATIONS_PER_BOOKING} registrations (people × events). Book the rest in a second booking with another contact email, or add events later from the manage link.`;
+const TOO_MANY_REGISTRATIONS = `One registration can hold at most ${MAX_REGISTRATIONS_PER_BOOKING} places across events (people × events). Choose fewer events now and add the rest later from the manage link.`;
+/** Ages are whole years; the largest minor age limit is 25 (Pass_age_range). */
+export const MAX_CHILD_AGE = 24;
 
 const personSchema = z
   .object({
@@ -254,6 +259,8 @@ const personSchema = z
     isMinor: z.boolean().optional(),
     guardianName: z.string().trim().max(200).optional().default(""),
     guardianPhone: z.string().trim().max(40).optional().default(""),
+    /** A child's age in years, required for children when the group collects minor details. */
+    age: z.number().int("Enter an age in whole years.").min(0, "Enter a valid age.").max(120, "Enter a valid age.").optional(),
   })
   .strict();
 
@@ -265,7 +272,14 @@ export const groupBookingSchema = z
     contactEmail: z.string().trim().toLowerCase().email("Enter a valid email address.").max(254),
     /** Answers to "once per booking" questions. */
     bookingAnswers: z.record(z.string(), z.unknown()).default({}),
+    /**
+     * The parent first, then their children (docs/EVENT_GROUPS.md,
+     * "Registering children"). Anyone after the first is registered as the
+     * contact's child, only when the group allows children.
+     */
     people: z.array(personSchema).min(1).max(20),
+    /** The parent's phone, kept as the guardian phone on each child's pass when the group collects minor details. */
+    guardianPhone: z.string().trim().max(40).optional().default(""),
     /** The contact agreed to the guardian consent shown when a minor is registered. */
     guardianConsent: z.boolean().optional().default(false),
   })
@@ -484,30 +498,47 @@ export async function bookGroupPasses(
       title: true,
       timezone: true,
       isPublished: true,
-      maxPeoplePerBooking: true,
+      allowChildren: true,
+      maxChildrenPerRegistration: true,
       collectMinorDetails: true,
+      minorAgeLimit: true,
       activitiesNeedMainEntry: true,
       fields: { orderBy: { sortOrder: "asc" }, select: { id: true, key: true, label: true, type: true, required: true, options: true, settings: true, askPer: true } },
       events: { select: { id: true, title: true, groupRole: true, startDateTime: true } },
     },
   });
   if (!group || (!group.isPublished && !opts.preview)) return fail(GROUP_NOT_FOUND);
-  if (data.people.length > group.maxPeoplePerBooking) {
-    return fail(group.maxPeoplePerBooking === 1 ? "Register one person at a time." : `Register at most ${group.maxPeoplePerBooking} people in one booking.`);
+  // The only way to register someone else is a parent registering their own
+  // children (docs/EVENT_GROUPS.md, "Registering children"): "Me and others"
+  // (the legacy maxPeoplePerBooking) is no longer accepted for new bookings.
+  const childCount = data.people.length - 1;
+  if (childCount > 0 && !group.allowChildren) return fail("Register one person at a time.");
+  if (childCount > group.maxChildrenPerRegistration) {
+    return fail(group.maxChildrenPerRegistration === 1 ? "Register at most 1 child with you." : `Register at most ${group.maxChildrenPerRegistration} children with you.`);
   }
   const names = new Set<string>();
   for (const person of data.people) {
     const key = nameKey(person.name);
-    if (names.has(key)) return fail(`${person.name} is in this booking twice. Each person needs their own name.`);
+    if (names.has(key)) {
+      // A child is never the same person as the parent, nor two children one.
+      return fail(key === nameKey(data.people[0]!.name)
+        ? `${person.name} is your name. Add each child with their own name.`
+        : `${person.name} is in this registration twice. Each child needs their own name.`);
+    }
     names.add(key);
+  }
+  let parentPhone: string | null = null;
+  if (childCount > 0 && group.collectMinorDetails) {
+    parentPhone = normalizeInternationalPhone(data.guardianPhone);
+    if (!isValidInternationalPhone(parentPhone)) return fail("Enter your phone number, with the country code, so the organisers can reach you about your children.");
   }
 
   let bookingRows: Array<Record<string, unknown> & { fieldId: string }> = [];
 
   const groupEvents = new Map(group.events.filter((event) => event.groupRole).map((event) => [event.id, event]));
-  const people: Array<{ name: string; eventIds: string[]; rows: Array<Record<string, unknown> & { fieldId: string }>; isMinor: boolean; guardianName: string | null; guardianPhone: string | null }> = [];
+  const people: Array<{ name: string; eventIds: string[]; rows: Array<Record<string, unknown> & { fieldId: string }>; isMinor: boolean; guardianName: string | null; guardianPhone: string | null; age: number | null }> = [];
   let anyMinor = false;
-  for (const person of data.people) {
+  for (const [index, person] of data.people.entries()) {
     const eventIds = [...new Set(person.eventIds)];
     if (eventIds.some((id) => !groupEvents.has(id))) return fail("One of the chosen events is not part of this group. Refresh the page and try again.");
     if (group.activitiesNeedMainEntry) {
@@ -522,6 +553,18 @@ export async function bookGroupPasses(
     let isMinor = false;
     let guardianName: string | null = null;
     let guardianPhone: string | null = null;
+    let age: number | null = null;
+    if (index > 0) {
+      // A child: always a minor, with the contact (their parent) as guardian.
+      if (group.collectMinorDetails) {
+        if (person.age === undefined) return fail(`Enter ${person.name}'s age.`);
+        if (person.age >= group.minorAgeLimit || person.age > MAX_CHILD_AGE) return fail(`${person.name} is ${person.age}: only children under ${group.minorAgeLimit} can be registered by a parent. Adults register themselves.`);
+        age = person.age;
+      }
+      people.push({ name: person.name, eventIds, rows: answers.person, isMinor: true, guardianName: data.contactName, guardianPhone: parentPhone, age });
+      anyMinor = true;
+      continue;
+    }
     if (group.collectMinorDetails) {
       if (person.isMinor === undefined) return fail(`Say whether ${person.name} is under the age limit.`);
       isMinor = person.isMinor;
@@ -534,9 +577,9 @@ export async function bookGroupPasses(
         anyMinor = true;
       }
     }
-    people.push({ name: person.name, eventIds, rows: answers.person, isMinor, guardianName, guardianPhone });
+    people.push({ name: person.name, eventIds, rows: answers.person, isMinor, guardianName, guardianPhone, age });
   }
-  if (anyMinor && !data.guardianConsent) return fail("A parent or guardian must agree before a minor can be registered.");
+  if (anyMinor && !data.guardianConsent) return fail(childCount > 0 ? "Agree to registering your children before you register." : "A parent or guardian must agree before a minor can be registered.");
 
   // Before any lock: a booking's work, and the time it holds its events'
   // row locks, is bounded by the registrations it creates.
@@ -579,6 +622,7 @@ export async function bookGroupPasses(
             isMinor: person.isMinor,
             guardianName: person.guardianName,
             guardianPhone: person.guardianPhone,
+            age: person.age,
             scanCode: generateScanCode(),
             viewToken: generateViewToken(),
             sortOrder: index,

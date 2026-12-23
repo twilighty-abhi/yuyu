@@ -11,7 +11,7 @@ import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuar
 import { updateEventGroupAction } from "@/app/actions/event-groups";
 import { uploadEventCoverImage } from "@/app/actions/event";
 import { CoverImagePicker } from "@/components/event/CoverImagePicker";
-import { GROUP_MAX_PEOPLE_LIMIT, GROUP_MINOR_AGE_MAX, GROUP_MINOR_AGE_MIN } from "@/lib/eventGroupRules";
+import { DEFAULT_MAX_CHILDREN, GROUP_MINOR_AGE_MAX, GROUP_MINOR_AGE_MIN, MAX_CHILDREN_LIMIT } from "@/lib/eventGroupRules";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { ACCENT_PRESETS, DEFAULT_EVENT_ACCENT } from "@/lib/theme/accent";
 import { cn } from "@/lib/cn";
@@ -32,7 +32,9 @@ export type EventGroupFormValues = {
   timezone: string;
   location: string;
   mapLinkUrl: string;
-  maxPeoplePerBooking: number;
+  /** A parent may also register their own children (docs/EVENT_GROUPS.md, "Registering children"). */
+  allowChildren: boolean;
+  maxChildrenPerRegistration: number;
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
@@ -42,8 +44,13 @@ export type EventGroupFormValues = {
 
 const same = (a: EventGroupFormValues, b: EventGroupFormValues) => (Object.keys(a) as Array<keyof EventGroupFormValues>).every((key) => a[key] === b[key]);
 
-/** Group details and settings (docs/EVENT_GROUPS.md). Every setting is off by default. */
-export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { organisationSlug: string; groupId: string; initial: EventGroupFormValues }) {
+/**
+ * Group details and settings (docs/EVENT_GROUPS.md). Every setting is off by
+ * default. The legacy "People per booking" ("Me and others") is no longer
+ * offered: `legacyPeoplePerBooking` above 1 only shows a note, and saving
+ * never sends it, so the stored value stays as it was.
+ */
+export function EventGroupDetailsForm({ organisationSlug, groupId, initial, legacyPeoplePerBooking = 1 }: { organisationSlug: string; groupId: string; initial: EventGroupFormValues; legacyPeoplePerBooking?: number }) {
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -212,24 +219,37 @@ export function EventGroupDetailsForm({ organisationSlug, groupId, initial }: { 
           <h2 id="group-settings-title" className="text-h4 text-ink">Registration settings</h2>
           <p className="mt-0.5 text-body-ui text-ink-muted">These apply to everyone who registers through this group.</p>
         </div>
-        <Field
-          label="People per booking"
-          helperText={`How many people one person can register at once, up to ${GROUP_MAX_PEOPLE_LIMIT}. Keep it at 1 so everyone registers themselves.`}
-          error={fieldErrors.maxPeoplePerBooking}
-          className="max-w-xs"
-        >
-          <Input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={GROUP_MAX_PEOPLE_LIMIT}
-            value={values.maxPeoplePerBooking}
-            onChange={(e) => set("maxPeoplePerBooking", numberValue(e.target.value, 1))}
-          />
-        </Field>
+        <SwitchRow
+          label="Allow registering children"
+          description="Everyone registers themselves. With this on, a parent can also add their own children in the same form: each child gets their own pass, takes a place at each event they choose, and uses the parent's email. The parent agrees to the guardian consent once."
+          checked={values.allowChildren}
+          onCheckedChange={(checked) => set("allowChildren", checked)}
+        />
+        {values.allowChildren ? (
+          <Field
+            label="Children per registration"
+            helperText={`The most children one parent can add, from 1 to ${MAX_CHILDREN_LIMIT}.${values.collectMinorDetails ? " With “Ask about minors” on, each child's age is asked and must be under the age below." : ""}`}
+            error={fieldErrors.maxChildrenPerRegistration}
+            className="max-w-xs"
+          >
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={MAX_CHILDREN_LIMIT}
+              value={values.maxChildrenPerRegistration}
+              onChange={(e) => set("maxChildrenPerRegistration", numberValue(e.target.value, DEFAULT_MAX_CHILDREN))}
+            />
+          </Field>
+        ) : null}
+        {legacyPeoplePerBooking > 1 ? (
+          <p className="text-caption text-ink-muted">
+            Bookings made earlier with “Me and others” keep working, including their manage and print pages. New registrations can&apos;t add other adults.
+          </p>
+        ) : null}
         <SwitchRow
           label="Ask about minors"
-          description="Ask whether each person is under the age below. Minors need a parent or guardian's name, phone and consent."
+          description="Ask whether each person is under the age below. Minors need a parent or guardian's name, phone and consent. Children a parent registers give their age."
           checked={values.collectMinorDetails}
           onCheckedChange={(checked) => set("collectMinorDetails", checked)}
         />

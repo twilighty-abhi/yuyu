@@ -65,7 +65,10 @@ function toGroupData(input: z.infer<typeof eventGroupInputSchema>) {
     timezone: input.timezone,
     location: input.location,
     mapLinkUrl: input.mapLinkUrl || null,
+    // Legacy "Me and others": undefined (the current form) leaves the stored value alone.
     maxPeoplePerBooking: input.maxPeoplePerBooking,
+    allowChildren: input.allowChildren,
+    maxChildrenPerRegistration: input.maxChildrenPerRegistration,
     collectMinorDetails: input.collectMinorDetails,
     minorAgeLimit: input.minorAgeLimit,
     activitiesNeedMainEntry: input.activitiesNeedMainEntry,
@@ -118,7 +121,8 @@ export async function updateEventGroup(ctx: OrganiserGroupContext, groupId: stri
   // A replaced or removed cover stops being served (lib/uploadCleanup.ts).
   await releaseUploads([previous?.coverImageUrl], [parsed.data.coverImageUrl || null]);
   await audit(ctx, "EVENT_GROUP_UPDATED", "EventGroup", groupId, {
-    maxPeoplePerBooking: parsed.data.maxPeoplePerBooking,
+    allowChildren: parsed.data.allowChildren,
+    maxChildrenPerRegistration: parsed.data.maxChildrenPerRegistration,
     collectMinorDetails: parsed.data.collectMinorDetails,
     minorAgeLimit: parsed.data.minorAgeLimit,
     activitiesNeedMainEntry: parsed.data.activitiesNeedMainEntry,
@@ -226,7 +230,10 @@ export type EventGroupDetail = {
   location: string;
   mapLinkUrl: string | null;
   isPublished: boolean;
+  /** Legacy "Me and others" limit, kept for display only (no longer used for new bookings). */
   maxPeoplePerBooking: number;
+  allowChildren: boolean;
+  maxChildrenPerRegistration: number;
   collectMinorDetails: boolean;
   minorAgeLimit: number;
   activitiesNeedMainEntry: boolean;
@@ -311,6 +318,8 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
     mapLinkUrl: group.mapLinkUrl,
     isPublished: group.isPublished,
     maxPeoplePerBooking: group.maxPeoplePerBooking,
+    allowChildren: group.allowChildren,
+    maxChildrenPerRegistration: group.maxChildrenPerRegistration,
     collectMinorDetails: group.collectMinorDetails,
     minorAgeLimit: group.minorAgeLimit,
     activitiesNeedMainEntry: group.activitiesNeedMainEntry,

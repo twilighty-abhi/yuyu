@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MakerSection } from "@/components/landing/about/MakerSection";
-import { EventFooterLinks, SiteFooterCredit } from "@/components/chrome/SiteFooter";
+import { EventFooterBrand, EventFooterLinks, SiteFooterCredit } from "@/components/chrome/SiteFooter";
 import { resolveHostingCredit, type HostingCredit } from "@/lib/hostingCredit";
 
 const defaults = resolveHostingCredit(null);
@@ -91,5 +91,18 @@ describe("footer hosting credit", () => {
     const event = eventFooter(customWithoutLink);
     expect(event).toContain("<span>Example Cloud</span>");
     expect(event).not.toContain("idlistack");
+  });
+});
+
+describe("event footer brand", () => {
+  it("credits Yuyu and its author, the author linked to their site in a new tab", () => {
+    const html = renderToStaticMarkup(createElement(EventFooterBrand));
+    expect(html).toContain("Free event, powered by Yuyu");
+    expect(html).toContain('Built by <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer"');
+    expect(html).toContain(">Abhiram</a>");
+  });
+
+  it("keeps the same author link in the site footer", () => {
+    expect(siteFooter(resolveHostingCredit(null))).toContain('Built by <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer"');
   });
 });

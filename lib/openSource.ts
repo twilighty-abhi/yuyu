@@ -10,6 +10,10 @@ export const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`;
 export const CONTRIBUTING_URL = `${GITHUB_URL}/blob/main/CONTRIBUTING.md`;
 export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
 
+/** Who built Yuyu, credited in the site and event footers. */
+export const AUTHOR_NAME = "Abhiram";
+export const AUTHOR_URL = "https://abhiramnj.com";
+
 export const SOURCE_CODE_URL_MAX = 2048;
 
 /**

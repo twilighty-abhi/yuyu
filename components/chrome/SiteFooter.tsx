@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useAuthSession } from "@/components/auth/useAuthSession";
 import { DotLockup } from "@/components/brand/DotLockup";
 import { DotMark } from "@/components/brand/DotMark";
-import { GITHUB_URL } from "@/lib/openSource";
+import { AUTHOR_NAME, AUTHOR_URL, GITHUB_URL } from "@/lib/openSource";
 import type { HostingCredit } from "@/lib/hostingCredit";
 import { HostingCreditName, useHostingCredit } from "./HostingCredit";
 import { useInstanceBranding } from "./InstanceBranding";
@@ -39,7 +39,7 @@ export function SiteFooterCredit({ credit, poweredBy = false }: { credit: Hostin
         </>
       ) : null}
       Built by{" "}
-      <a href="https://abhiramnj.com" target="_blank" rel="noopener noreferrer" className={creditLinkClasses}>Abhiram</a>
+      <a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer" className={creditLinkClasses}>{AUTHOR_NAME}</a>
       {credit.enabled ? (
         <>
           {" · Hosted on "}
@@ -114,6 +114,25 @@ export function EventFooterLinks({ credit, sourceCodeUrl = GITHUB_URL }: { credi
   );
 }
 
+/** "Free event, powered by Yuyu · Built by Abhiram", the left side of the compact event footer. */
+export function EventFooterBrand() {
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <Link href="/" className="inline-flex items-center gap-2 hover:text-ink">
+        <DotMark size={18} label={null} />
+        <span>Free event, powered by Yuyu</span>
+      </Link>
+      <span aria-hidden>·</span>
+      <span>
+        Built by{" "}
+        <a href={AUTHOR_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-ink">
+          {AUTHOR_NAME}
+        </a>
+      </span>
+    </p>
+  );
+}
+
 /** Compact footer for event-facing pages: the organiser leads, Yuyu steps back. */
 export function EventFooter() {
   const credit = useHostingCredit();
@@ -121,10 +140,7 @@ export function EventFooter() {
   return (
     <footer className="mt-auto border-t border-line bg-canvas">
       <div className="mx-auto flex max-w-[1160px] flex-col gap-3 px-4 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <Link href="/" className="inline-flex items-center gap-2 hover:text-ink">
-          <DotMark size={18} label={null} />
-          <span>Free event, powered by Yuyu</span>
-        </Link>
+        <EventFooterBrand />
         <EventFooterLinks credit={credit} sourceCodeUrl={sourceCodeUrl} />
       </div>
     </footer>

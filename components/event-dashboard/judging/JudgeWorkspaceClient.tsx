@@ -607,10 +607,10 @@ function CriterionInput({
   const options = Array.from({ length: criterion.maxScore + 1 }, (_, index) => index);
   const name = `criterion-${criterion.id}`;
   return (
-    <fieldset className="flex flex-col gap-2.5 rounded-lg border border-line bg-canvas p-4">
+    <fieldset className="relative flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-canvas p-4">
       <legend className="sr-only">{criterion.name}</legend>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <p aria-hidden className="text-label text-ink">{criterion.name}</p>
+        <p aria-hidden className="min-w-0 text-label text-ink wrap-anywhere">{criterion.name}</p>
         <p className="text-caption text-ink-muted">
           {value === undefined ? "Not scored" : `${value} / ${criterion.maxScore}`} · weight {criterion.weight}
         </p>

@@ -2,6 +2,7 @@ import "server-only";
 import { EventGroupRole, EventStatus, GroupQuestionScope, Prisma, RsvpStatus, type EventEntryMode, type RegistrationFieldType } from "@prisma/client";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { decideRsvpStatus, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { takesCapacity } from "@/lib/teamUnits";
@@ -615,6 +616,7 @@ export async function bookGroupPasses(
   try {
     outcome = await prisma.$transaction(async (tx) => {
       await lockGroupShared(tx, group.id);
+      await setRsvpChangeReason(tx, "register");
       // The organiser may have turned children off or lowered the limit since
       // the form loaded: re-read under the group share lock (a settings update waits for it).
       if (childCount > 0) {
@@ -878,6 +880,7 @@ export async function addEventsWithManageToken(rawToken: unknown, input: unknown
   try {
     created = await prisma.$transaction(async (tx) => {
       await lockGroupShared(tx, booking.eventGroupId);
+      await setRsvpChangeReason(tx, "register");
       const events = await lockOpenGroupEvents(tx, booking.eventGroupId, parsed.data.eventIds, now);
       // Serialises with a cancellation of this pass's main entry (lib/core/passMainEntry.ts).
       await lockPassTx(tx, pass.id);
@@ -933,7 +936,7 @@ export async function cancelEventWithManageToken(rawToken: unknown, input: unkno
     select: { checkInToken: true },
   });
   if (!rsvp) return fail("This pass isn't registered for that event.");
-  const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, ...(parsed.data.withChildren ? { withChildren: true } : {}) });
+  const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, ...(parsed.data.withChildren ? { withChildren: true } : {}) }, { historyReason: "pass-cancel" });
   if (result.ok) return { ok: true, data: undefined };
   return result.code === "HAS_CHILDREN" ? { ok: false, error: result.error, code: "HAS_CHILDREN" } : fail(result.error);
 }
@@ -990,7 +993,7 @@ export async function cancelManyWithManageToken(rawToken: unknown, input: unknow
           continue;
         }
       }
-      const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, withChildren: true }, { callerRateLimited: true });
+      const result = await cancelRsvpForUser(null, { checkInToken: rsvp.checkInToken, withChildren: true }, { callerRateLimited: true, historyReason: "pass-cancel" });
       if (result.ok) cancelled += 1;
       // Checked in meanwhile (or already gone): keep going with the rest.
       else if (result.error !== "RSVP not found.") kept.push(label);

@@ -513,7 +513,7 @@ export async function respondToAttendanceCheck(input: unknown): Promise<ActionRe
   // No revalidation: it would re-render this page, now a 404, over the
   // "Your place has been released" result (see cancelRsvpForUser).
   // The family goes together: the form told the parent their children's places are released too.
-  const cancelled = await cancelRsvpForUser(check.rsvp.userId, { checkInToken: check.rsvp.checkInToken, withChildren: true }, { revalidate: false });
+  const cancelled = await cancelRsvpForUser(check.rsvp.userId, { checkInToken: check.rsvp.checkInToken, withChildren: true }, { revalidate: false, historyReason: "attendance-decline" });
   if (!cancelled.ok) {
     // The answer is recorded; the place stays (for example, already checked in).
     return { ok: true, data: { response, released: false, releaseFailed: cancelled.error } };

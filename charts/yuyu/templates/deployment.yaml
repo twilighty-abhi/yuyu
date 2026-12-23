@@ -20,19 +20,17 @@ spec:
       labels:
         {{- include "yuyu.selectorLabels" . | nindent 8 }}
     spec:
+      serviceAccountName: {{ include "yuyu.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1001
-        runAsGroup: 1001
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: yuyu
-          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          image: {{ include "yuyu.image" (dict "image" .Values.image "appVersion" .Chart.AppVersion) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
@@ -45,13 +43,28 @@ spec:
               value: "3000"
             - name: HOSTNAME
               value: 0.0.0.0
+            {{- with .Values.uvThreadpoolSize }}
+            - name: UV_THREADPOOL_SIZE
+              value: {{ . | quote }}
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ required "existingSecret is required" .Values.existingSecret }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- $readOnly := dict "readOnlyRootFilesystem" .Values.readOnlyRootFilesystem.enabled }}
+            {{- toYaml (mustMergeOverwrite (deepCopy .Values.securityContext) $readOnly) | nindent 12 }}
+          {{- if or .Values.readOnlyRootFilesystem.enabled .Values.database.caSecret.name }}
+          volumeMounts:
+            {{- if .Values.readOnlyRootFilesystem.enabled }}
+            {{- range .Values.readOnlyRootFilesystem.writablePaths }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.database.caSecret.name }}
+            {{- include "yuyu.databaseCaMount" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:
@@ -77,6 +90,23 @@ spec:
             periodSeconds: 15
             timeoutSeconds: 5
             failureThreshold: 3
+      {{- if or .Values.readOnlyRootFilesystem.enabled .Values.database.caSecret.name }}
+      volumes:
+        {{- if .Values.readOnlyRootFilesystem.enabled }}
+        {{- range .Values.readOnlyRootFilesystem.writablePaths }}
+        - name: {{ .name }}
+          {{- if .sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .sizeLimit }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if .Values.database.caSecret.name }}
+        {{- include "yuyu.databaseCaVolume" . | nindent 8 }}
+        {{- end }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

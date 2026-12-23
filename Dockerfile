@@ -1,6 +1,13 @@
 # syntax=docker/dockerfile:1
+# The base image is pinned by digest, so every build starts from the same
+# bytes until someone changes this file. Docker ignores the tag once a digest
+# is present; it stays in the line so that people and Dependabot can see which
+# tag the digest belongs to.
+#   node:22-alpine as published on 2026-12-16, multi-platform
+#   index (linux/amd64 and linux/arm64 among others).
+# The four FROM lines must name the same digest; update them together.
 # Stage 1: Install dependencies
-FROM node:22-alpine AS deps
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
@@ -9,9 +16,22 @@ COPY package.json package-lock.json .npmrc ./
 COPY prisma/schema.prisma ./prisma/schema.prisma
 RUN npm ci
 
+# Production dependencies only, for the migration image. The Prisma CLI is a
+# production dependency (package.json) because this image runs it against the
+# production database. Everything installed here is what `npm audit --omit=dev`
+# checks in CI; lint, test and build tooling is left out.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS migrator-deps
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+
+COPY package.json package-lock.json .npmrc ./
+# `npm ci` runs the Prisma postinstall hook, which needs the schema available.
+COPY prisma/schema.prisma ./prisma/schema.prisma
+RUN npm ci --omit=dev
+
 # A small, purpose-built target for CI/CD or Helm pre-upgrade migration Jobs.
 # Build and publish this target separately from the application runtime image.
-FROM deps AS migrator
+FROM migrator-deps AS migrator
 WORKDIR /app
 COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:
@@ -20,10 +40,15 @@ COPY prisma ./prisma
 # Super admin -> Settings secrets already in the database), and the one-off
 # `node scripts/clear-invalid-upload-urls.mjs` (docs/PRODUCTION_RELEASE.md).
 COPY scripts/verify-production-schema.mjs scripts/check-instance-secrets.mjs scripts/clear-invalid-upload-urls.mjs ./scripts/
+# The migration image only reads /app and connects to the database, so it does
+# not need root. 1000:1000 is the `node` user that the official Node image
+# ships, with /home/node as its home. The ids are numeric so that Kubernetes
+# `runAsNonRoot: true` can verify them without a `runAsUser` override.
+USER 1000:1000
 CMD ["npx", "prisma", "migrate", "deploy"]
 
 # Stage 2: Rebuild the source code
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /app
 ARG NEXT_PUBLIC_BASE_URL
 ENV NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL
@@ -39,11 +64,15 @@ RUN --mount=type=secret,id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_AC
     test -n "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY" && npm run build
 
 # Stage 3: Production runner
-FROM node:22-alpine AS runner
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# libuv's thread pool (default 4) runs sharp, bcrypt, zlib, DNS lookups and
+# file I/O. Image rendering for tickets and certificates would otherwise starve
+# the rest; 16 keeps headroom without oversubscribing a 2-CPU pod.
+ENV UV_THREADPOOL_SIZE=16
 
 # Sharp renders ticket and certificate SVGs on the server. Alpine has no
 # system fonts by default, which otherwise turns every text glyph into a box.
@@ -65,6 +94,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 # Next's standalone trace may include dotenv files when a build is performed
 # from a developer checkout. Secrets belong only in the runtime environment.
 RUN rm -f .env .env.local .env.production .env.development
+
+# The commit this image was built from, shown to operators on the authenticated
+# readiness probe and under Super admin -> Monitoring (lib/buildInfo.ts). The
+# workflows pass it; for a manual build add --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)".
+ARG YUYU_BUILD_SHA=""
+ENV YUYU_BUILD_SHA=$YUYU_BUILD_SHA
 
 USER nextjs
 

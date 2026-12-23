@@ -83,6 +83,27 @@ export async function setNewUserRegistrationEnabled(input: unknown): Promise<Act
   return { ok: true };
 }
 
+const SMTP_PASSWORD_REENTRY_ERROR = "Enter the SMTP password again. The saved password is kept only while the service, host, port, TLS setting, and username stay the same.";
+const GOOGLE_SECRET_REENTRY_ERROR = "Enter the Google OAuth client secret again. The saved secret is kept only while the client ID stays the same.";
+
+/**
+ * Where the SMTP password is sent and for which account: service, or host,
+ * effective port and TLS mode, plus the username. Host and service names are
+ * compared without case; an empty port means the default for the TLS mode.
+ */
+function smtpDestinationKey(row: { smtpService: string | null; smtpHost: string | null; smtpPort: number | null; smtpSecure: boolean; smtpUser: string | null }) {
+  const service = row.smtpService?.trim().toLowerCase() || null;
+  return JSON.stringify([
+    service,
+    service ? null : row.smtpHost?.trim().toLowerCase() || null,
+    service ? null : row.smtpPort ?? (row.smtpSecure ? 465 : 587),
+    service ? null : row.smtpSecure,
+    row.smtpUser?.trim() || null,
+  ]);
+}
+
+const NO_SMTP_DESTINATION = { smtpService: null, smtpHost: null, smtpPort: null, smtpSecure: false, smtpUser: null };
+
 export async function saveInstanceServiceSettings(input: unknown): Promise<ActionResult> {
   const session = await requireSuperAdminMfa();
   if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
@@ -93,7 +114,10 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
   const googleClientSecret = value.googleClientSecret || undefined;
   const existing = await prisma.instanceSetting.findUnique({
     where: { id: INSTANCE_SETTINGS_ID },
-    select: { smtpPasswordEncrypted: true, googleClientSecretEncrypted: true },
+    select: {
+      smtpService: true, smtpHost: true, smtpPort: true, smtpSecure: true, smtpUser: true,
+      smtpPasswordEncrypted: true, googleClientId: true, googleClientSecretEncrypted: true,
+    },
   });
 
   // Saved SMTP replaces the environment as a whole (see getEmailSettings), so
@@ -118,6 +142,18 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
         smtpAllowUnauthenticated: value.smtpAllowUnauthenticated,
       }
     : { smtpService: null, smtpHost: null, smtpPort: null, smtpSecure: false, smtpUser: null, smtpAllowUnauthenticated: false };
+  // A saved password is kept only for the destination it was entered for.
+  // Otherwise a blank password field would send it to whichever server the
+  // form now names, which would make the write-only secret readable.
+  const smtpServerChanged = smtpDestinationKey(existing ?? NO_SMTP_DESTINATION) !== smtpDestinationKey(smtpData);
+  if (keepsPassword && !smtpPassword && existing?.smtpPasswordEncrypted && smtpServerChanged) {
+    return { ok: false, error: SMTP_PASSWORD_REENTRY_ERROR };
+  }
+  // The same for the Google secret: it belongs to one client ID.
+  const googleClientIdChanged = (existing?.googleClientId?.trim() || null) !== (value.googleClientId?.trim() || null);
+  if (value.googleClientId && !googleClientSecret && existing?.googleClientSecretEncrypted && googleClientIdChanged) {
+    return { ok: false, error: GOOGLE_SECRET_REENTRY_ERROR };
+  }
   const smtpPasswordUpdate = !keepsPassword
     ? { smtpPasswordEncrypted: null }
     : smtpPassword ? { smtpPasswordEncrypted: encryptInstanceConfigSecret(smtpPassword) } : {};
@@ -144,7 +180,8 @@ export async function saveInstanceServiceSettings(input: unknown): Promise<Actio
     action: "INSTANCE_SERVICE_SETTINGS_UPDATED", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
     metadata: {
       smtpConfigured, smtpPasswordChanged: Boolean(smtpPassword) && keepsPassword,
-      googleSsoConfigured: Boolean(value.googleClientId), googleSecretChanged: Boolean(googleClientSecret),
+      smtpServerChanged,
+      googleSsoConfigured: Boolean(value.googleClientId), googleSecretChanged: Boolean(googleClientSecret), googleClientIdChanged,
       backupConfigured: Boolean(value.backupProvider),
       emailSendRatePerMinute: value.emailSendRatePerMinute ?? null,
     },

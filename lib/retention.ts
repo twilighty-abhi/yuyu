@@ -3,6 +3,7 @@ import "server-only";
 import { OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
+import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -14,7 +15,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   );
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileSessions, webhookDeliveries] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -25,6 +26,19 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     }),
     prisma.outboxMessage.deleteMany({
       where: { status: OutboxStatus.FAILED, createdAt: { lt: sentBefore } },
+    }),
+    // Rotated refresh-token digests matter only while their session can still
+    // be refreshed. Drop them as soon as it is revoked or expired; whatever
+    // is left goes with the session row below (cascade). An active session
+    // adds one row per refresh (about every 15 minutes of use), so rows
+    // rotated away longer ago than a refresh token lives are dropped too:
+    // that token had expired on its own, and a replay of it is refused as
+    // invalid rather than revoking the session.
+    prisma.mobileRefreshTokenHistory.deleteMany({
+      where: { OR: [
+        { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
+        { rotatedAt: { lt: new Date(now.getTime() - REFRESH_TOKEN_TTL_MS) } },
+      ] },
     }),
     // Mobile sessions hold only token digests; drop them once they can never
     // be refreshed again, keeping revoked rows briefly for support.
@@ -50,6 +64,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     undoSnapshots: undoSnapshots.count,
     sentOutboxMessages: sentMessages.count,
     failedOutboxMessages: failedMessages.count,
+    mobileRefreshTokens: mobileRefreshTokens.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
     orphanUploads,

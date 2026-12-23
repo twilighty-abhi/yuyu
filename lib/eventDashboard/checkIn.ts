@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
+import { prisma } from "@/lib/db";
 import { loadRsvpStatusCounts } from "@/lib/eventDashboard/data";
 import { isStationExpired, stationAutoOffAt } from "@/lib/checkInStation";
 
@@ -21,6 +22,12 @@ export type CheckInDesk = {
   stationExpired: boolean;
   /** When the station turns itself off: 7 days after the event ends. */
   stationAutoOffAt: Date;
+  /**
+   * Too many wrong PINs locked the station for new devices within the last
+   * hour, for the current PIN (app/api/check-in/station/route.ts). A new PIN
+   * reopens it at once.
+   */
+  stationLocked: boolean;
   /** Station PIN actions are organisation-admin operations (app/actions/checkin-station.ts). */
   canManageStation: boolean;
   /** Mirrors /api/exports/events/[eventId]/attendees: org admins or the MANAGE_REGISTRATIONS grant. */
@@ -29,10 +36,21 @@ export type CheckInDesk = {
   stationUrl: string;
 };
 
+/** The station's wrong-PIN lock lasts up to an hour (`checkinStationPinFailures` in lib/rateLimit.ts). */
+const STATION_LOCK_WINDOW_MS = 60 * 60_000;
+
 export async function loadCheckInDesk(ctx: EventDashboardContext): Promise<CheckInDesk> {
   const { event, permissions, organisation, origin } = ctx;
-  const counts = await loadRsvpStatusCounts(event.id);
   const stationExpired = isStationExpired(event, ctx.now);
+  const [counts, locked] = await Promise.all([
+    loadRsvpStatusCounts(event.id),
+    event.checkInStationPinHash && !stationExpired
+      ? prisma.auditEvent.findFirst({
+          where: { action: "CHECK_IN_STATION_PIN_LOCKED", targetType: "Event", targetId: event.id, createdAt: { gte: new Date(ctx.now.getTime() - STATION_LOCK_WINDOW_MS) }, metadata: { path: ["version"], equals: event.checkInStationSecretVersion } },
+          select: { id: true },
+        })
+      : null,
+  ]);
   return {
     confirmed: counts.confirmed,
     checkedIn: counts.checkedIn,
@@ -40,6 +58,7 @@ export async function loadCheckInDesk(ctx: EventDashboardContext): Promise<Check
     stationPinSet: Boolean(event.checkInStationPinHash),
     stationExpired,
     stationAutoOffAt: stationAutoOffAt(event),
+    stationLocked: Boolean(locked),
     canManageStation: permissions.canManageCheckInStation,
     canExportAttendance: permissions.canExportAttendees,
     stationUrl: `${origin}/${organisation.slug}/${event.slug}/check-in`,

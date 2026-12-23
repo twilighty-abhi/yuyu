@@ -2,25 +2,45 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
+import { publicRsvpResult } from "@/lib/rsvpPublicResult";
+import { readBoundedJson } from "@/lib/boundedBody";
+import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { teamRegistrationIntentSchema, type TeamRegistrationIntent } from "@/lib/validators";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
-import { checkRegistrationRateLimit, getClientIpFromHeaders } from "@/lib/rateLimit";
+import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+
+/**
+ * 256 KiB: a long-text answer is at most 5,000 characters
+ * (lib/registrationFields.ts), so this holds a dozen of them written entirely
+ * in four-byte characters, or about fifty in Latin script.
+ */
+const MAX_RSVP_BODY_BYTES = 256 * 1024;
 
 export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request) => {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  // This handler acts on the session cookie, so a request another site
+  // started is refused before any work (lib/sameOriginGuard.ts).
+  const refused = refuseCrossSiteJsonMutation(request);
+  if (refused) return refused;
+
+  // Read at most the cap, before the rate-limit counters and the session lookup.
+  const read = await readBoundedJson(request, MAX_RSVP_BODY_BYTES);
+  if ("tooLarge" in read) {
+    return NextResponse.json({ ok: false, error: "Registration request is too large." }, { status: 413, headers: { "Cache-Control": "no-store" } });
+  }
+  if (!("value" in read)) {
     return NextResponse.json({ ok: false, error: "Invalid JSON." }, { status: 400 });
   }
+  const body: unknown = read.value;
 
   const guestEmail = typeof body === "object" && body !== null && "guestEmail" in body && typeof (body as { guestEmail?: unknown }).guestEmail === "string"
     ? (body as { guestEmail: string }).guestEmail.trim().toLowerCase()
     : null;
   // Sign-up limits: `rsvpIp` per address, `rsvpEmail` per email (docs/SECURITY.md).
-  if (!(await checkRegistrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail))) {
-    return NextResponse.json({ ok: false, error: "Too many registration attempts. Please try again shortly." }, { status: 429, headers: { "Retry-After": "60", "Cache-Control": "no-store" } });
+  // The daily cap per address has its own message and a longer Retry-After.
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail);
+  if (!limit.ok) {
+    return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }
 
   // Team events (docs/TEAMS.md): `team` says whether to create a team, join
@@ -84,5 +104,7 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     return NextResponse.json(result, { status: result.code === "PASS_REQUIRED" ? 409 : 400 });
   }
 
-  return NextResponse.json(result);
+  // Named fields only (lib/rsvpPublicResult.ts): never the
+  // registration total, and a guest's ticket goes only to the email address.
+  return NextResponse.json({ ok: true, data: publicRsvpResult(result.data, { signedIn: Boolean(userId) }) }, { headers: { "Cache-Control": "no-store" } });
 });

@@ -7,6 +7,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canManageWebhooks, getMembership } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
+import { hasRecentAuthentication } from "@/lib/reauth";
 import { recordAuditEvent } from "@/lib/audit";
 import { MAX_WEBHOOK_ENDPOINTS_PER_ORGANISATION, WEBHOOK_EVENT_TYPES } from "@/lib/webhooks/eventTypes";
 import { generateWebhookSecret } from "@/lib/webhooks/signature";
@@ -53,6 +54,17 @@ async function requireWebhookAdmin(slug: string, bucket: "webhookManage" | "webh
   return { userId: session.user.id, organisation };
 }
 
+/**
+ * Pointing an endpoint somewhere, choosing what it receives, rotating its
+ * secret or turning it back on decides where attendee data is sent, so it
+ * needs a recent sign-in, like API access (docs/SECURITY.md). Turning an
+ * endpoint off, deleting it and sending tests do not.
+ */
+const REAUTH_ERROR = "For security, sign in again before changing where webhooks are sent.";
+async function requireRecentSignIn(): Promise<{ ok: false; error: string; reauthRequired: true } | null> {
+  return (await hasRecentAuthentication()) ? null : { ok: false, error: REAUTH_ERROR, reauthRequired: true };
+}
+
 function revalidate(slug: string, id?: string) {
   revalidatePath(`/dashboard/${slug}/settings`);
   revalidatePath(`/dashboard/${slug}/settings/webhooks`);
@@ -67,8 +79,11 @@ async function validateTarget(raw: string): Promise<{ url: string } | { error: s
   try {
     await resolveWebhookTarget(parsed.url, { allowPrivate });
   } catch (error) {
-    if (error instanceof WebhookTargetBlockedError) return { error: "This host resolves to a private or reserved address. Use a public host." };
-    return { error: "We couldn't find that host. Check the URL and try again." };
+    // One answer for "private" and "not found", so the form cannot be used to
+    // learn what names resolve inside the server's network. The log keeps the
+    // distinction (no host name).
+    console.info(`[webhooks] endpoint host refused: ${error instanceof WebhookTargetBlockedError ? "private or reserved address" : "not resolvable"}`);
+    return { error: "Use a public host name that resolves to a public address." };
   }
   return { url: parsed.url };
 }
@@ -78,6 +93,8 @@ export async function createWebhookEndpoint(input: unknown): Promise<ActionResul
   if (!parsed.success) return { ok: false, error: "Enter a URL and choose at least one event." };
   const access = await requireWebhookAdmin(parsed.data.organisationSlug, "webhookManage");
   if ("error" in access) return { ok: false, error: access.error };
+  const reauth = await requireRecentSignIn();
+  if (reauth) return reauth;
   const target = await validateTarget(parsed.data.url);
   if ("error" in target) return { ok: false, error: target.error };
 
@@ -121,11 +138,17 @@ export async function updateWebhookEndpoint(input: unknown): Promise<ActionResul
   if ("error" in access) return { ok: false, error: access.error };
   const existing = await prisma.webhookEndpoint.findFirst({
     where: { id: parsed.data.endpointId, organisationId: access.organisation.id },
-    select: { id: true, url: true },
+    select: { id: true, url: true, eventTypes: true },
   });
   if (!existing) return { ok: false, error: NOT_FOUND };
   const target = await validateTarget(parsed.data.url);
   if ("error" in target) return { ok: false, error: target.error };
+  // A description-only edit needs no fresh sign-in; a new URL or event list does.
+  const sameEvents = existing.eventTypes.length === parsed.data.eventTypes.length && parsed.data.eventTypes.every((type) => existing.eventTypes.includes(type));
+  if (existing.url !== target.url || !sameEvents) {
+    const reauth = await requireRecentSignIn();
+    if (reauth) return reauth;
+  }
   await prisma.$transaction(async (tx) => {
     await tx.webhookEndpoint.update({
       where: { id: existing.id },
@@ -181,6 +204,8 @@ export async function rotateWebhookSecret(input: unknown): Promise<ActionResult<
     select: { id: true, url: true },
   });
   if (!existing) return { ok: false, error: NOT_FOUND };
+  const reauth = await requireRecentSignIn();
+  if (reauth) return reauth;
   const secret = generateWebhookSecret();
   await prisma.$transaction(async (tx) => {
     await tx.webhookEndpoint.update({ where: { id: existing.id }, data: { secretEncrypted: encryptWebhookSecret(secret) } });
@@ -209,6 +234,10 @@ export async function setWebhookEndpointEnabled(input: unknown): Promise<ActionR
   });
   if (!existing) return { ok: false, error: NOT_FOUND };
   if (existing.enabled === parsed.data.enabled) return { ok: true };
+  if (parsed.data.enabled) {
+    const reauth = await requireRecentSignIn();
+    if (reauth) return reauth;
+  }
   await prisma.$transaction(async (tx) => {
     await tx.webhookEndpoint.update({
       where: { id: existing.id },

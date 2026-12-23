@@ -66,6 +66,83 @@ describe("alert text redaction", () => {
     expect(sanitizeAlertPath("/t/Abcdefghijklmnopqrstuvwxyz012345?token=1#x")).toBe("/t/:id");
     expect(sanitizeAlertPath("/events/[slug]")).toBe("/events/[slug]");
   });
+
+  it("removes 24-character ticket and certificate tokens", () => {
+    const ticketToken = "tz4a98xxat96iws9zmbrgj3a"; // the shape of RSVP.checkInToken
+    const text = redactAlertText(`Unique constraint failed for ticket ${ticketToken} on RSVP`);
+    expect(text).not.toContain(ticketToken);
+    expect(text).toContain("[redacted token]");
+    expect(redactAlertText("id 01234567890123456789")).not.toContain("01234567890123456789");
+  });
+
+  it("removes secrets written as name: value, JSON, or a prefixed parameter", () => {
+    for (const [sample, secret] of [
+      [`{"password":"hunter2-is-short"}`, "hunter2-is-short"],
+      [`{ "smtpPassword": "hunter2 is short", "port": 587 }`, "hunter2 is short"],
+      ["password: hunter2-is-short", "hunter2-is-short"],
+      ["Password : hunter2-is-short", "hunter2-is-short"],
+      ["{ clientSecret: 'gocspx-short' }", "gocspx-short"],
+      ["checkInToken=abc123 was refused", "abc123"],
+      ["CRON_SECRET: cron-value-1", "cron-value-1"],
+      ["api_key = k-123", "k-123"],
+      ["x-signature: t=1,v1=abcdef", "t=1"],
+      ["station pin: 48151623", "48151623"],
+      [`{"otp":"492817"}`, "492817"],
+      ["Authorization: Basic dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"],
+    ] as const) {
+      const text = redactAlertText(`failure ${sample} end`);
+      expect(text, sample).not.toContain(secret);
+      expect(text, sample).toContain("[redacted]");
+      expect(text, sample).toContain("end");
+    }
+  });
+
+  it("removes international phone numbers", () => {
+    for (const phone of ["+14155550123", "+44 20 7946 0958", "+1 (415) 555-0123", "+91-98765-43210"]) {
+      const text = redactAlertText(`guest phone ${phone} rejected`);
+      expect(text, phone).toBe("guest phone [redacted phone] rejected");
+    }
+    expect(redactAlertText("retry in +250 ms, offset +05:30")).toBe("retry in +250 ms, offset +05:30");
+  });
+
+  it("keeps what an operator needs: identifiers, error codes and error names", () => {
+    for (const text of [
+      "at commitCheckInProjection (./lib/checkInMutations.ts:42:7)",
+      "at loadAccountRegistrationRecords (./lib/accountRegistrations.ts:10:3)",
+      "connect ECONNREFUSED { code: 'ECONNREFUSED', syscall: 'connect', port: 5432 }",
+      "Unique constraint failed (code: P2002)",
+      "MissingSecret: Please define a secret",
+      "kind collaborator-invite attempt 3",
+      "Unexpected token } in JSON at position 5",
+    ]) {
+      expect(redactAlertText(text), text).toBe(text);
+    }
+  });
+
+  it("removes protocol-relative and bare www. links but keeps file paths", () => {
+    expect(redactAlertText("open //evil.example/login now")).toBe("open [redacted URL] now");
+    expect(redactAlertText("see [portal](//evil.example/x) or www.evil.example/reset")).toBe("see [portal]([redacted URL]) or [redacted URL]");
+    expect(redactAlertText("at handler (./lib/outbox.ts:12:3)")).toBe("at handler (./lib/outbox.ts:12:3)");
+  });
+
+  it("truncates before redacting, so adversarial input stays fast", () => {
+    for (const input of ["1.".repeat(50_000), "a@".repeat(50_000), "a-".repeat(50_000) + "@", "http://".repeat(20_000)]) {
+      // Once to compile the patterns, then timed (about 5 ms; seconds before the input was cut).
+      redactAlertText(input);
+      const started = performance.now();
+      redactAlertText(input);
+      expect(performance.now() - started, input.slice(0, 8)).toBeLessThan(50);
+    }
+  });
+
+  it("scans a bounded amount of text", () => {
+    const started = Date.now();
+    expect(redactAlertText(`${"a ".repeat(100_000)} password: hunter2-is-short`, 100)).toHaveLength(100);
+    expect(redactAlertText(`${"password=".repeat(50_000)}x`).length).toBeLessThanOrEqual(600);
+    expect(redactAlertText(`${"aB3".repeat(100_000)}`)).toBe("[redacted token]");
+    expect(redactAlertText(`${"a".repeat(200_000)}`)).toBe("[redacted token]");
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("webhook URL validation", () => {
@@ -99,6 +176,59 @@ describe("alert formatting", () => {
   it("names Auth.js error types", () => {
     const error = Object.assign(new Error("Callback failed"), { name: "CallbackRouteError", type: "OAuthCallbackError" });
     expect(formatOpsAlert({ level: "error", source: "auth", title: "Sign-in failed", error })).toContain("CallbackRouteError [OAuthCallbackError]");
+  });
+
+  // A browser crash report is unauthenticated: anyone can post one.
+  it("keeps reported text inside code spans, on one line, without working mentions", () => {
+    const hostile = "@channel URGENT: keys leaked, rotate at www.yuyu-admin-login.example/reset [details](//evil.example/x) <!here> <@U123> ` **Fake:** `x` ![img](//evil.example/p.png)\n**Second line:** ignored";
+    const text = formatOpsAlert({
+      level: "error",
+      source: "browser",
+      title: "Page crashed in the browser",
+      error: Object.assign(new Error(hostile), { name: "Error", stack: undefined }),
+      context: { page: sanitizeAlertPath("/dashboard`\n**Fake:** `x @all") },
+    });
+    const lines = text.split("\n");
+    // Header, error, context, the unverified note and the footer: nothing injected a line.
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toBe(":red_circle: **Error** · `browser` — `Page crashed in the browser`");
+    // The whole message is one code span; the only backticks are its delimiters.
+    expect(lines[1]).toMatch(/^\*\*Error:\*\* `Error` `[^`]+`$/);
+    // Links without a scheme are removed too (protocol-relative and bare www.).
+    expect(lines[1]).toContain("[details]([redacted URL])");
+    expect(text).not.toContain("www.yuyu-admin-login");
+    expect(lines[2]).toMatch(/^page: `[^`]+`$/);
+    expect(lines[3]).toBe("_Sent by a browser without authentication. Treat the quoted text as unverified._");
+    for (const mention of ["@channel", "@all", "@U123", "<!here>", "<@U123>"]) expect(text, mention).not.toContain(mention);
+    expect(text).not.toContain("Second line");
+  });
+
+  it("puts titles, causes and context values in code spans too", () => {
+    const error = Object.assign(new Error("outer"), { cause: new Error("@here **cause** `tick`") });
+    const text = formatOpsAlert({
+      level: "warning",
+      source: "log",
+      // Next.js logs the client-supplied action id in this line.
+      title: "Failed to find Server Action \"x`. @channel [click](//evil.example)\"",
+      error,
+      context: { kind: "a` · **b**: `c", attempt: 2 },
+    });
+    const lines = text.split("\n");
+    expect(lines[0]).toMatch(/^:large_orange_diamond: \*\*Warning\*\* · `log` — `[^`]+`$/);
+    expect(lines[1]).toBe("**Error:** `Error` `outer`");
+    expect(lines[2]).toMatch(/^\*\*Cause:\*\* `[^`]+`$/);
+    expect(lines.find((line) => line.startsWith("kind: "))).toMatch(/^kind: `[^`]+` · attempt: `2`$/);
+    expect(text).not.toContain("@channel");
+    expect(text).not.toContain("@here");
+    expect(text).not.toContain("Sent by a browser");
+  });
+
+  it("does not let a stack frame close its code block", () => {
+    const error = new Error("boom");
+    error.stack = "Error: boom\n    at evil``` (./lib/x.ts:1:1)\n    at ok (./lib/y.ts:2:2)";
+    const lines = formatOpsAlert({ level: "error", source: "request", title: "API route failed", error }).split("\n");
+    expect(lines.filter((line) => line === "```")).toHaveLength(2);
+    expect(lines.some((line) => line.includes("evil'''"))).toBe(true);
   });
 });
 

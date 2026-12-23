@@ -549,8 +549,8 @@ describe("declining with release", () => {
       { userId: null, team: { mode: "join", joinToken: team.joinToken } },
     );
     if (!joined.ok || !joined.data) throw new Error("team join failed");
-    const leaderRsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: created.data.ticketToken } });
-    const memberRsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: joined.data.ticketToken } });
+    const leaderRsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: created.data.ticketToken! } });
+    const memberRsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: joined.data.ticketToken! } });
     expect(team.leaderRsvpId).toBe(leaderRsvp.id);
 
     await sendAttendanceChecksForUser(ownerId, ref(event));

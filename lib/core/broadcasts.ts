@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { canManageEvents, getMembership } from "@/lib/permissions";
@@ -123,9 +124,6 @@ export async function sendEventBroadcastForUser(
 ): Promise<ActionResult<{ recipientCount: number; broadcastId: string }>> {
   const userId = actorUserId;
   if (!userId) return { ok: false, error: "You must be signed in." };
-  if (await isActionRateLimited("broadcast", userId)) {
-    return { ok: false, error: "Too many emails sent recently. Please wait before sending another broadcast." };
-  }
   const parsed = sendEventBroadcastSchema.safeParse(input);
   if (!parsed.success) {
     const fieldErrors = flattenZodErrors(parsed.error);
@@ -138,6 +136,29 @@ export async function sendEventBroadcastForUser(
   if (!body.ok) return { ok: false, error: body.error };
 
   const audience = { statuses: parsed.data.statuses, attendance: parsed.data.attendance };
+  const idempotencyKey = parsed.data.idempotencyKey ?? null;
+  // A repeated submission (double click, a retried mobile request) returns the
+  // broadcast it already queued instead of emailing the audience again. The
+  // key must come with the same message: a reused key with different content
+  // is refused rather than reported as sent.
+  const replay = async (): Promise<ActionResult<{ recipientCount: number; broadcastId: string }> | null> => {
+    if (!idempotencyKey) return null;
+    const earlier = await prisma.eventBroadcast.findUnique({
+      where: { eventId_createdByUserId_idempotencyKey: { eventId: context.event.id, createdByUserId: userId, idempotencyKey } },
+      select: { id: true, recipientCount: true, subject: true, body: true, design: true, statuses: true, attendance: true },
+    });
+    if (!earlier) return null;
+    const same = earlier.subject === parsed.data.subject && earlier.body === body.body && earlier.design === parsed.data.design
+      && earlier.attendance === audience.attendance && [...earlier.statuses].sort().join() === [...audience.statuses].sort().join();
+    if (!same) return { ok: false, error: "This send was already used for a different message. Refresh and send again." };
+    return { ok: true, data: { broadcastId: earlier.id, recipientCount: earlier.recipientCount } };
+  };
+  // Before the rate limit: a retry of a send that was queued is not a new send.
+  const earlier = await replay();
+  if (earlier) return earlier;
+  if (await isActionRateLimited("broadcast", userId)) {
+    return { ok: false, error: "Too many emails sent recently. Please wait before sending another broadcast." };
+  }
   try {
     const result = await prisma.$transaction(async (tx) => {
       // Resolve inside the transaction so the stored count and the queued
@@ -154,13 +175,16 @@ export async function sendEventBroadcastForUser(
           body: body.body,
           design: parsed.data.design,
           recipientCount: recipients.length,
+          idempotencyKey,
         },
         select: { id: true },
       });
       await enqueueEventBroadcastRecipients(tx, recipients.map((recipient) => ({ to: recipient.email, broadcastId: broadcast.id, rsvpId: recipient.rsvpId })));
       if (options.clearDraft) await tx.eventBroadcastDraft.deleteMany({ where: { eventId: context.event.id, userId } });
       return { broadcastId: broadcast.id, recipientCount: recipients.length };
-    });
+      // One row per recipient: a large audience (10,000+) needs longer than
+      // the default 5 s on a busy instance.
+    }, { timeout: 60_000, maxWait: 10_000 });
     if (!result) return { ok: false, error: "No registrations match the selected audience." };
 
     startOutboxWorker();
@@ -179,7 +203,12 @@ export async function sendEventBroadcastForUser(
     });
     revalidatePath(`/dashboard/${context.org.slug}/event/${context.event.id}`);
     return { ok: true, data: result };
-  } catch {
+  } catch (error) {
+    // The same submission committed first in a concurrent request.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const winner = await replay();
+      if (winner) return winner;
+    }
     console.error("[event broadcast] queueing failed");
     return { ok: false, error: "Could not queue the email. Please try again." };
   }

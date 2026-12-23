@@ -32,11 +32,15 @@ const orgSlug = `daily-mob-${suffix}`;
 const ownerEmail = `daily-owner-${suffix}@example.test`;
 const ids = { org: "", owner: "", daily: "", plain: "", ada: "", ben: "", cy: "", plainGuest: "" };
 let token = "";
-// A three-day event around "now", so offline times fall inside its operating window.
+// A three-day event anchored on UTC calendar days (yesterday, today, tomorrow) so that days[1]
+// is always today and days[2] always a future day, whatever the hour the suite runs at.
 const now = new Date();
+const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+// A scan time `ms` before now, but never before today's start, so "today" stays today.
+const recent = (ms: number) => new Date(Math.max(now.getTime() - ms, todayStart));
 const dailyEvent = {
-  startDateTime: new Date(now.getTime() - 30 * 60 * 60_000),
-  endDateTime: new Date(now.getTime() + 30 * 60 * 60_000),
+  startDateTime: new Date(todayStart - 23 * 60 * 60_000),
+  endDateTime: new Date(todayStart + 47 * 60 * 60_000),
   timezone: "UTC",
   checkInDayStartMinute: 0,
 };
@@ -83,11 +87,11 @@ afterAll(async () => {
 
 describe("per-day offline sync", () => {
   it("has at least three event days", () => {
-    expect(days.length).toBeGreaterThanOrEqual(3);
+    expect(days.length).toBe(3);
   });
 
   it("syncs one person on two days in one batch, de-duplicates per day, and derives a missing day", async () => {
-    const scannedAt = new Date(now.getTime() - 60 * 60_000).toISOString();
+    const scannedAt = recent(60 * 60_000).toISOString();
     const result = await syncOfflineCheckInsForUser(ids.owner, {
       organisationSlug: orgSlug,
       eventId: ids.daily,
@@ -135,7 +139,7 @@ describe("per-day offline sync", () => {
     const plainRoster = await downloadOfflineCheckInRosterForUser(ids.owner, { organisationSlug: orgSlug, eventId: ids.plain });
     expect(plainRoster.ok && plainRoster.data).not.toHaveProperty("dailyCheckIn");
     expect(plainRoster.ok && plainRoster.data!.rows[0]).not.toHaveProperty("dayCheckIns");
-    const response = await sync(post(`${base(ids.plain)}/check-in/sync`, { checkIns: [{ rsvpId: ids.plainGuest, checkedInAt: new Date(now.getTime() - 60_000).toISOString(), day: days[0]!.date }] }), at(ids.plain));
+    const response = await sync(post(`${base(ids.plain)}/check-in/sync`, { checkIns: [{ rsvpId: ids.plainGuest, checkedInAt: recent(60_000).toISOString(), day: days[0]!.date }] }), at(ids.plain));
     expect(response.status).toBe(200);
     // The 1.0.0 shape: no completedMutationIds, and the day is ignored.
     expect((await response.json()).data).toEqual({ syncedIds: [ids.plainGuest], alreadyCheckedInIds: [], failed: [] });
@@ -161,7 +165,7 @@ describe("mobile API per-day fields", () => {
     expect(adaRow.dayCheckIns).toHaveProperty(days[0]!.date);
     // The first entry on any day, while `checkedInAt` is the check-in on rosterDay.
     expect(adaRow.firstCheckedInAt).toBe(Object.values(adaRow.dayCheckIns as Record<string, string>).sort()[0]);
-    const synced = await sync(post(`${base(ids.daily)}/check-in/sync`, { checkIns: [{ rsvpId: ids.cy, checkedInAt: new Date(now.getTime() - 60_000).toISOString(), day: days[0]!.date, clientMutationId: "m-cy-day-1" }] }), at(ids.daily));
+    const synced = await sync(post(`${base(ids.daily)}/check-in/sync`, { checkIns: [{ rsvpId: ids.cy, checkedInAt: recent(60_000).toISOString(), day: days[0]!.date, clientMutationId: "m-cy-day-1" }] }), at(ids.daily));
     expect((await synced.json()).data).toEqual({ syncedIds: [ids.cy], alreadyCheckedInIds: [], failed: [], completedMutationIds: ["m-cy-day-1"] });
   });
 
@@ -208,7 +212,7 @@ describe("mobile API per-day fields", () => {
     const result = await syncOfflineCheckInsForUser(ids.owner, {
       organisationSlug: orgSlug,
       eventId: ids.daily,
-      checkIns: [{ rsvpId: ids.cy, clientMutationId: "m-cy-future", checkedInAt: new Date(now.getTime() - 60_000).toISOString(), day: days[2]!.date }],
+      checkIns: [{ rsvpId: ids.cy, clientMutationId: "m-cy-future", checkedInAt: recent(60_000).toISOString(), day: days[2]!.date }],
     });
     expect(result.ok && result.data!.failed).toEqual([{ rsvpId: ids.cy, clientMutationId: "m-cy-future", day: days[2]!.date, error: "You can't check in for a future day." }]);
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: ids.cy, day: new Date(`${days[2]!.date}T00:00:00Z`) } })).toBe(0);

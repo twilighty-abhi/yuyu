@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
+    // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
+    $queryRaw: async () => [],
     submission: { findUnique: mocks.submissionFind },
     submissionLink: { findUnique: mocks.linkFind },
     event: { findUnique: mocks.eventFind },
@@ -85,7 +87,7 @@ describe("judging outbox payloads", () => {
   });
 
   it("enqueues the documented kinds", async () => {
-    const client = { outboxMessage: { create: mocks.create, createMany: mocks.createMany } };
+    const client = { outboxMessage: { create: mocks.create, createMany: mocks.createMany }, submission: { findUnique: async () => null }, rSVP: { findUnique: async () => null }, event: { findUnique: async () => null } };
     await enqueueSubmissionReceived(client as never, { to: "a@example.test", submissionId: "sub_1" });
     await enqueueSubmissionLink(client as never, { to: "a@example.test", rsvpId: "rsvp_1", token });
     await enqueueResultsPublished(client as never, [{ to: "a@example.test", eventId: "event_1" }, { to: "b@example.test", eventId: "event_1" }]);

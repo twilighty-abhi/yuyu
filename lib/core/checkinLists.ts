@@ -9,6 +9,7 @@ import type { Bucket } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { parseCheckInPayload } from "@/lib/checkIn";
 import { NOT_REGISTERED_MESSAGE, resolvePassScanCode } from "@/lib/core/passScan";
+import { escapeLikePattern } from "@/lib/core/teams";
 import {
   MAX_CHECK_IN_LISTS,
   alreadyInListMessage,
@@ -355,7 +356,8 @@ export async function lookupListAttendeesForUser(actorUserId: string | null, inp
   const list = await prisma.checkInList.findFirst({ where: { id: listId, eventId: ctx.event.id }, select: { id: true, eventDay: true } });
   if (!list) return fail("List not found.");
 
-  const q = query.trim();
+  // `%` and `_` match literally (Prisma `contains` passes them through as wildcards).
+  const q = escapeLikePattern(query.trim());
   const rsvps = await prisma.rSVP.findMany({
     where: {
       eventId: ctx.event.id,

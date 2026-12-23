@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   undo: vi.fn(),
   outbox: vi.fn(),
   mobileSession: vi.fn(),
+  mobileRefreshTokenHistory: vi.fn(),
   webhookDelivery: vi.fn(),
   sweep: vi.fn(),
 }));
@@ -25,6 +26,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   rsvpDeletionUndo: { deleteMany: mocks.undo },
   outboxMessage: { deleteMany: mocks.outbox },
   mobileSession: { deleteMany: mocks.mobileSession },
+  mobileRefreshTokenHistory: { deleteMany: mocks.mobileRefreshTokenHistory },
   webhookDelivery: { deleteMany: mocks.webhookDelivery },
 } }));
 
@@ -36,7 +38,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.webhookDelivery]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -58,6 +60,7 @@ describe("operational retention", () => {
       undoSnapshots: 1,
       sentOutboxMessages: 1,
       failedOutboxMessages: 1,
+      mobileRefreshTokens: 1,
       mobileSessions: 1,
       webhookDeliveries: 1,
       orphanUploads: 2,
@@ -68,6 +71,11 @@ describe("operational retention", () => {
     expect(mocks.collaboratorInvite).toHaveBeenCalledWith({ where: { usedAt: null, expiresAt: { lt: now } } });
     expect(mocks.outbox).toHaveBeenNthCalledWith(1, { where: { status: OutboxStatus.SENT, sentAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
     expect(mocks.outbox).toHaveBeenNthCalledWith(2, { where: { status: OutboxStatus.FAILED, createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
+    // Rotated refresh-token digests go as soon as their session is revoked or expired.
+    expect(mocks.mobileRefreshTokenHistory).toHaveBeenCalledWith({ where: { OR: [
+      { session: { OR: [{ revokedAt: { not: null } }, { refreshExpiresAt: { lt: now } }] } },
+      { rotatedAt: { lt: new Date(now.getTime() - 60 * 24 * 60 * 60_000) } },
+    ] } });
     // Webhook delivery history is kept for 30 days whatever OUTBOX_RETENTION_DAYS says; live leases are never purged.
     expect(mocks.webhookDelivery).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") }, status: { not: "PROCESSING" } } });
   });

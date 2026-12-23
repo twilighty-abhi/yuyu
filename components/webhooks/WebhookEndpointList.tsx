@@ -7,6 +7,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState } from "@/components/ui/display";
 import { useToast } from "@/components/feedback/ToastProvider";
+import { useActionErrorToast } from "@/components/auth/useActionErrorToast";
 import { createWebhookEndpoint } from "@/app/actions/webhooks";
 import { WebhookEndpointFormDialog, WebhookSecretDialog } from "@/components/webhooks/WebhookDialogs";
 import { WebhookStateChip } from "@/components/webhooks/WebhookStateChip";
@@ -26,6 +27,7 @@ export type WebhookEndpointListItem = {
 export function WebhookEndpointList(props: { organisationSlug: string; endpoints: WebhookEndpointListItem[]; maxEndpoints: number }) {
   const router = useRouter();
   const { showToast } = useToast();
+  const showActionError = useActionErrorToast();
   const [pending, startTransition] = useTransition();
   const [formOpen, setFormOpen] = useState(false);
   const [formKey, setFormKey] = useState(0);
@@ -48,6 +50,8 @@ export function WebhookEndpointList(props: { organisationSlug: string; endpoints
           startTransition(async () => {
             const result = await createWebhookEndpoint({ organisationSlug: props.organisationSlug, ...values });
             if (!result.ok) {
+              // Adding an endpoint needs a fresh sign-in; the toast offers one.
+              if (result.reauthRequired) showActionError(result);
               setError(result.error);
               return;
             }

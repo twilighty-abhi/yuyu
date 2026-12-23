@@ -7,6 +7,7 @@ import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } fro
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
+import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
 import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
 import { instanceLogoFromKey } from "@/lib/instanceBranding";
 import Link from "next/link";
@@ -121,6 +122,7 @@ export default async function SuperAdminSettingsPage() {
           showLogo: settings?.hostingCreditShowLogo ?? true,
         }}
       />
+      <PageAnalyticsControl initialEnabled={settings?.pageAnalyticsEnabled ?? true} />
       {/* Saved values only; blank fields keep the built-in policy (lib/privacyPolicy.ts). */}
       <PrivacySettingsForm
         initial={{

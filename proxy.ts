@@ -211,7 +211,9 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 /**
  * True when a query parameter name or value carries a NUL byte. PostgreSQL
  * text cannot hold one, so a search term such as `?q=a%00b` would fail the
- * query with a 500 (and an ops alert) rather than find nothing.
+ * query with a 500 (and an ops alert) rather than find nothing. Only NUL is
+ * refused here: other control characters are legitimate in a query (a search
+ * term may carry an encoded newline) and PostgreSQL stores them.
  */
 function hasNulInQuery(searchParams: URLSearchParams): boolean {
   for (const [name, value] of searchParams) {

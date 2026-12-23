@@ -311,7 +311,7 @@ export default async function TicketPage({ params }: Props) {
     <>
       <header className="bg-accent px-6 py-5 text-on-accent">
         <p className="text-sm font-semibold opacity-90">{orgName}</p>
-        <h1 className="mt-1 break-words font-display text-[26px] font-extrabold leading-tight tracking-[-0.02em] text-on-accent">{title}</h1>
+        <h1 className="mt-1 wrap-anywhere font-display text-[26px] font-extrabold leading-tight tracking-[-0.02em] text-on-accent">{title}</h1>
       </header>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-6 py-5">
         <div>
@@ -325,7 +325,7 @@ export default async function TicketPage({ params }: Props) {
         {location ? (
           <div className="col-span-2">
             <dt className="text-overline text-ink-muted">Venue</dt>
-            <dd className="break-words text-[15px] font-bold text-ink">
+            <dd className="wrap-anywhere text-[15px] font-bold text-ink">
               {mapHref ? (
                 <a
                   href={mapHref}
@@ -345,7 +345,7 @@ export default async function TicketPage({ params }: Props) {
         ) : null}
         <div className="col-span-2">
           <dt className="text-overline text-ink-muted">Guest</dt>
-          <dd className="break-words text-[15px] font-bold text-ink">{name}</dd>
+          <dd className="wrap-anywhere text-[15px] font-bold text-ink">{name}</dd>
         </div>
       </dl>
     </>
@@ -374,7 +374,7 @@ export default async function TicketPage({ params }: Props) {
         {confirmed ? (
           <div className="flex items-center gap-4">
             <DotFace mood="cheering" size={64} />
-            <p className="text-display-m break-words text-ink">You&apos;re in, {name}!</p>
+            <p className="text-display-m wrap-anywhere text-ink">You&apos;re in, {name}!</p>
           </div>
         ) : rsvp.status === "WAITLISTED" ? (
           <DotFace mood="waiting" size={64} />
@@ -395,7 +395,8 @@ export default async function TicketPage({ params }: Props) {
         )}
 
         {confirmed ? (
-          <div className="grid grid-cols-2 gap-3">
+          // Stacked: side by side, the large labels don't fit the 400px ticket column on a phone.
+          <div className="grid grid-cols-1 gap-3">
             <Button asChild variant="primary" size="lg" fullWidth>
               <a href={googleCalendarEventUrl(calendarEvent)} target="_blank" rel="noreferrer" aria-label={`Add ${title} to Google Calendar`}>
                 <CalendarPlus aria-hidden className="size-[18px]" />

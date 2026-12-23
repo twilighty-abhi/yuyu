@@ -147,7 +147,7 @@ export default async function OrganisationPage({ params }: Props) {
         <OrgLogo name={org.name} src={org.logoUrl} size="xl" className="size-20 rounded-[22px] text-2xl sm:size-28 sm:rounded-[28px] sm:text-4xl" />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <h1 className="text-display-m min-w-0 break-words text-ink">{org.name}</h1>
+            <h1 className="text-display-m min-w-0 wrap-anywhere text-ink">{org.name}</h1>
             {membership ? (
               <Button asChild variant="secondary" size="sm">
                 <Link href={`/dashboard/${org.slug}`}>Dashboard</Link>

@@ -19,12 +19,12 @@ export default async function LoginPage() {
     loadGoogleSsoSettings().then(Boolean),
   ]);
   return (
-    <div className="grid min-h-dvh bg-canvas md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 min-h-dvh bg-canvas md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="flex flex-col px-4 py-5 sm:px-8 sm:py-6">
         <header>
           <YuyuWordmark />
         </header>
-        <main id="main-content" tabIndex={-1} className="flex flex-1 items-center justify-center py-10 focus:outline-none">
+        <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 items-center justify-center py-10 wrap-anywhere focus:outline-none">
           <div className="flex w-full max-w-[400px] flex-col gap-6">
             <div className="flex flex-col gap-2">
               <h1 className="text-display-l text-ink">Welcome back.</h1>

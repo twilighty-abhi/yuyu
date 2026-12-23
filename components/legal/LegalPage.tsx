@@ -29,7 +29,7 @@ export function LegalPage({ title, updated, notice, intro, sections }: { current
         ) : null}
       </header>
 
-      <div className="grid gap-10 pt-12 md:grid-cols-[minmax(0,260px)_minmax(0,760px)] md:gap-14 lg:gap-20">
+      <div className="grid grid-cols-1 gap-10 pt-12 md:grid-cols-[minmax(0,260px)_minmax(0,760px)] md:gap-14 lg:gap-20">
         <LegalToc sections={sections.map(({ id, title: sectionTitle }) => ({ id, title: sectionTitle }))} />
         <div className="flex min-w-0 flex-col gap-10">
           {intro && intro.length > 0 ? (

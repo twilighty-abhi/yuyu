@@ -7,7 +7,7 @@ export type ButtonVariant = "primary" | "accent" | "secondary" | "quiet" | "dang
 export type ButtonSize = "sm" | "md" | "lg";
 
 const base =
-  "relative inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-full font-semibold transition-[background-color,border-color,color,box-shadow,transform] duration-[180ms] ease-yy active:scale-[0.98] disabled:pointer-events-none aria-disabled:pointer-events-none";
+  "relative inline-flex select-none items-center justify-center gap-2 rounded-full font-semibold transition-[background-color,border-color,color,box-shadow,transform] duration-[180ms] ease-yy active:scale-[0.98] disabled:pointer-events-none aria-disabled:pointer-events-none";
 
 const variants: Record<ButtonVariant, string> = {
   primary: "bg-primary text-on-primary hover:opacity-90",
@@ -39,16 +39,44 @@ const quietSizes: Record<ButtonSize, string> = {
   lg: "min-h-[52px] px-2.5 text-[17px]",
 };
 
-export function buttonClasses(options: { variant?: ButtonVariant; size?: ButtonSize; fullWidth?: boolean; className?: string } = {}) {
+/**
+ * Short toolbar labels stay on one line. Full-width and large buttons are
+ * calls to action that often carry a dynamic title ("Register on the <group>
+ * page"), so their label wraps inside the pill instead of spilling out of it.
+ * The pill keeps its minimum height and padding; a wrapped label is centred
+ * and balanced, and an unbroken string (a long URL or slug) breaks only when
+ * it would otherwise overflow.
+ */
+const wrapLabel = "min-w-0 max-w-full whitespace-normal text-center text-balance [overflow-wrap:break-word]";
+/** Half the minimum height: a one-line label is still a pill, a wrapped one a rounded rectangle rather than an oval. */
+const wrapRadius: Record<ButtonSize, string> = { sm: "rounded-[18px]", md: "rounded-[22px]", lg: "rounded-[26px]" };
+
+export function buttonClasses(options: { variant?: ButtonVariant; size?: ButtonSize; fullWidth?: boolean; wrap?: boolean; className?: string } = {}) {
   const { variant = "secondary", size = "md", fullWidth = false, className } = options;
   const quiet = variant === "quiet" || variant === "dangerQuiet";
-  return cn(base, variants[variant], disabledVariants[variant], quiet ? quietSizes[size] : sizes[size], fullWidth && "w-full", className);
+  const wrap = options.wrap ?? (fullWidth || size === "lg");
+  return cn(
+    base,
+    wrap ? [wrapLabel, wrapRadius[size]] : "whitespace-nowrap",
+    variants[variant],
+    disabledVariants[variant],
+    quiet ? quietSizes[size] : sizes[size],
+    // After the size class: tailwind-merge lets a later font size drop an earlier line height.
+    wrap && "leading-tight",
+    fullWidth && "w-full",
+    className,
+  );
 }
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
   fullWidth?: boolean;
+  /**
+   * Let a long label wrap onto more lines inside the pill. Defaults to on for
+   * `fullWidth` and `size="lg"` buttons, off (one line) otherwise.
+   */
+  wrap?: boolean;
   loading?: boolean;
   loadingLabel?: string;
   startIcon?: ReactNode;
@@ -58,10 +86,10 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", fullWidth, loading = false, loadingLabel, startIcon, endIcon, asChild = false, className, children, disabled, type, ...props },
+  { variant = "secondary", size = "md", fullWidth, wrap, loading = false, loadingLabel, startIcon, endIcon, asChild = false, className, children, disabled, type, ...props },
   ref,
 ) {
-  const classes = buttonClasses({ variant, size, fullWidth, className });
+  const classes = buttonClasses({ variant, size, fullWidth, wrap, className });
   if (asChild) {
     return (
       <Slot ref={ref} className={classes} {...props}>

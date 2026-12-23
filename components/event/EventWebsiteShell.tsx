@@ -150,7 +150,7 @@ export function EventWebsiteShell(p: Props) {
   ].filter(Boolean).join(" · ");
 
   return (
-    <div style={accentStyle(p.page.accentColor)} className="yy-accent-scope flex flex-col gap-6">
+    <div style={accentStyle(p.page.accentColor)} className="yy-accent-scope flex min-w-0 flex-col gap-6 wrap-anywhere">
       {p.preview ? <Callout tone="info" title="Preview mode">Only authorised organisers can see draft content.</Callout> : null}
 
       {p.event.coverImageUrl ? (
@@ -160,7 +160,7 @@ export function EventWebsiteShell(p: Props) {
         </div>
       ) : null}
 
-      <div className="grid gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-x-12 gap-y-8 md:grid-cols-[minmax(0,1fr)_340px]">
         {/* Title block */}
         <header className="flex min-w-0 flex-col gap-5 md:col-start-1 md:row-start-1">
           <div className="flex flex-wrap gap-1.5">
@@ -173,9 +173,9 @@ export function EventWebsiteShell(p: Props) {
               // eslint-disable-next-line @next/next/no-img-element -- event logos are served by the app's own upload route
               <img src={p.page.logoUrl} alt="" className="mt-2 size-14 shrink-0 rounded-[14px] border border-line object-cover sm:size-[68px]" />
             ) : null}
-            <h1 className="text-display-l min-w-0 break-words text-accent-text">{p.event.title}</h1>
+            <h1 className="text-display-l min-w-0 wrap-anywhere text-accent-text">{p.event.title}</h1>
           </div>
-          {p.page.tagline ? <p className="max-w-[640px] text-body-l text-ink-secondary">{p.page.tagline}</p> : null}
+          {p.page.tagline ? <p className="max-w-[640px] wrap-anywhere text-body-l text-ink-secondary">{p.page.tagline}</p> : null}
           <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:gap-8">
             <div className="flex items-center gap-3">
               <DateBlock month={block.month} day={block.day} />
@@ -184,17 +184,17 @@ export function EventWebsiteShell(p: Props) {
                 <p className="text-sm text-ink-muted">{formatTimeRange(p.event.start, p.event.end, p.event.timezone)}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-md border border-line text-ink-secondary">
                 {p.event.isOnline ? <Video className="size-5" /> : <MapPin className="size-5" />}
               </span>
-              <p className="text-[15px] font-semibold text-ink">{p.event.isOnline ? "Online event" : p.event.location || "Venue details coming soon"}</p>
+              <p className="min-w-0 wrap-anywhere text-[15px] font-semibold text-ink">{p.event.isOnline ? "Online event" : p.event.location || "Venue details coming soon"}</p>
             </div>
           </div>
         </header>
 
         {/* Registration (right column on desktop, under the title on mobile) */}
-        <aside className="md:col-start-2 md:row-span-2 md:row-start-1">
+        <aside className="min-w-0 md:col-start-2 md:row-span-2 md:row-start-1">
           <div className="md:sticky md:top-6">
             <RegistrationCard
               orgSlug={p.orgSlug}
@@ -218,7 +218,7 @@ export function EventWebsiteShell(p: Props) {
           <SectionNav items={navItems} />
 
           {p.judging && (p.judging.resultsHref || p.judging.projectsHref) ? (
-            <nav aria-label="Hackathon" className="grid gap-3 sm:grid-cols-2">
+            <nav aria-label="Hackathon" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {p.judging.resultsHref ? (
                 <Link href={p.judging.resultsHref} className="flex items-center gap-3 rounded-lg bg-accent-soft p-4 transition-[filter] hover:brightness-[0.98]">
                   <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-md bg-canvas text-accent-text"><Trophy className="size-5" /></span>
@@ -250,7 +250,7 @@ export function EventWebsiteShell(p: Props) {
                 <p className="text-body text-ink-muted">More event details will be shared soon. Save your place now to stay in the loop.</p>
               )}
               {rendered.has("HIGHLIGHTS") ? (
-                <ul className="grid gap-3 sm:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {p.highlights.map((highlight, index) => (
                     <li key={highlight.id} className={index === 0 ? "rounded-lg bg-accent-soft p-4" : "rounded-lg bg-muted p-4"}>
                       <p className={index === 0 ? "font-display text-[22px] font-extrabold leading-tight text-accent-text" : "font-display text-[19px] font-extrabold leading-tight text-ink"}>{highlight.title}</p>
@@ -298,13 +298,13 @@ export function EventWebsiteShell(p: Props) {
           {rendered.has("SPEAKERS") ? (
             <section id="speakers" aria-labelledby="speakers-title" className="scroll-mt-6">
               <h2 id="speakers-title" className="mb-4 text-h2 text-ink">Speakers</h2>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {p.speakers.map((speaker) => (
                   <li key={speaker.id}>
                     <Link href={`/${p.orgSlug}/${p.event.slug}/speakers/${speaker.slug}`} className="flex items-center gap-3 rounded-lg border border-line bg-canvas p-3.5 transition-colors hover:bg-subtle">
                       <Avatar name={speaker.name} src={speaker.photoUrl} size="lg" tone="accent" />
                       <span className="min-w-0">
-                        <span className="block truncate text-[15px] font-bold text-ink">{speaker.name}</span>
+                        <span className="block text-[15px] font-bold text-ink">{speaker.name}</span>
                         <span className="block text-sm text-ink-muted">{[speaker.headline, speaker.organisation].filter(Boolean).join(" · ")}</span>
                       </span>
                     </Link>
@@ -317,7 +317,7 @@ export function EventWebsiteShell(p: Props) {
           {rendered.has("SPONSORS") ? (
             <section id="sponsors" aria-labelledby="sponsors-title" className="scroll-mt-6">
               <h2 id="sponsors-title" className="mb-4 text-h2 text-ink">Partners</h2>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {p.sponsors.map((sponsor) => {
                   const body = (
                     <>
@@ -330,7 +330,7 @@ export function EventWebsiteShell(p: Props) {
                         <span aria-hidden className="size-10 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />
                       )}
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[15px] font-bold text-ink">{sponsor.name}</span>
+                        <span className="block text-[15px] font-bold text-ink">{sponsor.name}</span>
                         {sponsor.description ? <span className="block text-sm text-ink-muted">{sponsor.description}</span> : null}
                       </span>
                       <span className="shrink-0 text-caption text-ink-muted">{TIER_LABELS[sponsor.tier] ?? sponsor.tier.replaceAll("_", " ")}</span>
@@ -352,7 +352,7 @@ export function EventWebsiteShell(p: Props) {
           ) : null}
 
           {rendered.has("VENUE") && p.venue ? (
-            <section id="venue" aria-labelledby="venue-title" className="grid scroll-mt-6 gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
+            <section id="venue" aria-labelledby="venue-title" className="grid grid-cols-1 scroll-mt-6 gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
               {mapQuery ? (
                 <iframe
                   title={`Map for ${p.venue.location || "event venue"}`}
@@ -421,13 +421,13 @@ export function EventWebsiteShell(p: Props) {
             <section id="crew" aria-labelledby="crew-title" className="scroll-mt-6">
               <h2 id="crew-title" className="text-h2 text-ink">Crew</h2>
               <p className="mb-4 mt-1 text-body text-ink-secondary">The people running {p.event.title}</p>
-              <ul className="grid gap-3 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {crew.map((member) => (
                   <li key={member.id} className="flex items-start gap-3 rounded-lg border border-line bg-canvas p-3.5">
                     <Avatar name={member.name} src={member.photoUrl} size="lg" tone="accent" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="min-w-0 break-words text-[15px] font-bold text-ink">{member.name}</p>
+                        <p className="min-w-0 wrap-anywhere text-[15px] font-bold text-ink">{member.name}</p>
                         {safeHttpUrl(member.linkedinUrl) ? (
                           <a
                             href={safeHttpUrl(member.linkedinUrl)!}

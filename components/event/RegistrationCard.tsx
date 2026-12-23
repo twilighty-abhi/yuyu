@@ -169,9 +169,9 @@ export function RegistrationCard(props: {
         <OrgLogo name={organisation.name} src={organisation.logoUrl} size="md" />
         <span className="min-w-0 flex-1">
           <span className="block text-caption text-ink-muted">Hosted by</span>
-          <span className="block truncate text-[15px] font-semibold text-ink">{organisation.name}</span>
+          <span className="block text-[15px] font-semibold text-ink">{organisation.name}</span>
         </span>
-        <ArrowRight aria-hidden className="size-4 text-ink-muted" />
+        <ArrowRight aria-hidden className="size-4 shrink-0 text-ink-muted" />
       </Link>
 
       {primaryAction && !cardVisible ? (

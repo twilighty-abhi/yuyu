@@ -17,7 +17,7 @@ export function EventContextHeader({ organisation }: { organisation: { name: str
       <nav aria-label="Organiser navigation" className="mx-auto flex h-16 max-w-[1160px] items-center gap-3 px-4 sm:px-6">
         <Link href={`/${organisation.slug}`} className="inline-flex min-w-0 items-center gap-2.5 rounded-md">
           <OrgLogo name={organisation.name} src={organisation.logoUrl} size="sm" />
-          <span className="truncate text-[15px] font-semibold text-ink">{organisation.name}</span>
+          <span title={organisation.name} className="truncate text-[15px] font-semibold text-ink">{organisation.name}</span>
         </Link>
         <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Button asChild variant="quiet" size="sm" className="hidden sm:inline-flex">

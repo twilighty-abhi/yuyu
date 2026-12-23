@@ -34,7 +34,7 @@ export default async function HelpHome() {
 
       <section aria-labelledby="popular-title" className="flex flex-col gap-4">
         <h2 id="popular-title" className="text-h4 text-ink">Popular tasks</h2>
-        <ul className="grid gap-2 sm:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {popular.map((item) => (
             <li key={item.slug}>
               <Link href={`/help/${item.slug}`} className="flex min-h-12 items-center justify-between gap-3 rounded-[16px] border border-line px-4 py-3 text-body-ui text-ink transition-colors hover:bg-subtle">
@@ -48,7 +48,7 @@ export default async function HelpHome() {
 
       <section aria-labelledby="sections-title" className="flex flex-col gap-4">
         <h2 id="sections-title" className="text-h4 text-ink">Browse by topic</h2>
-        <ul className="grid gap-4 md:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {sections.map((section) => (
             <li key={section.id} className="flex flex-col gap-3 rounded-[16px] border border-line p-5">
               <div className="flex flex-col gap-1">

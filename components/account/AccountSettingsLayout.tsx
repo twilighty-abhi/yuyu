@@ -15,14 +15,14 @@ export type AccountHeaderData = {
 export function AccountSettingsLayout({ account, children }: { account: AccountHeaderData; children: React.ReactNode }) {
   const displayName = account.name?.trim() || account.email || "Your account";
   return (
-    <div className="flex w-full flex-col gap-6">
+    <div className="flex w-full min-w-0 flex-col gap-6 wrap-anywhere">
       <header className="flex flex-col gap-4 rounded-2xl border border-line bg-canvas p-5 sm:flex-row sm:items-center sm:gap-5 sm:p-6">
         <Avatar name={displayName} src={account.image} size="lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="text-sm text-ink-muted">Account</p>
-          <h1 className="break-words text-h1 text-ink">{displayName}</h1>
+          <h1 className="wrap-anywhere text-h1 text-ink">{displayName}</h1>
           {account.email && account.email !== displayName ? (
-            <p className="truncate text-body-ui text-ink-secondary">{account.email}</p>
+            <p className="text-body-ui text-ink-secondary">{account.email}</p>
           ) : null}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {account.emailVerified ? (

@@ -99,7 +99,7 @@ export default async function InstanceEventPage({ params }: Props) {
           {series.privacyType === EventPrivacyType.INVITE_ONLY ? <Chip size="sm">Invite only</Chip> : null}
           {series.privacyType === EventPrivacyType.APPROVAL_REQUIRED ? <Chip size="sm">Approval required</Chip> : null}
         </div>
-        <h1 className="text-display-l break-words text-ink">{series.title}</h1>
+        <h1 className="text-display-l wrap-anywhere text-ink">{series.title}</h1>
         <div className="flex items-center gap-4">
           <DateBlock month={dateBlock.month} day={dateBlock.day} tone="ink" series />
           <div>

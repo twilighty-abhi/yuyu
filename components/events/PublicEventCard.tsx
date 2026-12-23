@@ -62,7 +62,7 @@ export function PublicEventCard({ event, headingLevel = "h3" }: { event: PublicE
         <p className="text-body-ui text-ink-secondary">{meta}</p>
         {event.organisationName || event.goingCount != null ? (
           <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-2.5 text-sm text-ink-muted">
-            <span className="min-w-0 truncate">{event.organisationName}</span>
+            <span title={event.organisationName} className="min-w-0 truncate">{event.organisationName}</span>
             {event.goingCount != null ? <span className="shrink-0">{event.goingCount} going</span> : null}
           </div>
         ) : null}

@@ -238,7 +238,7 @@ Each lists anatomy, variants, sizes and rules. Names match the Figma layers and 
 
 ### 4.1 Button
 
-Pill shape (`r-full`), Figtree 600–700.
+Pill shape (`r-full`), Figtree 600–700. A `fullWidth` or `lg` button whose label wraps becomes a rounded rectangle; see "Long labels" below.
 
 | Variant | Light | Dark | When |
 |---|---|---|---|
@@ -253,6 +253,12 @@ Pill shape (`r-full`), Figtree 600–700.
 Sizes: `sm` 36px (14px text, 7×14 padding) · `md` 44px (15–16px, 10×18) · `lg` 52px (17px, 14×24). Minimum touch target 44px on touch screens. Kiosk keys 76px.
 
 Rules: destructive actions are never `primary`; destructive confirmations end with "…" and open a dialog. Disabled = `--yy-bg-emphasis` bg, `--yy-text-muted` text, still readable. Loading = keep width, swap label for spinner + "Saving…".
+
+Long labels: `fullWidth` and `lg` buttons (calls to action, often with a dynamic title such as "Register on the <group> page") wrap their label inside the button: centred, balanced lines, same minimum height and padding, and the corner radius fixed at half the minimum height so a one-line label is still a pill and a wrapped one becomes a rounded rectangle, never an oval. Other buttons (`sm`/`md` in toolbars and rows) stay on one line; pass `wrap` to opt in or `wrap={false}` to opt out. Never truncate a call-to-action label.
+
+### 4.1a Long text
+
+Titles, names, e-mails, addresses and URLs are user-written and can be long, have no spaces, or use other scripts (Malayalam and others). Public and attendee pages set `overflow-wrap: anywhere` (`wrap-anywhere`) on their page root, so any unbroken string breaks instead of widening the page; don't override it with `break-words`. Responsive grids start from `grid-cols-1` (not an implicit column) and flex children that hold text get `min-w-0`. Truncate (`truncate` + a `title` with the full text) only in one-line contexts: table cells, breadcrumbs, header org names, card footers, sidebar rows. `Chip` adds the `title` itself when its label is plain text.
 
 ### 4.2 Text input / textarea / select
 

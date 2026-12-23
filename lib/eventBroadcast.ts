@@ -5,6 +5,7 @@ import sanitizeHtml from "sanitize-html";
 import { prisma } from "@/lib/db";
 import type { BroadcastBrand } from "@/lib/email/broadcastDesigns";
 import { formatBroadcastEventDate } from "@/lib/broadcastTemplate";
+import { withBroadcastUtm } from "@/lib/broadcastLinks";
 
 type BroadcastClient = Prisma.TransactionClient | typeof prisma;
 
@@ -97,6 +98,19 @@ export function broadcastScheduleUrl(orgSlug: string, eventSlug: string): string
   return `${broadcastEventUrl(orgSlug, eventSlug)}/schedule`;
 }
 
+/**
+ * The event page and programme links of one sent broadcast, tagged with its
+ * campaign (lib/broadcastLinks.ts) so page visits can count the visits and
+ * sign-ups it brings. The only two links that are ever tagged.
+ */
+export function broadcastTrackedEventUrl(orgSlug: string, eventSlug: string, broadcastId: string): string {
+  return withBroadcastUtm(broadcastEventUrl(orgSlug, eventSlug), broadcastId);
+}
+
+export function broadcastTrackedScheduleUrl(orgSlug: string, eventSlug: string, broadcastId: string): string {
+  return withBroadcastUtm(broadcastScheduleUrl(orgSlug, eventSlug), broadcastId);
+}
+
 const HREF_PLACEHOLDER = /href="\{\{\s*(ticketLink|eventUrl|feedbackUrl|scheduleUrl)\s*\}\}"/g;
 const HREF_SENTINEL = /href="https:\/\/placeholder\.invalid\/(ticketLink|eventUrl|feedbackUrl|scheduleUrl)"/g;
 
@@ -127,7 +141,11 @@ export const broadcastBrandSelect = {
   page: { select: { accentColor: true } },
 } as const;
 
-/** Event branding for a broadcast design: accent, cover, organisation logo, date line and link. */
+/**
+ * Event branding for a broadcast design: accent, cover, organisation logo,
+ * date line and link. A sent broadcast passes its id so the design's "View the
+ * event page" link carries the same campaign tags as the body's event links.
+ */
 export function broadcastBrandFor(event: {
   slug: string;
   startDateTime: Date;
@@ -135,12 +153,14 @@ export function broadcastBrandFor(event: {
   coverImageUrl: string | null;
   page: { accentColor: string | null } | null;
   organisation: { slug: string; logoUrl: string | null };
-}): BroadcastBrand {
+}, broadcastId?: string): BroadcastBrand {
   return {
     accentColor: event.page?.accentColor ?? null,
     coverImageUrl: event.coverImageUrl,
     logoUrl: event.organisation.logoUrl,
     dateLine: formatBroadcastEventDate(event.startDateTime, event.timezone),
-    eventUrl: broadcastEventUrl(event.organisation.slug, event.slug),
+    eventUrl: broadcastId
+      ? broadcastTrackedEventUrl(event.organisation.slug, event.slug, broadcastId)
+      : broadcastEventUrl(event.organisation.slug, event.slug),
   };
 }

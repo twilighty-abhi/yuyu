@@ -274,6 +274,20 @@ try {
     WHERE table_schema = 'public' AND table_name = 'EventScheduleItem' AND column_name = 'delayInstanceId'
   `;
   if (scheduleItemColumns.length === 0) missing.push("EventScheduleItem.delayInstanceId");
+  // Per-broadcast delivery counts (20270113000100_broadcast_delivery_counts).
+  const [broadcastCountColumns, broadcastCountConstraints] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'EventBroadcast' AND column_name IN ('deliveredCount', 'failedCount', 'skippedCount')
+    `,
+    prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'EventBroadcast_delivery_counts_shape' AND convalidated`,
+  ]);
+  const broadcastCountColumnNames = new Set(broadcastCountColumns.map((row) => row.column_name));
+  missing.push(
+    ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
+    ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

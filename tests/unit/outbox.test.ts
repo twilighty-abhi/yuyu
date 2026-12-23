@@ -17,13 +17,19 @@ const mocks = vi.hoisted(() => ({
   broadcastFind: vi.fn(),
   eventFind: vi.fn(),
   queryRaw: vi.fn(),
+  broadcastTally: vi.fn(),
 }));
 
-vi.mock("@/lib/db", () => ({ prisma: { outboxMessage: {
-  updateMany: mocks.updateMany,
-  findMany: mocks.findMany,
-  deleteMany: mocks.deleteMany,
-}, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind }, event: { findUnique: mocks.eventFind }, $queryRaw: mocks.queryRaw } }));
+vi.mock("@/lib/db", () => {
+  const prisma = { outboxMessage: {
+    updateMany: mocks.updateMany,
+    findMany: mocks.findMany,
+    deleteMany: mocks.deleteMany,
+  }, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally }, event: { findUnique: mocks.eventFind }, $queryRaw: mocks.queryRaw,
+  // A broadcast recipient's message is finished in a transaction with its delivery count.
+  $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(prisma) };
+  return { prisma };
+});
 vi.mock("@/lib/email", () => ({
   sendRSVPConfirmation: mocks.rsvp,
   sendApprovalNotification: mocks.approval,

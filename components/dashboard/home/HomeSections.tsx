@@ -197,7 +197,7 @@ export function LiveEventPanel({ live, now }: { live: NonNullable<DashboardHome[
               {live.door.map((entry) => (
                 <li key={entry.key} className="flex items-center gap-3 border-b border-line py-2 last:border-b-0">
                   <DotFace mood="wink" size={24} />
-                  <span className="min-w-0 flex-1 truncate text-sm text-ink"><strong>{entry.who}</strong> checked in</span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-ink" title={`${entry.who} checked in`}><strong>{entry.who}</strong> checked in</span>
                   <span className="shrink-0 text-caption text-ink-muted">{formatRelativeTime(entry.at, live.timezone, now)}</span>
                 </li>
               ))}

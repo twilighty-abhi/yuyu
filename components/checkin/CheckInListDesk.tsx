@@ -243,8 +243,8 @@ export function CheckInListDesk(props: {
                 {lookupRows.map((row) => (
                   <li key={row.rsvpId} className="flex flex-wrap items-center gap-3 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[15px] font-semibold text-ink" title={row.displayName}>{row.displayName}</p>
-                      {row.email ? <p className="truncate text-sm text-ink-muted" title={row.email}>{row.email}</p> : null}
+                      <p className="text-[15px] font-semibold text-ink wrap-anywhere">{row.displayName}</p>
+                      {row.email ? <p className="text-sm text-ink-muted wrap-anywhere">{row.email}</p> : null}
                       <div className="mt-1 flex flex-wrap gap-1">
                         {STATUS_CHIPS[row.status] ? <Chip size="sm" tone={STATUS_CHIPS[row.status]!.tone}>{STATUS_CHIPS[row.status]!.label}</Chip> : null}
                         {row.listCheckedInAt ? <Chip size="sm" tone="success" icon={<Check />}>{list.name} · {formatTime(row.listCheckedInAt, timeZone)}</Chip> : null}
@@ -293,7 +293,7 @@ export function CheckInListDesk(props: {
                   {row.listCheckedInAt ? <Check className="size-4" /> : null}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold text-ink" title={row.displayName}>{row.displayName}</p>
+                  <p className="text-[15px] font-semibold text-ink wrap-anywhere">{row.displayName}</p>
                   <p className="truncate text-caption text-ink-muted">
                     {row.listCheckedInAt ? `Collected ${formatTime(row.listCheckedInAt, timeZone)}` : row.eligible ? "Not collected" : list.requiresEntryCheckIn && !row.entryCheckedInAt ? "Not checked in at entry" : "Not eligible"}
                     {row.email ? ` · ${row.email}` : ""}

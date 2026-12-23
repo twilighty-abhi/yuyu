@@ -1283,11 +1283,11 @@ export function EventCheckInClient(props: {
                 {lookupRows.map((row) => (
                   <li key={row.rsvpId} className="flex items-center gap-3 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <button type="button" onClick={() => viewAttendee(row)} disabled={pending} className="block max-w-full truncate text-left text-[15px] font-semibold text-ink underline-offset-4 hover:underline" title={row.displayName}>
+                      <button type="button" id={`lookup-name-${row.rsvpId}`} onClick={() => viewAttendee(row)} disabled={pending} className="block max-w-full text-left text-[15px] font-semibold text-ink wrap-anywhere underline-offset-4 hover:underline">
                         {row.displayName}
                       </button>
-                      {row.email ? <p className="truncate text-sm text-ink-muted" title={row.email}>{row.email}</p> : null}
-                      {row.teamName ? <p className="relative truncate text-sm text-ink-secondary" title={row.teamName}><span className="sr-only">Team: </span>{row.teamName}</p> : null}
+                      {row.email ? <p className="text-sm text-ink-muted wrap-anywhere">{row.email}</p> : null}
+                      {row.teamName ? <p className="text-sm text-ink-secondary wrap-anywhere"><span className="sr-only">Team: </span>{row.teamName}</p> : null}
                       <div className="mt-1 flex flex-wrap gap-1">
                         <StatusChip status={row.status} />
                         <AttendanceChip state={row.attendance} />
@@ -1297,7 +1297,7 @@ export function EventCheckInClient(props: {
                     {row.checkedInAt ? (
                       <Button size="sm" variant="quiet" onClick={() => onUndo(row.rsvpId)} disabled={pending || !isOnline} aria-label={`Undo check-in for ${row.displayName}`}>Undo</Button>
                     ) : (
-                      <Button size="sm" variant="primary" onClick={() => checkInRow(row, override)} disabled={pending}>Check in</Button>
+                      <Button size="sm" variant="primary" onClick={() => checkInRow(row, override)} disabled={pending} aria-describedby={`lookup-name-${row.rsvpId}`}>Check in</Button>
                     )}
                   </li>
                 ))}

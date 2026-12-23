@@ -162,7 +162,7 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
             {members.map((m) => (
               <TR key={m.id}>
                 <TD>{m.user ? <NameCell href={`/super-admin/users/${m.user.id}`} name={m.user.name ?? "—"} /> : "—"}</TD>
-                <TD className="font-mono text-sm">{m.user?.email ?? "—"}</TD>
+                <TD className="font-mono text-sm"><span className="block min-w-40 max-w-xs wrap-anywhere">{m.user?.email ?? "—"}</span></TD>
                 <TD><Chip size="sm" tone={m.role === "OWNER" ? "ink" : "neutral"}>{m.role}</Chip></TD>
                 <TD className="whitespace-nowrap text-ink-secondary">{m.createdAt.toLocaleString()}</TD>
               </TR>
@@ -255,8 +255,8 @@ export default async function SuperAdminOrgDetailPage({ params }: Props) {
                   <TD className="whitespace-nowrap text-ink-secondary">{i.createdAt.toLocaleString()}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.expiresAt ? i.expiresAt.toLocaleString() : "—"}</TD>
                   <TD className="whitespace-nowrap text-ink-secondary">{i.usedAt ? i.usedAt.toLocaleString() : "—"}</TD>
-                  <TD className="font-mono text-sm"><span className="block min-w-48 max-w-xs wrap-anywhere">{i.createdBy.email ?? "—"}</span></TD>
-                  <TD className="font-mono text-sm">{i.usedBy?.email ?? "—"}</TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-40 max-w-xs wrap-anywhere">{i.createdBy.email ?? "—"}</span></TD>
+                  <TD className="font-mono text-sm"><span className="block min-w-40 max-w-xs wrap-anywhere">{i.usedBy?.email ?? "—"}</span></TD>
                 </TR>
               ))
             )}

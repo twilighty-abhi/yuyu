@@ -34,7 +34,7 @@ export function MetricRows({ rows }: { rows: Array<{ label: ReactNode; value: Re
 /** Name over a muted secondary line, optionally linked. */
 export function NameCell({ href, name, sub, external }: { href?: string; name: ReactNode; sub?: ReactNode; external?: boolean }) {
   return (
-    <span className="block min-w-40 max-w-sm wrap-anywhere">
+    <span className="block min-w-32 max-w-sm wrap-anywhere">
       {href ? (
         external ? (
           <a href={href} className="font-semibold text-ink underline-offset-4 hover:underline">{name}</a>

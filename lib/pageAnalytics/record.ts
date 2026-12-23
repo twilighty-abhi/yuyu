@@ -21,7 +21,7 @@ const MAX_CACHED_EVENTS = 5_000;
 type Cache = {
   setting: { enabled: boolean; expiresAt: number } | null;
   events: Map<string, { countable: boolean; expiresAt: number }>;
-  groups?: Map<string, { countable: boolean; expiresAt: number }>;
+  groups: Map<string, { countable: boolean; expiresAt: number }>;
 };
 
 // On globalThis so Server Actions (the super-admin switch) and route handlers share it.
@@ -29,8 +29,7 @@ const CACHE_KEY = Symbol.for("yuyu.pageAnalyticsCache");
 
 function cacheState(): Cache {
   const scope = globalThis as typeof globalThis & { [CACHE_KEY]?: Cache };
-  scope[CACHE_KEY] ??= { setting: null, events: new Map() };
-  scope[CACHE_KEY]!.groups ??= new Map();
+  scope[CACHE_KEY] ??= { setting: null, events: new Map(), groups: new Map() };
   return scope[CACHE_KEY]!;
 }
 
@@ -49,7 +48,7 @@ export function invalidatePageAnalyticsCache() {
   const state = cacheState();
   state.setting = null;
   state.events.clear();
-  state.groups?.clear();
+  state.groups.clear();
 }
 
 /**
@@ -74,7 +73,7 @@ async function isCountableEvent(eventId: string, now = Date.now()): Promise<bool
  * unpublished group never renders the beacon either). Cached like events.
  */
 async function isCountableGroup(groupId: string, now = Date.now()): Promise<boolean> {
-  const groups = cacheState().groups!;
+  const { groups } = cacheState();
   const cached = groups.get(groupId);
   if (cached && cached.expiresAt > now) return cached.countable;
   const group = await prisma.eventGroup.findUnique({ where: { id: groupId }, select: { isPublished: true } });

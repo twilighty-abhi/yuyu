@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
+    // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
+    $queryRaw: async () => [],
     attendanceCheck: { findUnique: mocks.checkFind },
   },
 }));
@@ -184,7 +186,7 @@ describe("attendance outbox payload", () => {
   });
 
   it("enqueues one attendance-check row per payload, and nothing for none", async () => {
-    const client = { outboxMessage: { createMany: mocks.createMany } };
+    const client = { outboxMessage: { createMany: mocks.createMany }, rSVP: { findMany: async () => [] } };
     await expect(enqueueAttendanceChecks(client as never, [])).resolves.toEqual({ count: 0 });
     expect(mocks.createMany).not.toHaveBeenCalled();
     await enqueueAttendanceChecks(client as never, [
@@ -193,7 +195,8 @@ describe("attendance outbox payload", () => {
     ]);
     const data = mocks.createMany.mock.calls[0]![0].data;
     expect(data).toHaveLength(2);
-    expect(data[0]).toEqual({ kind: "attendance-check", payload: { to: "a@example.test", rsvpId: "rsvp_1", token } });
+    // The organisation comes from the registration; this client finds none.
+    expect(data[0]).toEqual({ kind: "attendance-check", payload: { to: "a@example.test", rsvpId: "rsvp_1", token }, organisationId: null });
     expect(data[1]).toMatchObject({ kind: "attendance-check", payload: { reminder: true } });
   });
 });

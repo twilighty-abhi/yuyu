@@ -3,20 +3,20 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
+import { publicRsvpResult, type PublicRsvpResult } from "@/lib/rsvpPublicResult";
 import { isRegistrationRateLimited } from "@/lib/actionRateLimit";
 import type { ActionResult } from "./org";
 
 export async function submitRsvp(
   input: unknown,
-): Promise<ActionResult<{ count: number }>> {
+): Promise<ActionResult<PublicRsvpResult>> {
   const session = await auth();
   const subject =
     typeof input === "object" && input !== null && "guestEmail" in input && typeof (input as { guestEmail?: unknown }).guestEmail === "string"
       ? (input as { guestEmail: string }).guestEmail
       : undefined;
-  if (await isRegistrationRateLimited(subject)) {
-    return { ok: false, error: "Too many registration attempts. Please try again shortly." };
-  }
+  const limited = await isRegistrationRateLimited(subject);
+  if (limited) return { ok: false, error: limited };
   const userId = session?.user?.id ?? null;
   const result = await submitRsvpCore(input, { userId });
 
@@ -46,5 +46,8 @@ export async function submitRsvp(
     }
   }
 
-  return result;
+  if (!result.ok) return result;
+  // Named fields only, as POST /api/rsvp: never the registration total, and a
+  // guest's ticket goes only to the email address.
+  return { ok: true, data: publicRsvpResult(result.data, { signedIn: Boolean(userId) }) };
 }

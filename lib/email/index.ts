@@ -3,6 +3,7 @@ import { getEmailTransport } from "./transporter";
 import { calendarInviteFilename, createCalendarInvite, googleCalendarEventUrl } from "@/lib/calendarInvite";
 import { safeTimeZone } from "@/lib/timeZone";
 import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
+import { emailSafePersonName } from "./personName";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
 
 function escapeHtml(value: string) {
@@ -13,8 +14,9 @@ function headerText(value: string) {
   return value.replace(/[\u0000-\u001F\u007F]+/g, " ").trim().slice(0, 240);
 }
 
+/** Greets by name only when the stored name reads like one (lib/email/personName.ts). */
 function greeting(name?: string) {
-  const safeName = name?.replace(/[\u0000-\u001F\u007F]+/g, " ").trim().slice(0, 200);
+  const safeName = emailSafePersonName(name);
   return safeName ? { html: `Hello ${escapeHtml(safeName)},`, text: `Hello ${safeName},` } : { html: "Hello,", text: "Hello," };
 }
 
@@ -372,7 +374,8 @@ export async function sendTeamMemberAddedEmail(params: {
   const { transporter, from } = await getEmailTransport();
   const ticketUrl = `${getBaseUrl()}/ticket/${params.checkInToken}`;
   const salutation = greeting(params.recipientName);
-  const addedBy = params.addedByName?.replace(/[\u0000-\u001F\u007F]+/g, " ").trim().slice(0, 200) || "";
+  // The leader's name is their own free text and goes to an address they typed.
+  const addedBy = emailSafePersonName(params.addedByName) ?? "";
   const subject = `You're on team ${headerText(params.teamName)} · ${headerText(params.eventTitle)}`;
   const statusLine = params.status === "CONFIRMED"
     ? "Your place is confirmed."
@@ -722,7 +725,10 @@ export async function sendGroupBookingEmail(params: {
     : params.reason === "existing"
       ? { html: `Someone tried to register this email for <strong>${safeGroup}</strong> again. It's already registered, so here are your passes and a new link to manage the booking.`, text: `Someone tried to register this email for "${params.groupTitle}" again. It's already registered, so here are your passes and a new link to manage the booking.` }
       : { html: `Here are your passes for <strong>${safeGroup}</strong> and a new link to manage the booking.`, text: `Here are your passes for "${params.groupTitle}" and a new link to manage the booking.` };
-  const passHtml = params.passes
+  // Pass names are typed by whoever booked, for an address nobody verified:
+  // print them only when they read like names (lib/email/personName.ts).
+  const passes = params.passes.map((pass, index) => ({ ...pass, name: emailSafePersonName(pass.name) ?? `Person ${index + 1}` }));
+  const passHtml = passes
     .map((pass) => {
       const url = `${baseUrl}${pass.passPath}`;
       const events = pass.events.length
@@ -735,7 +741,7 @@ export async function sendGroupBookingEmail(params: {
           </div>`;
     })
     .join("");
-  const passText = params.passes
+  const passText = passes
     .map((pass) => `${pass.name}\n${pass.events.map((event) => `- ${event.title} · ${event.when} · ${groupBookingStatusLabel(event.status)}`).join("\n") || "- No events yet"}\nPass and QR code: ${baseUrl}${pass.passPath}`)
     .join("\n\n");
   const printUrl = params.printPath ? `${baseUrl}${params.printPath}` : null;

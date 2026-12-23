@@ -172,6 +172,34 @@ describe.sequential("mobile API integration", () => {
     expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe(RsvpStatus.PENDING_APPROVAL);
   });
 
+  it("returns the broadcast already queued for a retry with the same Idempotency-Key (contract 1.5.0)", async () => {
+    const owner = await signIn("owner");
+    const guest = await prisma.rSVP.create({ data: { eventId: ids.eventA, attendeeKey: `guest:${email("bcast")}`, guestEmail: email("bcast"), guestName: "Broadcast guest", status: RsvpStatus.CONFIRMED } });
+    const send = (key: string) => {
+      const request = post("/x", { statuses: ["CONFIRMED"], subject: "Doors open", body: "<p>See you</p>" }, owner.accessToken);
+      request.headers.set("idempotency-key", key);
+      return sendBroadcast(request, params({ orgSlug: slugs.orgA, eventId: ids.eventA }));
+    };
+    try {
+      const first = await send(`retry-${suffix}`);
+      const retry = await send(`retry-${suffix}`);
+      expect([first.status, retry.status]).toEqual([201, 201]);
+      const [a, b] = [(await first.json()).data, (await retry.json()).data];
+      expect(b).toEqual(a);
+      await expect(prisma.eventBroadcast.count({ where: { eventId: ids.eventA } })).resolves.toBe(1);
+      expect((await send("bad key!")).status).toBe(400);
+      // The same key for a different message is refused, not reported as sent.
+      const reused = post("/x", { statuses: ["CONFIRMED"], subject: "Another message", body: "<p>See you</p>" }, owner.accessToken);
+      reused.headers.set("idempotency-key", `retry-${suffix}`);
+      expect((await sendBroadcast(reused, params({ orgSlug: slugs.orgA, eventId: ids.eventA }))).status).toBe(409);
+    } finally {
+      const broadcasts = await prisma.eventBroadcast.findMany({ where: { eventId: ids.eventA }, select: { id: true } });
+      for (const broadcast of broadcasts) await prisma.outboxMessage.deleteMany({ where: { kind: "event-broadcast", payload: { path: ["broadcastId"], equals: broadcast.id } } });
+      await prisma.eventBroadcast.deleteMany({ where: { eventId: ids.eventA } });
+      await prisma.rSVP.delete({ where: { id: guest.id } });
+    }
+  });
+
   it("shows every organiser the programme with speakers and effective times, never another organisation's", async () => {
     const start = new Date(Date.now() + 2 * 60 * 60_000);
     const at = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
@@ -243,6 +271,11 @@ describe.sequential("mobile API integration", () => {
     const guests = await guestList(get("/x", collaborator.accessToken), params(target));
     expect(guests.status).toBe(200);
     expect(JSON.stringify(await guests.json())).not.toContain(confirmed.checkInToken);
+    // Search text is matched literally: `%` and `_` are not wildcards.
+    const search = async (q: string) => (await (await guestList(get(`/x?q=${encodeURIComponent(q)}`, collaborator.accessToken), params(target))).json()).data.guests as Array<{ rsvpId: string }>;
+    await expect(search("%")).resolves.toEqual([]);
+    await expect(search("Door_guest")).resolves.toEqual([]);
+    expect((await search("Door guest")).map((guest) => guest.rsvpId)).toEqual([confirmed.id]);
 
     const owner = await signIn("owner");
     const approved = await approve(post("/x", {}, owner.accessToken), params({ ...target, rsvpId: pending.id }));

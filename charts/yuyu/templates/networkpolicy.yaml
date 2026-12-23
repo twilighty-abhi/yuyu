@@ -1,0 +1,76 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yuyu.fullname" . }}
+  labels:
+    {{- include "yuyu.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "yuyu.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Only the application port. Without `from`, every source may reach it.
+    - ports:
+        - protocol: TCP
+          port: http
+      {{- with .Values.networkPolicy.ingress.from }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    {{- if .Values.networkPolicy.egress.allowDns }}
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    {{- with .Values.networkPolicy.egress.rules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if not (or .Values.networkPolicy.egress.allowDns .Values.networkPolicy.egress.rules) }}
+    []
+    {{- end }}
+{{- if .Values.migration.enabled }}
+---
+# The migration Job is a pre-install/pre-upgrade hook, so its policy has to be a
+# hook that is created first (lower weight). Helm does not delete it with the
+# release; `before-hook-creation` replaces it on every install and upgrade.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "yuyu.fullname" . }}-migrate
+  labels:
+    {{- include "yuyu.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "yuyu.migrationSelectorLabels" . | nindent 6 }}
+  # Nothing connects to the migration pod: Ingress is listed with no rule.
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- if .Values.networkPolicy.egress.allowDns }}
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    {{- with .Values.networkPolicy.migrationEgress.rules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if not (or .Values.networkPolicy.egress.allowDns .Values.networkPolicy.migrationEgress.rules) }}
+    []
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -15,6 +15,7 @@ vi.mock("@/lib/rateLimit", () => ({
   checkRateLimitById: mocks.limitById,
   checkRateLimit: mocks.limit,
   checkRegistrationRateLimit: async () => true,
+  registrationRateLimit: async () => ({ ok: true }),
 }));
 
 import { POST } from "@/app/api/rsvp/route";

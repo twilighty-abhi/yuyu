@@ -11,7 +11,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { submitManualGuestRsvpCore } from "@/lib/rsvpCore";
-import { validateAndNormalizeAnswers } from "@/lib/rsvpCore";
+import { findPersonRegistrationTx, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasCapacityToRestoreConfirmedRsvp } from "@/lib/rsvpCapacity";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
@@ -21,6 +21,9 @@ import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 
 const UNDO_TTL_MS = 5 * 60_000;
+
+/** The edited guest email already holds another registration for this event or date. */
+class EmailTakenError extends Error {}
 
 export async function addManualRsvpForUser(
   actorUserId: string | null,
@@ -104,6 +107,14 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   const guestEmail = "guestEmail" in guestUpdate ? guestUpdate.guestEmail : rsvp.guestEmail;
   try {
     await prisma.$transaction(async (tx) => {
+      // A new guest email may not belong to someone already registered here,
+      // by account or as a guest (one person, one registration; lib/rsvpCore.ts).
+      if (!rsvp.userId && !rsvp.passId && guestEmail && guestEmail !== rsvp.guestEmail) {
+        const target = rsvp.eventId ? { eventId: rsvp.eventId } : { eventInstanceId: rsvp.eventInstanceId! };
+        if (rsvp.eventId) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
+        else await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${rsvp.eventInstanceId} FOR UPDATE`;
+        if (await findPersonRegistrationTx(tx, target, { email: guestEmail }, rsvp.id)) throw new EmailTakenError();
+      }
       await tx.rSVP.update({
         where: { id: rsvp.id },
         data: {
@@ -128,7 +139,7 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
       }
     });
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "P2002") {
+    if (error instanceof EmailTakenError || (typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "P2002")) {
       return { ok: false, error: "This email is already registered for this event." };
     }
     console.error("[rsvp] registration update failed");

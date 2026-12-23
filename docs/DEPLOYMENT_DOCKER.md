@@ -22,8 +22,10 @@ load balancer. Supply these production services separately:
 - private S3-compatible object storage, using an HTTPS endpoint when one is
   configured;
 - authenticated transactional SMTP; and
-- a CDN/WAF or reverse proxy that overwrites the configured trusted client-IP
-  header.
+- a CDN/WAF or reverse proxy that reports the client address in the configured
+  trusted header, sets `Host`/`X-Forwarded-Host` itself, and is the only way to
+  reach the container (see
+  [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)).
 
 The application container needs outbound network access to all of these, and
 to the operational alert webhook (for example Mattermost) over HTTPS when
@@ -69,13 +71,17 @@ docker build \
 docker build \
   --target runner \
   --secret id=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY --build-arg NEXT_PUBLIC_BASE_URL="$NEXT_PUBLIC_BASE_URL" \
+  --build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)" \
   --tag registry.example.com/yuyu:${YUYU_VERSION} \
   .
 ```
 
 Export `NEXT_PUBLIC_BASE_URL` with the production HTTPS origin before building.
-It is compiled into the image and must match the runtime canonical URL. It is
-the only build-visible setting: SMTP, Google SSO, backup posture, and alerts
+It is compiled into the image and must match the runtime canonical URL. Two
+settings are build-visible: this one, and `ALLOWED_ACTION_ORIGINS`, which the
+Dockerfile does not pass into the build (see
+[Configuration](CONFIGURATION.md#deployment-example-eventsexamplecom); it must be
+set both for the build and at runtime). SMTP, Google SSO, backup posture, and alerts
 saved in Super admin → Settings are read from the database at runtime and never
 require a rebuild or restart.
 
@@ -103,7 +109,11 @@ touch /secure/path/yuyu.env
 At minimum, verify that:
 
 - `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` are the same public HTTPS origin;
-- `DATABASE_URL` requires TLS;
+- `DATABASE_URL` requires TLS and verifies the server:
+  `?sslmode=require&sslaccept=strict`, plus `&sslcert=/path/ca.pem` for a
+  private certificate authority (mount that file into the container).
+  `sslmode=verify-full` is a `psql` setting that Prisma ignores; see
+  [Database TLS](CONFIGURATION.md#database-tls);
 - `REDIS_URL` starts with `rediss://`;
 - a custom `S3_ENDPOINT`, when used, starts with `https://`;
 - the S3 bucket is private;
@@ -113,7 +123,12 @@ At minimum, verify that:
 - optionally, `EMAIL_FROM` and an authenticated `SMTP_SERVICE` or `SMTP_HOST`
   fallback for bootstrap and disaster recovery (once SMTP is saved in the
   panel these variables are ignored entirely);
-- `TRUSTED_PROXY_IP_HEADER` names a header overwritten by the edge; and
+- `TRUSTED_PROXY_IP_HEADER` and, with `x-forwarded-for`, `TRUSTED_PROXY_HOPS`
+  match the proxies in front of the container. For the usual single reverse
+  proxy on the same host set `TRUSTED_PROXY_IP_HEADER=x-forwarded-for` and
+  `TRUSTED_PROXY_HOPS=1`; with a CDN or second proxy in front, follow
+  [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies)
+  and run its forged-header check after deploying; and
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` is exactly the value used for the
   application image build.
 
@@ -174,7 +189,11 @@ curl --fail https://events.example.com/api/health
 
 Also call `GET /api/health/db` from the monitoring system with the
 `Authorization` header set to `Bearer $HEALTHCHECK_SECRET`. Do not place that
-bearer value in a URL.
+bearer value in a URL. When the image was built with
+`--build-arg YUYU_BUILD_SHA="$(git rev-parse HEAD)"` (the workflows do this),
+that authenticated response carries an `X-Yuyu-Build` header with the first 12
+characters of the commit, and Super admin → Monitoring shows the same value, so
+you can check which release is deployed. Public routes never show it.
 
 After the first sign-in, enroll authenticator MFA for the super-admin account,
 then configure SMTP (replacing any environment fallback), optional Google SSO,

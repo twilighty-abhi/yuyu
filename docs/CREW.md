@@ -133,7 +133,8 @@ shows food preferences grouped for catering.
   request a submission link, and are not listed under *Not submitted*
   (`lib/core/judging.ts`, `lib/core/judgingEntrants.ts`).
 - A second registration with the same email, through the usual duplicate-RSVP
-  protection.
+  protection, also when the person later signs in with an account on that
+  email (`findPersonRegistrationTx` in `lib/rsvpCore.ts`).
 
 ## Code and tests
 

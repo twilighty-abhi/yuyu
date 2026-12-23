@@ -53,6 +53,16 @@ describe("broadcast HTML bodies", () => {
     expect(rendered).toBe('<p>Hello &lt;img src=x onerror=&quot;alert(1)&quot;&gt;</p><p><a class="cta" href="https://events.test/t?a=1&amp;b=&quot;2&quot;">Ticket</a></p>');
   });
 
+  it("strips tags in linear time, even from a body of unclosed angle brackets", () => {
+    for (const body of ["<".repeat(20_000), "<a ".repeat(6_000), `<p>${"<b".repeat(9_000)}</p>`]) {
+      broadcastHtmlToText(body);
+      const started = performance.now();
+      broadcastHtmlToText(body);
+      expect(performance.now() - started, body.slice(0, 6)).toBeLessThan(50);
+    }
+    expect(broadcastHtmlToText("<p>Hello <strong>there</strong></p>")).toBe("Hello there");
+  });
+
   it("converts the supported HTML subset into readable plain text", () => {
     const html = '<h2>Agenda</h2><p>Hello <strong>Priya</strong>,<br>welcome &amp; enjoy.</p><ul><li>Doors: 6 PM</li><li>Talks: 7 PM</li></ul><p><a class="cta" href="https://events.test/ticket/abc">View your ticket</a></p><p><a href="https://events.test/x">https://events.test/x</a></p>';
     expect(broadcastHtmlToText(html)).toBe([
@@ -126,8 +136,9 @@ describe("audience helpers", () => {
 
   it("leaves out-of-range numeric entities as written instead of throwing", () => {
     const base = { title: "Demo", startDateTime: new Date("2030-01-01T10:00:00Z"), timezone: "UTC", location: "Hall A", isOnline: false, eventUrl: "https://events.test/o/e", organisationName: "Org" };
-    const html = renderBroadcastHtml('<p><a href="https://forms.test/?n={{name}}">Form</a></p>', sampleBroadcastVariables(base, "&#99999999;"));
-    expect(broadcastHtmlToText(html)).toBe("Form (https://forms.test/?n=&#99999999;)");
+    // A name may carry such text (a longer run of digits reads like a phone number and becomes "there").
+    const html = renderBroadcastHtml('<p><a href="https://forms.test/?n={{name}}">Form</a></p>', sampleBroadcastVariables(base, "&#x110000;"));
+    expect(broadcastHtmlToText(html)).toBe("Form (https://forms.test/?n=&#x110000;)");
     expect(broadcastHtmlToText("<p>&#99999999; &#x110000; &#65;</p>")).toBe("&#99999999; &#x110000; A");
   });
 });

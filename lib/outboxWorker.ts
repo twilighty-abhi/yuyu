@@ -86,27 +86,54 @@ type OutboxWorkerState = {
   started?: boolean;
   running?: boolean;
   timer?: ReturnType<typeof setInterval>;
+  webhookTimer?: ReturnType<typeof setInterval>;
 };
 
 function workerState() {
-  return globalThis as typeof globalThis & { __yuyuOutboxWorker?: OutboxWorkerState };
+  return globalThis as typeof globalThis & { __yuyuOutboxWorker?: OutboxWorkerState; __yuyuWebhookPass?: Promise<WebhookPassResult> };
 }
 
-/** Runs one complete delivery/retention pass and records its operational state. */
-export async function runOutboxScheduler() {
+type WebhookPassResult = { delivered: number; failed: number };
+
+/**
+ * One organisation-webhook delivery pass, never more than one at a time in
+ * this process (a second caller shares the running pass). It never throws.
+ * Webhooks run beside the email drain, not after it: slow receivers can take
+ * most of a minute (25 deliveries, 5 at a time, 10 s timeout) and must never
+ * delay email or the next email pass.
+ */
+export function runWebhookPass(): Promise<WebhookPassResult> {
+  const runtime = workerState();
+  if (runtime.__yuyuWebhookPass) return runtime.__yuyuWebhookPass;
+  const pass = deliverWebhookBatch()
+    .catch((error: unknown): WebhookPassResult => {
+      logOpsError("[webhooks] delivery pass failed", { level: "error", source: "webhooks", title: "Webhook delivery pass failed", error });
+      return { delivered: 0, failed: 0 };
+    })
+    .finally(() => {
+      runtime.__yuyuWebhookPass = undefined;
+    });
+  runtime.__yuyuWebhookPass = pass;
+  return pass;
+}
+
+/**
+ * Runs one complete delivery/retention pass and records its operational
+ * state. `POST /api/internal/outbox` runs webhooks in the same call (beside
+ * the email drain); the in-process worker gives webhooks their own timer.
+ */
+export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
   // Heartbeat persistence is observability, not part of the delivery commit.
   // A heartbeat-table issue must not stop otherwise healthy queue processing.
   await recordOutboxSchedulerStarted().catch(() => undefined);
+  const webhookPass = options.webhooks === false ? null : runWebhookPass();
   try {
     const result = await drainOutbox();
-    // Organisation webhooks share this cadence but never fail the email pass.
-    const webhooks = await deliverWebhookBatch().catch((error: unknown) => {
-      logOpsError("[webhooks] delivery pass failed", { level: "error", source: "webhooks", title: "Webhook delivery pass failed", error });
-      return { delivered: 0, failed: 0 };
-    });
+    // Organisation webhooks never fail the email pass.
+    const webhooks = webhookPass ? await webhookPass : undefined;
     const purged = await purgeExpiredOperationalData();
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, webhooks, purged };
+    return { ...result, ...(webhooks ? { webhooks } : {}), purged };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;
@@ -116,6 +143,7 @@ export async function runOutboxScheduler() {
 /**
  * Start one polling worker per Node.js process. Queue row claims make this safe
  * across replicas; the singleton guard avoids duplicate timers during dev HMR.
+ * Email and webhooks have separate timers, so neither waits for the other.
  */
 export function startOutboxWorker() {
   const runtime = workerState();
@@ -128,7 +156,7 @@ export function startOutboxWorker() {
     if (state.running) return;
     state.running = true;
     try {
-      await runOutboxScheduler();
+      await runOutboxScheduler({ webhooks: false });
     } catch (error) {
       // Failure metadata is persisted separately without exception text.
       logOpsError("[outbox worker] scheduler run failed", { level: "error", source: "outbox worker", title: "Scheduler run failed", error });
@@ -138,8 +166,13 @@ export function startOutboxWorker() {
   };
 
   void tick();
+  void runWebhookPass();
   state.timer = setInterval(() => {
     void tick();
   }, OUTBOX_WORKER_INTERVAL_MS);
   state.timer.unref?.();
+  state.webhookTimer = setInterval(() => {
+    void runWebhookPass();
+  }, OUTBOX_WORKER_INTERVAL_MS);
+  state.webhookTimer.unref?.();
 }

@@ -8,6 +8,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { isUploadedImageUrl, isUserUploadUrl } from "@/lib/uploadUrl";
+import { isValidAttendeeName } from "@/lib/validators";
 
 /* Profile updates shared by the account page and the mobile API. */
 
@@ -16,7 +17,10 @@ export const updateProfileSchema = z.object({
     .string()
     .trim()
     .min(1, "Name is required")
-    .max(120, "Name must be at most 120 characters"),
+    .max(120, "Name must be at most 120 characters")
+    // The same character rule as attendee names: the name reaches exports,
+    // webhooks, the machine API, certificates and email headers.
+    .refine(isValidAttendeeName, "Enter a valid name"),
   profileImageUrl: z
     .string()
     .trim()

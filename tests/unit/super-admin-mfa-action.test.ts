@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   requireSuperAdmin: vi.fn(),
   rateLimit: vi.fn(),
+  attempt: vi.fn(),
   userFind: vi.fn(),
   auditCreate: vi.fn(),
   decrypt: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/permissions", () => ({ requireSuperAdmin: mocks.requireSuperAdmin }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
+vi.mock("@/lib/mfaLockout", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mfaLockout")>()), attemptSecondFactor: mocks.attempt }));
 vi.mock("@/lib/db", () => ({ prisma: {
   user: { findUnique: mocks.userFind },
   auditEvent: { create: mocks.auditCreate },
@@ -34,6 +36,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireSuperAdmin.mockResolvedValue({ user: { id: "admin_1", email: "admin@example.test" }, authenticatedAt: 1_765_000_000_000 });
   mocks.rateLimit.mockResolvedValue(false);
+  // No delay running: the real module's contract with the count left out.
+  mocks.attempt.mockImplementation(async (_userId: string, _surface: string, verify: () => Promise<boolean>) => ({ status: (await verify()) ? "ok" : "invalid" }));
   mocks.userFind.mockResolvedValue({
     email: "admin@example.test",
     mfaSecretEncrypted: "encrypted",
@@ -74,5 +78,26 @@ describe("super-admin MFA action", () => {
       path: "/super-admin",
     }));
     expect(mocks.auditCreate).toHaveBeenCalledOnce();
+    // The stored seed is opened as this account's seed, not as anyone else's.
+    expect(mocks.decrypt).toHaveBeenCalledWith("encrypted", { userId: "admin_1", purpose: "seed" });
+    expect(mocks.attempt).toHaveBeenCalledWith("admin_1", "super_admin_step_up", expect.any(Function));
+  });
+
+  it("issues no proof and does not look at the code while second-factor attempts are paused", async () => {
+    mocks.attempt.mockResolvedValue({ status: "locked", retryAfterSeconds: 61 });
+    await expect(verifySuperAdminMfa({ code: "123456" })).resolves.toEqual({
+      ok: false,
+      error: "Too many incorrect codes. Try again in 2 minutes.",
+    });
+    expect(mocks.verify).not.toHaveBeenCalled();
+    expect(mocks.cookieSet).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("counts a wrong step-up code against the account and issues no proof", async () => {
+    mocks.verify.mockReturnValue(false);
+    await expect(verifySuperAdminMfa({ code: "000000" })).resolves.toEqual({ ok: false, error: "Invalid authenticator code." });
+    expect(mocks.attempt).toHaveBeenCalledOnce();
+    expect(mocks.cookieSet).not.toHaveBeenCalled();
   });
 });

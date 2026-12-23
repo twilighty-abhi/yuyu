@@ -181,7 +181,8 @@ export async function joinCrew(input: unknown): Promise<ActionResult<{ eventTitl
   const parsed = z.object({ token: z.string().max(256), member: z.unknown() }).safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid input." };
   const email = typeof parsed.data.member === "object" && parsed.data.member && "email" in parsed.data.member ? String((parsed.data.member as { email: unknown }).email) : undefined;
-  if (await isRegistrationRateLimited(email)) return { ok: false, error: "Too many sign-up attempts. Please try again shortly." };
+  const limited = await isRegistrationRateLimited(email);
+  if (limited) return { ok: false, error: limited };
   const result = await joinCrewWithLink(parsed.data.token, parsed.data.member);
   if (!result.ok) return result;
   const page = await loadCrewJoinPage(parsed.data.token);

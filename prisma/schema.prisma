@@ -217,6 +217,10 @@ model User {
   mfaSecretEncrypted String?
   mfaEnabledAt       DateTime?
   recoveryCodeHashes String[]  @default([])
+  /// Consecutive wrong second-factor codes (lib/mfaLockout.ts). A correct code resets it.
+  mfaFailedAttempts  Int       @default(0)
+  /// Time of the latest counted attempt; the delay before the next one runs from here.
+  mfaLastFailedAt    DateTime?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]
@@ -283,7 +287,8 @@ model MobileSession {
   /// Hex SHA-256 of the current refresh token.
   refreshTokenHash         String    @unique
   /// Hex SHA-256 of the refresh token this one replaced. Presenting it again
-  /// is treated as token theft and revokes the session.
+  /// is treated as token theft and revokes the session. Older replaced tokens
+  /// are in `MobileRefreshTokenHistory`.
   previousRefreshTokenHash String?   @unique
   /// When the refresh token was last rotated. A retry with the previous token
   /// inside a short grace window (a lost response) is refused without revoking.
@@ -298,10 +303,24 @@ model MobileSession {
   refreshExpiresAt         DateTime
   revokedAt                DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHistory MobileRefreshTokenHistory[]
 
   @@index([userId, revokedAt])
   @@index([refreshExpiresAt])
+}
+
+/// Every refresh token a mobile session has rotated away, as a hex SHA-256
+/// digest. A stale token presented again is found here and revokes the
+/// session (`lib/mobileAuth.ts`). Rows go with their session.
+model MobileRefreshTokenHistory {
+  tokenHash String   @id
+  sessionId String
+  rotatedAt DateTime @default(now())
+
+  session MobileSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 model VerificationToken {
@@ -724,10 +743,15 @@ model EventBroadcast {
   design          String                    @default("classic")
   recipientCount  Int                       @default(0)
   createdAt       DateTime                  @default(now())
+  /// Client-chosen key for one press of Send (the composer, or the mobile
+  /// `Idempotency-Key` header): a repeated submission returns this broadcast
+  /// instead of emailing the audience again. Null for older broadcasts.
+  idempotencyKey  String?
 
   event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
+  @@unique([eventId, createdByUserId, idempotencyKey])
   @@index([eventId, createdAt])
 }
 
@@ -1157,6 +1181,10 @@ model RSVP {
   /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
   /// check-in deletes it, which frees the place.
   isWalkIn        Boolean    @default(false)
+  /// A guest's own sign-up on a public form (no account, not added by an
+  /// organiser, not a pass or crew registration). Counted per event and hour
+  /// to spread confirmation emails of a flooded event (lib/outbox.ts).
+  guestSelfSignUp Boolean    @default(false)
   createdAt       DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1750,9 +1778,31 @@ model OutboxMessage {
   sentAt      DateTime?
   lastError   String?
   createdAt   DateTime     @default(now())
+  /// The organisation whose event or booking the message is about, set by the
+  /// enqueue helpers in lib/outbox.ts; null for account mail (password reset,
+  /// verification) and older rows. Delivery takes turns between organisations
+  /// so one organisation's backlog cannot hold back another's (docs/DECISIONS.md).
+  /// Not a foreign key: queue rows are transient and must not lock Organisation.
+  organisationId String?
 
   @@index([status, availableAt])
   @@index([createdAt])
+  @@index([status, kind, createdAt])
+  @@index([organisationId])
+}
+
+/// When a delivery queue last served an organisation (lib/outbox.ts,
+/// lib/webhooks/delivery.ts). Organisations with due work take turns in order
+/// of this time, so with more organisations than one batch holds, each is
+/// still served within a bounded number of batches. `queue` is "email" or
+/// "webhook"; `organisationId` is "" for email without an organisation. No
+/// foreign key: one tiny row per organisation that ever had mail.
+model DeliveryTurn {
+  queue          String
+  organisationId String
+  lastServedAt   DateTime
+
+  @@id([queue, organisationId])
 }
 
 /// One-row operational state for externally scheduled work. This is separate

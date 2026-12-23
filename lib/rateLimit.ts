@@ -2,6 +2,8 @@ import crypto from "crypto";
 import type { NextRequest } from "next/server";
 import Redis from "ioredis";
 import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
+import { looksLikeEmailAddress, mailboxKey } from "@/lib/mailboxKey";
+import { rateLimitAddress, resolveClientIp } from "@/lib/clientIp";
 
 export type Bucket =
   | "global"
@@ -15,9 +17,12 @@ export type Bucket =
   | "passwordReset"
   | "rsvp"
   | "rsvpIp"
+  | "rsvpIpDaily"
   | "rsvpEmail"
+  | "groupBookingPlacesIp"
   | "passManageLinkIp"
   | "passManageLinkEmail"
+  | "registrationNotice"
   | "feedback"
   | "upload"
   | "invite"
@@ -27,12 +32,18 @@ export type Bucket =
   | "checkin"
   | "checkinUser"
   | "checkinStation"
+  | "checkinSync"
   | "globalVerified"
   | "actionVerified"
   | "verifiedIp"
   | "checkinStationPin"
   | "checkinStationPinFailures"
+  | "checkinStationPinIpFailures"
+  | "checkinStationUnlockIp"
   | "search"
+  | "page"
+  | "pageVerified"
+  | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
   | "dataExport"
@@ -73,13 +84,27 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // office or venue network puts many people behind one IP, and tight per
   // email, which is what actually stops one person flooding an event.
   rsvpIp: { max: 100, windowMs: 60_000 },
+  // Guest sign-ups (an email typed on the form) per address per day: a busy
+  // venue stays well under it, a script mailing strangers does not.
+  rsvpIpDaily: { max: 1000, windowMs: 24 * 60 * 60_000 },
+  // Per mailbox (`+tag` and Gmail dots ignored, lib/mailboxKey.ts).
   rsvpEmail: { max: 10, windowMs: 60_000 },
+  // Event-group bookings, weighted by the registrations each one creates
+  // (people x events, at most 40 a booking): about fifteen full-size family
+  // bookings a minute from one network, so one client can't book an event's
+  // places away faster than door staff can react.
+  groupBookingPlacesIp: { max: 600, windowMs: 60_000 },
   // Event-group manage-link emails (lost pass, repeat registration): strict
   // per email, because each one goes to that inbox and rotates its link, and
   // generous per address, because a whole venue's families share one network.
   // Kept apart from `passwordReset` so neither can use up the other.
   passManageLinkIp: { max: 100, windowMs: 60 * 60_000 },
   passManageLinkEmail: { max: 5, windowMs: 60 * 60_000 },
+  // The guest form's repeat answer for an address that is already registered
+  // or belongs to an account (lib/rsvpCore.ts): at most one resent ticket or
+  // "sign in to register" email per address and event every 15 minutes. The
+  // on-screen answer is the same either way; extra emails are skipped silently.
+  registrationNotice: { max: 1, windowMs: 15 * 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.
@@ -97,6 +122,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // venue IP that every gate device shares.
   checkinUser: { max: 300, windowMs: 60_000 },
   checkinStation: { max: 300, windowMs: 60_000 },
+  // Offline sync writes per user, charged per item that needs a write; kept
+  // apart from `checkinUser` so syncing a backlog never refuses live scans.
+  checkinSync: { max: 300, windowMs: 60_000 },
   // proxy.ts: requests that carry a verified session or station proof are
   // limited per user/device instead of the per-IP `global`/`action` buckets,
   // under a per-IP ceiling ten times the anonymous one.
@@ -104,11 +132,27 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   actionVerified: { max: 360, windowMs: 60_000 },
   verifiedIp: { max: 3000, windowMs: 60_000 },
   checkinStationPin: { max: 5, windowMs: 60_000 },
-  // Wrong station PINs per event from every address together (docs/SECURITY.md):
-  // a PIN guess spread over many addresses still runs out. Only failures count,
-  // and already-unlocked devices are not affected.
+  // Wrong station PINs per event and PIN version from every address together
+  // (docs/SECURITY.md): a PIN guess spread over many addresses still runs
+  // out. Each attempt is reserved before the PIN is compared and given back
+  // when it is right, so only failures count and parallel guesses can't
+  // overshoot. Already-unlocked devices are not affected, and a new PIN
+  // starts a new count.
   checkinStationPinFailures: { max: 50, windowMs: 60 * 60_000 },
+  // The same, per client address: below the event ceiling, so one address
+  // alone can never lock a station for everyone.
+  checkinStationPinIpFailures: { max: 20, windowMs: 60 * 60_000 },
+  // Station unlock attempts per client address across every event, existing
+  // or not: bounds the bcrypt work one address can cause by inventing event
+  // addresses, the same way whether or not a station exists.
+  checkinStationUnlockIp: { max: 30, windowMs: 60_000 },
   search: { max: 60, windowMs: 60_000 },
+  // proxy.ts: anonymous page and share-image renders per client address
+  // (verified sessions and stations are exempt), and the router's own
+  // prefetches, which Next answers without rendering the page body.
+  page: { max: 240, windowMs: 60_000 },
+  pageVerified: { max: 1200, windowMs: 60_000 },
+  pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
@@ -189,69 +233,22 @@ function keyFor(bucket: Bucket, id: string) {
   return `ratelimit:${bucket}:${id}`;
 }
 
+/**
+ * The client address for per-address limits: what a trusted proxy wrote,
+ * normalised, IPv6 grouped by /64, or a shared "unknown"/"invalid" identity
+ * (lib/clientIp.ts). A client cannot choose it.
+ */
 export function getClientIp(request: NextRequest): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  if (isTrustedProxyHeader(configuredHeader)) return readConfiguredIp(request.headers, configuredHeader);
-  return "unknown";
+  return resolveClientIp(request.headers);
 }
 
 export function getClientIpFromHeaders(headers: Headers): string {
-  const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER;
-  return isTrustedProxyHeader(configuredHeader) ? readConfiguredIp(headers, configuredHeader) : "unknown";
+  return resolveClientIp(headers);
 }
 
-function isTrustedProxyHeader(value: string | undefined): value is "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip" {
-  return value === "cf-connecting-ip" || value === "x-forwarded-for" || value === "x-real-ip";
-}
+export { rateLimitAddress };
 
-function readConfiguredIp(headers: Headers, header: "cf-connecting-ip" | "x-forwarded-for" | "x-real-ip") {
-  const value = headers.get(header)?.trim();
-  if (!value) return "unknown";
-  return rateLimitAddress(header === "x-forwarded-for" ? value.split(",")[0]?.trim() || "unknown" : value);
-}
-
-/**
- * The rate-limit subject for a client address. IPv4 is used as is. An IPv6
- * client usually controls a whole /64 (one home or phone network), so it is
- * grouped by that prefix; otherwise one client could rotate through millions
- * of addresses to dodge every per-IP limit. IPv4-mapped IPv6 counts as IPv4.
- * Anything unparseable is returned unchanged.
- */
-export function rateLimitAddress(value: string): string {
-  const groups = expandIpv6(value);
-  if (!groups) return value;
-  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
-    return [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff].join(".");
-  }
-  return `${groups.slice(0, 4).map((g) => g.toString(16)).join(":")}::/64`;
-}
-
-/** Parse an IPv6 address (optionally with a zone or embedded IPv4) into eight 16-bit groups. */
-function expandIpv6(raw: string): number[] | null {
-  let value = raw.trim();
-  if (value.startsWith("[") && value.includes("]")) value = value.slice(1, value.indexOf("]"));
-  value = value.split("%")[0] ?? "";
-  if (!value.includes(":") || !/^[0-9a-fA-F:.]+$/.test(value)) return null;
-  let tail: number[] = [];
-  const ipv4 = value.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (ipv4) {
-    const octets = ipv4[2]!.split(".").map(Number);
-    if (octets.some((o) => o > 255)) return null;
-    tail = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
-    value = ipv4[1]!.endsWith("::") ? ipv4[1]! : ipv4[1]!.slice(0, -1);
-  }
-  const halves = value.split("::");
-  if (halves.length > 2) return null;
-  const parse = (part: string) => (part ? part.split(":") : []).map((g) => (/^[0-9a-fA-F]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
-  const head = parse(halves[0]!);
-  const rest = halves.length === 2 ? parse(halves[1]!) : [];
-  if ([...head, ...rest].some(Number.isNaN)) return null;
-  const known = head.length + rest.length + tail.length;
-  if (halves.length === 1 ? known !== 8 : known > 7) return null;
-  return [...head, ...Array<number>(8 - known).fill(0), ...rest, ...tail];
-}
-
-function incrementMemory(bucket: Bucket, id: string): number {
+function incrementMemory(bucket: Bucket, id: string, amount = 1): number {
   const k = keyFor(bucket, id);
   const { windowMs } = limits[bucket];
   const now = Date.now();
@@ -260,7 +257,7 @@ function incrementMemory(bucket: Bucket, id: string): number {
     entry = { count: 0, resetAt: now + windowMs };
     memoryStore.set(k, entry);
   }
-  entry.count += 1;
+  entry.count += amount;
   return entry.count;
 }
 
@@ -273,20 +270,30 @@ function checkRateLimitMemory(bucket: Bucket, id: string): boolean {
   return incrementMemory(bucket, id) <= limits[bucket].max;
 }
 
+/**
+ * `memoryWhenUnavailable`: when Redis is missing or failing, count in this
+ * process instead of refusing. Only for limits whose refusal would take a
+ * public read path down with Redis (proxy.ts page renders); security limits
+ * such as sign-in keep failing closed.
+ */
+export type RateLimitOptions = { memoryWhenUnavailable?: boolean };
+
 /** Returns true if the request is allowed; false if rate limited. */
 export async function checkRateLimit(
   request: NextRequest,
   bucket: Bucket,
+  options: RateLimitOptions = {},
 ): Promise<boolean> {
-  return checkRateLimitById(bucket, getClientIp(request));
+  return checkRateLimitById(bucket, getClientIp(request), options);
 }
 
 /** Check a bucket using a privacy-safe, caller-provided subject key. */
-export async function checkRateLimitById(bucket: Bucket, id: string): Promise<boolean> {
+export async function checkRateLimitById(bucket: Bucket, id: string, options: RateLimitOptions = {}): Promise<boolean> {
   const redis = getRedisClient();
-  
+  const failClosed = process.env.NODE_ENV === "production" && !allowTestMemoryFallback() && !options.memoryWhenUnavailable;
+
   if (!redis) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -296,7 +303,7 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
   // While ioredis is between reconnect attempts, answer at once instead of
   // queueing behind the backoff (production fails closed, as below).
   if (UNAVAILABLE_STATES.has(redis.status)) {
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
 
@@ -312,9 +319,35 @@ export async function checkRateLimitById(bucket: Bucket, id: string): Promise<bo
     return Number(count) <= max;
   } catch {
     console.warn("[rateLimit] Redis check failed");
-    if (process.env.NODE_ENV === "production" && !allowTestMemoryFallback()) return false;
+    if (failClosed) return false;
     return checkRateLimitMemory(bucket, id);
   }
+}
+
+const PAGE_REFUSAL_REPORT_MS = 5 * 60_000;
+const pageRefusals = { count: 0, shared: 0, reportedAt: Number.NEGATIVE_INFINITY };
+
+/**
+ * Note that proxy.ts refused an anonymous page render. The first refusal
+ * logs a warning (which reaches the operator alert channel when warnings are
+ * enabled) and later ones are summed into at most one line per five minutes
+ * per process, so a flood of refusals cannot flood the log. No address is
+ * logged. Refusals from the shared `unknown`/`invalid` identity usually mean
+ * a wrong TRUSTED_PROXY_IP_HEADER or TRUSTED_PROXY_HOPS (every visitor looks
+ * the same), not one heavy client. Returns whether a line was written.
+ */
+export function notePageLimitRefusal(clientAddress: string, now = Date.now()): boolean {
+  pageRefusals.count += 1;
+  if (clientAddress === "unknown" || clientAddress === "invalid") pageRefusals.shared += 1;
+  if (now - pageRefusals.reportedAt < PAGE_REFUSAL_REPORT_MS) return false;
+  const shared = pageRefusals.shared > 0
+    ? ` ${pageRefusals.shared} came from the shared "unknown"/"invalid" client identity: check TRUSTED_PROXY_IP_HEADER and TRUSTED_PROXY_HOPS (docs/CONFIGURATION.md, "Client address behind proxies").`
+    : " If real visitors share one address (a large NAT or proxy), check TRUSTED_PROXY_HOPS.";
+  console.warn(`[rateLimit] The anonymous page limit refused ${pageRefusals.count} request(s) in this process since the last report.${shared}`);
+  pageRefusals.count = 0;
+  pageRefusals.shared = 0;
+  pageRefusals.reportedAt = now;
+  return true;
 }
 
 /**
@@ -336,26 +369,50 @@ export async function hasRateLimitRoom(bucket: Bucket, id: string): Promise<bool
 }
 
 /**
- * Record one hit (a failure) against a bucket checked with `hasRateLimitRoom`.
- * Returns the new count and the bucket's limit, or null when nothing could be
- * recorded (production without Redis, which `hasRateLimitRoom` already refuses).
+ * Record `weight` hits (default one) against a bucket, atomically, and return
+ * the new count and the bucket's limit, or null when nothing could be
+ * recorded (production without Redis; callers treat that as refused). Used
+ * for count-only-failures limits checked with `hasRateLimitRoom`, for limits
+ * that reserve an attempt before doing the work (the station PIN, released
+ * with `releaseRateLimitHit` when it was right), and for limits weighted by
+ * the work a request does (group bookings, offline sync items).
  */
-export async function recordRateLimitHit(bucket: Bucket, id: string): Promise<{ count: number; max: number } | null> {
+export async function recordRateLimitHit(bucket: Bucket, id: string, weight = 1): Promise<{ count: number; max: number } | null> {
   const { max, windowMs } = limits[bucket];
+  const amount = Math.max(1, Math.floor(weight));
   const redis = getRedisClient();
-  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? null : { count: incrementMemory(bucket, id), max });
+  const fallback = () => (process.env.NODE_ENV === "production" && !allowTestMemoryFallback() ? null : { count: incrementMemory(bucket, id, amount), max });
   if (!redis || UNAVAILABLE_STATES.has(redis.status)) return fallback();
   try {
     const count = await redis.eval(
-      "local c = redis.call('INCR', KEYS[1]); if c == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
+      "local c = redis.call('INCRBY', KEYS[1], ARGV[2]); if c == tonumber(ARGV[2]) then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return c",
       1,
       keyFor(bucket, id),
       String(windowMs),
+      String(amount),
     );
     return { count: Number(count), max };
   } catch {
     console.warn("[rateLimit] Redis check failed");
     return fallback();
+  }
+}
+
+/**
+ * Give back one hit reserved with `recordRateLimitHit` (never below zero, and
+ * never creating a key). Best effort: a failure only leaves the hit counted.
+ */
+export async function releaseRateLimitHit(bucket: Bucket, id: string): Promise<void> {
+  const redis = getRedisClient();
+  const releaseMemory = () => {
+    const entry = memoryStore.get(keyFor(bucket, id));
+    if (entry && entry.count > 0) entry.count -= 1;
+  };
+  if (!redis || UNAVAILABLE_STATES.has(redis.status)) return releaseMemory();
+  try {
+    await redis.eval("local c = tonumber(redis.call('GET', KEYS[1]) or '0'); if c > 0 then return redis.call('DECR', KEYS[1]); end; return 0", 1, keyFor(bucket, id));
+  } catch {
+    console.warn("[rateLimit] Redis release failed");
   }
 }
 
@@ -371,10 +428,45 @@ export function rateLimitSubject(value: string) {
  * flood an event. Returns true if allowed.
  */
 export async function checkRegistrationRateLimit(ip: string, email: string | null | undefined): Promise<boolean> {
+  return (await registrationRateLimit(ip, email)).ok;
+}
+
+/** What a refused sign-up tells the person: the per-minute limits pass quickly, the daily cap does not. */
+export const REGISTRATION_MINUTE_LIMIT_MESSAGE = "Too many registration attempts. Please try again shortly.";
+export const REGISTRATION_DAILY_LIMIT_MESSAGE = "Too many registrations from this network today. Please try again later, or ask the organiser to add you.";
+
+export type RegistrationLimit = { ok: true } | { ok: false; window: "minute" | "day"; message: string; retryAfterSeconds: number };
+
+/**
+ * As checkRegistrationRateLimit, saying which limit refused. Per mailbox, so
+ * `name+1@…`, `name+2@…` (and Gmail dot variants) share one limit; then a
+ * daily cap per address on guest sign-ups, used only when the per-minute
+ * limits allowed the request.
+ */
+export async function registrationRateLimit(ip: string, email: string | null | undefined): Promise<RegistrationLimit> {
   const checks = [checkRateLimitById("rsvpIp", `ip:${ip}`)];
-  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(email)));
-  const results = await Promise.all(checks);
-  return results.every(Boolean);
+  if (email?.trim()) checks.push(checkRateLimitById("rsvpEmail", rateLimitSubject(mailboxKey(email))));
+  if (!(await Promise.all(checks)).every(Boolean)) return { ok: false, window: "minute", message: REGISTRATION_MINUTE_LIMIT_MESSAGE, retryAfterSeconds: 60 };
+  if (email && looksLikeEmailAddress(email) && !(await checkRateLimitById("rsvpIpDaily", `ip:${ip}`))) {
+    return { ok: false, window: "day", message: REGISTRATION_DAILY_LIMIT_MESSAGE, retryAfterSeconds: await rateLimitResetSeconds("rsvpIpDaily", `ip:${ip}`) };
+  }
+  return { ok: true };
+}
+
+/** Seconds until a bucket's current window ends (at most the window; the window itself when unknown). */
+async function rateLimitResetSeconds(bucket: Bucket, id: string): Promise<number> {
+  const windowSeconds = Math.ceil(limits[bucket].windowMs / 1000);
+  const redis = getRedisClient();
+  if (redis && !UNAVAILABLE_STATES.has(redis.status)) {
+    try {
+      const ttl = await redis.pttl(keyFor(bucket, id));
+      if (ttl > 0) return Math.min(windowSeconds, Math.ceil(ttl / 1000));
+    } catch {
+      // Fall back to the window below.
+    }
+  }
+  const entry = memoryStore.get(keyFor(bucket, id));
+  return entry && entry.resetAt > Date.now() ? Math.min(windowSeconds, Math.ceil((entry.resetAt - Date.now()) / 1000)) : windowSeconds;
 }
 
 /**

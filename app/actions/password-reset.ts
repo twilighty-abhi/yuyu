@@ -133,7 +133,8 @@ export async function confirmPasswordReset(
     if (consumed.count !== 1) return false;
     const user = await tx.user.update({
       where: { email },
-      data: { passwordHash, emailVerified: new Date(), sessionVersion: { increment: 1 } },
+      // The owner proved control of the mailbox: give back the second-factor attempts too (lib/mfaLockout.ts).
+      data: { passwordHash, emailVerified: new Date(), sessionVersion: { increment: 1 }, mfaFailedAttempts: 0, mfaLastFailedAt: null },
       select: { id: true },
     });
     await tx.session.deleteMany({ where: { userId: user.id } });

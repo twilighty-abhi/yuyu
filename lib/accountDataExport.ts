@@ -63,9 +63,10 @@ export type AccountExportSource = {
     answers: Array<AnswerValue & { fieldLabel: string }>;
   }>;
   /**
-   * Event-group bookings the user made while signed in (docs/EVENT_GROUPS.md).
-   * Optional so older callers keep working. Scan codes, view tokens and the
-   * manage token hash are never read.
+   * Event-group bookings the user made while signed in, or whose contact
+   * email is the user's verified email (docs/EVENT_GROUPS.md). Optional so
+   * older callers keep working. Scan codes, view tokens and the manage token
+   * hash are never read.
    */
   passBookings?: Array<{
     contactName: string;
@@ -92,6 +93,11 @@ export type AccountExportSource = {
     series: { title: string; organisation: { name: string } } | null;
   }>;
 };
+
+/** Whether a booking's contact email is this account's verified email. */
+function isOwnContact(user: { email: string | null; emailVerified: Date | null }, contactEmail: string) {
+  return Boolean(user.emailVerified && user.email && user.email.trim().toLowerCase() === contactEmail.trim().toLowerCase());
+}
 
 function iso(value: Date | null | undefined) {
   return value ? value.toISOString() : null;
@@ -204,8 +210,16 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         guardianName: pass.guardianName,
         guardianPhone: pass.guardianPhone,
         answers: booking.answers.filter((answer) => answer.passId === pass.id).map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
-        events: pass.rsvps.flatMap((rsvp) => (rsvp.event ? [{ event: rsvp.event.title, startsAt: rsvp.event.startDateTime.toISOString(), status: rsvp.status, checkedInAt: iso(rsvp.checkedInAt) }] : [])),
+          // The events, their statuses and check-ins are managed by the contact
+        // through the manage link, so a booking made for someone else's email
+        // shows what was submitted, not what that person did afterwards.
+        events: isOwnContact(source.user, booking.contactEmail)
+          ? pass.rsvps.flatMap((rsvp) => (rsvp.event ? [{ event: rsvp.event.title, startsAt: rsvp.event.startDateTime.toISOString(), status: rsvp.status, checkedInAt: iso(rsvp.checkedInAt) }] : []))
+          : [],
       })),
+      // False for a booking this account made for another contact email: the
+      // per-event state above is then left out.
+      contactIsYou: isOwnContact(source.user, booking.contactEmail),
     })),
     eventCollaborations: cap(source.collaborations).flatMap((collaboration) => {
       const target = collaboration.event ?? collaboration.series;
@@ -247,16 +261,21 @@ const submissionSelect = {
 
 /**
  * Load only the signed-in user's own rows. Every query is keyed on `userId`
- * (directly or through the user's own RSVP) and fetches one row beyond the cap
- * so truncation can be reported. Selects are explicit; no secret column is read.
+ * (directly or through the user's own RSVP), except event-group bookings,
+ * which also match the user's verified email as their contact (the contact
+ * manages them). Each fetches one row beyond the cap so truncation can be
+ * reported. Selects are explicit; no secret column is read.
  */
 export async function loadAccountExportSource(userId: string): Promise<AccountExportSource | null> {
   const take = ACCOUNT_EXPORT_LIMIT + 1;
-  const [user, signInProviders, memberships, registrations, feedback, collaborations, passBookings] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: { name: true, email: true, emailVerified: true, createdAt: true, mfaEnabledAt: true },
-    }),
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true, emailVerified: true, createdAt: true, mfaEnabledAt: true },
+  });
+  if (!user) return null;
+  // Booking contact emails are stored lower-cased (lib/core/groupPasses.ts).
+  const contactEmail = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  const [signInProviders, memberships, registrations, feedback, collaborations, passBookings] = await Promise.all([
     prisma.account.findMany({ where: { userId }, select: { provider: true }, take: 20 }),
     prisma.membership.findMany({
       where: { userId },
@@ -308,7 +327,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
       },
     }),
     prisma.passBooking.findMany({
-      where: { userId },
+      where: contactEmail ? { OR: [{ userId }, { contactEmail }] } : { userId },
       orderBy: { createdAt: "desc" },
       take,
       select: {
@@ -334,6 +353,5 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
       },
     }),
   ]);
-  if (!user) return null;
   return { user, signInProviders, memberships, registrations, feedback, collaborations, passBookings };
 }

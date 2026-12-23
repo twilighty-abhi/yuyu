@@ -22,3 +22,63 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/name: {{ include "yuyu.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+Labels of the migration Job's pod. They must not match yuyu.selectorLabels:
+the Deployment, the Service, the PodDisruptionBudget and the NetworkPolicy
+select application pods with those, and the Job's pod is not one of them.
+*/}}
+{{- define "yuyu.migrationSelectorLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-migrate" (include "yuyu.name" .) | trunc 63 | trimSuffix "-" }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: migration
+{{- end }}
+
+{{- define "yuyu.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create }}
+{{- default (include "yuyu.fullname" .) .Values.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+Image reference. Call with (dict "image" .Values.image "appVersion" .Chart.AppVersion).
+A digest wins over the tag, so a release can name exactly the image that was tested.
+*/}}
+{{- define "yuyu.image" -}}
+{{- if .image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .image.digest) }}
+{{- fail (printf "image digest %q must look like sha256:<64 hex characters>" .image.digest) }}
+{{- end }}
+{{- printf "%s@%s" .image.repository .image.digest }}
+{{- else }}
+{{- printf "%s:%s" .image.repository (default .appVersion .image.tag) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Database CA certificate (database.caSecret), mounted read-only at
+/etc/yuyu/db-ca/ca.pem in the application pods and the migration Job, so that
+DATABASE_URL can use ...&sslaccept=strict&sslcert=/etc/yuyu/db-ca/ca.pem.
+Both render nothing when database.caSecret.name is empty.
+*/}}
+{{- define "yuyu.databaseCaMount" -}}
+{{- if .Values.database.caSecret.name -}}
+- name: database-ca
+  mountPath: /etc/yuyu/db-ca
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- define "yuyu.databaseCaVolume" -}}
+{{- if .Values.database.caSecret.name -}}
+- name: database-ca
+  secret:
+    secretName: {{ .Values.database.caSecret.name }}
+    defaultMode: 0444
+    items:
+      - key: {{ default "ca.pem" .Values.database.caSecret.key }}
+        path: ca.pem
+{{- end }}
+{{- end }}

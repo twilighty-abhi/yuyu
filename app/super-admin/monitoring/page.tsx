@@ -4,8 +4,11 @@ import { prisma } from "@/lib/db";
 import { getApiMonitorSnapshot } from "@/lib/apiMonitor";
 import { Histogram } from "@/components/super-admin/Histogram";
 import { AdminPanel } from "@/components/super-admin/AdminPanel";
-import { Chip, EmptyState, PageHeader } from "@/components/ui/display";
+import { Callout, Chip, EmptyState, PageHeader } from "@/components/ui/display";
+import { getSuperAdminAuthenticatorState, SUPER_ADMIN_AUTHENTICATOR_WARNINGS } from "@/lib/superAdminPosture";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { insecureTestModeEnabled, plaintextLocalServicesEnabled } from "@/scripts/transport-relaxations.mjs";
+import { buildCommit } from "@/lib/buildInfo";
 
 function OkChip(props: { ok: boolean; labelOk?: string; labelBad?: string }) {
   return (
@@ -31,13 +34,24 @@ export default async function SuperAdminMonitoringPage() {
     dbOk = false;
   }
 
+  // Another account matching SUPER_ADMIN_EMAIL without an authenticator could enrol one with a sign-in alone.
+  const authenticatorWarning = SUPER_ADMIN_AUTHENTICATOR_WARNINGS[await getSuperAdminAuthenticatorState().catch(() => "enrolled" as const)];
   const configuredSuperAdmin = !!process.env.SUPER_ADMIN_EMAIL;
   const configuredAuthSecret = !!process.env.AUTH_SECRET;
   const configuredDbUrl = !!process.env.DATABASE_URL;
+  const insecureTestMode = insecureTestModeEnabled();
+  const plaintextLocalServices = plaintextLocalServicesEnabled();
+  const build = buildCommit();
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Monitoring" description="Database health and configuration checks, plus API request stats from the server process that rendered this page." />
+
+      {authenticatorWarning ? (
+        <Callout tone="warning" role="alert" title="Super-admin account without an authenticator">
+          {authenticatorWarning}
+        </Callout>
+      ) : null}
 
       <AdminPanel title="Health checks">
         <div className="flex flex-col gap-3">
@@ -47,6 +61,9 @@ export default async function SuperAdminMonitoringPage() {
             <OkChip ok={configuredDbUrl} labelOk="DATABASE_URL set" labelBad="DATABASE_URL missing" />
             <OkChip ok={configuredAuthSecret} labelOk="AUTH_SECRET set" labelBad="AUTH_SECRET missing" />
             <OkChip ok={configuredSuperAdmin} labelOk="SUPER_ADMIN_EMAIL set" labelBad="SUPER_ADMIN_EMAIL missing" />
+            <OkChip ok={!insecureTestMode} labelOk="Transport checks enforced" labelBad="Insecure test mode ON" />
+            {plaintextLocalServices && !insecureTestMode ? <Chip tone="outline">Plaintext to local services allowed</Chip> : null}
+            <Chip tone="outline">{build ? `Build ${build}` : "Build commit not recorded"}</Chip>
           </div>
           <p className="text-sm text-ink-muted">
             For external uptime monitors: use <code className="font-mono text-[0.9em] text-ink">/api/health</code> and <code className="font-mono text-[0.9em] text-ink">/api/health/db</code>.

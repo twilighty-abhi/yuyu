@@ -2,15 +2,27 @@
 
 [Documentation index](README.md)
 
-This guide describes the disposable staging/test deployment at
-`https://events.dev.idliapps.com`. The application and all backing services run
-on the same VM under Docker Compose; Nginx remains installed directly on the
-Ubuntu host as the TLS reverse proxy.
+This guide describes a disposable staging/test deployment, here called
+`https://events.example.com` (replace it with your staging hostname). The
+application and all backing services run on the same VM under Docker Compose;
+Nginx remains installed directly on the Ubuntu host as the TLS reverse proxy.
 
-It is deliberately **not** a real production topology. The staging template
-sets `CI=true` and `ALLOW_INSECURE_PRODUCTION_TESTS=1`, allowing non-TLS
-PostgreSQL, Redis, and MinIO traffic on the private Docker network. Never use
-those values for production or real user data.
+It is deliberately **not** a real production topology: PostgreSQL, Redis,
+MinIO and Mailpit run without TLS on the private Docker network. The staging
+template therefore sets `ALLOW_PLAINTEXT_LOCAL_SERVICES=1`, which allows
+plaintext only to a loopback address or a single-label service name
+(`postgres`, `redis`, `minio`, `mailpit`). Every other production check stays
+on: HTTPS origins, the webhook SSRF guard, the Redis-backed rate limiter. Never
+use this template for production or real user data.
+
+Do not set `CI=true` with `ALLOW_INSECURE_PRODUCTION_TESTS=1` on this host.
+Earlier versions of the template did. That pair is the test mode of the
+automated production-build tests and switches off all transport checks; a
+server started with it now logs an error at every start, reports it to the
+operational alerts webhook and shows "Insecure test mode ON" under
+Super admin → Monitoring. To move an existing staging host over, replace the
+two lines in `.env.staging` with `ALLOW_PLAINTEXT_LOCAL_SERVICES="1"` and
+recreate the `app` container.
 
 ## Server layout
 
@@ -52,9 +64,10 @@ alerts directly to the configured webhook, so the VM must allow outbound HTTPS
 (and outbound SMTP for a real relay).
 
 The application runs with `NODE_ENV=production`, so its SMTP transport requires
-TLS with a verified certificate. Mailpit listens on plain SMTP (port 1025), so
-delivery to it is rejected unless the transport applies the staging/CI
-exception; to test real delivery, save an external TLS relay in the panel.
+TLS with a verified certificate. Mailpit listens on plain SMTP (port 1025);
+`ALLOW_PLAINTEXT_LOCAL_SERVICES=1` permits that because `mailpit` is a service
+name on the same Docker network. A relay on another machine saved in the panel
+is still used only over verified TLS.
 
 ## First deployment
 
@@ -64,11 +77,24 @@ Start infrastructure services:
 docker compose --env-file .env.staging -f compose.staging.yml up -d postgres redis minio mailpit
 ```
 
-Initialize the private MinIO bucket:
+Initialize the private MinIO bucket and the application's MinIO user:
 
 ```bash
 docker compose --env-file .env.staging -f compose.staging.yml up minio-init
 ```
+
+`minio-init` signs in with `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`, creates
+`S3_BUCKET`, and creates the user `S3_ACCESS_KEY_ID` with a policy that allows
+object reads and writes in that bucket only. The application uses that user,
+never the root account, so `S3_ACCESS_KEY_ID` must differ from
+`MINIO_ROOT_USER` (`minio-init` stops otherwise). An existing staging host whose
+`.env.staging` still reuses the root credentials for `S3_*` needs a new
+`S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` pair, then `minio-init` again and a
+recreated `app` container.
+
+The MinIO, `mc` and Mailpit images are pinned to release tags rather than
+`latest`. Set `MINIO_IMAGE`, `MINIO_MC_IMAGE` or `MAILPIT_IMAGE` in
+`.env.staging` to move to a newer release deliberately.
 
 Run database migrations (starting `app` also runs `migrate` first and waits
 for it to succeed, but running it explicitly shows the output):
@@ -99,7 +125,7 @@ The expected result of both checks is HTTP 200:
 
 ```bash
 curl -I http://127.0.0.1:3001/api/health
-curl -I https://events.dev.idliapps.com/api/health
+curl -I https://events.example.com/api/health
 ```
 
 PostgreSQL, Redis, and MinIO intentionally have no host ports. Mailpit's UI is
@@ -113,7 +139,7 @@ staging hostname to the loopback-only application port:
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name events.dev.idliapps.com;
+    server_name events.example.com;
 
     # ssl_certificate and ssl_certificate_key are managed by Certbot.
 
@@ -144,15 +170,17 @@ server {
 }
 ```
 
-The staging template sets `TRUSTED_PROXY_IP_HEADER="x-forwarded-for"`, and
-Yuyu uses the **first** entry of that header as the client address for rate
-limiting (`getClientIpFromHeaders` in `lib/rateLimit.ts`). Nginx must therefore
-overwrite the header with the address it saw (`$remote_addr`), not append to it
-with `$proxy_add_x_forwarded_for`: appending keeps any value the client sent
-first, so a client could choose its own rate-limit identity. Alternatively set
-`TRUSTED_PROXY_IP_HEADER="x-real-ip"` in `.env.staging`, which the block above
-also sets from `$remote_addr`. If a CDN sits in front of Nginx, use the header
-that the CDN overwrites (for example `cf-connecting-ip`) instead.
+The staging template sets `TRUSTED_PROXY_IP_HEADER="x-forwarded-for"` and
+`TRUSTED_PROXY_HOPS="1"`. Yuyu takes the client address for rate limiting from
+the **last** entry of that header, the one this Nginx wrote (`lib/clientIp.ts`).
+The block above overwrites the header with `$remote_addr`; appending with
+`$proxy_add_x_forwarded_for` is equally safe, because entries a client sent in
+front are ignored. `TRUSTED_PROXY_IP_HEADER="x-real-ip"` works as well, since
+the block sets it from `$remote_addr`. If a CDN or a second proxy sits in front
+of Nginx, follow
+[Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies):
+with the default settings every visitor would share the CDN's address. Nginx
+already answers `TRACE` with `405`.
 
 Without the `/api/ticket/` location, Nginx buffers the live ticket stream and an
 attendee's ticket only tears at its 15-second status check.

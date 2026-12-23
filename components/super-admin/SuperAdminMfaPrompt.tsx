@@ -9,11 +9,34 @@ import { Callout } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/field";
 import { verifySuperAdminMfa } from "@/app/actions/super-admin-mfa";
 
-export function SuperAdminMfaPrompt() {
+export function SuperAdminMfaPrompt({ enrolled = true }: { enrolled?: boolean }) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+
+  // No code can pass yet, so say what is missing and why it matters.
+  if (!enrolled) {
+    return (
+      <div className="mx-auto w-full max-w-[440px] py-10 sm:py-16">
+        <div className="flex flex-col gap-5 rounded-2xl border border-line bg-canvas p-6 shadow-raised sm:p-8">
+          <span aria-hidden className="flex size-12 items-center justify-center rounded-full bg-muted text-ink">
+            <ShieldCheck className="size-6" />
+          </span>
+          <div className="flex flex-col gap-2">
+            <h1 className="text-h1 text-ink">Set up an authenticator first</h1>
+            <p className="text-body-ui text-ink-secondary">The super-admin area asks for a code from an authenticator app, and this account does not have one yet.</p>
+          </div>
+          <Callout tone="warning" role="alert" title="This account is not protected yet.">
+            Until an authenticator is set up, anyone who can sign in to this account can add their own and open the super-admin area. Set one up now.
+          </Callout>
+          <Button asChild variant="primary" size="lg" fullWidth>
+            <Link href="/account/security">Open Account security</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-[440px] py-10 sm:py-16">

@@ -1,5 +1,6 @@
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { subscribeTicketCheckedIn, type TicketCheckInUnsubscribe } from "@/lib/ticketCheckInEvents";
+import { openTicketStream } from "@/lib/ticketStreamRegistry";
 import {
   emptyTicketResponse,
   findTicketCheckIn,
@@ -17,8 +18,6 @@ const HEARTBEAT_MS = 25_000;
 /** Bounded lifetime; EventSource reconnects and re-reads the current state. */
 const MAX_STREAM_MS = 10 * 60_000;
 const SUBSCRIBE_WAIT_MS = 2_000;
-/** Per-process ceiling on open ticket streams to bound memory and sockets. */
-const MAX_OPEN_STREAMS = 5_000;
 
 const SSE_HEADERS = {
   ...TICKET_STATE_BASE_HEADERS,
@@ -28,8 +27,6 @@ const SSE_HEADERS = {
   Connection: "keep-alive",
 } as const;
 
-let openStreams = 0;
-
 function frame(event: string, data: unknown) {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
@@ -38,12 +35,16 @@ function frame(event: string, data: unknown) {
  * Server-Sent Events for one ticket: an initial `state`, then a single
  * `checked-in` event when the attendee is admitted, then the stream closes.
  * The bearer token is used only for the initial lookup; subscriptions are
- * keyed by RSVP id.
+ * keyed by RSVP id. Open streams are bounded per ticket, per client address
+ * and per process (lib/ticketStreamRegistry.ts): a new stream replaces an
+ * older one of the same ticket, or of the busiest address when the process is
+ * full, and an address at its own maximum gets 429.
  */
 export async function GET(request: Request, context: { params: Promise<{ token: string }> }) {
   const token = parseTicketToken((await context.params).token);
   if (!token) return emptyTicketResponse(404);
-  if (!(await checkRateLimitById("ticketEvents", `ip:${getClientIpFromHeaders(request.headers)}`))) {
+  const clientAddress = getClientIpFromHeaders(request.headers);
+  if (!(await checkRateLimitById("ticketEvents", `ip:${clientAddress}`))) {
     return emptyTicketResponse(429);
   }
 
@@ -57,16 +58,17 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
     return new Response(body, { headers: SSE_HEADERS });
   }
 
-  if (openStreams >= MAX_OPEN_STREAMS) return emptyTicketResponse(503);
-
   const { rsvpId } = ticket;
   // Per-day events: only today's check-in ends the stream (another day's is not "now").
   const today = ticket.daily?.today.date ?? null;
   let cleanup = () => {};
+  // Take a slot before the stream exists; `cleanup` is the stream's close by
+  // the time the registry could call it.
+  const releaseSlot = openTicketStream(rsvpId, clientAddress, () => cleanup());
+  if (!releaseSlot) return emptyTicketResponse(429);
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      openStreams += 1;
       let closed = false;
       let initialSent = false;
       let pendingCheckedInAt: string | null = null;
@@ -77,7 +79,7 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
       const close = () => {
         if (closed) return;
         closed = true;
-        openStreams -= 1;
+        releaseSlot();
         clearInterval(heartbeat);
         clearTimeout(lifetime);
         request.signal.removeEventListener("abort", close);

@@ -72,6 +72,7 @@ covers and certificates are never rebranded.
 npm install
 docker compose up -d
 cp .env.example .env
+# Set AUTH_SECRET in .env to the output of: openssl rand -base64 32
 npm run db:migrate
 npm run dev
 ```

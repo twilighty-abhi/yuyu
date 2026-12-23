@@ -20,7 +20,7 @@ Yuyu must not be released until every item below is complete and recorded in the
 1. Configure the canonical production hostname. Set both `AUTH_URL` and `NEXT_PUBLIC_BASE_URL` to it (for example `https://events.example.com`); they must match exactly. Configure DNS, a valid TLS certificate, CDN/WAF origin routing, and the trusted proxy-IP header.
 2. If Google OAuth is enabled, register `https://events.example.com/api/auth/callback/google` (your hostname) as an authorized callback URL.
 3. Review and approve the pending Prisma migrations (see [Recent schema migrations](production-operations.md#recent-schema-migrations) and the [changelog](../CHANGELOG.md) upgrade notes); take a backup before applying them. For the first deploy over production `bf7a04d`, follow [Upgrading from production `bf7a04d`](#upgrading-from-production-bf7a04d).
-4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings.
+4. Run `node scripts/check-instance-secrets.mjs` with the production environment so `MFA_ENCRYPTION_KEY` is known to decrypt the settings saved in Super admin → Settings. The same run warns, without failing, when the `SUPER_ADMIN_EMAIL` account has no authenticator; enrol one in Account → Security before go-live.
 5. Run `npm ci`, `npm run production:check`, `npm run db:deploy`, `npm run db:verify`, `npm run storage:migrate`, `npm run lint`, `npx tsc --noEmit`, `npm run test:coverage`, and `npm run build` in staging.
 6. Exercise auth, organisation permissions, RSVP capacity, duplicate RSVP, upload rejection, email delivery, and offline-check-in sync in staging. Publish a draft event from the Overview checklist and confirm its public page, RSVP, and short link work at once, and that an open ticket tears on check-in through the production proxy without waiting for its 15-second status check.
 7. Build an immutable image with `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` supplied as a BuildKit secret, inject that same value at runtime, run the authenticated `/api/health/db` readiness probe, and verify the outbox scheduler.
@@ -37,7 +37,7 @@ When replacing the current hostname, update the two canonical URL variables, OAu
 - Define organiser data export approvals, account export/delete handling, retention periods, and a subprocessor register.
 - Run periodic restore drills, access reviews, dependency scans, load tests, and security tests.
 - Require high-risk organisers to enable authenticator MFA from `/account/security`; Google-based users must also be covered by the organisation's Google MFA policy. Super-admin access additionally requires a fresh TOTP step-up and cannot be used until application MFA is enrolled. Session revocation is available from the same page.
-- Set `TRUSTED_PROXY_IP_HEADER` to the one client-IP header your CDN overwrites; do not expose the application directly to the internet behind an arbitrary forwarded header.
+- Set `TRUSTED_PROXY_IP_HEADER` (and `TRUSTED_PROXY_HOPS` with `x-forwarded-for`) for the proxies in front of the application as described in [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies); do not expose the application directly to the internet. The edge must also set `Host`/`X-Forwarded-Host` itself and should refuse `TRACE`.
 - Preserve `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` across every container serving a release. Rotating it invalidates outstanding Server Action forms.
 
 ## Cover-image safety
@@ -117,10 +117,44 @@ build, the old build on the new schema, and a restore drill).
    refuses the first). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production
    the outbox refuses and deletes capability emails (verification, password
    reset, attendance confirmation and similar) whose links would be `http`.
-   Make sure `TRUSTED_PROXY_IP_HEADER` names the header your edge overwrites
+   Make sure `TRUSTED_PROXY_IP_HEADER` names the header your edge fills in
    (for example `cf-connecting-ip` behind Cloudflare); a wrong value puts
-   every user in one per-IP budget of 10 sign-ins a minute. Allow outbound
-   HTTPS on 443 and 8443 for organisation webhooks.
+   every user in one per-IP budget of 10 sign-ins a minute. With
+   `x-forwarded-for`, Yuyu now reads the entry `TRUSTED_PROXY_HOPS` places from
+   the right (default 1, the last entry) instead of the first: set it to the
+   number of proxies that append to the header. Server Actions are now refused
+   (`403`) from any origin other than `NEXT_PUBLIC_BASE_URL` or a host in
+   `ALLOWED_ACTION_ORIGINS`, so list any other hostname that serves the app.
+   After the deploy, run the forged-header check in
+   [Client address behind proxies](CONFIGURATION.md#client-address-behind-proxies):
+   eleven sign-in posts with a different forged `X-Forwarded-For` each must
+   still end in `429`. Allow outbound HTTPS on 443 and 8443 for organisation
+   webhooks.
+
+   **This release refuses to start on two settings that earlier releases
+   accepted.** Before the deploy window, run this release's
+   `npm run production:check` (from a checkout of the commit you deploy) with
+   the production environment, and fix everything it reports:
+   - **Database TLS.** A remote `DATABASE_URL` must end in
+     `sslmode=require&sslaccept=strict`; plain `sslmode=require` (the form
+     these docs used to recommend) and `sslmode=verify-full` are refused. If the
+     provider signs with its own certificate authority (Amazon RDS, Google
+     Cloud SQL and others), download its CA bundle, make it available to the
+     application and the migrator (Helm: `database.caSecret`; Docker: a
+     read-only bind mount) and add `&sslcert=/path/to/ca.pem`. Only if the
+     certificate cannot be verified at all, set
+     `DATABASE_TLS_ALLOW_UNVERIFIED=1`, knowing that the connection can then
+     be impersonated ([Database TLS](CONFIGURATION.md#database-tls)).
+   - **Secrets.** `AUTH_SECRET`, `CRON_SECRET`, `HEALTHCHECK_SECRET`,
+     `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` and `MFA_ENCRYPTION_KEY` must each be
+     an independent generated value (`openssl rand -base64 32`): a placeholder
+     from the templates, a predictable value, or one value used for two
+     secrets is refused. Rotating `AUTH_SECRET` signs everyone out and
+     invalidates recovery codes; a new `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`
+     needs a rebuild of the image; when the Server Actions key and the MFA key
+     are equal, change the Server Actions key and keep the MFA key, which
+     decrypts stored seeds and panel secrets. See
+     [Configuration](CONFIGURATION.md) for the full rules.
 4. **Database time zone.** Any server `TimeZone` works: raw SQL converts
    timestamps to UTC explicitly. `SHOW timezone;` is still worth knowing when
    reading rows by hand.
@@ -129,10 +163,14 @@ build, the old build on the new schema, and a restore drill).
    opens peak at about 1.4 GB. Keep the Helm default limit of 4 GiB.
 6. **Record the rollback point.** Note the running image tag. Then, on a
    trusted host with PostgreSQL client tools and the production
-   `DATABASE_URL` (which must use `sslmode=require`), run `npm run db:backup`.
+   `DATABASE_URL` (the production form, `sslmode=require&sslaccept=strict`), run `npm run db:backup`.
    Copy the `.dump` and its `.dump.json` sidecar off the host and write down
    the file name. Keep the backup until the new release has run for a while:
-   it is the full rollback path.
+   it is the full rollback path. With `sslaccept=strict` the backup tools run
+   with `PGSSLMODE=verify-full`: add `sslcert=` to the URL for a provider CA, or
+   use PostgreSQL client 16 or newer, which can use the system trust store
+   (`PGSSLROOTCERT=system`); older clients fail the backup otherwise
+   ([Database TLS](CONFIGURATION.md#database-tls)).
 7. **Read-only pre-checks.** With the production environment, run
    `node scripts/check-instance-secrets.mjs`. From a checkout of `bf7a04d`, run
    `npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma`
@@ -242,6 +280,21 @@ and mobile responses unchanged on the migrated schema. It ignores crew,
 team, judging and attendance-confirmation data (it counts crew against
 capacity and treats team events as individual events), and its outbox worker
 marks any queued email of the new kinds `FAILED`.
+
+A release that includes the MFA key-derivation change writes new authenticator
+seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
+image cannot read either, so an account that turned two-step verification on
+after that upgrade cannot pass the code step on the older image (and the
+super-admin step-up fails for it). Seeds stored earlier are left unchanged
+and keep working on both. Before an image-only rollback past that change,
+count the affected accounts:
+
+```sql
+SELECT count(*) FROM "User" WHERE "mfaSecretEncrypted" LIKE 'v2.%';
+```
+
+When it is not 0, roll forward instead, or accept that those users must set
+two-step verification up again after an operator clears it for them.
 
 **Restore the backup** once new-feature data exists. This discards
 everything written since the backup.
@@ -523,6 +576,47 @@ and its rollback note.
   show the built-in text again (the privacy page with its saved privacy
   settings) and the saved text is ignored. The columns can stay; rolling
   forward shows the saved text again.
+
+### `20270103000500_outbox_organisation`
+
+- **What it adds.** Nullable `OutboxMessage.organisationId` and two indexes
+  (`organisationId`; `status, kind, createdAt`), the new `DeliveryTurn` table
+  (when the email and webhook queues last served each organisation) and
+  `RSVP.guestSelfSignUp` (`NOT NULL DEFAULT false`, no rewrite). The new
+  release records the organisation on every queued email and takes turns
+  between organisations when sending. Rows queued before the migration keep
+  NULL and are sent as one group, as before. Existing registrations keep
+  `guestSelfSignUp = false`. No enum changes.
+- **Locks.** Brief ACCESS EXCLUSIVE locks on `OutboxMessage` and `RSVP`
+  (registration and check-in wait for the `RSVP` one until commit; nothing
+  is rewritten); the two index builds block queueing new email until they
+  finish (normally instant; see
+  [production operations](production-operations.md) for pre-building them
+  concurrently on a large backlog). Run it outside doors-open hours.
+- **Rollback.** The previous release never selects the new columns or the
+  table, so an image-only rollback keeps working and sends in its old order.
+  Guest confirmations deferred by the new release keep their later
+  `availableAt` and are sent then. The columns, indexes and table can stay.
+- **Optional backfill.** Pending rows queued before the deploy share one
+  group. To restore their per-organisation order, run after the deploy:
+
+  ```sql
+  UPDATE "OutboxMessage" m SET "organisationId" = COALESCE(e."organisationId", s."organisationId")
+  FROM "RSVP" r LEFT JOIN "Event" e ON e."id" = r."eventId"
+    LEFT JOIN "EventInstance" i ON i."id" = r."eventInstanceId" LEFT JOIN "EventSeries" s ON s."id" = i."eventSeriesId"
+  WHERE m."status" = 'PENDING' AND m."organisationId" IS NULL AND r."checkInToken" = m."payload"->>'checkInToken';
+  ```
+
+### `20270103000600_broadcast_idempotency`
+
+- **What it adds.** Nullable `EventBroadcast.idempotencyKey` with a unique
+  index on (`eventId`, `createdByUserId`, `idempotencyKey`). No enum changes;
+  existing broadcasts keep NULL.
+- **Locks.** Brief ACCESS EXCLUSIVE lock on `EventBroadcast` and one index
+  build over it.
+- **Rollback.** The previous release never sets or reads the key, so an
+  image-only rollback keeps working (without double-send protection). The
+  column can stay.
 
 ### `20270103000700_org_invite_token_hash`
 

@@ -5,8 +5,8 @@ import { headers } from "next/headers";
 import {
   checkRateLimitById,
   checkPassManageLinkRateLimit,
-  checkRegistrationRateLimit,
   getClientIpFromHeaders,
+  registrationRateLimit,
   recordRateLimitHit,
   type Bucket,
 } from "@/lib/rateLimit";
@@ -29,10 +29,14 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
   return checks.some((allowed) => !allowed);
 }
 
-/** Public sign-up limits for a Server Action: `rsvpIp` per client address and `rsvpEmail` per email. */
-export async function isRegistrationRateLimited(email?: string | null) {
-  const ip = getClientIpFromHeaders(await headers());
-  return !(await checkRegistrationRateLimit(ip, email));
+/**
+ * Public sign-up limits for a Server Action: `rsvpIp` per client address,
+ * `rsvpEmail` per mailbox and the daily `rsvpIpDaily` cap. False when
+ * allowed, otherwise the message to show (the daily cap says it lasts the day).
+ */
+export async function isRegistrationRateLimited(email?: string | null): Promise<string | false> {
+  const limit = await registrationRateLimit(getClientIpFromHeaders(await headers()), email);
+  return limit.ok ? false : limit.message;
 }
 
 /** Event-group manage-link emails: `passManageLinkIp` per client address and `passManageLinkEmail` per email. */
@@ -90,4 +94,28 @@ export async function checkSignInRateLimit(
   const accountKey = await recordRateLimitHit("signInAccount", `subject:${account}`);
   if (!accountKey) return refused;
   return { limited: accountKey.count > accountKey.max, accountLimitTripped: accountKey.count === accountKey.max + 1 };
+}
+
+/**
+ * Charges `weight` more units of a per-user limit (the same key as
+ * `isUserRateLimited`) in one atomic step, for requests that carry many items
+ * (offline check-in sync). Returns how many of those units still fit in the
+ * caller's allowance, from 0 to `weight`; 0 when nothing could be recorded.
+ */
+export async function chargeUserRateLimit(bucket: Bucket, userId: string, weight: number): Promise<number> {
+  if (weight <= 0) return 0;
+  const hit = await recordRateLimitHit(bucket, `user:${fingerprint(userId)}`, weight);
+  if (!hit) return 0;
+  return Math.max(0, Math.min(weight, hit.max - (hit.count - weight)));
+}
+
+/**
+ * Event-group bookings per client address, weighted by the registrations a
+ * booking asks for (`groupBookingPlacesIp`), on top of the per-request
+ * `rsvpIp`/`rsvpEmail` limits. Returns true when limited.
+ */
+export async function isGroupBookingRateLimited(registrations: number) {
+  const ip = getClientIpFromHeaders(await headers());
+  const hit = await recordRateLimitHit("groupBookingPlacesIp", `ip:${ip}`, registrations);
+  return !hit || hit.count > hit.max;
 }

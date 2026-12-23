@@ -1,5 +1,6 @@
 import type { BroadcastAttendanceFilter, RsvpStatus } from "@prisma/client";
 import { safeTimeZone } from "@/lib/timeZone";
+import { emailSafePersonName } from "@/lib/email/personName";
 
 /**
  * Shared (server and browser) helpers for organiser email broadcasts.
@@ -57,9 +58,9 @@ export const BROADCAST_ATTENDANCE_OPTIONS: ReadonlyArray<{ value: BroadcastAtten
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z]+)\s*\}\}/g;
 
+/** The attendee's name when it reads like one, otherwise the neutral "there" (lib/email/personName.ts). */
 function cleanName(value?: string | null) {
-  const trimmed = value?.replace(CONTROL_CHARACTERS, "").trim().slice(0, 200);
-  return trimmed || "there";
+  return emailSafePersonName(value?.replace(CONTROL_CHARACTERS, "")) ?? "there";
 }
 
 function resolveValues(variables: BroadcastVariables): Record<string, string> {
@@ -117,8 +118,10 @@ function decodeEntities(value: string) {
 export function broadcastHtmlToText(html: string): string {
   const text = html
     .replace(/\r\n?/g, "\n")
-    .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_match, href: string, inner: string) => {
-      const label = inner.replace(/<[^>]+>/g, "").trim();
+    // `[^<>]` rather than `[^>]`: a run of unclosed "<" must not make each
+    // pattern rescan the rest of the body (quadratic time on 20,000 "<").
+    .replace(/<a\b[^<>]*href="([^"]*)"[^<>]*>([\s\S]*?)<\/a>/gi, (_match, href: string, inner: string) => {
+      const label = inner.replace(/<[^<>]*>/g, "").trim();
       // Label and URL stay encoded here: the whole text is decoded once below,
       // and decoding twice would turn an escaped "&amp;lt;" into "<".
       return label && decodeEntities(label) !== decodeEntities(href) ? `${label} (${href})` : href;
@@ -127,7 +130,7 @@ export function broadcastHtmlToText(html: string): string {
     .replace(/<\/li>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|h2|h3|ul|ol|blockquote)>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "");
+    .replace(/<[^<>]*>/g, "");
   return decodeEntities(text)
     .split("\n")
     .map((line) => line.replace(/[ \t]+/g, " ").trim())

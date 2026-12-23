@@ -31,6 +31,8 @@ import { NoPermission } from "./shared";
 import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
 import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
+import { EventFormFunnelCard } from "@/components/analytics/FormFunnelCard";
+import { EventFieldDropOffCard } from "@/components/analytics/FieldDropOffCard";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
 export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -161,6 +163,8 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
         </>
       )}
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
+      <EventFormFunnelCard eventId={event.id} now={now} />
+      <EventFieldDropOffCard eventId={event.id} now={now} />
     </div>
   );
 }

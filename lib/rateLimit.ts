@@ -48,6 +48,7 @@ export type Bucket =
   | "apiWrite"
   | "dataExport"
   | "orgAnalyticsExport"
+  | "orgAnalyticsView"
   | "pageView"
   | "ticketStatus"
   | "ticketEvents"
@@ -164,6 +165,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
+  // Organisation analytics page loads per signed-in owner/admin. Generous for
+  // normal clicking through tabs and filters; past it the page shows a "slow
+  // down" notice instead of running its queries.
+  orgAnalyticsView: { max: 120, windowMs: 60_000 },
   // Page visit beacons (POST /api/visits) per client address. Generous, as
   // a venue or office shares one address; past it views are simply not counted.
   pageView: { max: 120, windowMs: 60_000 },

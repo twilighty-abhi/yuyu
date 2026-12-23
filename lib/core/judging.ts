@@ -1960,7 +1960,9 @@ async function submittedReviewScores(client: Prisma.TransactionClient, eventId: 
  * them, and follow memberships, grants and registrations that no judging
  * write touches), with a digest of both for the cache key.
  */
-export async function judgingPanel(ctx: JudgingOrganiserContext, eventId: string): Promise<{ eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys>; digest: string }> {
+export type JudgingPanel = { organisationId: string; eventId: string; eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys>; digest: string };
+
+export async function judgingPanel(ctx: JudgingOrganiserContext, eventId: string): Promise<JudgingPanel> {
   const eligible = await listEligibleJudges(ctx);
   const conflicts = await conflictKeysFor(prisma, eventId, eligible.map((judge) => judge.userId));
   const digest = judgingKeyDigest([
@@ -1972,7 +1974,16 @@ export async function judgingPanel(ctx: JudgingOrganiserContext, eventId: string
       [...(keys.emailOnlySince ?? new Map<string, Date>())].map(([entrant, since]) => [entrant, since.getTime()]).sort(),
     ]),
   ]);
-  return { eligible, conflicts, digest };
+  return { organisationId: ctx.organisationId, eventId, eligible, conflicts, digest };
+}
+
+/**
+ * The panel a caller already read in this request (the Judging tab reads it
+ * once for all its loaders), or a fresh one. A panel of another event or
+ * organisation is never used.
+ */
+export function judgingPanelFor(ctx: JudgingOrganiserContext, eventId: string, given?: JudgingPanel | null): Promise<JudgingPanel> {
+  return given && given.eventId === eventId && given.organisationId === ctx.organisationId ? Promise.resolve(given) : judgingPanel(ctx, eventId);
 }
 
 type JudgingResultsEvent = Pick<JudgingEvent, "id" | "judgingStatus" | "resultsPublishedAt">;
@@ -2043,10 +2054,10 @@ async function computeJudgingResults(
  * organisation and event are checked here on every call, before the cache.
  * The result is shared between requests: never mutate it.
  */
-export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization; fresh?: boolean } = {}): Promise<JudgingResultsDto | null> {
+export async function loadJudgingResults(ctx: JudgingOrganiserContext, options: { method?: ScoreNormalization; fresh?: boolean; panel?: JudgingPanel | null } = {}): Promise<JudgingResultsDto | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { ...judgingEventSelect, scoreNormalization: true } });
   if (!event) return null;
-  const panel = await judgingPanel(ctx, event.id);
+  const panel = await judgingPanelFor(ctx, event.id, options.panel);
   // The saved method ranks, unless the caller names one (the Results CSV
   // passes the method the organiser's table is showing).
   const method = options.method ?? event.scoreNormalization;
@@ -2080,10 +2091,10 @@ export type JudgingResultsPageDto = NumberedPage<ResultRowDto> & {
  * project first, so a rank (and a tie) is the same on every page and in
  * every search; a search only filters which ranked rows are shown.
  */
-export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input: unknown = {}): Promise<JudgingResultsPageDto | null> {
+export async function loadJudgingResultsPage(ctx: JudgingOrganiserContext, input: unknown = {}, options: { panel?: JudgingPanel | null } = {}): Promise<JudgingResultsPageDto | null> {
   const parsed = judgingResultsQuerySchema.safeParse(input);
   if (!parsed.success) return null;
-  const results = await loadJudgingResults(ctx);
+  const results = await loadJudgingResults(ctx, { panel: options.panel });
   if (!results) return null;
   const { query, page, scored } = parsed.data;
   const matching = results.rows.filter((row) => matchesScoreFilter(row, scored) && (!query || matchesProjectQuery(row, query)));
@@ -2141,10 +2152,10 @@ function countBy(rows: Array<{ judgeUserId: string; _count: { _all: number } }>)
  * SUBMITTED project, and not such an entrant's. Organisers show "not judging
  * yet" (visible null) until they review, score, or are assigned.
  */
-export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<JudgeProgressRowDto[] | null> {
+export async function loadJudgeProgress(ctx: JudgingOrganiserContext, options: { panel?: JudgingPanel | null } = {}): Promise<JudgeProgressRowDto[] | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { id: true, judgesSeeAll: true } });
   if (!event) return null;
-  const panel = await judgingPanel(ctx, event.id);
+  const panel = await judgingPanelFor(ctx, event.id, options.panel);
   return cachedJudgingAggregate({ kind: "judges", eventId: event.id, key: judgingKeyDigest([event.judgesSeeAll, panel.digest]), compute: () => computeJudgeProgress(event, panel) });
 }
 

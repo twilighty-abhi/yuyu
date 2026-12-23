@@ -163,11 +163,19 @@ export async function judgingDataStamp(eventId: string): Promise<{ stamp: string
   return { stamp: `${row?.submissions ?? "-"}/${row?.teams ?? "-"}`, projects: Number.parseInt(row?.submissions ?? "0", 10) || 0 };
 }
 
-/** Freeze the value and its direct members, so a caller that tries to change a shared value fails loudly. */
+/**
+ * Deep-freeze the plain objects and arrays of a shared value (rows, their
+ * averages, lists), so a caller that tries to change it fails loudly instead
+ * of changing other requests' data. Maps, Sets and Dates are left as they are.
+ */
 function freezeShared<T>(value: T): T {
-  if (value && typeof value === "object") {
-    for (const member of Object.values(value)) if (member && typeof member === "object") Object.freeze(member);
-    Object.freeze(value);
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (!item || typeof item !== "object" || Object.isFrozen(item)) continue;
+    if (!Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype) continue;
+    Object.freeze(item);
+    for (const member of Object.values(item)) if (member && typeof member === "object") stack.push(member);
   }
   return value;
 }
@@ -184,12 +192,14 @@ export async function cachedJudgingAggregate<T>(params: { kind: string; eventId:
   let version: string;
   let stamp: string;
   try {
-    let projects: number;
-    [version, { stamp, projects }] = await Promise.all([versionStore().read(params.eventId), judgingDataStamp(params.eventId)]);
-    if (projects < current.minProjects) {
+    // The stamp first: a small event never touches Redis (nor waits on it while it is down).
+    const read = await judgingDataStamp(params.eventId);
+    if (read.projects < current.minProjects) {
       current.stats.bypassed += 1;
       return params.compute();
     }
+    stamp = read.stamp;
+    version = await versionStore().read(params.eventId);
   } catch {
     current.stats.bypassed += 1;
     return params.compute();

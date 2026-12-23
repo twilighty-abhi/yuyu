@@ -4,7 +4,7 @@ import { EventPermission, JudgingStatus, Prisma, SubmissionStatus } from "@prism
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isOrgAdmin } from "@/lib/permissions";
-import { conflictKeysFor, judgeWorkOnSubmitted, judgingPanel, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingResult } from "@/lib/core/judging";
+import { conflictKeysFor, judgeWorkOnSubmitted, judgingPanelFor, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingPanel, type JudgingResult } from "@/lib/core/judging";
 import { cachedJudgingAggregate, invalidateJudgingAggregates, judgingKeyDigest } from "@/lib/judgingCache";
 import { entrantDisplayName } from "@/lib/judgingDto";
 import { judgeWeightedPercent } from "@/lib/judgingScore";
@@ -621,10 +621,10 @@ async function computeProgressBase(event: OpsEvent, panel: { eligible: EligibleJ
  * The organisation and event are checked on every call, before the cache;
  * stale reviews are picked against `now` per request.
  */
-async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Promise<ProgressModel | null> {
+async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date, given?: JudgingPanel | null): Promise<ProgressModel | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: opsEventSelect });
   if (!event) return null;
-  const panel = await judgingPanel(ctx, event.id);
+  const panel = await judgingPanelFor(ctx, event.id, given);
   const base = await cachedJudgingAggregate({
     kind: "progress",
     eventId: event.id,
@@ -642,8 +642,8 @@ async function buildProgressModel(ctx: JudgingOrganiserContext, now: Date): Prom
 }
 
 /** The Progress tab: the summary and the first page of every list. Null when the event is gone. */
-export async function loadJudgingProgress(ctx: JudgingOrganiserContext, now: Date = new Date()): Promise<JudgingProgressDto | null> {
-  const model = await buildProgressModel(ctx, now);
+export async function loadJudgingProgress(ctx: JudgingOrganiserContext, now: Date = new Date(), options: { panel?: JudgingPanel | null } = {}): Promise<JudgingProgressDto | null> {
+  const model = await buildProgressModel(ctx, now, options.panel);
   if (!model) return null;
   return {
     summary: model.summary,

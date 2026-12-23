@@ -3,17 +3,21 @@ import "server-only";
 import type { EventStatus, JudgingStatus, ScoreNormalization, SubmissionStatus } from "@prisma/client";
 import {
   countResultsAnnouncementRecipients,
+  judgingPanel,
   listSubmissionsForOrganiser,
   loadJudgeProgress,
   loadJudgingResultsPage,
   loadJudgingSetup,
   type AwardCandidateDto,
+  type EligibleJudgeDto,
   type JudgeProgressRowDto,
+  type JudgingPanel,
   type JudgingResultsPageDto,
   type OrganiserSubmissionsPage,
   type ResultRowDto,
 } from "@/lib/core/judging";
 import { countUnsubmittedEntrants, type UnsubmittedEntrantsPage } from "@/lib/core/judgingEntrants";
+import { loadJudgingProgress, type JudgingProgressDto } from "@/lib/core/judgingOps";
 import type { JudgingOrganiserContext } from "@/lib/judgingAccess";
 import type { ResultsScoreFilter } from "@/lib/judgingOrganiserPaging";
 import { prisma } from "@/lib/db";
@@ -297,14 +301,14 @@ export function toDashboardResultsPage(page: JudgingResultsPageDto): JudgingDash
  * submissions and of the ranked table, per-status counts and per-judge
  * progress from aggregates. Null without permission or when the event is gone.
  */
-export async function loadJudgingDashboard(ctx: EventDashboardContext): Promise<JudgingDashboardData | null> {
+export async function loadJudgingDashboard(ctx: EventDashboardContext, panel?: JudgingPanel | null): Promise<JudgingDashboardData | null> {
   const organiser = judgingOrganiserContext(ctx);
   if (!organiser) return null;
   const [setup, submissions, judges, results, unsubmittedCount] = await Promise.all([
     loadJudgingSetup(organiser),
     listSubmissionsForOrganiser(organiser),
-    loadJudgeProgress(organiser),
-    loadJudgingResultsPage(organiser),
+    loadJudgeProgress(organiser, { panel }),
+    loadJudgingResultsPage(organiser, {}, { panel }),
     countUnsubmittedEntrants(organiser),
   ]);
   if (!setup || !judges || !results) return null;
@@ -327,4 +331,23 @@ export async function loadJudgingDashboard(ctx: EventDashboardContext): Promise<
     resultsUrl: `${ctx.origin}${resultsPath(ctx.organisation.slug, ctx.event.slug)}`,
     announcementRecipients: announcementRecipients ?? 0,
   };
+}
+
+export type JudgingTabData = {
+  data: JudgingDashboardData | null;
+  /** Judging → Progress and who can be picked for automatic assignment. */
+  progress: { data: JudgingProgressDto; judges: EligibleJudgeDto[] } | null;
+};
+
+/**
+ * Everything the organiser Judging tab renders on the server. The judges and
+ * their conflicts of interest are read once here and shared by the ranking,
+ * Progress and Judges loaders (each still checks the event and organisation).
+ */
+export async function loadJudgingTab(ctx: EventDashboardContext): Promise<JudgingTabData> {
+  const organiser = judgingOrganiserContext(ctx);
+  if (!organiser) return { data: null, progress: null };
+  const panel = await judgingPanel(organiser, ctx.event.id);
+  const [data, progress] = await Promise.all([loadJudgingDashboard(ctx, panel), loadJudgingProgress(organiser, ctx.now, { panel })]);
+  return { data, progress: progress ? { data: progress, judges: panel.eligible } : null };
 }

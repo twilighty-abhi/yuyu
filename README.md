@@ -40,6 +40,9 @@ advertising trackers.
 - Event websites with programme tracks, speakers, venues, sponsors, FAQs, and resources
 - Event emails with five designs, a review step, and a five-second undo before a broadcast sends
 - Feedback forms, response reporting with CSV export, certificates built from text and image layers on your own artwork, and a post-event PDF report
+- Event analytics: a sign-up funnel, arrivals at the door, check-in list progress, attendance replies against turnout, team counts and choice-answer counts (typed answers are never shown), plus how each date of a series went
+- Organisation analytics for owners and admins: turnout, feedback and returning guests across all events in a period, a sortable table of every event, and a CSV download
+- Cookieless page visit counts for event pages: daily views and visitors, the sites and campaign links that sent them, and sign-ups during a visit, with no cookies or stored visitor data and Do Not Track respected (the super-admin can turn it off)
 - An account area with your registrations and certificates, your organisations (including leaving one), security settings, and a personal data export
 - Team registration for hackathons and competitions (teams count as one place, join links, a team page, and *looking for a team* matching), with project submissions, rubric judging by invited judges, automatic judge assignment, awards, a public results page and a searchable project gallery
 - An event crew list with crew tickets that never take a guest's place, a crew sign-up link, food preferences for catering, and an optional Crew section on the event page
@@ -48,7 +51,7 @@ advertising trackers.
 - Recurring event series, organisation roles, event collaborators (including judges), tenant-bound API clients, and signed organisation webhooks
 - An in-app help centre at `/help` with search, screenshots and Help links from dashboard screens
 - A mobile API (`/api/mobile/v1`) for the Yuyu Android and iOS apps: sign-in, your tickets and team, discovery and registration, organiser day-of work such as check-in, guest and team approval and the live programme, and a judge's scoring workspace
-- A separate super-admin area with MFA step-up, instance settings that apply on every replica without a restart (SMTP with a test email, Google SSO, backup posture), and read-only insights on activity, email, and security
+- A separate super-admin area with MFA step-up, instance settings that apply on every replica without a restart (SMTP with a test email, Google SSO, backup posture), and read-only insights on activity, feature adoption, email, and security
 - An optional operational alerts webhook (Mattermost or Slack-compatible) for server errors, sign-in and email failures, browser crashes, and restarts, with redacted text
 - Security-conscious operations: private object storage, CSP nonces, rate limiting, audit events, outbox email, and readiness checks
 - Light and dark modes, accessible defaults, and organiser colours on every event page
@@ -172,7 +175,7 @@ the contributing guide):
 - [Suggest an idea or ask a question](https://github.com/twilighty-abhi/yuyu/discussions)
 - [Contributing guide](CONTRIBUTING.md)
 
-Please report security issues privately rather than in a public issue (see the contributing guide).
+Please report security issues privately to the maintainers, never in a public issue, discussion or pull request (see the [contributing guide](CONTRIBUTING.md#security-issues)).
 
 ## License
 

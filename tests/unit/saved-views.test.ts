@@ -1,3 +1,4 @@
+import { GROUP_ANSWER_PATTERN } from "@/lib/attendeeListQuery";
 import { describe, expect, it } from "vitest";
 import {
   SAVED_VIEW_SURFACES,
@@ -73,6 +74,16 @@ describe("saved view params", () => {
     expect(sameViewParams("GUESTS_PEOPLE", { status: "waitlist" }, {})).toBe(false);
     expect(viewParam({}, "q")).toBe("");
     expect(viewParam({}, "status")).toBe("all");
+  });
+
+  it("defaults free-form params to empty, never to a value the list would send as a filter", () => {
+    // Regression: the group-answer filter defaulted to "all", which matched no
+    // option (a blank dropdown) and was refused by loadAttendeesPage ("Invalid input.").
+    expect(viewParam({}, "answer")).toBe("");
+    expect(viewParam({}, "day")).toBe("");
+    expect(GROUP_ANSWER_PATTERN.test(viewParam({}, "answer"))).toBe(false);
+    expect(viewParam({ answer: "field_1|Vegan" }, "answer")).toBe("field_1|Vegan");
+    for (const key of ["status", "kind", "team", "attendance"]) expect(viewParam({}, key)).toBe("all");
   });
 
   it("validates names: trimmed, 1 to 60 characters, no control characters", () => {

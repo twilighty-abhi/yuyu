@@ -30,9 +30,11 @@ import {
   parsePrivacyContactEmail,
 } from "@/lib/privacyPolicy";
 import { invalidatePrivacyPolicy } from "@/lib/privacySettings";
+import { invalidatePageAnalyticsCache } from "@/lib/pageAnalytics/record";
 import type { ActionResult } from "./org";
 
 const signupSettingSchema = z.object({ allowNewUserSignups: z.boolean() });
+const pageAnalyticsSettingSchema = z.object({ pageAnalyticsEnabled: z.boolean() }).strict();
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().transform((value) => value || undefined);
 const optionalNumber = (min: number, max: number) => z.preprocess(
@@ -80,6 +82,34 @@ export async function setNewUserRegistrationEnabled(input: unknown): Promise<Act
   });
   revalidatePath("/login");
   revalidatePath("/super-admin/auth");
+  return { ok: true };
+}
+
+/**
+ * Super admin → Settings → "Count page visits" (docs/FEATURES.md, "Page
+ * visits"). Turning it off stops counting at once on this server and within
+ * 30 seconds on the others; counts already made stay.
+ */
+export async function setPageAnalyticsEnabled(input: unknown): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: "Too many requests. Try again shortly." };
+  const parsed = pageAnalyticsSettingSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid page visit setting." };
+
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, pageAnalyticsEnabled: parsed.data.pageAnalyticsEnabled },
+    update: { pageAnalyticsEnabled: parsed.data.pageAnalyticsEnabled },
+  });
+  invalidatePageAnalyticsCache();
+  await recordAuditEvent({
+    action: "PAGE_ANALYTICS_SETTING_UPDATED",
+    actorUserId: session.user.id,
+    targetType: "InstanceSetting",
+    targetId: INSTANCE_SETTINGS_ID,
+    metadata: { pageAnalyticsEnabled: parsed.data.pageAnalyticsEnabled },
+  });
+  revalidatePath("/super-admin/settings");
   return { ok: true };
 }
 

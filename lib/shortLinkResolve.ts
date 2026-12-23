@@ -1,15 +1,18 @@
 import "server-only";
 
 import { cache } from "react";
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { EventStatus } from "@prisma/client";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { groupPagePath } from "@/lib/passPaths";
 import { isShortCodeShape } from "@/lib/shortLink";
+import { recordShortLinkVisit } from "@/lib/pageAnalytics/record";
 
 /** Where a live short code points: an event page or an event group page. */
 export type ShortLinkTarget =
-  | { kind: "event"; orgSlug: string; eventSlug: string }
+  | { kind: "event"; eventId: string; orgSlug: string; eventSlug: string }
   | { kind: "group"; orgSlug: string; groupSlug: string };
 
 /**
@@ -34,6 +37,7 @@ export async function resolveShortLinkTarget(code: string): Promise<ShortLinkTar
   const event = await prisma.event.findUnique({
     where: { shortCode: code },
     select: {
+      id: true,
       slug: true,
       status: true,
       organisation: { select: { slug: true } },
@@ -42,7 +46,7 @@ export async function resolveShortLinkTarget(code: string): Promise<ShortLinkTar
   });
   if (event) {
     if (event.status !== EventStatus.PUBLISHED || event.page?.isPublished !== true) return null;
-    return { kind: "event", orgSlug: event.organisation.slug, eventSlug: event.slug };
+    return { kind: "event", eventId: event.id, orgSlug: event.organisation.slug, eventSlug: event.slug };
   }
   const group = await prisma.eventGroup.findUnique({
     where: { shortCode: code },
@@ -52,11 +56,14 @@ export async function resolveShortLinkTarget(code: string): Promise<ShortLinkTar
   return { kind: "group", orgSlug: group.organisation.slug, groupSlug: group.slug };
 }
 
+function targetPath(target: ShortLinkTarget): string {
+  return target.kind === "event" ? `/${target.orgSlug}/${target.eventSlug}` : groupPagePath(target.orgSlug, target.groupSlug);
+}
+
 /** The canonical public path for a short code (event or event group page), or null as above. */
 export async function resolveShortCode(code: string): Promise<string | null> {
   const target = await resolveShortLinkTarget(code);
-  if (!target) return null;
-  return target.kind === "event" ? `/${target.orgSlug}/${target.eventSlug}` : groupPagePath(target.orgSlug, target.groupSlug);
+  return target ? targetPath(target) : null;
 }
 
 /**
@@ -68,5 +75,13 @@ export async function resolveShortCode(code: string): Promise<string | null> {
 export const resolveShortLinkSegment = cache(async (segment: string): Promise<string | null> => {
   if (!isShortCodeShape(segment)) return null;
   if (await isActionRateLimited("shortLink")) return null;
-  return resolveShortCode(segment);
+  const target = await resolveShortLinkTarget(segment);
+  if (!target) return null;
+  // Page visits (docs/FEATURES.md): count a visit through an event's short
+  // link after the redirect is sent. Best effort, once per request (memoised).
+  if (target.kind === "event") {
+    const requestHeaders = await headers();
+    after(() => recordShortLinkVisit(target.eventId, requestHeaders));
+  }
+  return targetPath(target);
 });

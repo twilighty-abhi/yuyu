@@ -260,6 +260,8 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
 
 ## Privacy operations
 
+- Page visit counts ([Features](FEATURES.md), "Page visits") need nothing to run: the request path adds to Redis keys under `yuyu:pa:` (counters and HyperLogLogs expire after 3 days, the daily salt after 2), and every scheduler pass moves them into `EventPageDailyStat` and `EventTrafficSource`. If the scheduler stops for more than 3 days, the uncounted visits of that time are lost; nothing else is affected. Turn counting off in Super admin → Settings → **Page visits**; already-counted totals stay until their events are deleted.
+
 - Collect only fields necessary for each event and document the purpose/retention period.
 - Users can download their own data from `/account/registrations` (`GET /api/exports/account`, audited as `ACCOUNT_DATA_EXPORTED`). Fulfil other access, correction, and deletion requests through audited administrator workflows.
 - Purge expired verification tokens, old offline rosters, unused assets, and guest registration data according to the published retention policy.

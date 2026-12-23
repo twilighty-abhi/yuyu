@@ -285,6 +285,12 @@ team, judging and attendance-confirmation data (it counts crew against
 capacity and treats team events as individual events), and its outbox worker
 marks any queued email of the new kinds `FAILED`.
 
+Page visit counting adds the tables `EventPageDailyStat` and
+`EventTrafficSource` and the column `InstanceSetting.pageAnalyticsEnabled`, but no
+enum values. An older image ignores all three, so an image-only rollback past
+it is safe; the counts made in the meantime stay in the tables, and visits
+are not counted while the older image runs.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on

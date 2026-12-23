@@ -572,6 +572,8 @@ model Event {
   checkInLists        CheckInList[]
   savedViews          SavedView[]
   attendanceChecks    AttendanceCheck[]
+  pageDailyStats      EventPageDailyStat[]
+  trafficSources      EventTrafficSource[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
   dayCheckIns         RsvpDayCheckIn[]
@@ -1923,6 +1925,9 @@ model InstanceSetting {
   termsBody                   String?
   /// When the terms body was last saved as a change; shown as its date.
   termsUpdatedAt              DateTime?
+  /// Count visits to public event pages without cookies (lib/pageAnalytics).
+  /// On by default; turning it off stops counting at once and keeps what was counted.
+  pageAnalyticsEnabled        Boolean   @default(true)
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2035,4 +2040,47 @@ model SavedView {
   @@index([eventId, surface])
   @@index([userId])
   @@index([organisationId])
+}
+
+/// Visits to one event's public pages on one UTC day (docs/FEATURES.md,
+/// "Page visits"). Counted without cookies and without storing anything about
+/// a visitor: the request path adds to Redis counters, and the scheduler adds
+/// them here (lib/pageAnalytics/flush.ts). CHECK constraints keep every count
+/// at zero or more.
+model EventPageDailyStat {
+  eventId         String
+  day             DateTime @db.Date
+  views           Int      @default(0)
+  /// Distinct visitors that day: a HyperLogLog estimate over hashes salted
+  /// with a random value that changes daily and is never stored here.
+  visitors        Int      @default(0)
+  /// Views from phones (by user agent).
+  mobileViews     Int      @default(0)
+  /// Visits through the event's short link.
+  shortLinkVisits Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day])
+}
+
+/// Where an event's visits and registrations came from on one UTC day: the
+/// referring site (host name only) or the link's utm_source, utm_medium and
+/// utm_campaign. An empty source is a direct visit. Values are lowercased and
+/// limited to [a-z0-9._-], at most 64 characters (CHECK constraints); past 50
+/// sources a day, further ones are added to "other".
+model EventTrafficSource {
+  eventId       String
+  day           DateTime @db.Date
+  source        String
+  medium        String   @default("")
+  campaign      String   @default("")
+  /// Entry views: the first page of a visit, not moves between the event's pages.
+  views         Int      @default(0)
+  /// Registrations made in a visit that arrived this way.
+  registrations Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day, source, medium, campaign])
 }

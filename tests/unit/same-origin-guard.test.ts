@@ -202,6 +202,8 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/feedback/certificate/claim/route.ts": "guarded",
     // Anonymous browser crash reports; always an empty 204, so only the origin check applies.
     "app/api/client-errors/route.ts": "same-origin",
+    // Anonymous page visit counts; always an empty 204, no cookie read or set.
+    "app/api/visits/route.ts": "same-origin",
     // Auth.js verifies its own CSRF token on every POST.
     "app/api/auth/[...nextauth]/route.ts": "authjs",
     // Scheduler endpoint: CRON_SECRET bearer, no cookie.

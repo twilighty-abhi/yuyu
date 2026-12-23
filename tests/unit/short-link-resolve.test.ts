@@ -5,15 +5,21 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   groupFindUnique: vi.fn(),
   rateLimited: vi.fn(),
+  recordShortLinkVisit: vi.fn(),
+  after: vi.fn((task: () => unknown) => task()),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.findUnique }, eventGroup: { findUnique: mocks.groupFindUnique } } }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
+vi.mock("@/lib/pageAnalytics/record", () => ({ recordShortLinkVisit: mocks.recordShortLinkVisit }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": "test" }) }));
+vi.mock("next/server", () => ({ after: mocks.after }));
 
 import { resolveShortCode, resolveShortLinkSegment, resolveShortLinkTarget } from "@/lib/shortLinkResolve";
 
 function event(overrides: Partial<{ status: EventStatus; page: { isPublished: boolean } | null }> = {}) {
   return {
+    id: "event_1",
     slug: "spring-meetup",
     status: EventStatus.PUBLISHED,
     organisation: { slug: "trivandrum-devs" },
@@ -35,6 +41,7 @@ describe("resolveShortCode", () => {
     expect(mocks.findUnique).toHaveBeenCalledWith({
       where: { shortCode: "aB3x9Kq" },
       select: {
+        id: true,
         slug: true,
         status: true,
         organisation: { select: { slug: true } },
@@ -78,6 +85,15 @@ describe("resolveShortLinkSegment", () => {
     mocks.findUnique.mockResolvedValue(event());
     await expect(resolveShortLinkSegment("Kq9x3Ba")).resolves.toBe("/trivandrum-devs/spring-meetup");
     expect(mocks.rateLimited).toHaveBeenCalledWith("shortLink");
+    // The visit is counted after the redirect, against the event (docs/FEATURES.md, "Page visits").
+    expect(mocks.recordShortLinkVisit).toHaveBeenCalledWith("event_1", expect.any(Headers));
+  });
+
+  it("never counts a short-link visit for an unknown or hidden code", async () => {
+    mocks.recordShortLinkVisit.mockReset();
+    mocks.findUnique.mockResolvedValue(event({ status: EventStatus.DRAFT }));
+    await expect(resolveShortLinkSegment("Hd9x3Ba")).resolves.toBeNull();
+    expect(mocks.recordShortLinkVisit).not.toHaveBeenCalled();
   });
 
   it("treats a rate-limited lookup like an unknown code and skips the database", async () => {

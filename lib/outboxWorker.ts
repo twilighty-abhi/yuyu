@@ -7,6 +7,7 @@ import {
   recordOutboxSchedulerSuccess,
 } from "@/lib/operationalHeartbeat";
 import { purgeExpiredOperationalData } from "@/lib/retention";
+import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
@@ -132,8 +133,10 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     // Organisation webhooks never fail the email pass.
     const webhooks = webhookPass ? await webhookPass : undefined;
     const purged = await purgeExpiredOperationalData();
+    // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
+    const pageVisits = await flushPageAnalytics();
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), purged };
+    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

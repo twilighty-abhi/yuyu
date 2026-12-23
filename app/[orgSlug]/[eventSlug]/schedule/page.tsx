@@ -4,6 +4,7 @@ import { ContentVisibility } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
+import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { accentStyle } from "@/lib/theme/accent";
 import { formatDayLong, formatTime, formatTimeZoneName } from "@/lib/format/datetime";
 import { Breadcrumb } from "@/components/event/Breadcrumb";
@@ -26,6 +27,8 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
 
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope flex flex-col gap-6">
+      {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
+      {!access.preview && event.status === "PUBLISHED" && event.page?.isPublished === true ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <Breadcrumb items={[{ label: event.title, href: `/${org.slug}/${event.slug}` }, { label: "Programme" }]} />
       <header>
         <h1 className="text-display-m text-ink">Programme</h1>

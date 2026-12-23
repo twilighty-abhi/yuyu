@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { submitRsvpCore } from "@/lib/rsvpCore";
@@ -9,6 +9,8 @@ import { MAX_CHILDREN_PER_REGISTRATION, childRegistrationSchema, teamRegistratio
 import { flattenZodErrors } from "@/app/actions/utils";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
+import { recordRegistrationSource } from "@/lib/pageAnalytics/record";
 
 /**
  * 256 KiB: a long-text answer is at most 5,000 characters
@@ -105,6 +107,13 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
       typeof (body as { eventInstanceId: unknown }).eventInstanceId === "string"
         ? (body as { eventInstanceId: string }).eventInstanceId
         : null;
+    // Page visits (docs/FEATURES.md): credit a new registration to how the
+    // visit began. Optional and best effort; it never changes the answer.
+    const visit = typeof body === "object" && body !== null && "visit" in body ? visitSourceSchema.safeParse((body as { visit?: unknown }).visit) : null;
+    if (visit?.success && orgSlug && eventSlug && !eventInstanceId && result.data.ticketToken) {
+      const headers = request.headers;
+      after(() => recordRegistrationSource({ orgSlug, eventSlug }, visit.data, headers));
+    }
     if (orgSlug) {
       if (eventSlug) {
         revalidatePath(`/${orgSlug}/${eventSlug}`);

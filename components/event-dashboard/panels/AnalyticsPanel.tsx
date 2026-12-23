@@ -28,6 +28,9 @@ import {
 } from "../analytics/AnalyticsSections";
 import { arrivalWindows, attendanceOutcomeSentence, busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
 import { NoPermission } from "./shared";
+import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
+import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
+import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
 export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -36,11 +39,13 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
 
   // TEAM events fill capacity in units (teams plus solo registrants), not people.
   const teamMode = event.registrationMode === "TEAM";
-  const [counts, feedback, signupDates, units] = await Promise.all([
+  const [counts, feedback, signupDates, units, visits, countingOn] = await Promise.all([
     loadRsvpStatusCounts(event.id),
     loadFeedbackCount(event.id),
     loadAllSignupDates(event.id),
     teamMode ? loadCapacityUsed(event.id, event.registrationMode) : null,
+    loadEventPageVisits(event.id, now),
+    isPageAnalyticsEnabled(),
   ]);
   // The deeper sections are counts only (lib/eventDashboard/analytics.ts); the door ones load once check-in has started.
   const checkInStarted = counts.checkedIn > 0;
@@ -155,6 +160,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
           {questions.length > 0 ? <RegistrationAnswersCard questions={questions} /> : null}
         </>
       )}
+      {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
     </div>
   );
 }

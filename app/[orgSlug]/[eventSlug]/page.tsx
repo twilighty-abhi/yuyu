@@ -9,6 +9,7 @@ import {
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
+import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { plainTextToSafeHtml, sanitizeRichText } from "@/lib/richText";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
@@ -162,91 +163,96 @@ export default async function EventPage({ params }: Props) {
       ? prisma.rSVP.count({ where: { eventId: event.id, isCrew: true, status: RsvpStatus.CONFIRMED } })
       : Promise.resolve(null),
   ]);
+  // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
+  const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
   return (
-    <EventWebsiteShell
-      orgSlug={org.slug}
-      organisation={{ name: org.name, logoUrl: org.logoUrl }}
-      preview={preview}
-      event={{
-        slug: event.slug,
-        title: event.title,
-        coverImageUrl: event.coverImageUrl,
-        location: event.location,
-        isOnline: event.isOnline,
-        status: event.status,
-        start: event.startDateTime.toISOString(),
-        end: event.endDateTime.toISOString(),
-        timezone: event.timezone,
-        capacity: event.capacity,
-      }}
-      page={{
-        tagline: page?.tagline ?? "",
-        logoUrl: page?.logoUrl ?? null,
-        accentColor: page?.accentColor ?? null,
-        aboutHtml: page?.aboutHtml
-          ? sanitizeRichText(page.aboutHtml)
-          : plainTextToSafeHtml(event.description),
-        // The same rule as Event page → Sections in the dashboard: a section
-        // with no saved row (a new event has none) is on, except Crew.
-        sections: normalizeSections(page?.sections),
-      }}
-      highlights={highlights}
-      sessions={effectiveEventProgram(sessions).map((session) => ({
-        id: session.id,
-        slug: session.slug,
-        title: session.title,
-        start: session.effectiveStartDateTime.toISOString(),
-        end: session.effectiveEndDateTime.toISOString(),
-        type: session.type,
-        trackId: session.trackId,
-        trackName: session.track.name,
-        trackSortOrder: session.track.sortOrder,
-        speakers: session.speakers.map((speaker) => ({
-          slug: speaker.speaker.slug,
-          name: speaker.speaker.name,
-        })),
-      }))}
-      speakers={speakers}
-      sponsors={sponsors}
-      venue={
-        event.location || event.mapLinkUrl
-          ? { location: event.location, mapLinkUrl: event.mapLinkUrl }
-          : null
-      }
-      faqs={faqs.map((faq) => ({
-        ...faq,
-        answerHtml: sanitizeRichText(faq.answerHtml),
-      }))}
-      resources={resources.map((resource) => ({
-        id: resource.id,
-        title: resource.title,
-        description: resource.description,
-        href: resource.externalUrl!,
-      }))}
-      crew={crew}
-      registrationFields={(form?.fields ?? []).map(toFieldDefinition)}
-      confirmedCount={event.showRegistrationCount ? confirmed : null}
-      crewCount={crewCount}
-      registrationOpen={
-        event.status === "PUBLISHED" &&
-        event.endDateTime > new Date() &&
-        // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
-        !event.eventGroupId &&
-        !isRegistrationClosed(event)
-      }
-      registrationFull={event.capacity != null && confirmed >= event.capacity}
-      groupEntry={
-        group
-          ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }
-          : null
-      }
-      approvalRequired={event.privacyType === EventPrivacyType.APPROVAL_REQUIRED}
-      team={publicTeamRegistrationConfig(event)}
-      maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
-      judging={{
-        resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
-        projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
-      }}
-    />
+    <>
+      {countVisit ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
+      <EventWebsiteShell
+        orgSlug={org.slug}
+        organisation={{ name: org.name, logoUrl: org.logoUrl }}
+        preview={preview}
+        event={{
+          slug: event.slug,
+          title: event.title,
+          coverImageUrl: event.coverImageUrl,
+          location: event.location,
+          isOnline: event.isOnline,
+          status: event.status,
+          start: event.startDateTime.toISOString(),
+          end: event.endDateTime.toISOString(),
+          timezone: event.timezone,
+          capacity: event.capacity,
+        }}
+        page={{
+          tagline: page?.tagline ?? "",
+          logoUrl: page?.logoUrl ?? null,
+          accentColor: page?.accentColor ?? null,
+          aboutHtml: page?.aboutHtml
+            ? sanitizeRichText(page.aboutHtml)
+            : plainTextToSafeHtml(event.description),
+          // The same rule as Event page → Sections in the dashboard: a section
+          // with no saved row (a new event has none) is on, except Crew.
+          sections: normalizeSections(page?.sections),
+        }}
+        highlights={highlights}
+        sessions={effectiveEventProgram(sessions).map((session) => ({
+          id: session.id,
+          slug: session.slug,
+          title: session.title,
+          start: session.effectiveStartDateTime.toISOString(),
+          end: session.effectiveEndDateTime.toISOString(),
+          type: session.type,
+          trackId: session.trackId,
+          trackName: session.track.name,
+          trackSortOrder: session.track.sortOrder,
+          speakers: session.speakers.map((speaker) => ({
+            slug: speaker.speaker.slug,
+            name: speaker.speaker.name,
+          })),
+        }))}
+        speakers={speakers}
+        sponsors={sponsors}
+        venue={
+          event.location || event.mapLinkUrl
+            ? { location: event.location, mapLinkUrl: event.mapLinkUrl }
+            : null
+        }
+        faqs={faqs.map((faq) => ({
+          ...faq,
+          answerHtml: sanitizeRichText(faq.answerHtml),
+        }))}
+        resources={resources.map((resource) => ({
+          id: resource.id,
+          title: resource.title,
+          description: resource.description,
+          href: resource.externalUrl!,
+        }))}
+        crew={crew}
+        registrationFields={(form?.fields ?? []).map(toFieldDefinition)}
+        confirmedCount={event.showRegistrationCount ? confirmed : null}
+        crewCount={crewCount}
+        registrationOpen={
+          event.status === "PUBLISHED" &&
+          event.endDateTime > new Date() &&
+          // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
+          !event.eventGroupId &&
+          !isRegistrationClosed(event)
+        }
+        registrationFull={event.capacity != null && confirmed >= event.capacity}
+        groupEntry={
+          group
+            ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }
+            : null
+        }
+        approvalRequired={event.privacyType === EventPrivacyType.APPROVAL_REQUIRED}
+        team={publicTeamRegistrationConfig(event)}
+        maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
+        judging={{
+          resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
+          projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
+        }}
+      />
+    </>
   );
 }

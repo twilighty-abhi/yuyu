@@ -5,6 +5,7 @@ import { EyeOff, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CheckboxField, Radio, RadioGroup } from "@/components/ui/choice";
 import { Field, Input, Dropdown, Textarea } from "@/components/ui/field";
+import { PhoneNumberInput } from "@/components/rsvp/PhoneNumberInput";
 import { cn } from "@/lib/cn";
 import { DEFAULT_MAX_LENGTH, settingsForType, visibleFieldKeys } from "@/lib/registrationFields";
 import type { BuilderField } from "./builderModel";
@@ -90,15 +91,20 @@ function PreviewQuestion({ field, value, other, onChange, onOther }: { field: Pr
   const text = typeof value === "string" ? value : "";
 
   switch (field.type) {
-    case "TEXT":
-    case "EMAIL":
     case "PHONE":
       return (
         <Field label={<RequiredLabel label={label} required={field.required} />} helperText={help}>
+          <PhoneNumberInput value={text} placeholder={field.placeholder || undefined} fieldLabel={label} onChange={onChange} />
+        </Field>
+      );
+    case "TEXT":
+    case "EMAIL":
+      return (
+        <Field label={<RequiredLabel label={label} required={field.required} />} helperText={help}>
           <Input
-            type={field.type === "EMAIL" ? "email" : field.type === "PHONE" ? "tel" : "text"}
+            type={field.type === "EMAIL" ? "email" : "text"}
             value={text}
-            placeholder={field.placeholder || (field.type === "PHONE" ? "+44 7700 900123" : undefined)}
+            placeholder={field.placeholder || undefined}
             maxLength={settings.maxLength ?? DEFAULT_MAX_LENGTH[field.type]}
             onChange={(event) => onChange(event.target.value)}
           />

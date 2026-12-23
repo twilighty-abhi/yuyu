@@ -19,47 +19,10 @@ import {
   type OtherAnswer,
 } from "@/components/rsvp/registrationAnswers";
 import { Input, Dropdown, Textarea } from "@/components/ui/field";
+import { PhoneNumberInput } from "@/components/rsvp/PhoneNumberInput";
 import { CheckboxField, FilterChip, Radio, RadioGroup } from "@/components/ui/choice";
-import { controlClasses } from "@/components/ui/styles";
 import { OTHER_MAX_LENGTH } from "@/lib/registrationFields";
 import { cn } from "@/lib/cn";
-
-/* ---------- Phone ---------- */
-
-const phoneCountries = [
-  ["AF", "Afghanistan", "+93"], ["AL", "Albania", "+355"], ["AR", "Argentina", "+54"], ["AU", "Australia", "+61"], ["AT", "Austria", "+43"], ["BD", "Bangladesh", "+880"], ["BE", "Belgium", "+32"], ["BR", "Brazil", "+55"], ["CA", "Canada", "+1"], ["CL", "Chile", "+56"], ["CN", "China", "+86"], ["CO", "Colombia", "+57"], ["DK", "Denmark", "+45"], ["EG", "Egypt", "+20"], ["FI", "Finland", "+358"], ["FR", "France", "+33"], ["DE", "Germany", "+49"], ["GR", "Greece", "+30"], ["HK", "Hong Kong", "+852"], ["HU", "Hungary", "+36"], ["IN", "India", "+91"], ["ID", "Indonesia", "+62"], ["IE", "Ireland", "+353"], ["IL", "Israel", "+972"], ["IT", "Italy", "+39"], ["JP", "Japan", "+81"], ["KE", "Kenya", "+254"], ["MY", "Malaysia", "+60"], ["MX", "Mexico", "+52"], ["NL", "Netherlands", "+31"], ["NZ", "New Zealand", "+64"], ["NG", "Nigeria", "+234"], ["NO", "Norway", "+47"], ["PK", "Pakistan", "+92"], ["PH", "Philippines", "+63"], ["PL", "Poland", "+48"], ["PT", "Portugal", "+351"], ["QA", "Qatar", "+974"], ["RO", "Romania", "+40"], ["RU", "Russia", "+7"], ["SA", "Saudi Arabia", "+966"], ["SG", "Singapore", "+65"], ["ZA", "South Africa", "+27"], ["KR", "South Korea", "+82"], ["ES", "Spain", "+34"], ["SE", "Sweden", "+46"], ["CH", "Switzerland", "+41"], ["TW", "Taiwan", "+886"], ["TH", "Thailand", "+66"], ["TR", "Turkey", "+90"], ["AE", "United Arab Emirates", "+971"], ["GB", "United Kingdom", "+44"], ["US", "United States", "+1"], ["VN", "Vietnam", "+84"],
-].map(([id, label, dial]) => ({ id, label, dial }));
-
-function getPhoneParts(raw: unknown) {
-  const s = normalizePhoneInput(typeof raw === "string" ? raw : "");
-  const knownDial = [...phoneCountries]
-    .sort((a, b) => b.dial.length - a.dial.length)
-    .find((c) => s.startsWith(c.dial))?.dial;
-  // Calling codes are at most three digits. Retaining an unlisted prefix lets
-  // attendees use every E.164 country code, not only the convenience list.
-  const dial = knownDial ?? s.match(/^\+\d{1,3}/)?.[0] ?? "+91";
-  const number = s.startsWith(dial) ? s.slice(dial.length) : s;
-  return { dial, number: number.replace(/[^\d]/g, "") };
-}
-
-function normalizePhoneInput(value: string) {
-  const trimmed = value.trim();
-  const withInternationalPrefix = trimmed.startsWith("00") ? `+${trimmed.slice(2)}` : trimmed;
-  const digits = withInternationalPrefix.replace(/[^\d]/g, "");
-  return withInternationalPrefix.startsWith("+") ? `+${digits.slice(0, 15)}` : digits.slice(0, 15);
-}
-
-function normalizeDial(value: string) {
-  const digits = value.replace(/[^\d]/g, "").slice(0, 3);
-  return digits ? `+${digits}` : "+";
-}
-
-function setPhoneValue(current: unknown, next: { dial?: string; number?: string }): string {
-  const parts = getPhoneParts(current);
-  const dial = next.dial ? normalizeDial(next.dial) : parts.dial;
-  const number = (next.number ?? parts.number).replace(/[^\d]/g, "").slice(0, Math.max(0, 15 - (dial.length - 1)));
-  return number ? `${dial}${number}` : "";
-}
 
 /* ---------- Small pieces ---------- */
 
@@ -203,66 +166,24 @@ export function QuestionField({ field, value, other, error, onChange }: Question
         </div>
       );
     }
-    case "PHONE": {
-      const parts = getPhoneParts(value);
-      const maxLength = parts.dial === "+91" ? 10 : Math.max(1, 15 - (parts.dial.length - 1));
-      const describe = describedBy(help && id.help, id.hint, error && id.error);
+    case "PHONE":
       return (
         <div className="flex flex-col gap-1.5">
           <label htmlFor={id.control} className="text-label text-ink"><LabelText field={field} /></label>
           {helpNode}
-          <div className="flex gap-2">
-            <div className="w-[112px] shrink-0">
-              <label htmlFor={`${baseId}-dial`} className="sr-only">Country code</label>
-              <input
-                id={`${baseId}-dial`}
-                list={`${baseId}-countries`}
-                inputMode="tel"
-                autoComplete="tel-country-code"
-                value={parts.dial}
-                required={field.required}
-                onChange={(event) => {
-                  const typed = event.target.value;
-                  const match = phoneCountries.find((country) => `${country.label} (${country.dial})` === typed || country.label.toLowerCase() === typed.trim().toLowerCase());
-                  onChange(setPhoneValue(value, { dial: match ? match.dial : typed }));
-                }}
-                className={controlClasses}
-                aria-invalid={invalid || undefined}
-                aria-describedby={describe}
-              />
-              <datalist id={`${baseId}-countries`}>
-                {phoneCountries.map((country) => (
-                  <option key={country.id} value={country.dial} label={`${country.label} (${country.dial})`} />
-                ))}
-              </datalist>
-            </div>
-            <input
-              id={id.control}
-              required={field.required}
-              value={parts.number}
-              onChange={(event) => {
-                const next = event.target.value;
-                onChange(next.trimStart().startsWith("+") || next.trimStart().startsWith("00")
-                  ? normalizePhoneInput(next)
-                  : setPhoneValue(value, { number: next }));
-              }}
-              inputMode="tel"
-              autoComplete="tel-national"
-              placeholder={placeholder ?? "Phone number"}
-              pattern="[0-9]*"
-              maxLength={maxLength}
-              className={cn(controlClasses, "min-w-0 flex-1")}
-              aria-invalid={invalid || undefined}
-              aria-describedby={describe}
-            />
-          </div>
-          <p id={id.hint} className="text-caption text-ink-muted">
-            {parts.dial === "+91" ? "Indian mobile numbers must be 10 digits and start with 6–9." : "Choose a country code, or paste a complete international number."}
-          </p>
+          <PhoneNumberInput
+            id={id.control}
+            value={typeof value === "string" ? value : ""}
+            onChange={(next) => onChange(next)}
+            required={field.required}
+            placeholder={placeholder}
+            fieldLabel={field.label}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy(help && id.help, error && id.error)}
+          />
           {errorNode}
         </div>
       );
-    }
     case "CHECKBOX":
       return (
         <div className="flex flex-col gap-1.5">

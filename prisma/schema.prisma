@@ -585,6 +585,7 @@ model Event {
   @@index([organisationId])
   @@index([organisationId, status])
   @@index([organisationId, status, privacyType])
+  @@index([organisationId, startDateTime])
 }
 
 /// A set of one-off events that share one registration and, from the pass
@@ -1263,6 +1264,8 @@ model RSVP {
   @@index([eventInstanceId])
   @@index([eventId, attendeeKey])
   @@index([eventInstanceId, attendeeKey])
+  @@index([eventInstanceId, createdAt])
+  @@index([attendeeKey, eventId])
   @@index([checkInToken])
 }
 
@@ -1654,6 +1657,7 @@ model EventFeedbackResponse {
   answers EventFeedbackAnswer[]
 
   @@index([rsvpId])
+  @@index([formId, submittedAt])
 }
 
 model EventFeedbackAnswer {

@@ -54,6 +54,12 @@ export async function sendRSVPConfirmation(params: {
   teamName?: string;
   /** A confirmed crew ticket (docs/CREW.md) is worded for the organising team. */
   crew?: boolean;
+  /**
+   * Children the parent registered in the same form (docs/FEATURES.md,
+   * "Registering children"): each with their own ticket, listed in this one
+   * email. Their status matches the parent's when registered.
+   */
+  children?: Array<{ name: string; status: RsvpStatus; checkInToken: string }>;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
@@ -93,6 +99,24 @@ export async function sendRSVPConfirmation(params: {
   const introText = crew
     ? `You're on the crew for "${params.eventTitle}". This is your crew ticket — show it at check-in.`
     : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
+
+  const childTickets = (params.children ?? []).map((child) => ({
+    name: emailSafePersonName(child.name) ?? "Your child",
+    url: `${baseUrl}/ticket/${child.checkInToken}`,
+    status: child.status === "CONFIRMED" ? "Confirmed" : child.status === "WAITLISTED" ? "Waitlisted" : child.status === "PENDING_APPROVAL" ? "Pending approval" : "Registered",
+  }));
+  const childrenHtml = childTickets.length > 0
+    ? `
+              <div style="margin: 24px 0; padding: 20px; border: 1px solid #e0e0e0; border-radius: 12px;">
+                <h3 style="margin: 0 0 8px; color: #18181B; font-size: 16px;">Your children's tickets</h3>
+                <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #49454f;">Each child has their own ticket and QR code. Show each one at check-in.</p>
+                ${childTickets.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${child.status}): <a href="${escapeHtml(child.url)}" style="color: #18181B; text-decoration: underline;">View ticket</a></p>`).join("")}
+              </div>
+            `
+    : "";
+  const childrenText = childTickets.length > 0
+    ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}`).join("\n")}`
+    : "";
 
   const html = `
     <!DOCTYPE html>
@@ -141,6 +165,7 @@ export async function sendRSVPConfirmation(params: {
             `
                 : ""
             }
+            ${childrenHtml}
           </div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
             ${emailFooterHtml()}
@@ -150,7 +175,7 @@ export async function sendRSVPConfirmation(params: {
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}\n\nBest regards,\n${emailSenderName()}`;
 
   if (!transporter) {
     // Email bodies can contain attendee PII and bearer ticket links. Mock

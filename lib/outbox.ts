@@ -39,6 +39,13 @@ type RsvpConfirmationPayload = {
    * since nobody proved they own the address (dueMessages).
    */
   guestInitiated?: boolean;
+  /**
+   * Ticket tokens of the children a parent registered in the same form
+   * (docs/FEATURES.md, "Registering children"): one email lists every
+   * ticket. Each is re-read at send time. A worker of the previous release
+   * ignores the field and sends the parent's ticket only.
+   */
+  children?: string[];
 };
 
 type RsvpStatusPayload = {
@@ -421,7 +428,8 @@ function asRsvpConfirmationPayload(value: Prisma.JsonValue): RsvpConfirmationPay
     !isBoundedString(payload.checkInToken, 128) ||
     !Object.values(RsvpStatus).includes(payload.status as RsvpStatus) ||
     (payload.teamName !== undefined && !isBoundedString(payload.teamName, 200)) ||
-    (payload.guestInitiated !== undefined && typeof payload.guestInitiated !== "boolean")
+    (payload.guestInitiated !== undefined && typeof payload.guestInitiated !== "boolean") ||
+    (payload.children !== undefined && (!Array.isArray(payload.children) || payload.children.length > 10 || !payload.children.every((token) => isBoundedString(token, 128))))
   ) {
     return null;
   }
@@ -842,8 +850,17 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
+        // Children's tickets as they are now: a child cancelled or moved to
+        // another address since is left out (never a dead or redirected link).
+        const children = [];
+        for (const token of payload.children ?? []) {
+          const child = await getCurrentRsvp(token);
+          if (child && stillAddressedTo(child, payload.to) && child.status !== RsvpStatus.REJECTED) children.push({ name: attendeeName(child) ?? "Your child", status: child.status, checkInToken: token });
+        }
+        const { children: _childTokens, ...ticket } = payload;
+        void _childTokens;
         // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
-        await sendRSVPConfirmation({ ...payload, recipientName: attendeeName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId });
+        await sendRSVPConfirmation({ ...ticket, recipientName: attendeeName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, ...(children.length > 0 ? { children } : {}) });
       } else if (message.kind === "rsvp-status") {
         const payload = asRsvpStatusPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

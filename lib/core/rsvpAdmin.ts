@@ -12,6 +12,7 @@ import { flattenZodErrors } from "@/app/actions/utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { submitManualGuestRsvpCore } from "@/lib/rsvpCore";
 import { findPersonRegistrationTx, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
+import { isChildAttendeeKey } from "@/lib/childRegistration";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasCapacityToRestoreConfirmedRsvp } from "@/lib/rsvpCapacity";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
@@ -110,7 +111,9 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
     await prisma.$transaction(async (tx) => {
       // A new guest email may not belong to someone already registered here,
       // by account or as a guest (one person, one registration; lib/rsvpCore.ts).
-      if (!rsvp.userId && !rsvp.passId && guestEmail && guestEmail !== rsvp.guestEmail) {
+      // A child a parent registered shares the parent's email and keeps its own key.
+      const child = isChildAttendeeKey(rsvp.attendeeKey);
+      if (!rsvp.userId && !rsvp.passId && !child && guestEmail && guestEmail !== rsvp.guestEmail) {
         const target = rsvp.eventId ? { eventId: rsvp.eventId } : { eventInstanceId: rsvp.eventInstanceId! };
         if (rsvp.eventId) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${rsvp.eventId} FOR UPDATE`;
         else await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${rsvp.eventInstanceId} FOR UPDATE`;
@@ -122,7 +125,8 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
           ...guestUpdate,
           // A pass registration's key is its pass (docs/EVENT_GROUPS.md): people in
           // one booking share the contact's email, so never rebuild it from email.
-          ...(rsvp.userId || rsvp.passId ? {} : { attendeeKey: `guest:${guestEmail}` }),
+          // A child's key is its parent's registration (docs/FEATURES.md, "Registering children").
+          ...(rsvp.userId || rsvp.passId || child ? {} : { attendeeKey: `guest:${guestEmail}` }),
         },
       });
       await tx.rsvpAnswer.deleteMany({ where: { rsvpId: rsvp.id } });

@@ -98,6 +98,11 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
           </Chip>
         ) : null}
         {guest.pass?.isMinor ? <Chip size="sm" tone="neutral">Minor</Chip> : null}
+        {guest.childOf ? (
+          <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[220px]">
+            <span className="truncate">Child of {guest.childOf.name}</span>
+          </Chip>
+        ) : null}
         {guest.isWalkIn ? <Chip size="sm" tone="neutral">Walk-in</Chip> : null}
         {guest.team ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[200px]">

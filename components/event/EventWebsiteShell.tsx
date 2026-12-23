@@ -64,6 +64,8 @@ type Props = {
   approvalRequired: boolean;
   /** Team event settings (docs/TEAMS.md); null for individual registration. */
   team?: TeamRegistrationConfig | null;
+  /** Parents may also register their own children, up to this many (docs/FEATURES.md, "Registering children"); null when off. */
+  maxChildren?: number | null;
   /**
    * Hackathon pages (docs/HACKATHON.md): each href is set only when that page
    * is live (results published; gallery public after the window closed).
@@ -208,6 +210,7 @@ export function EventWebsiteShell(p: Props) {
               state={{ cancelled: p.event.status === "CANCELLED", open: p.registrationOpen, full: p.registrationFull, approvalRequired: p.approvalRequired }}
               accentColor={p.page.accentColor}
               team={p.team}
+              maxChildren={p.maxChildren ?? null}
               groupEntry={p.groupEntry ?? null}
             />
           </div>

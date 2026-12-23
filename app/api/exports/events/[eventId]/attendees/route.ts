@@ -54,6 +54,20 @@ function passCells(pass: PassDetails | null | undefined, name: string, groupFiel
   ];
 }
 
+/** A child's age from their pass, kept apart from PASS_COLUMNS so existing columns keep their positions. */
+function ageCell(pass: PassDetails | null | undefined) {
+  if (!pass || pass.age == null) return "";
+  return pass.booking.dataRemovedAt ? "Removed" : String(pass.age);
+}
+
+type GuardianRow = { guestName: string | null; guestEmail: string | null; user: { name: string | null; email: string | null } | null };
+
+/** "Child of" and "Parent email" for a child a parent registered; empty for everyone else. */
+function childCells(parent: GuardianRow | null | undefined) {
+  if (!parent) return ["", ""];
+  return [parent.user?.name?.trim() || parent.guestName?.trim() || "", parent.user?.email ?? parent.guestEmail ?? ""];
+}
+
 /** "Check-in: Day 2 (2027-03-07)": one column per event day for per-day check-in events (docs/DAILY_CHECK_IN.md). */
 function dayColumnHeader(day: { number: number; date: string }) {
   return `Check-in: Day ${day.number} (${day.date})`;
@@ -108,6 +122,7 @@ export async function GET(request: Request, context: RouteContext) {
       endDateTime: true,
       timezone: true,
       checkInDayStartMinute: true,
+      allowChildren: true,
       eventGroup: { select: { organisationId: true, fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } } },
       registrationForm: {
         select: { fields: { select: { id: true, label: true }, orderBy: { sortOrder: "asc" } } },
@@ -138,6 +153,10 @@ export async function GET(request: Request, context: RouteContext) {
   // TEAM events add Team and Team role columns (docs/TEAMS.md); other exports keep their columns.
   const teamColumns = event.registrationMode === "TEAM";
   const lists = event.checkInLists;
+  // Single events where parents register children (docs/FEATURES.md,
+  // "Registering children"): the parent's name and email, last, so existing
+  // columns keep their positions. Grouped events show children through their passes.
+  const childColumns = !groupFields && (event.allowChildren || (await prisma.rSVP.findFirst({ where: { eventId: event.id, guardianRsvpId: { not: null } }, select: { id: true } })) != null);
   // Per-day check-in events: one column per day, after the answers and before the lists.
   const days = event.dailyCheckIn ? eventCheckInDays(event) : [];
   const filterDay = attendeeCheckInDay(view.day, event.dailyCheckIn ? days.map((day) => day.date) : null);
@@ -163,7 +182,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in"] : [])],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age"] : []), ...(childColumns ? ["Child of", "Parent email"] : [])],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -184,6 +203,7 @@ export async function GET(request: Request, context: RouteContext) {
             // The reply and note only; the check's token hash is never read.
             attendanceCheck: { select: { response: true, note: true } },
             ...(groupFields ? { pass: { select: passDetailsSelect } } : {}),
+            ...(childColumns ? { guardianRsvp: { select: { guestName: true, guestEmail: true, user: { select: { name: true, email: true } } } } } : {}),
           },
         });
         if (!rsvps.length) break;
@@ -204,7 +224,8 @@ export async function GET(request: Request, context: RouteContext) {
             ...days.map((day) => dayCheckIns.get(day.date) ?? ""),
             ...lists.map((list) => listCheckIns.get(list.id) ?? ""),
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
-            ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No"] : []),
+            ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No", ageCell((rsvp as { pass?: PassDetails | null }).pass)] : []),
+            ...(childColumns ? childCells((rsvp as { guardianRsvp?: GuardianRow | null }).guardianRsvp) : []),
           ];
         });
         yield rows;

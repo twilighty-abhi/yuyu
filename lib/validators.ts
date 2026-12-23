@@ -468,6 +468,25 @@ export const rsvpLoggedInSchema = rsvpTargetBase.extend({
   answers: z.record(z.string(), z.unknown()).optional().default({}),
 });
 
+/** Children one parent may register with them (Event/EventGroup CHECK constraints keep the setting in 1..10). */
+export const MAX_CHILDREN_PER_REGISTRATION = 10;
+
+/**
+ * A parent registering their own children in the same form
+ * (docs/FEATURES.md, "Registering children"). Parsed by the web route only:
+ * the mobile API does not take children, so its contract is unchanged.
+ * Each child is a name; the parent agrees to the guardian consent once.
+ */
+export const childRegistrationSchema = z
+  .object({
+    children: z
+      .array(z.object({ name: attendeeNameSchema }).strict())
+      .max(MAX_CHILDREN_PER_REGISTRATION, `Register at most ${MAX_CHILDREN_PER_REGISTRATION} children at once.`),
+    guardianConsent: z.boolean().optional().default(false),
+  })
+  .strict();
+export type ChildRegistration = z.infer<typeof childRegistrationSchema>;
+
 /** An organisation admin adding a guest RSVP from the attendee dashboard. */
 export const manualRsvpSchema = z.object({
   organisationSlug: z.string().trim().min(1),
@@ -550,6 +569,16 @@ export const updateEventSchema = withZonedDateTimes(
       pageTagline: z.string().trim().max(240).optional(),
       pageLogoUrl: eventPageLogoUrlSchema,
       pageAboutHtml: z.string().max(50_000).optional(),
+      /**
+       * Parents may also register their own children (docs/FEATURES.md,
+       * "Registering children"). Omitted (older forms, the mobile app)
+       * leaves the stored settings untouched.
+       */
+      allowChildren: z.preprocess((v) => (v === undefined || v === "" ? undefined : v === true || v === "true" || v === "on"), z.boolean().optional()),
+      maxChildrenPerRegistration: z.preprocess(
+        (v) => (v === "" || v === null || v === undefined ? undefined : Number(v)),
+        z.number({ error: "Enter how many children one parent can register." }).int("Enter a whole number.").min(1, "Allow at least 1 child.").max(MAX_CHILDREN_PER_REGISTRATION, `Allow at most ${MAX_CHILDREN_PER_REGISTRATION} children.`).optional(),
+      ),
       ...registrationCutoffSchema,
       ...teamSettingsFields,
     })
@@ -1169,7 +1198,11 @@ export const eventGroupInputSchema = withZonedDateTimes(
       timezone: timeZoneSchema,
       location: z.string().trim().max(500).optional().default(""),
       mapLinkUrl: optionalHttpUrlSchema,
-      maxPeoplePerBooking: intInput(1, 20).optional().default(1),
+      /** Legacy "Me and others" (docs/EVENT_GROUPS.md): no longer offered; omitted keeps the stored value. */
+      maxPeoplePerBooking: intInput(1, 20).optional(),
+      /** A parent may also register their own children (docs/EVENT_GROUPS.md, "Registering children"). */
+      allowChildren: boolInput.optional().default(false),
+      maxChildrenPerRegistration: intInput(1, 10).optional().default(3),
       collectMinorDetails: boolInput.optional().default(false),
       minorAgeLimit: intInput(1, 25).optional().default(18),
       activitiesNeedMainEntry: boolInput.optional().default(false),

@@ -47,6 +47,7 @@ export const passDetailsSelect = {
   isMinor: true,
   guardianName: true,
   guardianPhone: true,
+  age: true,
   answers: { select: groupAnswerSelect },
   booking: { select: { contactName: true, contactEmail: true, dataRemovedAt: true, answers: { where: { passId: null }, select: groupAnswerSelect } } },
 } satisfies Prisma.PassSelect;
@@ -90,6 +91,7 @@ export function passBookingDetails(pass: PassDetails): Array<{ label: string; va
   }
   if (pass.isMinor) {
     details.push({ label: "Minor", value: "Yes" });
+    if (pass.age != null) details.push({ label: "Age", value: String(pass.age) });
     if (pass.guardianName) details.push({ label: "Parent or guardian", value: pass.guardianName });
     if (pass.guardianPhone) details.push({ label: "Guardian phone", value: pass.guardianPhone });
   }
@@ -105,6 +107,8 @@ const attendeeIncludeBase = {
   attendanceCheck: { select: { response: true, respondedAt: true, note: true } },
   // Event-group passes: who booked, guardian details and the group's answers. Never the scan code or tokens.
   pass: { select: passDetailsSelect },
+  // A child a parent registered on this event (docs/FEATURES.md, "Registering children"): the parent's name and email.
+  guardianRsvp: { select: { guestName: true, guestEmail: true, user: { select: { name: true, email: true } } } },
 } satisfies Prisma.RSVPInclude;
 
 /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
@@ -156,6 +160,8 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
       valueNumber: answer.valueNumber,
       valueDate: answer.valueDate?.toISOString() ?? null,
     })),
+    /** A child registered by their parent on this event: the parent's name (null otherwise, or once the parent's registration is gone). */
+    childOf: rsvp.guardianRsvp ? { name: rsvp.guardianRsvp.user?.name?.trim() || rsvp.guardianRsvp.guestName?.trim() || rsvp.guardianRsvp.user?.email || rsvp.guardianRsvp.guestEmail || "Parent" } : null,
     /** Event-group pass registrations: the booking's contact (and whether this person is that contact). */
     pass: rsvp.pass ? { contactName: rsvp.pass.booking.contactName, isContact: rsvp.pass.sortOrder === 0, isMinor: rsvp.pass.isMinor } : null,
     answers: (() => {
@@ -171,7 +177,10 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
         if (!byField[answer.field.id]) byField[answer.field.id] = { label: answer.field.label, values: [] };
         byField[answer.field.id]!.values.push(value);
       }
-      return Object.values(byField).map((entry) => ({ label: entry.label, value: entry.values.join(", ") }));
+      const parent = rsvp.guardianRsvp
+        ? [{ label: "Parent or guardian", value: `${rsvp.guardianRsvp.user?.name?.trim() || rsvp.guardianRsvp.guestName?.trim() || ""} (${rsvp.guardianRsvp.user?.email ?? rsvp.guardianRsvp.guestEmail ?? ""})`.trim() }]
+        : [];
+      return [...parent, ...Object.values(byField).map((entry) => ({ label: entry.label, value: entry.values.join(", ") }))];
     })(),
   };
 }

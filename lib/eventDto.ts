@@ -45,6 +45,8 @@ export function toEventClientDto(event: Event): EventClientDto {
     groupRole: event.groupRole,
     dailyCheckIn: event.dailyCheckIn,
     checkInDayStartMinute: event.checkInDayStartMinute,
+    allowChildren: event.allowChildren,
+    maxChildrenPerRegistration: event.maxChildrenPerRegistration,
     createdAt: event.createdAt,
   };
 }

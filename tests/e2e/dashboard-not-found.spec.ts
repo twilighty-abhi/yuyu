@@ -158,6 +158,8 @@ test("an owner gets 200 for their own pages and real 404/307 for everything else
   await expectOk(request, `/dashboard/${orgSlug}/settings`);
   await expectOk(request, `/dashboard/${orgSlug}/settings/api`);
   await expectOk(request, `/dashboard/${orgSlug}/settings/webhooks`);
+  await expectOk(request, `/dashboard/${orgSlug}/analytics`, "Last 12 months");
+  await expectOk(request, `/dashboard/${orgSlug}/analytics?range=all&sort=going`, "All time");
 
   // Another organisation's event or series, through this organisation's URL.
   await expectNotFound(request, `/dashboard/${orgSlug}/event/${otherEventId}`, [otherTitle]);
@@ -174,6 +176,10 @@ test("an owner gets 200 for their own pages and real 404/307 for everything else
   await expectRedirect(request, `/dashboard/${otherOrgSlug}/event/${otherEventId}`, /^\/dashboard$/);
   await expectRedirect(request, `/dashboard/${otherOrgSlug}/event/${otherEventId}/check-in`, /^\/dashboard$/);
   await expectRedirect(request, `/dashboard/nf-missing-${suffix}/members`, /^\/dashboard$/);
+  await expectRedirect(request, `/dashboard/${otherOrgSlug}/analytics`, /^\/dashboard$/);
+  // The analytics CSV: an empty 404 for another organisation.
+  const foreignCsv = await request.get(`/api/exports/orgs/${otherOrgSlug}/analytics?range=all`, { maxRedirects: 0 });
+  expect(foreignCsv.status()).toBe(404);
   await context.close();
 });
 
@@ -183,6 +189,9 @@ test("a plain member is sent back from admin settings with a real redirect", asy
   await expectRedirect(request, `/dashboard/${orgSlug}/settings`, new RegExp(`^/dashboard/${orgSlug}$`));
   await expectRedirect(request, `/dashboard/${orgSlug}/settings/api`, new RegExp(`^/dashboard/${orgSlug}$`));
   await expectRedirect(request, `/dashboard/${orgSlug}/settings/webhooks`, new RegExp(`^/dashboard/${orgSlug}$`));
+  await expectRedirect(request, `/dashboard/${orgSlug}/analytics`, new RegExp(`^/dashboard/${orgSlug}$`));
+  const csv = await request.get(`/api/exports/orgs/${orgSlug}/analytics`, { maxRedirects: 0 });
+  expect(csv.status()).toBe(404);
   await expectNotFound(request, `/dashboard/${orgSlug}/event/${eventId}/check-in`, [eventTitle]);
   await expectNotFound(request, `/dashboard/${orgSlug}/event/${eventId}/schedule`, [eventTitle]);
   await context.close();

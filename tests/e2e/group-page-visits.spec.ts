@@ -31,8 +31,12 @@ let groupId = "";
 let ownerId = "";
 let ipCounter = 10;
 
+const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+
 async function newPage(browser: Browser): Promise<{ page: Page; close: () => Promise<void> }> {
-  const context = await browser.newContext();
+  // A desktop browser's user agent: Playwright's headless shell reports "HeadlessChrome",
+  // which page visit counting rightly skips as a crawler (lib/pageAnalytics/normalize.ts).
+  const context = await browser.newContext({ userAgent: DESKTOP_UA });
   // Each context has its own address in an otherwise unused benchmarking block,
   // so the per-address page view and sign-in limits are never shared.
   await context.setExtraHTTPHeaders({ "cf-connecting-ip": `198.18.27.${(ipCounter++ % 240) + 10}` });

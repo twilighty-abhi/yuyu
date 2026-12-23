@@ -97,7 +97,7 @@ async function discardQueuedTestEmail() {
   if (ids.length) await prisma.outboxMessage.deleteMany({ where: { id: { in: ids } } });
 }
 
-async function register(context: BrowserContext, guest: { name: string; email: string }, buttonName: string | RegExp) {
+async function register(context: BrowserContext, guest: { name: string; email: string }, buttonName: string | RegExp, options: { takesLastPlace?: boolean } = {}) {
   const page = await context.newPage();
   const errors = collectPageErrors(page);
   await page.goto(`/${orgSlug}/${eventSlug}`);
@@ -113,6 +113,15 @@ async function register(context: BrowserContext, guest: { name: string; email: s
   // A guest's ticket is emailed, never shown: the dialog says where to look.
   await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible();
   await expect(dialog).toContainText(guest.email);
+  if (options.takesLastPlace) {
+    // Saving refreshes the page, which now shows the event as full. Wait for
+    // that refresh: the guest who took the last place keeps the register
+    // dialog and their confirmation, never the waitlist dialog.
+    await expect(page.getByText("0 spots left")).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText("This event is full.");
+  }
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await discardQueuedTestEmail();
@@ -271,7 +280,7 @@ test("a guest registers through the event card and reaches their ticket", async 
   await anonymous.close();
 
   const context = await newContext(browser);
-  const page = await register(context, firstGuest, "Register — it's free");
+  const page = await register(context, firstGuest, "Register — it's free", { takesLastPlace: true });
   // The ticket link arrives by email; open the registration's ticket page.
   const rsvp = await prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: firstGuest.email }, select: { checkInToken: true, status: true } });
   expect(rsvp.status).toBe("CONFIRMED");

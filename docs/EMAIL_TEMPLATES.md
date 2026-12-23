@@ -71,9 +71,14 @@ and control characters and line breaks are removed.
 again before every send:
 
 1. Template tags are swapped for inert tokens so the sanitiser keeps them.
-2. CSS in `<style>` blocks and `style` attributes loses `@import`,
-   `expression()`, `javascript:`/`vbscript:`, `behavior`, `-moz-binding`,
-   backslash escapes and any `url()` that is not absolute http(s).
+2. CSS is cleaned by linear scanners, comments and backslash escapes first so
+   neither can spell a forbidden word: declarations with `expression()`,
+   `javascript:`/`vbscript:`, `behavior`, `-moz-binding`, `image-set()` or a
+   `url()` that is not absolute http(s) are dropped. In `<style>` blocks only
+   plain rules and `@media`/`@supports` are kept; `@import`, `@font-face`
+   (whose `unicode-range` can reveal text) and other at-rules are dropped, and
+   so are rules that select on `href` or `src` (attribute selectors with
+   background images could reveal a private link character by character).
 3. `sanitize-html` keeps an email-safe allowlist (document, table, text and
    list tags, `img`, `a`, legacy `font`/`center`) with presentational
    attributes. Scripts, forms, frames, embeds, SVG, event handlers, external
@@ -86,8 +91,13 @@ again before every send:
    as a **whole** `href` or as visible text, images only as a whole `src`,
    blocks only between tags, colours only in `style`/`bgcolor`/`color` or a
    `<style>` block, plain text never in a URL, style, class or id attribute,
-   and no value in a tag or attribute name. So an organisation can never
-   append a recipient's private link to another address.
+   and no value in a tag or attribute name. Condition tags (`{{#if}}`,
+   `{{else}}`, `{{/if}}`) must sit between tags in plain text, never inside a
+   tag, an attribute, a `<style>` block or the `<title>`: otherwise leaving one
+   branch out at send time would produce different markup from the one
+   checked. Conditions nest at most 20 deep, and at most 25 errors are
+   reported. So an organisation can never append a recipient's private link to
+   another address.
 5. Required values must be present, and the layout must contain
    `{{content}}`.
 
@@ -102,7 +112,10 @@ wording) is rendered with the recipient's values, then placed in the layout
 (the organisation's or the **Standard** layout, which reproduces Yuyu's frame
 with the instance header and footer). Content that is a whole document
 (`<html>` or `<body>`) is sent as it is. The plain-text part is generated from
-the content. Organisation values (`organisation`, `organisationUrl`,
+the content. As a last layer the finished HTML is sanitised again and every
+private link must appear only as a whole `href` or visible text; otherwise the
+built-in email is sent. Checked templates are cached per process by a digest
+of their source, so a large send checks each template once. Organisation values (`organisation`, `organisationUrl`,
 `platformName`, `accentColor`, `accentTextColor`) always win over a kind's
 values.
 

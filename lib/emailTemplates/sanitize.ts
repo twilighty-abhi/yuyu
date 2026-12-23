@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomBytes } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 import { Parser } from "htmlparser2";
 import {
@@ -11,7 +12,7 @@ import {
   variableTypes,
   type EmailTemplateId,
 } from "./catalog";
-import { lineAt, parseTemplate, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
+import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, templateReferences, type TemplateIssue, type TemplateNode, type TemplateValueType } from "./engine";
 
 /*
  * Sanitising and checking organisation email templates
@@ -54,43 +55,180 @@ const ALLOWED_ATTRIBUTES: Record<string, string[]> = {
 /** Safe <meta name> values; anything else (refresh, CSP, redirects) is dropped. */
 const META_NAMES = new Set(["viewport", "color-scheme", "supported-color-schemes", "x-apple-disable-message-reformatting", "format-detection"]);
 
-const DANGEROUS_CSS = /expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behaviou?r\s*:|@import|@charset|@namespace/i;
+/** Anything that could run script, load another stylesheet or bind behaviour. */
+const SCRIPT_CSS = /expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behaviou?r\s*:|@import|@charset|@namespace|image-set\s*\(|(?:^|[^-\w])image\s*\(/i;
 
-/** Clean one CSS text (a stylesheet or a style attribute). Returns what was removed, for the editor. */
+/** CSS without comments (linear; an unclosed comment ends the text, as in a browser). */
+function stripCssComments(css: string): string {
+  let out = "";
+  let index = 0;
+  for (;;) {
+    const start = css.indexOf("/*", index);
+    if (start === -1) return out + css.slice(index);
+    out += css.slice(index, start);
+    const end = css.indexOf("*/", start + 2);
+    if (end === -1) return out;
+    index = end + 2;
+  }
+}
+
+/** Every url(...) in one declaration is an absolute http(s) address without quotes tricks. */
+function urlsSafe(declaration: string): boolean {
+  const lower = declaration.toLowerCase();
+  let index = 0;
+  for (;;) {
+    const start = lower.indexOf("url(", index);
+    if (start === -1) return true;
+    const end = declaration.indexOf(")", start + 4);
+    if (end === -1) return false;
+    const value = declaration.slice(start + 4, end).trim().replace(/^(['"])(.*)\1$/, "$2");
+    if (!/^https?:\/\/[^\s'"()<>\\]+$/i.test(value)) return false;
+    index = end + 1;
+  }
+}
+
+/** Split declarations on ";" outside brackets and quotes (a data URL's ";" stays inside its url()). */
+function splitDeclarations(css: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let index = 0; index < css.length; index += 1) {
+    const char = css[index]!;
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === "(") depth += 1;
+    else if (char === ")") depth = Math.max(0, depth - 1);
+    else if (char === ";" && depth === 0) {
+      parts.push(css.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(css.slice(start));
+  return parts;
+}
+
+/**
+ * Clean CSS declarations (a style attribute or one rule's body). Comments and
+ * backslash escapes go first, so neither can spell a forbidden word or URL;
+ * then each declaration carrying script, an import or a non-http(s) image is
+ * dropped whole. Linear in the input length.
+ */
 export function cleanCss(css: string): { css: string; removed: boolean } {
   let removed = false;
-  let out = css.replace(/@(import|charset|namespace)\b[^;{}]*;?/gi, () => {
+  let text = stripCssComments(css);
+  if (text.includes("\\")) {
     removed = true;
-    return "";
-  });
-  // Images in CSS: absolute http(s) only.
-  out = out.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi, (match, _quote: string, value: string) => {
-    if (/^https?:\/\//i.test(value.trim()) && !/[\\\s]/.test(value.trim())) return match;
-    removed = true;
-    return "none";
-  });
-  // Any declaration still carrying a script-capable construct is dropped whole.
-  out = out.replace(/[^;{}]*(?:expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behaviou?r\s*:)[^;{}]*;?/gi, () => {
-    removed = true;
-    return "";
-  });
-  // A backslash escape could spell any of the above; email CSS never needs one.
-  if (out.includes("\\")) {
-    removed = true;
-    out = out.replace(/\\/g, "");
+    text = text.replace(/\\/g, "");
   }
-  if (DANGEROUS_CSS.test(out)) {
-    removed = true;
-    out = "";
+  const kept: string[] = [];
+  for (const part of splitDeclarations(text)) {
+    const declaration = part.trim();
+    if (!declaration) continue;
+    if (SCRIPT_CSS.test(declaration) || !urlsSafe(declaration) || /[{}<>]/.test(declaration)) {
+      removed = true;
+      continue;
+    }
+    kept.push(declaration);
   }
-  return { css: out, removed };
+  return { css: kept.join("; "), removed };
+}
+
+const AT_RULE_BLOCKS = /^@(media|supports)\b/i;
+/** Attribute selectors on link attributes could reveal a private link through background images. */
+const LINK_ATTRIBUTE_SELECTOR = /\[\s*(?:[\w*-]*\|)?\s*(?:href|src)\b/i;
+
+/**
+ * Clean a stylesheet (`<style>` content): rules and @media/@supports blocks
+ * are kept with their declarations cleaned; @font-face (which can reveal
+ * text through unicode-range), @import and every other at-rule, and rules
+ * selecting on href or src, are dropped. A single linear scan.
+ */
+export function cleanStylesheet(css: string, depth = 0): { css: string; removed: boolean } {
+  let removed = false;
+  let source = stripCssComments(css);
+  if (source.includes("\\")) {
+    removed = true;
+    source = source.replace(/\\/g, "");
+  }
+  let out = "";
+  let index = 0;
+  while (index < source.length) {
+    const open = source.indexOf("{", index);
+    if (open === -1) {
+      if (source.slice(index).trim()) removed = true;
+      break;
+    }
+    let level = 1;
+    let cursor = open + 1;
+    while (cursor < source.length && level > 0) {
+      const char = source.charCodeAt(cursor);
+      if (char === 123) level += 1;
+      else if (char === 125) level -= 1;
+      cursor += 1;
+    }
+    if (level > 0) {
+      removed = true;
+      break;
+    }
+    const preludeParts = source.slice(index, open).split(";");
+    const selector = preludeParts.pop()!.trim();
+    if (preludeParts.some((part) => part.trim())) removed = true;
+    const body = source.slice(open + 1, cursor - 1);
+    index = cursor;
+    if (AT_RULE_BLOCKS.test(selector) && depth < 2) {
+      const inner = cleanStylesheet(body, depth + 1);
+      if (inner.removed) removed = true;
+      if (!/[<>]/.test(selector)) out += `${selector} { ${inner.css} }\n`;
+      continue;
+    }
+    if (!selector || selector.startsWith("@") || LINK_ATTRIBUTE_SELECTOR.test(selector) || /[<>]/.test(selector)) {
+      removed = true;
+      continue;
+    }
+    const declarations = cleanCss(body);
+    if (declarations.removed) removed = true;
+    out += `${selector} { ${declarations.css} }\n`;
+  }
+  if (SCRIPT_CSS.test(out)) return { css: "", removed: true };
+  return { css: out.trim(), removed };
+}
+
+/**
+ * Apply `clean` to the text of every <style> element, scanning once. An
+ * unclosed <style> runs to the end of the document, as a browser reads it,
+ * and is closed.
+ */
+function mapStyleBlocks(html: string, clean: (css: string) => string): string {
+  const lower = html.toLowerCase();
+  let out = "";
+  let index = 0;
+  for (;;) {
+    let start = lower.indexOf("<style", index);
+    while (start !== -1 && !/[\s>/]/.test(lower.charAt(start + 6))) start = lower.indexOf("<style", start + 6);
+    if (start === -1) return out + html.slice(index);
+    const tagEnd = lower.indexOf(">", start);
+    if (tagEnd === -1) return out + html.slice(index);
+    out += html.slice(index, tagEnd + 1);
+    const close = lower.indexOf("</style", tagEnd + 1);
+    if (close === -1) return `${out}${clean(html.slice(tagEnd + 1))}</style>`;
+    out += clean(html.slice(tagEnd + 1, close));
+    index = close;
+  }
 }
 
 const TAG_TOKEN = /\{\{\{?[^{}]{0,80}\}?\}\}/g;
-const TOKEN_PREFIX = "yytpl";
-const TOKEN_SUFFIX = "xx";
-const TOKEN_PATTERN = new RegExp(`${TOKEN_PREFIX}(\\d+)${TOKEN_SUFFIX}`, "g");
-const WHOLE_TOKEN = new RegExp(`^${TOKEN_PREFIX}\\d+${TOKEN_SUFFIX}$`);
+
+/** Inert stand-ins for template tags while sanitising; random per call, so a template can't forge one. */
+function tokenScheme() {
+  const prefix = `yt${randomBytes(6).toString("hex")}n`;
+  return {
+    make: (index: number) => `${prefix}${index}z`,
+    pattern: new RegExp(`${prefix}(\\d+)z`, "g"),
+    whole: new RegExp(`^${prefix}\\d+z$`),
+  };
+}
 
 type Notes = Map<string, number>;
 
@@ -98,13 +236,13 @@ function note(notes: Notes, message: string) {
   notes.set(message, (notes.get(message) ?? 0) + 1);
 }
 
-function safeLinkValue(value: string, schemes: RegExp): boolean {
+function safeLinkValue(value: string, schemes: RegExp, whole: RegExp): boolean {
   const trimmed = value.trim();
-  return WHOLE_TOKEN.test(trimmed) || schemes.test(trimmed) || trimmed.startsWith("#");
+  return whole.test(trimmed) || schemes.test(trimmed) || trimmed.startsWith("#");
 }
 
 /** List what sanitising is about to remove, so the editor can say so. */
-function scanRemovals(html: string, notes: Notes) {
+function scanRemovals(html: string, notes: Notes, whole: RegExp) {
   const allowed = new Set(ALLOWED_TAGS);
   const parser = new Parser(
     {
@@ -117,8 +255,8 @@ function scanRemovals(html: string, notes: Notes) {
         for (const [attribute, value] of Object.entries(attributes)) {
           if (attribute.startsWith("on")) note(notes, `Removed event handler attributes such as ${attribute}`);
           else if (!permitted.has(attribute)) note(notes, `Removed the ${attribute} attribute from <${name}>`);
-          else if (attribute === "href" && !safeLinkValue(value, /^(https?:|mailto:|tel:)/i)) note(notes, "Removed links that are not absolute http(s), mailto or tel addresses");
-          else if (attribute === "src" && !safeLinkValue(value, /^https?:\/\//i)) note(notes, "Removed images that are not absolute http(s) addresses (embedded and relative images do not work in email)");
+          else if (attribute === "href" && !safeLinkValue(value, /^(https?:|mailto:|tel:)/i, whole)) note(notes, "Removed links that are not absolute http(s), mailto or tel addresses");
+          else if (attribute === "src" && !safeLinkValue(value, /^https?:\/\//i, whole)) note(notes, "Removed images that are not absolute http(s) addresses (embedded and relative images do not work in email)");
         }
         if (name === "meta" && !(attributes.charset || META_NAMES.has((attributes.name ?? "").toLowerCase()))) note(notes, "Removed a <meta> tag that is not allowed");
       },
@@ -139,20 +277,19 @@ function scanRemovals(html: string, notes: Notes) {
 export function sanitizeEmailTemplateHtml(source: string): { html: string; cleaned: string[] } {
   const notes: Notes = new Map();
   const tokens: string[] = [];
-  const protectedHtml = source
-    .replace(/\r\n?/g, "\n")
-    .replace(TAG_TOKEN, (tag) => {
-      tokens.push(tag);
-      return `${TOKEN_PREFIX}${tokens.length - 1}${TOKEN_SUFFIX}`;
-    })
-    // Stylesheets are kept as written, so clean them before the sanitiser sees them.
-    .replace(/(<style\b[^<>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_match, open: string, css: string, close: string) => {
-      const clean = cleanCss(css);
-      if (clean.removed) note(notes, "Removed unsafe CSS (imports, scripts or non-http(s) images)");
-      return `${open}${clean.css}${close}`;
-    });
+  const scheme = tokenScheme();
+  const tokenised = source.replace(/\r\n?/g, "\n").replace(TAG_TOKEN, (tag) => {
+    tokens.push(tag);
+    return scheme.make(tokens.length - 1);
+  });
+  // Stylesheets are kept as written, so clean them before the sanitiser sees them.
+  const protectedHtml = mapStyleBlocks(tokenised, (css) => {
+    const clean = cleanStylesheet(css);
+    if (clean.removed) note(notes, "Removed unsafe CSS (imports, fonts, scripts, link selectors or non-http(s) images)");
+    return clean.css;
+  });
 
-  scanRemovals(protectedHtml, notes);
+  scanRemovals(protectedHtml, notes, scheme.whole);
 
   let clean = sanitizeHtml(protectedHtml, {
     allowedTags: ALLOWED_TAGS,
@@ -168,12 +305,12 @@ export function sanitizeEmailTemplateHtml(source: string): { html: string; clean
         const next: Record<string, string> = { ...attribs };
         if (typeof next.style === "string") {
           const cleaned = cleanCss(next.style);
-          if (cleaned.removed) note(notes, "Removed unsafe CSS (imports, scripts or non-http(s) images)");
+          if (cleaned.removed) note(notes, "Removed unsafe CSS (imports, fonts, scripts, link selectors or non-http(s) images)");
           if (cleaned.css.trim()) next.style = cleaned.css.trim();
           else delete next.style;
         }
-        if (typeof next.href === "string" && !safeLinkValue(next.href, /^(https?:|mailto:|tel:)/i)) delete next.href;
-        if (typeof next.src === "string" && !safeLinkValue(next.src, /^https?:\/\//i)) delete next.src;
+        if (typeof next.href === "string" && !safeLinkValue(next.href, /^(https?:|mailto:|tel:)/i, scheme.whole)) delete next.href;
+        if (typeof next.src === "string" && !safeLinkValue(next.src, /^https?:\/\//i, scheme.whole)) delete next.src;
         if (tagName === "meta" && !(next.charset || META_NAMES.has((next.name ?? "").toLowerCase()))) return { tagName, attribs: {} };
         if (tagName === "a" && next.target === "_blank") next.rel = "noopener noreferrer";
         return { tagName, attribs: next };
@@ -184,8 +321,8 @@ export function sanitizeEmailTemplateHtml(source: string): { html: string; clean
   });
 
   // A stylesheet the parser read differently is cleaned once more as output.
-  clean = clean.replace(/(<style\b[^<>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_match, open: string, css: string, close: string) => `${open}${cleanCss(css).css}${close}`);
-  const html = clean.replace(TOKEN_PATTERN, (match, index: string) => tokens[Number(index)] ?? match).trim();
+  clean = mapStyleBlocks(clean, (css) => cleanStylesheet(css).css);
+  const html = clean.replace(scheme.pattern, (match, index: string) => tokens[Number(index)] ?? match).trim();
   const cleaned = [...notes.entries()].map(([message, count]) => (count > 1 ? `${message} (${count}×)` : message));
   return { html, cleaned };
 }
@@ -200,46 +337,65 @@ type Placement = { name: string; tag: string; attribute: string | null; whole: b
 /**
  * Where each value ends up in the HTML: text, or which attribute and whether
  * it is the attribute's whole value. Both branches of every condition are
- * checked.
+ * checked. Each condition's tags ({{#if}}, {{else}}, {{/if}}) are marked too:
+ * they must sit in plain text, because a condition that starts inside a tag
+ * or a <style>/<title> and ends outside it would render, with one branch
+ * left out, as different markup from the one checked here.
  */
-function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttributeNames: string[] } {
+function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttributeNames: string[]; misplacedConditions: string[] } {
+  const prefix = `yv${randomBytes(6).toString("hex")}`;
   const names: string[] = [];
+  const conditions: string[] = [];
   const flatten = (list: TemplateNode[]): string =>
     list
       .map((node) => {
         if (node.type === "text") return node.value;
         if (node.type === "var") {
           names.push(node.name);
-          return `yyvar${names.length - 1}xx`;
+          return `${prefix}v${names.length - 1}z`;
         }
-        return `${flatten(node.then)}${flatten(node.else)}`;
+        conditions.push(`${node.negate ? "#unless" : "#if"} ${node.name}`);
+        const mark = `${prefix}c${conditions.length - 1}z`;
+        return `${mark}${flatten(node.then)}${mark}${flatten(node.else)}${mark}`;
       })
       .join("");
   const probe = flatten(nodes);
   const found: Placement[] = [];
   const inAttributeNames: string[] = [];
+  const misplaced = new Set<string>();
   const stack: string[] = [];
-  const marker = /yyvar(\d+)xx/g;
+  const marker = new RegExp(`${prefix}([vc])(\\d+)z`, "g");
+  const wholeValue = new RegExp(`^${prefix}v\\d+z$`);
+  const visit = (text: string, onValue: (name: string) => void) => {
+    for (const match of text.matchAll(marker)) {
+      if (match[1] === "c") misplaced.add(conditions[Number(match[2])]!);
+      else onValue(names[Number(match[2])]!);
+    }
+  };
   const parser = new Parser(
     {
       onopentag(name, attributes) {
         stack.push(name);
         for (const [attribute, value] of Object.entries(attributes)) {
-          for (const match of attribute.matchAll(marker)) inAttributeNames.push(names[Number(match[1])]!);
-          const matches = [...value.matchAll(marker)];
-          for (const match of matches) {
-            found.push({ name: names[Number(match[1])]!, tag: name, attribute, whole: value.trim() === match[0], inStyle: false, inTitle: false });
-          }
+          visit(attribute, (variable) => inAttributeNames.push(variable));
+          const whole = wholeValue.test(value.trim());
+          visit(value, (variable) => found.push({ name: variable, tag: name, attribute, whole, inStyle: false, inTitle: false }));
         }
-        for (const match of name.matchAll(marker)) inAttributeNames.push(names[Number(match[1])]!);
+        visit(name, (variable) => inAttributeNames.push(variable));
       },
       onclosetag() {
         stack.pop();
       },
       ontext(text) {
         const tag = stack[stack.length - 1] ?? "";
+        const inStyle = stack.includes("style");
+        const inTitle = stack.includes("title");
         for (const match of text.matchAll(marker)) {
-          found.push({ name: names[Number(match[1])]!, tag, attribute: null, whole: false, inStyle: stack.includes("style"), inTitle: stack.includes("title") });
+          if (match[1] === "c") {
+            if (inStyle || inTitle) misplaced.add(conditions[Number(match[2])]!);
+          } else {
+            found.push({ name: names[Number(match[2])]!, tag, attribute: null, whole: false, inStyle, inTitle });
+          }
         }
       },
     },
@@ -247,7 +403,7 @@ function placements(nodes: TemplateNode[]): { placements: Placement[]; inAttribu
   );
   parser.write(probe);
   parser.end();
-  return { placements: found, inAttributeNames };
+  return { placements: found, inAttributeNames, misplacedConditions: [...misplaced] };
 }
 
 function placementError(placement: Placement, type: TemplateValueType): string | null {
@@ -293,11 +449,15 @@ export type TemplateCheck = {
 
 function referenceIssues(id: EmailTemplateId, source: string, nodes: TemplateNode[], issues: TemplateIssue[], context: "body" | "subject") {
   const types = variableTypes(id);
+  const lineAt = lineIndex(source);
+  let reported = 0;
   for (const [name, use] of templateReferences(nodes)) {
+    if (reported >= MAX_TEMPLATE_ERRORS) break;
     const type = types[name];
-    const line = context === "body" ? lineAt(source, use.offset) : undefined;
+    const line = context === "body" ? lineAt(use.offset) : undefined;
     const where = context === "subject" ? " in the subject" : "";
     if (!type) {
+      reported += 1;
       issues.push({ severity: "error", message: `{{${name}}}${where} is not available in “${emailTemplateLabel(id)}”. Pick a value from the list of variables.`, line });
       continue;
     }
@@ -357,7 +517,10 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
       });
     }
   }
-  const { placements: found, inAttributeNames } = placements(parsed.nodes);
+  const { placements: found, inAttributeNames, misplacedConditions } = placements(parsed.nodes);
+  for (const condition of misplacedConditions) {
+    issues.push({ severity: "error", message: `{{${condition}}} must start and end between tags: put the whole element (or whole text) inside the condition, not part of a tag, an attribute, a <style> block or the <title>.` });
+  }
   for (const name of new Set(inAttributeNames)) {
     issues.push({ severity: "error", message: `{{${name}}} cannot be used as a tag or attribute name. Wrap the whole element in {{#if}} instead.` });
   }
@@ -385,4 +548,44 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
 
   if (subject !== null) issues.push(...checkEmailSubject(id, subject));
   return { html, subject, issues, fullDocument, ok: !issues.some((issue) => issue.severity === "error") };
+}
+
+/**
+ * The last check on a rendered email, before it is sent or previewed: it is
+ * sanitised again as output, and each private link (`secrets`, as rendered)
+ * may appear only as a whole `href` or in visible text, never inside another
+ * attribute, a stylesheet, the title or a comment. Returns the clean HTML, or
+ * null when anything is out of place, so the caller sends Yuyu's own email.
+ */
+export function verifyRenderedEmail(html: string, secrets: readonly string[]): string | null {
+  const { html: clean } = sanitizeEmailTemplateHtml(html);
+  const wanted = secrets.filter((secret) => secret.length > 0);
+  if (wanted.length === 0) return clean;
+  let ok = true;
+  const stack: string[] = [];
+  const parser = new Parser(
+    {
+      onopentag(name, attributes) {
+        stack.push(name);
+        for (const [attribute, value] of Object.entries(attributes)) {
+          // One private link may begin with another (an answer page and its "Yes" link).
+          if (attribute === "href" && wanted.includes(value.trim())) continue;
+          if (wanted.some((secret) => value.includes(secret))) ok = false;
+        }
+      },
+      onclosetag() {
+        stack.pop();
+      },
+      ontext(text) {
+        if ((stack.includes("style") || stack.includes("title")) && wanted.some((secret) => text.includes(secret))) ok = false;
+      },
+      oncomment(data) {
+        if (wanted.some((secret) => data.includes(secret))) ok = false;
+      },
+    },
+    { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true },
+  );
+  parser.write(clean);
+  parser.end();
+  return ok ? clean : null;
 }

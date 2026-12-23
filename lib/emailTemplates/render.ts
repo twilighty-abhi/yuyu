@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { EMAIL_LAYOUT_KIND, emailTemplateKind, variableTypes, type EmailTemplateKindId } from "./catalog";
 import {
   DEFAULT_TEMPLATE_ACCENT,
@@ -9,11 +10,12 @@ import {
   readableTextOn,
   renderTemplate,
   templateHeaderText,
+  templateHttpUrl,
   type TemplateNode,
   type TemplateValue,
 } from "./engine";
 import { standardContentPreset, standardLayoutPreset } from "./presets";
-import { checkEmailTemplate, isFullEmailDocument } from "./sanitize";
+import { checkEmailTemplate, isFullEmailDocument, verifyRenderedEmail } from "./sanitize";
 
 /*
  * Turning an organisation's templates into the message a recipient gets
@@ -27,13 +29,24 @@ export type ComposedEmail = { subject: string; html: string; text: string };
 
 export type PreparedTemplate = { nodes: TemplateNode[]; fullDocument: boolean };
 
+/**
+ * Checked templates, by kind and source digest: a broadcast-sized run of one
+ * kind checks its template once per process, not once per recipient. Bounded,
+ * oldest first out. A changed template has a new digest, so nothing is stale.
+ */
+const PREPARED_CACHE_LIMIT = 200;
+const prepared = new Map<string, PreparedTemplate | null>();
+
 /** Sanitise, check and parse one stored template; null when it does not pass. */
 export function prepareTemplate(id: EmailTemplateKindId | typeof EMAIL_LAYOUT_KIND, source: string): PreparedTemplate | null {
+  const key = `${id}:${createHash("sha256").update(source).digest("hex")}`;
+  if (prepared.has(key)) return prepared.get(key)!;
   const check = checkEmailTemplate(id, source, null);
-  if (!check.ok) return null;
-  const parsed = parseTemplate(check.html);
-  if (parsed.errors.length > 0) return null;
-  return { nodes: parsed.nodes, fullDocument: check.fullDocument };
+  const parsed = check.ok ? parseTemplate(check.html) : null;
+  const result = parsed && parsed.errors.length === 0 ? { nodes: parsed.nodes, fullDocument: check.fullDocument } : null;
+  prepared.set(key, result);
+  if (prepared.size > PREPARED_CACHE_LIMIT) prepared.delete(prepared.keys().next().value!);
+  return result;
 }
 
 function prepareSubject(source: string): TemplateNode[] | null {
@@ -124,6 +137,15 @@ export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null
     );
     html = ensureDocument(layoutHtml, subject);
   }
+  // Last line of defence: sanitise the output again and make sure every private
+  // link is only ever a whole link or visible text.
+  const secrets = Object.entries(variableTypes(input.kind))
+    .filter(([, type]) => type === "secretUrl")
+    .map(([name]) => (typeof values[name] === "string" ? templateHttpUrl(values[name] as string) : null))
+    .filter((url): url is string => Boolean(url));
+  const verified = verifyRenderedEmail(html, secrets);
+  if (!verified) return null;
+  html = ensureDocument(verified, subject);
   const body = emailHtmlToText(content.fullDocument ? html : contentHtml);
   const text = `${body}\n\n—\n${input.context.organisation}`;
   return { subject, html, text };

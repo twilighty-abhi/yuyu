@@ -56,19 +56,43 @@ const TAG = new RegExp(
   "y",
 );
 
+/**
+ * Line numbers (1-based) for character offsets of one source, from an index
+ * built once: looking up many offsets stays linear in the source length.
+ */
+export function lineIndex(source: string): (offset: number) => number {
+  const starts = [0];
+  for (let index = 0; index < source.length; index += 1) {
+    if (source.charCodeAt(index) === 10) starts.push(index + 1);
+  }
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (starts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return low + 1;
+  };
+}
+
 /** Line number (1-based) of a character offset. */
 export function lineAt(source: string, offset: number): number {
-  let line = 1;
-  for (let index = 0; index < offset && index < source.length; index += 1) {
-    if (source.charCodeAt(index) === 10) line += 1;
-  }
-  return line;
+  return lineIndex(source)(offset);
 }
+
+/** Conditions inside conditions, at most this deep (rendering and checks recurse). */
+export const MAX_CONDITION_DEPTH = 20;
+
+/** A template with more problems than this reports the first ones and stops. */
+export const MAX_TEMPLATE_ERRORS = 25;
 
 type Frame = { node: Extract<TemplateNode, { type: "if" }>; closer: "/if" | "/unless"; inElse: boolean; offset: number };
 
 export function parseTemplate(source: string): ParsedTemplate {
   const errors: TemplateIssue[] = [];
+  const lineAt = lineIndex(source);
   const root: TemplateNode[] = [];
   const stack: Frame[] = [];
   const target = () => {
@@ -89,7 +113,8 @@ export function parseTemplate(source: string): ParsedTemplate {
     const match = TAG.exec(source);
     if (!match) {
       const snippet = source.slice(open, Math.min(source.length, open + 30)).split("\n")[0];
-      errors.push({ severity: "error", message: `"${snippet}" is not a template tag. Use {{name}}, {{#if name}}, {{else}} or {{/if}}.`, line: lineAt(source, open) });
+      errors.push({ severity: "error", message: `"${snippet}" is not a template tag. Use {{name}}, {{#if name}}, {{else}} or {{/if}}.`, line: lineAt(open) });
+      if (errors.length >= MAX_TEMPLATE_ERRORS) break;
       // Skip the braces so the rest of the template is still checked.
       index = open + 2;
       continue;
@@ -99,20 +124,24 @@ export function parseTemplate(source: string): ParsedTemplate {
     if (rawName || plainName) {
       target().push({ type: "var", name: (rawName ?? plainName)!, offset: open });
     } else if (opener && condition) {
+      if (stack.length >= MAX_CONDITION_DEPTH) {
+        errors.push({ severity: "error", message: `Conditions are nested more than ${MAX_CONDITION_DEPTH} deep.`, line: lineAt(open) });
+        return { nodes: root, errors };
+      }
       const node: Extract<TemplateNode, { type: "if" }> = { type: "if", name: condition, negate: opener === "#unless", then: [], else: [], offset: open };
       target().push(node);
       stack.push({ node, closer: opener === "#if" ? "/if" : "/unless", inElse: false, offset: open });
     } else if (elseTag) {
       const frame = stack[stack.length - 1];
-      if (!frame) errors.push({ severity: "error", message: "{{else}} is outside any {{#if}} or {{#unless}}.", line: lineAt(source, open) });
-      else if (frame.inElse) errors.push({ severity: "error", message: "A condition can only have one {{else}}.", line: lineAt(source, open) });
+      if (!frame) errors.push({ severity: "error", message: "{{else}} is outside any {{#if}} or {{#unless}}.", line: lineAt(open) });
+      else if (frame.inElse) errors.push({ severity: "error", message: "A condition can only have one {{else}}.", line: lineAt(open) });
       else frame.inElse = true;
     } else if (closer) {
       const frame = stack[stack.length - 1];
       if (!frame) {
-        errors.push({ severity: "error", message: `{{${closer}}} has no matching opening tag.`, line: lineAt(source, open) });
+        errors.push({ severity: "error", message: `{{${closer}}} has no matching opening tag.`, line: lineAt(open) });
       } else if (frame.closer !== closer) {
-        errors.push({ severity: "error", message: `Expected {{${frame.closer}}} to close the condition opened on line ${lineAt(source, frame.offset)}, found {{${closer}}}.`, line: lineAt(source, open) });
+        errors.push({ severity: "error", message: `Expected {{${frame.closer}}} to close the condition opened on line ${lineAt(frame.offset)}, found {{${closer}}}.`, line: lineAt(open) });
         stack.pop();
       } else {
         stack.pop();
@@ -123,7 +152,8 @@ export function parseTemplate(source: string): ParsedTemplate {
   }
   flushText(source.length);
   for (const frame of stack) {
-    errors.push({ severity: "error", message: `The condition {{${frame.node.negate ? "#unless" : "#if"} ${frame.node.name}}} is never closed with {{${frame.closer}}}.`, line: lineAt(source, frame.offset) });
+    if (errors.length >= MAX_TEMPLATE_ERRORS) break;
+    errors.push({ severity: "error", message: `The condition {{${frame.node.negate ? "#unless" : "#if"} ${frame.node.name}}} is never closed with {{${frame.closer}}}.`, line: lineAt(frame.offset) });
   }
   return { nodes: root, errors };
 }

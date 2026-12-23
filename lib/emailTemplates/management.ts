@@ -63,8 +63,7 @@ export type EmailTemplatePreview = {
 /**
  * Check a draft and render it with sample values, inside the organisation's
  * saved layout (or, for the layout itself, around Yuyu's standard
- * registration email). Images on this site stay relative so the dashboard
- * can show them.
+ * registration email), exactly as it would be sent.
  */
 export async function previewOrganisationEmailTemplate(input: {
   organisationId: string;
@@ -79,7 +78,8 @@ export async function previewOrganisationEmailTemplate(input: {
   if (!design) return { issues: check.issues, ok: check.ok, cleanedHtml: check.html, email: null };
   if (!check.ok) return { issues: check.issues, ok: false, cleanedHtml: check.html, email: null };
 
-  const context = layoutContextFor(design, "");
+  // Absolute image addresses, as in sent mail: the final check drops relative ones.
+  const context = layoutContextFor(design);
   const savedLayout = design.templates.get(EMAIL_LAYOUT_KIND) ?? null;
   const email = input.id === EMAIL_LAYOUT_KIND
     ? composeTemplatedEmail({

@@ -1,0 +1,69 @@
+import type { Metadata } from "next";
+import { requireSuperAdminMfa } from "@/lib/permissions";
+import { ACTIVE_DAYS, RECENT_DAYS, loadFeatureAdoption, type FeatureRow } from "@/lib/featureAdoption";
+import { formatShare } from "@/lib/superAdminInsights";
+import { AdminPanel } from "@/components/super-admin/AdminPanel";
+import { PageHeader, StatTile } from "@/components/ui/display";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+
+export const metadata: Metadata = { title: "Adoption", robots: { index: false, follow: false } };
+
+const GROUPS: Array<FeatureRow["group"]> = ["Registration", "Organising", "On the day", "After the event", "Organisation"];
+
+/**
+ * Which features organisations use, from counts over existing tables
+ * (lib/featureAdoption.ts). Read-only; nothing is collected for it.
+ */
+export default async function SuperAdminAdoptionPage() {
+  // Layout checks don't re-run on client navigation, so every page checks too.
+  await requireSuperAdminMfa();
+  const data = await loadFeatureAdoption();
+  const base = data.organisationsWithEvents;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Adoption" description="Which features organisations use, counted from their events. Drafts and cancelled events are left out; nothing is tracked for this page." />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatTile className="rounded-2xl" label="Organisations with events" value={base.toLocaleString("en-GB")} hint={`${data.activeOrganisations.toLocaleString("en-GB")} ran one in the last ${ACTIVE_DAYS} days`} />
+        <StatTile className="rounded-2xl" label={`Events, last ${RECENT_DAYS} days`} value={data.recentEvents.toLocaleString("en-GB")} hint="Started in that time" />
+        <StatTile className="rounded-2xl" label="Active organisers" value={data.activeOrganisers.week.toLocaleString("en-GB")} hint={`Changed something this week · ${data.activeOrganisers.month.toLocaleString("en-GB")} in 4 weeks`} />
+        <StatTile className="rounded-2xl" label="App users" value={data.appUsers.toLocaleString("en-GB")} hint={`Used the Yuyu app in the last ${ACTIVE_DAYS} days`} />
+      </div>
+
+      <AdminPanel title="Features" description={`Organisations that have ever used each feature, as a share of the ${base.toLocaleString("en-GB")} with events, and how often it was used lately: events in the last ${RECENT_DAYS} days, or new ones for organisation-wide features.`}>
+        <Table label="Feature adoption">
+          <THead>
+            <tr>
+              <TH>Feature</TH>
+              <TH className="text-right">Organisations</TH>
+              <TH className="text-right">Share</TH>
+              <TH className="text-right">Last {RECENT_DAYS} days</TH>
+            </tr>
+          </THead>
+          {GROUPS.map((group) => (
+            <TBody key={group}>
+              <TR>
+                <TH scope="colgroup" colSpan={4} className="bg-subtle text-overline text-ink-muted">
+                  {group === "Organisation" ? "Organisation-wide" : group}
+                </TH>
+              </TR>
+              {data.features
+                .filter((feature) => feature.group === group)
+                .map((feature) => (
+                  <TR key={feature.key}>
+                    <TD className="font-semibold">{feature.label}</TD>
+                    <TD className="text-right tabular-nums">{feature.organisations.toLocaleString("en-GB")}</TD>
+                    <TD className="text-right tabular-nums">{formatShare(feature.organisations, base)}</TD>
+                    <TD className="text-right tabular-nums">
+                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} new` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
+                    </TD>
+                  </TR>
+                ))}
+            </TBody>
+          ))}
+        </Table>
+      </AdminPanel>
+    </div>
+  );
+}

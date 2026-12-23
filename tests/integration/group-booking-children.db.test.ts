@@ -132,13 +132,16 @@ describe.sequential("registering children in an event group", () => {
     const day = await makeEvent(group, { role: EventGroupRole.MAIN_ENTRY, capacity: 10 });
     const robots = await makeEvent(group, { capacity: 5 });
     const painting = await makeEvent(group, { capacity: 5 });
-    const shirt = await prisma.eventGroupField.create({ data: { groupId: group.id, key: "shirt", label: "T-shirt size", type: RegistrationFieldType.SELECT, options: ["S", "M", "L"], required: true, askPer: GroupQuestionScope.PERSON } });
+    // "Also ask children" on the shirt size only: the adults' question is not asked of children.
+    const shirt = await prisma.eventGroupField.create({ data: { groupId: group.id, key: "shirt", label: "T-shirt size", type: RegistrationFieldType.SELECT, options: ["S", "M", "L"], required: true, askPer: GroupQuestionScope.PERSON, settings: { askChildren: true } } });
+    const describes = await prisma.eventGroupField.create({ data: { groupId: group.id, key: "describes", label: "Which best describes you?", type: RegistrationFieldType.RADIO, options: ["Student", "Professional"], required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 2 } });
     const phone = await prisma.eventGroupField.create({ data: { groupId: group.id, key: "phone", label: "Phone", type: RegistrationFieldType.TEXT, required: true, askPer: GroupQuestionScope.BOOKING, sortOrder: 1 } });
     const data = input(
       group,
       [
-        { name: "Asha Rao", eventIds: [day.id, robots.id], answers: { shirt: "L" } },
-        { name: "Ben Rao", eventIds: [day.id, robots.id], answers: { shirt: "S" } },
+        { name: "Asha Rao", eventIds: [day.id, robots.id], answers: { shirt: "L", describes: "Professional" } },
+        // An answer sent for a child on a question not asked of children is ignored.
+        { name: "Ben Rao", eventIds: [day.id, robots.id], answers: { shirt: "S", describes: "Professional" } },
         { name: "Chitra Rao", eventIds: [day.id, painting.id], answers: { shirt: "M" } },
       ],
       { bookingAnswers: { phone: "0123" } },
@@ -157,6 +160,8 @@ describe.sequential("registering children in an event group", () => {
       for (const rsvp of pass.rsvps) expect(rsvp).toMatchObject({ attendeeKey: `pass:${pass.id}`, guestEmail: data.contactEmail, guestName: pass.name, status: RsvpStatus.CONFIRMED });
       expect(pass.answers.filter((row) => row.fieldId === shirt.id)).toHaveLength(1);
     }
+    // Required of the parent, never of the children.
+    expect(stored.passes.map((pass) => pass.answers.filter((row) => row.fieldId === describes.id).map((row) => row.valueText))).toEqual([["Professional"], [], []]);
     expect(stored.passes.map((pass) => pass.rsvps.map((rsvp) => rsvp.eventId).sort())).toEqual([[day.id, robots.id].sort(), [day.id, robots.id].sort(), [day.id, painting.id].sort()]);
     expect(stored.answers.filter((row) => row.passId === null && row.fieldId === phone.id)).toHaveLength(1);
     // Children are minors with the parent as their guardian; the parent agreed once.
@@ -278,6 +283,53 @@ describe.sequential("registering children in an event group", () => {
     const stored = await bookingOf(group, ok.contactEmail);
     expect(stored.guardianConsentAt).not.toBeNull();
     expect(stored.passes.map((pass) => [pass.isMinor, pass.guardianName, pass.guardianPhone, pass.age])).toEqual([[false, null, null, null], [true, "Parent Person", "+447700900123", 9]]);
+  });
+
+  it("keeps the parent's answer to the group's phone question as the children's guardian phone, never a second one", async () => {
+    const group = await makeGroup({ collectMinorDetails: true, minorAgeLimit: 16 });
+    const event = await makeEvent(group);
+    await prisma.eventGroupField.create({ data: { groupId: group.id, key: "mobile", label: "Mobile number", type: RegistrationFieldType.PHONE, required: false, askPer: GroupQuestionScope.BOOKING } });
+    const parent: Person = { name: "Parent Phone", eventIds: [event.id], isMinor: false };
+    const child: Person = { name: "Kid Phone", eventIds: [event.id], age: 8 };
+    // Optional for adults alone, but needed once children are added; a separate phone doesn't count.
+    expect(await bookGroupPasses(input(group, [parent, child], { guardianPhone: "+44 7700 900123" }), { userId: null })).toMatchObject({ ok: false, error: "Enter your phone number in “Mobile number”, with the country code, so the organisers can reach you about your children." });
+    const ok = input(group, [parent, child], { bookingAnswers: { mobile: "+1 (415) 555-0123" }, guardianPhone: "+44 7700 900123" });
+    expect(await bookGroupPasses(ok, { userId: null })).toMatchObject({ ok: true });
+    const stored = await bookingOf(group, ok.contactEmail);
+    expect(stored.passes.map((pass) => [pass.guardianName, pass.guardianPhone])).toEqual([[null, null], ["Parent Phone", "+14155550123"]]);
+
+    // An "each person" phone question: the parent's own answer, not a child's.
+    const perPerson = await makeGroup({ collectMinorDetails: true, minorAgeLimit: 16 });
+    const perPersonEvent = await makeEvent(perPerson);
+    await prisma.eventGroupField.create({ data: { groupId: perPerson.id, key: "phone", label: "Phone", type: RegistrationFieldType.PHONE, required: true, askPer: GroupQuestionScope.PERSON, settings: { askChildren: true } } });
+    const both = {
+      ...input(perPerson, [{ ...parent, eventIds: [perPersonEvent.id], answers: { phone: "+44 7700 900123" } }, { ...child, eventIds: [perPersonEvent.id], answers: { phone: "+1 (415) 555-0123" } }]),
+    };
+    expect(await bookGroupPasses(both, { userId: null })).toMatchObject({ ok: true });
+    const kept = await bookingOf(perPerson, both.contactEmail);
+    expect(kept.passes[1]).toMatchObject({ guardianName: "Parent Phone", guardianPhone: "+447700900123" });
+  });
+
+  it("asks children only the questions the organiser also asks children, rules included", async () => {
+    const group = await makeGroup();
+    const event = await makeEvent(group);
+    await prisma.eventGroupField.createMany({
+      data: [
+        { groupId: group.id, key: "job", label: "Which best describes you?", type: RegistrationFieldType.RADIO, options: ["Student", "Professional"], required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 1 },
+        // Shows only for some answers to a question children aren't asked: never asked of children.
+        { groupId: group.id, key: "company", label: "Company", type: RegistrationFieldType.TEXT, required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 2, settings: { askChildren: true, showIf: { fieldKey: "job", values: ["Professional"] } } },
+        { groupId: group.id, key: "allergies", label: "Allergies", type: RegistrationFieldType.TEXT, required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 3, settings: { askChildren: true } },
+      ],
+    });
+    const parent: Person = { name: "Quiz Parent", eventIds: [event.id], answers: { job: "Professional", company: "Acme", allergies: "None" } };
+    // A required question asked of children is still required of them.
+    expect(await bookGroupPasses(input(group, [parent, { name: "Quiz Kid", eventIds: [event.id] }]), { userId: null })).toMatchObject({ ok: false, error: "Allergies is required." });
+    const ok = input(group, [parent, { name: "Quiz Kid", eventIds: [event.id], answers: { allergies: "Peanuts", job: "Professional", company: "Ignored" } }]);
+    expect(await bookGroupPasses(ok, { userId: null })).toMatchObject({ ok: true });
+    const stored = await bookingOf(group, ok.contactEmail);
+    const fields = await prisma.eventGroupField.findMany({ where: { groupId: group.id }, select: { id: true, key: true } });
+    const keyOf = new Map(fields.map((field) => [field.id, field.key]));
+    expect(stored.passes.map((pass) => pass.answers.map((row) => keyOf.get(row.fieldId)).sort())).toEqual([["allergies", "company", "job"], ["allergies"]]);
   });
 
   it("keeps bookings made earlier with \"Me and others\" manageable and printable", async () => {

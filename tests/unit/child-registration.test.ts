@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  asksChildren,
   childAttendeeKey,
+  childrenWelcomeText,
+  parentPhoneQuestion,
+  questionsForChildren,
   childNameProblem,
   childrenShortOfPlaces,
   childrenShortOfPlacesMessage,
@@ -10,6 +14,7 @@ import {
 import { childRegistrationSchema, updateEventSchema } from "@/lib/validators";
 import { publicRsvpResult } from "@/lib/rsvpPublicResult";
 import { eventGroupInputSchema } from "@/lib/validators";
+import { parseFieldSettings, settingsForType } from "@/lib/registrationFields";
 
 describe("registering children (docs/FEATURES.md)", () => {
   it("keys a child by the parent's registration, never by the shared email", () => {
@@ -62,5 +67,43 @@ describe("registering children (docs/FEATURES.md)", () => {
     expect(eventGroupInputSchema.parse(group)).toMatchObject({ allowChildren: false, maxChildrenPerRegistration: 3 });
     expect(eventGroupInputSchema.parse(group).maxPeoplePerBooking).toBeUndefined();
     expect(eventGroupInputSchema.safeParse({ ...group, maxChildrenPerRegistration: 0 }).success).toBe(false);
+  });
+});
+
+describe("the parent's details and children's questions in an event group (docs/EVENT_GROUPS.md)", () => {
+  const q = (key: string, askPer: "PERSON" | "BOOKING", settings: Record<string, unknown> = {}, type = "TEXT") => ({ key, askPer, settings, type });
+
+  it("asks children an each-person question only when the organiser ticked it", () => {
+    expect(asksChildren(q("job", "PERSON"))).toBe(false);
+    expect(asksChildren(q("allergies", "PERSON", { askChildren: true }))).toBe(true);
+    expect(asksChildren(q("heard", "BOOKING", { askChildren: true }))).toBe(false);
+    expect(asksChildren({ askPer: "PERSON", settings: null })).toBe(false);
+  });
+
+  it("leaves out a question whose rule depends on one children aren't asked", () => {
+    const questions = [
+      q("heard", "BOOKING"),
+      q("job", "PERSON"),
+      q("company", "PERSON", { askChildren: true, showIf: { fieldKey: "job", values: ["Professional"] } }),
+      q("allergies", "PERSON", { askChildren: true }),
+      q("epipen", "PERSON", { askChildren: true, showIf: { fieldKey: "allergies_kind", values: ["Nuts"] } }),
+    ];
+    expect(questionsForChildren(questions).map((question) => question.key)).toEqual(["allergies", "epipen"]);
+    expect(questionsForChildren(questions, true).map((question) => question.key)).toEqual(["heard", "allergies", "epipen"]);
+  });
+
+  it("takes the parent's phone from the first phone question that always shows", () => {
+    expect(parentPhoneQuestion([q("name", "PERSON")])).toBeNull();
+    const shown = q("mobile", "BOOKING", {}, "PHONE");
+    expect(parentPhoneQuestion([q("other", "PERSON", { showIf: { fieldKey: "x", values: ["y"] } }, "PHONE"), shown])).toBe(shown);
+  });
+
+  it("tells parents near the top of the form that children can be added", () => {
+    expect(childrenWelcomeText(3)).toBe("You can register your own children in this form (up to 3).");
+  });
+
+  it("stores \"Also ask children\" in the settings but never passes it to event forms or the mobile DTO", () => {
+    expect(parseFieldSettings({ askChildren: true, maxLength: 20 })).toEqual({ askChildren: true, maxLength: 20 });
+    expect(settingsForType("TEXT", { askChildren: true, maxLength: 20 })).toEqual({ maxLength: 20 });
   });
 });

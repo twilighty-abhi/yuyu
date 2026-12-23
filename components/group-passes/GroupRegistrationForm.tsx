@@ -4,6 +4,7 @@ import { useId, useImperativeHandle, useMemo, useRef, useState, useTransition, t
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarDays, CheckCircle2, MapPin, Plus, Printer, Trash2 } from "lucide-react";
+import { ChildrenNote } from "@/components/rsvp/ChildrenFields";
 import { Button } from "@/components/ui/button";
 import { Callout, Chip } from "@/components/ui/display";
 import { Field, Input } from "@/components/ui/field";
@@ -15,6 +16,7 @@ import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import { bookGroupPassesAction } from "@/app/actions/group-passes";
 import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
+import { GUARDIAN_IS_PARENT_TEXT, parentPhoneQuestion, questionsForChildren } from "@/lib/childRegistration";
 import { passPrintPath, passViewPath } from "@/lib/passPaths";
 import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
@@ -37,6 +39,7 @@ export type GroupFormEvent = {
   noRegistration?: boolean;
 };
 
+/** `settings.askChildren`: an "each person" question also asked of children (lib/childRegistration.ts). */
 export type GroupFormQuestion = RegistrationFieldDefinition & { askPer: "BOOKING" | "PERSON" };
 
 type MinorState = { isMinor: "" | "yes" | "no"; guardianName: string; guardianPhone: string };
@@ -249,8 +252,11 @@ function parseAge(raw: string): number | null {
  * the group's events, listed here as the choices. With "Allow registering
  * children" on, they can tick "I'm also registering my child(ren)" and add
  * each child: name, age when the group asks about minors, the "each person"
- * questions and their events ("Same events as me" by default). Children use
- * the parent's email; the parent agrees to the guardian consent once.
+ * questions the organiser also asks children, and their events ("Same events
+ * as me" by default). Children use the parent's email, and the parent is
+ * their guardian from the details they already gave (their phone comes from
+ * the group's phone question when it has one); the parent agrees to the
+ * guardian consent once.
  * Registering other adults ("Me and others") is no longer offered. The
  * server re-checks everything; these checks only show messages early.
  */
@@ -269,15 +275,24 @@ export function GroupRegistrationForm(props: {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [pending, startTransition] = useTransition();
-  const questions = useMemo(() => props.questions, [props.questions]);
-  const personQuestions = useMemo(() => props.questions.filter((question) => question.askPer === "PERSON"), [props.questions]);
+  const [withChildren, setWithChildren] = useState(false);
+  const [children, setChildren] = useState<Child[]>([]);
+  const activeChildren = allowChildren && withChildren ? children : [];
+  // The parent's phone, kept on their children's passes, is their answer to
+  // the group's phone question when it has one: required while children are
+  // added, and never asked a second time.
+  const phoneQuestion = useMemo(() => parentPhoneQuestion(props.questions), [props.questions]);
+  const needParentPhone = activeChildren.length > 0 && collectMinorDetails;
+  const questions = useMemo(
+    () => (needParentPhone && phoneQuestion ? props.questions.map((question) => (question === phoneQuestion ? { ...question, required: true } : question)) : props.questions),
+    [props.questions, phoneQuestion, needParentPhone],
+  );
+  const childQuestions = useMemo(() => questionsForChildren(props.questions), [props.questions]);
   const answers = useRegistrationAnswers(questions);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [minor, setMinor] = useState<MinorState>(emptyMinor);
-  const [withChildren, setWithChildren] = useState(false);
-  const [children, setChildren] = useState<Child[]>([]);
   const [parentPhone, setParentPhone] = useState("");
   const nextKey = useRef(1);
   const handles = useRef(new Map<number, AnswersHandle>());
@@ -289,7 +304,6 @@ export function GroupRegistrationForm(props: {
   const [existing, setExisting] = useState<{ linkSent: boolean } | null>(null);
   const [booked, setBooked] = useState<Booked | null>(null);
 
-  const activeChildren = allowChildren && withChildren ? children : [];
   const eventsOf = (child: Child): ReadonlySet<string> => (child.sameAsMe ? chosen : child.chosen);
   const anyMinor = activeChildren.length > 0 || (collectMinorDetails && minor.isMinor === "yes");
   const choosable = events.filter((event) => !event.noRegistration);
@@ -309,7 +323,11 @@ export function GroupRegistrationForm(props: {
     const next: Problems = { name: who.name, email: who.email };
     if (chosen.size === 0) next.events = "Choose at least one event.";
     if (collectMinorDetails) Object.assign(next, minorProblems(minor, minorAgeLimit));
-    if (activeChildren.length > 0 && collectMinorDetails && !parentPhone.trim()) next.parentPhone = "Enter your phone number, with the country code.";
+    if (needParentPhone && !phoneQuestion) {
+      const phone = normalizeInternationalPhone(parentPhone);
+      if (!phone) next.parentPhone = "Enter your phone number, with the country code.";
+      else if (!isValidInternationalPhone(phone)) next.parentPhone = phoneFormatError(phone);
+    }
     if (anyMinor && !consent) next.consent = activeChildren.length > 0 ? "Agree to registering your children before you register." : "A parent or guardian must agree before a minor can be registered.";
 
     const perChild: Record<number, PersonProblems> = {};
@@ -356,7 +374,7 @@ export function GroupRegistrationForm(props: {
       const first = ([
         ["__name", issues.name],
         ["__age", issues.age],
-        ...personQuestions.map((question): [string, unknown] => [question.key, questionErrors[question.key]]),
+        ...childQuestions.map((question): [string, unknown] => [question.key, questionErrors[question.key]]),
         ["__events", issues.events],
       ] as Array<[string, unknown]>).find(([, problem]) => Boolean(problem))?.[0];
       if (first) {
@@ -390,7 +408,7 @@ export function GroupRegistrationForm(props: {
         contactEmail: email,
         bookingAnswers,
         guardianConsent: anyMinor ? consent : false,
-        ...(activeChildren.length > 0 && collectMinorDetails ? { guardianPhone: parentPhone } : {}),
+        ...(needParentPhone && !phoneQuestion ? { guardianPhone: parentPhone } : {}),
         people: [
           { name, eventIds: [...chosen], answers: personAnswers, ...minorPayload(collectMinorDetails, minor) },
           ...activeChildren.map((child) => ({
@@ -480,6 +498,8 @@ export function GroupRegistrationForm(props: {
       }}
     >
       {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
+
+      {allowChildren ? <ChildrenNote max={maxChildren} /> : null}
 
       <div data-person="contact" className="flex flex-col gap-6">
         <section aria-labelledby="group-you-title" className="flex flex-col gap-4">
@@ -573,9 +593,9 @@ export function GroupRegistrationForm(props: {
                     </div>
                   ) : null}
                 </div>
-                {personQuestions.length > 0 ? (
+                {childQuestions.length > 0 ? (
                   <PersonQuestions
-                    questions={personQuestions}
+                    questions={childQuestions}
                     ref={(handle) => {
                       if (handle) handles.current.set(child.key, handle);
                     }}
@@ -613,9 +633,12 @@ export function GroupRegistrationForm(props: {
             )
           ) : null}
 
-          {activeChildren.length > 0 && collectMinorDetails ? (
+          {activeChildren.length > 0 ? <p className="text-body-ui text-ink-muted">{GUARDIAN_IS_PARENT_TEXT}</p> : null}
+
+          {needParentPhone && !phoneQuestion ? (
+            // Only when the group asks no phone question: the parent hasn't given one yet.
             <div data-question-key="__parentPhone" className="max-w-sm">
-              <Field label="Your phone number" required error={problems.parentPhone} helperText="Kept as the parent's phone on your children's passes. Choose your country code, or type the full number starting with +.">
+              <Field label="Your phone number" required error={problems.parentPhone} helperText="So the organisers can reach you about your children. Choose your country code, or type the full number starting with +.">
                 <PhoneNumberInput value={parentPhone} fieldLabel="Your phone number" autoComplete="tel-national" onChange={setParentPhone} />
               </Field>
             </div>

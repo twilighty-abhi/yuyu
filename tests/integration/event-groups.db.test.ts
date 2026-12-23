@@ -422,6 +422,22 @@ describe.sequential("event groups", () => {
       await expect(prisma.eventGroupField.count({ where: { groupId: group.id } })).resolves.toBe(2);
     });
 
+    it("keeps \"Also ask children\" on each-person questions only, off unless ticked", async () => {
+      const group = await newGroup();
+      const plain = await addField(group.id, { label: "Which best describes you?", type: "RADIO", options: ["Student", "Professional"], askPer: "PERSON" });
+      const kids = await addField(group.id, { label: "Allergies", type: "TEXT", askPer: "PERSON", settings: { askChildren: true, maxLength: 80 } });
+      const once = await addField(group.id, { label: "Where did you hear?", type: "TEXT", askPer: "BOOKING", settings: { askChildren: true } });
+      const stored = new Map((await prisma.eventGroupField.findMany({ where: { groupId: group.id } })).map((row) => [row.id, row.settings]));
+      expect(stored.get(plain)).toEqual({});
+      expect(stored.get(kids)).toEqual({ askChildren: true, maxLength: 80 });
+      expect(stored.get(once)).toEqual({});
+      const detail = await getEventGroupForOrganiser(organisationId, group.id);
+      expect(detail?.fields.find((field) => field.id === kids)?.settings).toEqual({ maxLength: 80, askChildren: true });
+      // Switching to "once per booking" drops it.
+      expect((await upsertGroupField(ctx(), group.id, { fieldId: kids, label: "Allergies", type: "TEXT", required: false, askPer: "BOOKING", settings: { askChildren: true } })).ok).toBe(true);
+      await expect(prisma.eventGroupField.findUniqueOrThrow({ where: { id: kids } })).resolves.toMatchObject({ settings: {} });
+    });
+
     it("needs choices for choice questions", async () => {
       const group = await newGroup();
       for (const type of ["SELECT", "RADIO", "MULTI_SELECT"]) {

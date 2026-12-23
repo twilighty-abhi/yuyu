@@ -14,6 +14,7 @@ import { isValidInternationalPhone, normalizeInternationalPhone } from "@/lib/ph
 import { compareGroupEvents } from "@/lib/core/eventGroups";
 import { parseFieldSettings, settingsForType, type FieldSettings } from "@/lib/registrationFields";
 import { GUARDIAN_CONSENT_VERSION } from "@/lib/guardianConsent";
+import { asksChildren, parentPhoneQuestion, questionsForChildren } from "@/lib/childRegistration";
 import { isShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { generatePassManageToken, generateScanCode, generateViewToken, hashPassManageToken, isPassTokenShape } from "@/lib/passTokens";
 import { activityLeftWithoutMainEntry, groupDateOf, lockPassTx } from "@/lib/core/passMainEntry";
@@ -66,6 +67,8 @@ export type PublicGroupField = {
   placeholder: string;
   settings: FieldSettings;
   askPer: GroupQuestionScope;
+  /** An "each person" question also asked of the children a parent registers. */
+  askChildren: boolean;
 };
 
 export type PublicGroupEvent = {
@@ -215,6 +218,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
       placeholder: field.placeholder,
       settings: settingsForType(field.type, parseFieldSettings(field.settings)),
       askPer: field.askPer,
+      askChildren: asksChildren(field),
     })),
   };
 }
@@ -279,7 +283,11 @@ export const groupBookingSchema = z
      */
     // The parent and at most 10 children (each group sets its own lower limit).
     people: z.array(personSchema).min(1).max(11, "Register yourself and at most 10 children."),
-    /** The parent's phone, kept as the guardian phone on each child's pass when the group collects minor details. */
+    /**
+     * The parent's phone, kept as the guardian phone on each child's pass when
+     * the group collects minor details. Used only when the group has no phone
+     * question: otherwise the parent's answer to it is kept instead.
+     */
     guardianPhone: z.string().trim().max(40).optional().default(""),
     /** The contact agreed to the guardian consent shown when a minor is registered. */
     guardianConsent: z.boolean().optional().default(false),
@@ -528,16 +536,24 @@ export async function bookGroupPasses(
     }
     names.add(key);
   }
+  // The guardian on each child's pass is the parent, from the details they
+  // gave for themself: their name, and their answer to the group's phone
+  // question. The separate `guardianPhone` is read only when the group has no
+  // such question, so a client can't put a different phone on the children.
   let parentPhone: string | null = null;
   if (childCount > 0 && group.collectMinorDetails) {
-    parentPhone = normalizeInternationalPhone(data.guardianPhone);
+    const phoneQuestion = parentPhoneQuestion(group.fields);
+    const raw = phoneQuestion ? (phoneQuestion.askPer === GroupQuestionScope.BOOKING ? data.bookingAnswers : data.people[0]!.answers)[phoneQuestion.key] : data.guardianPhone;
+    parentPhone = normalizeInternationalPhone(typeof raw === "string" ? raw : "");
     if (!isValidInternationalPhone(parentPhone)) {
-      return fail(parentPhone.startsWith("+91") ? "Enter a valid 10-digit Indian mobile number, so the organisers can reach you about your children." : "Enter your phone number, with the country code, so the organisers can reach you about your children.");
+      const where = phoneQuestion ? ` in “${phoneQuestion.label}”` : "";
+      return fail(parentPhone.startsWith("+91") ? `Enter a valid 10-digit Indian mobile number${where}, so the organisers can reach you about your children.` : `Enter your phone number${where}, with the country code, so the organisers can reach you about your children.`);
     }
   }
 
   let bookingRows: Array<Record<string, unknown> & { fieldId: string }> = [];
 
+  const childFields = questionsForChildren(group.fields, true);
   const groupEvents = new Map(group.events.filter((event) => event.groupRole).map((event) => [event.id, event]));
   const people: Array<{ name: string; eventIds: string[]; rows: Array<Record<string, unknown> & { fieldId: string }>; isMinor: boolean; guardianName: string | null; guardianPhone: string | null; age: number | null }> = [];
   let anyMinor = false;
@@ -549,7 +565,9 @@ export async function bookGroupPasses(
       const missing = activitiesWithoutMainEntry(chosen, [], group.timezone);
       if (missing.length) return fail(`Also choose a main-entry event on the same day as “${missing[0]}”.`);
     }
-    const answers = validateGroupAnswers(group.fields, data.bookingAnswers, person.answers);
+    // Children answer only the "each person" questions asked of children;
+    // anything sent for another question is ignored, and none is required of them.
+    const answers = validateGroupAnswers(index > 0 ? childFields : group.fields, data.bookingAnswers, person.answers);
     if ("error" in answers) return fail(answers.error);
     // Booking-scope answers are the contact's; the first person is the contact.
     if (people.length === 0) bookingRows = answers.booking;

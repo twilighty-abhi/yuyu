@@ -70,6 +70,12 @@ export const fieldSettingsSchema = z
     maxSelections: z.number().int().min(1).max(100).optional(),
     /** Adds an "Other" choice with a short free-text answer. */
     allowOther: z.boolean().optional(),
+    /**
+     * Event-group "each person" questions only: also ask the children a parent
+     * registers (docs/EVENT_GROUPS.md, "Registering children"). Off unless set.
+     * Kept out of settingsForType, so event forms and the mobile DTO never carry it.
+     */
+    askChildren: z.boolean().optional(),
     /** Show this question only when an earlier question's answer is one of `values`. */
     showIf: z
       .object({

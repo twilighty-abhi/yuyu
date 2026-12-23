@@ -1,12 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/choice";
 import { Field, Input } from "@/components/ui/field";
 import { GUARDIAN_CONSENT_TEXT } from "@/lib/guardianConsent";
-import { CHILD_CONSENT_REQUIRED, personNameKey } from "@/lib/childRegistration";
+import { CHILD_CONSENT_REQUIRED, GUARDIAN_IS_PARENT_TEXT, childrenWelcomeText, personNameKey } from "@/lib/childRegistration";
 
 type ChildRow = { key: number; name: string };
 
@@ -80,7 +80,24 @@ export function useChildren(max: number | null) {
   };
 }
 
-/** "I'm also registering my child(ren)", then a name per child and the guardian consent once. */
+/**
+ * A short line at the top of a form that takes children, so a parent sees it
+ * even when the event's description is folded behind "More".
+ */
+export function ChildrenNote({ max }: { max: number }) {
+  return (
+    <p className="flex min-w-0 items-start gap-2 rounded-lg bg-subtle px-3 py-2 text-body-ui text-ink">
+      <Users aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+      <span className="min-w-0 wrap-anywhere">{childrenWelcomeText(max)}</span>
+    </p>
+  );
+}
+
+/**
+ * "I'm also registering my child(ren)", then a name per child and the
+ * guardian consent once. The parent is the guardian from the details they
+ * already gave (name and email), so nothing is asked twice.
+ */
 export function ChildrenFields({ controller }: { controller: ChildrenController }) {
   const { max, on, active, consent, errors } = controller;
   if (max == null) return null;
@@ -119,6 +136,7 @@ export function ChildrenFields({ controller }: { controller: ChildrenController 
           <p className="text-caption text-ink-muted">You&apos;ve added the most children allowed ({max}).</p>
         )
       ) : null}
+      {active.length > 0 ? <p className="text-body-ui text-ink-muted">{GUARDIAN_IS_PARENT_TEXT}</p> : null}
       {active.length > 0 ? (
         <div data-question-key="__childConsent">
           <CheckboxField checked={consent} onCheckedChange={(value) => controller.setConsent(value === true)} label={GUARDIAN_CONSENT_TEXT} />

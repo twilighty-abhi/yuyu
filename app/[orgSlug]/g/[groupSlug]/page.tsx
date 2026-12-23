@@ -131,7 +131,7 @@ export default async function EventGroupPage({ params }: Props) {
             options: field.options,
             helpText: field.helpText,
             placeholder: field.placeholder,
-            settings: field.settings,
+            settings: field.askChildren ? { ...field.settings, askChildren: true } : field.settings,
             askPer: field.askPer,
           }))}
           allowChildren={group.allowChildren}

@@ -13,7 +13,7 @@ import { Field, Input } from "@/components/ui/field";
 import { RegistrationQuestions, focusQuestion, useRegistrationAnswers } from "@/components/rsvp/QuestionField";
 import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
-import { ChildrenFields, useChildren } from "@/components/rsvp/ChildrenFields";
+import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/ChildrenFields";
 
 type ChildTicket = { name: string; ticketToken: string | null };
 
@@ -300,6 +300,7 @@ export function RsvpForm(props: {
   // (which would drop keyboard focus out of it).
   const awaitingLink = teamState.awaitingLink;
   const childCount = childrenState.active.length;
+  const childrenNote = childrenState.max != null ? <ChildrenNote max={childrenState.max} /> : null;
   const registerLabel = childCount > 0 ? `Register me and ${childCount === 1 ? "1 child" : `${childCount} children`}` : "Register";
 
   if (session?.user) {
@@ -310,6 +311,7 @@ export function RsvpForm(props: {
         {teamFields}
         {awaitingLink ? null : (
           <>
+            {childrenNote}
             <div data-question-key="__name">
               <Field label="Name" optional={!requireName} required={requireName} error={identity.name} helperText={!requireName ? `Leave blank to use ${session.user.name}.` : undefined}>
                 <Input
@@ -351,6 +353,7 @@ export function RsvpForm(props: {
       {teamFields}
       {awaitingLink ? null : (
         <>
+          {childrenNote}
           <p className="text-body-ui text-ink-muted">Register with your email</p>
           <div data-question-key="__name">
             <Field label="Name" required error={identity.name}>

@@ -31,6 +31,7 @@ let groupId = "";
 let ownerId = "";
 let ipCounter = 10;
 
+const PUBLIC_ORIGIN = (process.env.NEXT_PUBLIC_BASE_URL ?? "").replace(/\/$/, "");
 const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
 async function newPage(browser: Browser): Promise<{ page: Page; close: () => Promise<void> }> {
@@ -127,7 +128,9 @@ test.afterAll(async () => {
 test("a published group page sends one cookieless visit, and a booking in that visit is credited to its source", async ({ browser }) => {
   const { page, close } = await newPage(browser);
   const first = page.waitForRequest(isVisit);
-  await page.goto(`/${orgSlug}/g/${groupSlug}?utm_source=Poster&utm_medium=print&utm_campaign=campus`);
+  // Open the page on the public address: the visit endpoint only counts beacons whose Origin
+  // is NEXT_PUBLIC_BASE_URL (CI builds with localhost while Playwright's baseURL is 127.0.0.1).
+  await page.goto(`${PUBLIC_ORIGIN}/${orgSlug}/g/${groupSlug}?utm_source=Poster&utm_medium=print&utm_campaign=campus`);
   const request = await first;
   expect(JSON.parse(request.postData() ?? "{}")).toEqual({ g: groupId, s: "Poster", m: "print", c: "campus" });
   expect(request.headers()["cookie"]).toBeUndefined();

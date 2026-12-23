@@ -236,6 +236,7 @@ collaborator grant reaches.
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: short link create, regenerate and copy | `createEventGroupShortLink`/`regenerateEventGroupShortLink` in `app/actions/shortLink.ts`: `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents`, `action` rate limit, audited with counts only | Yes | Yes | — | — |
+| Event groups: **How the group is going** analytics on the group page | the page's `requireOrgRole(ADMIN)`; `loadGroupAnalytics` (`lib/eventGroupAnalytics.ts`) finds the group inside the organisation (another organisation's group is a 404) and returns counts only, with buckets of 1–4 people shown as "fewer than 5" | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id
 from another organisation is "not found" (a 404 page, or the action error

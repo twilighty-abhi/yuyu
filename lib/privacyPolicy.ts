@@ -234,7 +234,7 @@ function effectiveSettings(row: PrivacySettingsRow) {
 }
 
 /** The built-in policy's date; a saved change shows its own date only when later. */
-export const BASE_PRIVACY_UPDATED_AT = Date.UTC(2026, 11, 23);
+export const BASE_PRIVACY_UPDATED_AT = Date.UTC(2026, 11, 24);
 
 function paragraphsOf(section: LegalSection) {
   return Array.isArray(section.body) ? [...section.body] : [section.body];

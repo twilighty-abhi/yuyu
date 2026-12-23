@@ -63,6 +63,9 @@ export function decodeKeyCursor(cursor: string | null | undefined, maxKeyLength 
     const [key, id] = value;
     if (typeof key !== "string" || typeof id !== "string") return null;
     if (key.length > maxKeyLength || !ID_PATTERN.test(id)) return null;
+    // The key goes into a raw keyset comparison; PostgreSQL refuses a NUL
+    // (lib/nulCharacter.ts), so such a cursor is invalid like any other.
+    if (key.includes("\u0000")) return null;
     return { key, id };
   } catch {
     return null;

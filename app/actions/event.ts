@@ -20,6 +20,7 @@ import {
   deleteEventSchema,
   normalizedTeamSettings,
   updateEventSchema,
+  uploadTargetSchema,
   updateEventSlugSchema,
 } from "@/lib/validators";
 import { countConfirmedForCapacity } from "@/lib/teamUnits";
@@ -57,9 +58,9 @@ export async function uploadEventCoverImage(
     return { ok: false, error: "Too many uploads. Please try again later." };
   }
 
-  const organisationSlug = String(
-    formData.get("organisationSlug") ?? "",
-  ).trim();
+  const target = uploadTargetSchema.safeParse({ organisationSlug: formData.get("organisationSlug") ?? "", eventId: "" });
+  if (!target.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(target.error) };
+  const organisationSlug = target.data.organisationSlug;
   const file = formData.get("file");
   if (!organisationSlug || !(file instanceof File)) {
     return { ok: false, error: "Choose an image to upload." };

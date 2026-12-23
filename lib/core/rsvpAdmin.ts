@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { dayCheckInSnapshotSchema, dayCheckInSnapshotSelect, restoreDayCheckInsTx, toDayCheckInSnapshot } from "@/lib/dayCheckInSnapshot";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { deleteRsvpSchema, manualRsvpSchema, restoreRsvpSchema, updateRsvpRegistrationSchema } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
@@ -318,6 +319,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   const promotedWebhooks: RegistrationStatusWebhook[] = [];
   const removedChildren: Array<{ id: string; status: RsvpStatus; guestName: string | null; createdAt: Date; checkedInAt: Date | null }> = [];
   const undo = await prisma.$transaction(async (tx) => {
+    await setRsvpChangeReason(tx, "organiser-remove");
     // TEAM events: take the shared Event lock and re-read the team under it,
     // so leadership passes on or an emptied team is deleted (freeing its unit).
     let teamId: string | null = null;
@@ -476,6 +478,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
   let refusal = "This RSVP cannot be restored because the event is now at capacity.";
   try {
     const restored = await prisma.$transaction(async (tx) => {
+      await setRsvpChangeReason(tx, "restore");
       let status = snapshot.data.status;
       let teamId: string | null = null;
       if (snapshot.data.eventId) {

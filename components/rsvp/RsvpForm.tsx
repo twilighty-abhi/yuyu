@@ -15,6 +15,7 @@ import { identityErrors } from "@/components/rsvp/registrationAnswers";
 import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/ChildrenFields";
 import { readVisitSource, visitKey } from "@/components/analytics/visitSource";
+import { useFormFunnel } from "@/components/analytics/useFormFunnel";
 
 type ChildTicket = { name: string; ticketToken: string | null };
 
@@ -104,6 +105,12 @@ export function RsvpForm(props: {
    * confirmation is client state and survives the refresh.
    */
   refreshPageOnSave?: boolean;
+  /**
+   * Count how this form is used (docs/FEATURES.md, "Registration form"): the
+   * event's id, passed only where the page counts visits (a live event page,
+   * never an organiser's preview, a team join link or a series date).
+   */
+  funnelEventId?: string | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, registrationFields, team, onRsvpSaved, refreshPageOnSave = false } = props;
   // Children: one-off individual events only (never teams or series dates).
@@ -136,6 +143,8 @@ export function RsvpForm(props: {
   const [pending, startTransition] = useTransition();
 
   const fields = useMemo(() => registrationFields ?? [], [registrationFields]);
+  const questionKeys = useMemo(() => fields.map((field) => field.key), [fields]);
+  const funnel = useFormFunnel(eventSlug && !eventInstanceId ? props.funnelEventId : null, questionKeys);
   const questionsState = useRegistrationAnswers(fields);
   const teamState = useTeamRegistration(team);
   const [identity, setIdentity] = useState<{ name?: string; email?: string }>({});
@@ -153,7 +162,11 @@ export function RsvpForm(props: {
     const firstQuestion = fields.find((field) => questionErrors[field.key])?.key;
     const firstChild = childrenState.validate(name.trim() || session?.user?.name || "");
     const first = firstTeamProblem ?? (who.name ? "__name" : who.email ? "__email" : firstQuestion ?? firstChild);
-    if (first) focusQuestion(formRef.current, first);
+    if (first) {
+      // Which questions asked for a fix: their keys only, in form order.
+      funnel.blocked([firstTeamProblem, who.name ? "__name" : null, who.email ? "__email" : null, ...fields.filter((field) => questionErrors[field.key]).map((field) => field.key), firstChild]);
+      focusQuestion(formRef.current, first);
+    }
     return !first;
   }
 
@@ -173,6 +186,8 @@ export function RsvpForm(props: {
         ...childrenState.payload(),
         // How this tab's visit began, so the registration is credited to it (docs/FEATURES.md, "Page visits").
         ...(eventSlug && !eventInstanceId ? visitPayload(orgSlug, eventSlug) : {}),
+        // Counted as a registration form use only; it changes nothing else (docs/FEATURES.md, "Registration form").
+        ...(funnel.tracked() ? { funnel: true } : {}),
       });
       if (!res.ok) setError(res.error);
       else {
@@ -180,6 +195,7 @@ export function RsvpForm(props: {
         setEmailDelayed(res.emailDelayed);
         setChildTickets(res.children);
         setGuestAddedChildren(isGuest && childrenState.active.length > 0);
+        funnel.registered();
         saveSuccessfulRsvp({ ticketToken: res.ticketToken, status: res.status }, teamIntent?.mode ?? null);
       }
     });
@@ -313,7 +329,7 @@ export function RsvpForm(props: {
 
   if (session?.user) {
     return (
-      <div ref={formRef} className="flex flex-col gap-3.5">
+      <div ref={formRef} className="flex flex-col gap-3.5" {...funnel.rootProps}>
         {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
         {problems}
         {teamFields}
@@ -351,6 +367,7 @@ export function RsvpForm(props: {
       ref={formRef}
       noValidate
       className="flex flex-col gap-3.5"
+      {...funnel.rootProps}
       onSubmit={(event) => {
         event.preventDefault();
         submit();

@@ -86,6 +86,8 @@ export function RegistrationCard(props: {
   groupEntry?: GroupEntry | null;
   /** Parents may also register their own children, up to this many; null when off (docs/FEATURES.md). */
   maxChildren?: number | null;
+  /** The event id where the page counts visits, so the form counts its use too (docs/FEATURES.md, "Registration form"); null otherwise. */
+  funnelEventId?: string | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
   const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
@@ -208,6 +210,7 @@ export function RegistrationCard(props: {
               registrationFields={registrationFields}
               team={team}
               maxChildren={props.maxChildren ?? null}
+              funnelEventId={props.funnelEventId ?? null}
               onRsvpSaved={({ ticketToken, status, teamMode }) => {
                 if (ticketToken) setSaved({ token: ticketToken, status });
                 // A new team leader needs the form's done message (the team page

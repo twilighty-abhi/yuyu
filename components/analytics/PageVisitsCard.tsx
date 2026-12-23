@@ -3,8 +3,8 @@ import type { PageVisits } from "@/lib/pageAnalytics/read";
 
 /*
  * "Page visits" (docs/FEATURES.md): counted without cookies, as daily totals.
- * A server component shared by the event Analytics tab and organisation
- * analytics. Counts in, markup out.
+ * A server component shared by the event Analytics tab, the event group page
+ * and organisation analytics. Counts in, markup out.
  */
 
 const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
@@ -19,15 +19,26 @@ function dayLabel(day: string) {
   return `${Number(date)} ${months[Number(month) - 1]}`;
 }
 
-export function PageVisitsCard({ visits, scope, countingOff }: { visits: PageVisits; scope: "event" | "organisation"; countingOff: boolean }) {
+function caption(scope: "event" | "group" | "organisation", withGroups: boolean) {
+  if (scope === "event") return "Visits to this event's public page, programme, speaker and session pages";
+  if (scope === "group") return "Visits to this group's public registration page";
+  return withGroups ? "Visits to these events' public pages and to their event groups' registration pages" : "Visits to these events' public pages";
+}
+
+/**
+ * `withGroups` (organisation scope): the numbers include event group pages,
+ * so the caption says how a group booking is counted.
+ */
+export function PageVisitsCard({ visits, scope, countingOff, withGroups = false }: { visits: PageVisits; scope: "event" | "group" | "organisation"; countingOff: boolean; withGroups?: boolean }) {
+  const showShortLinks = scope !== "organisation";
   const largest = Math.max(1, ...visits.days.map((day) => day.views));
   const conversion = percent(visits.registrations, visits.entries);
   const mobile = percent(visits.mobileViews, visits.views);
   const stats = [
     { label: "Page views", value: visits.views.toLocaleString("en-GB") },
     { label: "Visitors", value: visits.visitors.toLocaleString("en-GB") },
-    { label: "Signed up during a visit", value: conversion == null ? "—" : `${conversion}%` },
-    { label: scope === "event" ? "Short link visits" : "On a phone", value: scope === "event" ? visits.shortLinkVisits.toLocaleString("en-GB") : mobile == null ? "—" : `${mobile}%` },
+    { label: scope === "group" ? "Booked during a visit" : "Signed up during a visit", value: conversion == null ? "—" : `${conversion}%` },
+    { label: showShortLinks ? "Short link visits" : "On a phone", value: showShortLinks ? visits.shortLinkVisits.toLocaleString("en-GB") : mobile == null ? "—" : `${mobile}%` },
   ];
   return (
     <section aria-labelledby={`${scope}-visits-title`} className={card}>
@@ -36,8 +47,9 @@ export function PageVisitsCard({ visits, scope, countingOff }: { visits: PageVis
           Page visits
         </h2>
         <p className="text-caption text-ink-muted">
-          {scope === "event" ? "Visits to this event's public page, programme, speaker and session pages" : "Visits to these events' public pages"}, counted without cookies. A visitor counts once a day; people who turned on Do Not
-          Track, and organisers who can edit the event, are not counted. Updated every minute.
+          {caption(scope, withGroups)}, counted without cookies. A visitor counts once a day; people who turned on Do Not Track, and organisers who can{" "}
+          {scope === "group" ? "manage the group" : "edit the event"}, are not counted.{" "}
+          {scope === "group" ? "Each booking counts once as a sign-up, however many people or events it holds. " : withGroups ? "A group booking counts once as a sign-up. " : null}Updated every minute.
         </p>
         {countingOff ? <p className="mt-1 text-caption font-semibold text-ink-secondary">Counting is turned off on this Yuyu site, so these are the numbers from before.</p> : null}
       </div>
@@ -96,7 +108,7 @@ export function PageVisitsCard({ visits, scope, countingOff }: { visits: PageVis
                   <th scope="col" className="py-2 pr-3 font-semibold">Source</th>
                   <th scope="col" className="py-2 pr-3 font-semibold">Medium · campaign</th>
                   <th scope="col" className="py-2 pr-3 text-right font-semibold">Visits</th>
-                  <th scope="col" className="py-2 text-right font-semibold">Sign-ups</th>
+                  <th scope="col" className="py-2 text-right font-semibold">{scope === "group" ? "Bookings" : "Sign-ups"}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">

@@ -34,7 +34,7 @@ export function TrafficCards({ visits, countingOff, label }: { visits: PageVisit
     <>
       <section aria-labelledby="org-traffic-title" className={card}>
         <CardTitle id="org-traffic-title" title="Page visits">
-          Visits to these events&apos; public pages on the period&apos;s days ({label}, read as UTC days), counted without cookies. A visitor counts once a day; people who turned on Do Not Track, and organisers who can edit the event, are not counted.
+          Visits to these events&apos; public pages, and to the registration pages of their event groups (a group booking counts once), on the period&apos;s days ({label}, read as UTC days), counted without cookies. A visitor counts once a day; people who turned on Do Not Track, and organisers who can edit the event, are not counted.
         </CardTitle>
         {countingOff ? <p className="text-caption font-semibold text-ink-secondary">Counting is turned off on this Yuyu site, so these are the numbers from before.</p> : null}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">

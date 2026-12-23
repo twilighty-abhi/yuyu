@@ -1,5 +1,5 @@
 /*
- * How a visit to an event's page began, kept in this browser tab only
+ * How a visit to an event's (or event group's) page began, kept in this browser tab only
  * (sessionStorage, gone when the tab closes) so a registration made later in
  * the same visit can be credited to it. Only the referring host name and the
  * link's utm values are kept, and the server normalises them again.
@@ -12,6 +12,14 @@ const PREFIX = "yy-visit-source:";
 /** One event's key: its organisation and event address, which the page and the registration form both know. */
 export function visitKey(orgSlug: string, eventSlug: string) {
   return `${orgSlug}/${eventSlug}`;
+}
+
+/**
+ * One event group's key: "<org>/g/<group>". Slugs never contain "/", so it
+ * can't equal an event's "<org>/<event>" key, even for an event named "g".
+ */
+export function groupVisitKey(orgSlug: string, groupSlug: string) {
+  return `${orgSlug}/g/${groupSlug}`;
 }
 
 function storage(): Storage | null {

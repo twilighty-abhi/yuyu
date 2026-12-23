@@ -48,8 +48,10 @@ export type Bucket =
   | "apiWrite"
   | "dataExport"
   | "orgAnalyticsExport"
+  | "analyticsLive"
   | "orgAnalyticsView"
   | "pageView"
+  | "formEvent"
   | "ticketStatus"
   | "ticketEvents"
   | "shortLink"
@@ -165,6 +167,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
+  // The event Analytics tab's "Live now" card (GET /api/events/:eventId/analytics/live)
+  // per signed-in user: it polls every 15 seconds while visible, so this leaves
+  // room for several open tabs while capping what one account can make it count.
+  analyticsLive: { max: 60, windowMs: 60_000 },
   // Organisation analytics page loads per signed-in owner/admin. Generous for
   // normal clicking through tabs and filters; past it the page shows a "slow
   // down" notice instead of running its queries.
@@ -172,6 +178,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Page visit beacons (POST /api/visits) per client address. Generous, as
   // a venue or office shares one address; past it views are simply not counted.
   pageView: { max: 120, windowMs: 60_000 },
+  // Registration form steps (POST /api/form-events) per client address: a few
+  // per form a visitor opens; past it steps are simply not counted.
+  formEvent: { max: 60, windowMs: 60_000 },
   // Public ticket check-in state. Attendees at one venue often share a NAT
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },

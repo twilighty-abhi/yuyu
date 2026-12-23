@@ -181,7 +181,7 @@ export function TeamRegistrationFields({ controller }: { controller: TeamRegistr
 
   return (
     <div className="flex flex-col gap-3.5">
-      <fieldset className="flex flex-col gap-2.5">
+      <fieldset data-question-key="__team" className="flex flex-col gap-2.5">
         <legend className="mb-2.5 text-label text-ink">How are you taking part?</legend>
         <RadioGroup aria-label="How are you taking part?" value={controller.mode} onValueChange={(value) => controller.setMode(value as TeamMode)}>
           <Radio value="create" label="Create a team" description="You’ll lead the team and get a link to invite teammates." />

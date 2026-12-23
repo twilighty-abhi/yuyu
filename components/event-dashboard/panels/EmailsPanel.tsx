@@ -9,6 +9,7 @@ import { NoPermission } from "./shared";
 import { DEFAULT_BROADCAST_DESIGN, isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { AttendanceCheckCard } from "@/components/event-dashboard/emails/AttendanceCheckCard";
 import { loadAttendanceCheckCard } from "@/lib/eventDashboard/attendanceCheckCard";
+import { loadBroadcastReach } from "@/lib/eventDashboard/emailReach";
 
 export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now, userId } = ctx;
@@ -18,7 +19,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
       where: { eventId: event.id },
       orderBy: { createdAt: "desc" },
       take: 20,
-      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, createdAt: true, createdBy: { select: { name: true } } },
+      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, createdAt: true, createdBy: { select: { name: true } } },
     }),
     loadRsvpStatusCounts(event.id),
     prisma.event.findUnique({ where: { id: event.id }, select: { coverImageUrl: true, page: { select: { accentColor: true } } } }),
@@ -29,6 +30,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
     // email (docs/EVENT_GROUPS.md).
     event.eventGroupId ? Promise.resolve(null) : loadAttendanceCheckCard(event, now),
   ]);
+  const reach = await loadBroadcastReach(event.id, records);
   const brand = { accentColor: branding?.page?.accentColor ?? null, coverImageUrl: branding?.coverImageUrl ?? null };
   const statusCounts: Record<RsvpStatus, number> = {
     CONFIRMED: counts.confirmed,
@@ -56,6 +58,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
           createdAt: row.createdAt.toISOString(),
           sentLabel: formatRelativeTime(row.createdAt, event.timezone, now),
           createdByName: row.createdBy?.name ?? null,
+          reach: reach.get(row.id) ?? null,
         }))}
       />
     </div>

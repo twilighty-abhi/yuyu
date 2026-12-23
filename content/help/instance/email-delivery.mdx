@@ -48,7 +48,7 @@ The **Operations** page is where you act. **Delivery and retention** shows how m
 2. Open **Settings** and choose **Send test email**. If it fails, the message says whether the server couldn't connect, rejected the login, or refused the sender. Fix the settings and test again.
 3. Back on **Operations**, check **Outbox scheduler healthy**. If it says stale or unknown, the app servers' background sender isn't running; check the server logs and restart the app.
 4. Choose **Deliver queued email** to send up to 50 due messages now. It doesn't skip a message's waiting time before its next retry.
-5. Once sending works, choose **Retry failed email (last 7 days)**. Failed messages from the last week go back in the queue with a fresh set of retries. Older failures are left alone, so guests don't get week-old broadcasts.
+5. Once sending works, choose **Retry failed email (last 7 days)**. Failed messages from the last week go back in the queue with a fresh set of retries. Older failures are left alone, so guests don't get week-old broadcasts. A requeued broadcast message leaves its email's **Failed** count in the organiser's **Emails** tab, so the retry's outcome is counted instead.
 
 </Steps>
 

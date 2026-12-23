@@ -11,6 +11,8 @@ import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
 import { visitSourceSchema } from "@/lib/pageAnalytics/normalize";
 import { recordRegistrationSource } from "@/lib/pageAnalytics/record";
+import { funnelTarget, type FormOutcome } from "@/lib/formAnalytics/normalize";
+import { formOutcome, recordFormOutcome } from "@/lib/formAnalytics/record";
 
 /**
  * 256 KiB: a long-text answer is at most 5,000 characters
@@ -34,6 +36,15 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     return NextResponse.json({ ok: false, error: "Invalid JSON." }, { status: 400 });
   }
   const body: unknown = read.value;
+  // Registration form use (docs/FEATURES.md, "Registration form"): a form on
+  // the public event page marks its requests `funnel: true`, and how each one
+  // ends is counted after the answer is sent. It never changes the answer.
+  const tracked = funnelTarget(body);
+  const countOutcome = (outcome: FormOutcome | (() => FormOutcome)) => {
+    if (!tracked) return;
+    const headers = request.headers;
+    after(() => recordFormOutcome(tracked, outcome, headers));
+  };
 
   const guestEmail = typeof body === "object" && body !== null && "guestEmail" in body && typeof (body as { guestEmail?: unknown }).guestEmail === "string"
     ? (body as { guestEmail: string }).guestEmail.trim().toLowerCase()
@@ -44,6 +55,7 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
   const requestedChildren = typeof body === "object" && body !== null && Array.isArray((body as { children?: unknown }).children) ? (body as { children: unknown[] }).children.length : 0;
   const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), guestEmail, 1 + Math.min(MAX_CHILDREN_PER_REGISTRATION, requestedChildren));
   if (!limit.ok) {
+    countOutcome("refusedLimited");
     return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }
 
@@ -57,6 +69,7 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
     if (!parsedTeam.success) {
       const fieldErrors = flattenZodErrors(parsedTeam.error);
       const first = Object.entries(fieldErrors).find(([key]) => key !== "_root" && key !== "mode")?.[1][0];
+      countOutcome("refusedInvalid");
       return NextResponse.json(
         { ok: false, error: first ?? "Check the team details and try again.", fieldErrors: Object.fromEntries(Object.entries(fieldErrors).map(([key, value]) => [`team.${key}`, value])) },
         { status: 400 },
@@ -75,6 +88,7 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
       guardianConsent: (body as { guardianConsent?: unknown }).guardianConsent ?? false,
     });
     if (!parsedChildren.success) {
+      countOutcome("refusedInvalid");
       return NextResponse.json({ ok: false, error: parsedChildren.error.issues[0]?.message ?? "Check your children's names and try again." }, { status: 400 });
     }
     if (parsedChildren.data.children.length > 0) children = parsedChildren.data;
@@ -84,6 +98,7 @@ export const POST = withApiMonitoring("POST /api/rsvp", async (request: Request)
   const userId = session?.user?.id ?? null;
 
   const result = await submitRsvpCore(body, { userId, team, children });
+  countOutcome(() => formOutcome(result));
 
   if (result.ok && result.data) {
     const orgSlug =

@@ -33,6 +33,8 @@ import {
 import { useToast } from "@/components/feedback/ToastProvider";
 import { SendConfirmDialog } from "./SendConfirmDialog";
 import { recipientDots, recipientSummary, sendBarLabel } from "@/components/event-dashboard/emails/recipients";
+import { BroadcastReachLine } from "@/components/event-dashboard/emails/BroadcastReachLine";
+import type { BroadcastReach } from "@/components/event-dashboard/emails/reach";
 import { BroadcastEmailEditor } from "./BroadcastEmailEditor";
 import { BroadcastPreviewFrame } from "./BroadcastPreviewFrame";
 import { DesignPicker } from "./DesignPicker";
@@ -51,6 +53,8 @@ export type BroadcastHistoryRow = {
   /** Pre-formatted on the server in the event timezone ("3 days ago", "13 Oct 2026"). */
   sentLabel: string;
   createdByName: string | null;
+  /** Delivery counts and visits from its links (lib/eventDashboard/emailReach.ts). */
+  reach?: BroadcastReach | null;
 };
 
 const SUBJECT_PLACEHOLDERS = BROADCAST_PLACEHOLDERS.filter((placeholder) => ["{{name}}", "{{event}}", "{{eventDate}}", "{{organisation}}"].includes(placeholder.token));
@@ -596,6 +600,7 @@ export function EventBroadcastPanel(props: {
                         {row.createdByName ? ` · by ${row.createdByName}` : ""}
                       </p>
                       <p className="text-[13px] text-ink-muted">{describeBroadcastAudience(row.statuses, row.attendance)}</p>
+                      <BroadcastReachLine reach={row.reach} />
                       <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[13px] text-ink-secondary">{broadcastHtmlToText(row.body)}</p>
                     </div>
                     <Button size="sm" variant="quiet" className="shrink-0 font-semibold text-ink" onClick={() => loadFromHistory(row)} disabled={pending} aria-label={`Reuse “${row.subject}”`}>

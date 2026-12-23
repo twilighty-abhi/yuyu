@@ -29,7 +29,7 @@ import { HeatmapCard, LeadTimeCard, SignupsChart, WeekdayCard } from "@/componen
 import { GroupTable, TopEventsCard } from "@/components/org-analytics/CompareCards";
 import { TrafficCards } from "@/components/org-analytics/TrafficCard";
 import { HelpLink } from "@/components/help/HelpLink";
-import { loadOrgPageVisits } from "@/lib/pageAnalytics/read";
+import { groupIdsOfEvents, loadOrgPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { Callout, EmptyState, StatTile } from "@/components/ui/display";
 import { NavTabs } from "@/components/ui/tabs";
@@ -97,7 +97,13 @@ export default async function OrgAnalyticsPage({ params, searchParams }: Props) 
   }
   const visits =
     data && filters.view === "traffic" && data.trafficEventIds
-      ? await loadOrgPageVisits(data.trafficEventIds, now, { fromDay: window.fromDay, toDay: window.toDay < dayInZone(now, "UTC") ? window.toDay : dayInZone(now, "UTC") })
+      ? await loadOrgPageVisits(
+          data.trafficEventIds,
+          now,
+          // The group pages of the event groups these events belong to (docs/EVENT_GROUPS.md, "Page visits").
+          await groupIdsOfEvents(organisation.id, data.trafficEventIds),
+          { fromDay: window.fromDay, toDay: window.toDay < dayInZone(now, "UTC") ? window.toDay : dayInZone(now, "UTC") },
+        )
       : null;
 
   const filtersOn = activeFilterNames(filters).filter((name) => name !== "crew").length > 0;

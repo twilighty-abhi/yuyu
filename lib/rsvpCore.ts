@@ -320,9 +320,12 @@ async function reserveRsvp(params: {
         privacyType,
         waitlistWaiting,
       });
+      // Someone who may be told (signed in, or an organiser) hears that they
+      // are already registered before anything about places.
+      if (duplicate && params.onDuplicate === "refuse") return answerDuplicate(status);
       // A parent and their children are never split (lib/childRegistration.ts):
-      // checked before the duplicate answer, so a guest's answer is the same
-      // whether or not the address is already registered.
+      // for the guest form this runs before the duplicate answer, so a guest's
+      // answer is the same whether or not the address is already registered.
       if (childNames.length > 0 && capacity != null && status === RsvpStatus.CONFIRMED) {
         const left = Math.max(0, capacity - confirmedCount);
         if (childrenShortOfPlaces(left, 1 + childNames.length)) throw new RegistrationRuleError(childrenShortOfPlacesMessage(left, childNames.length));

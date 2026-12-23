@@ -30,6 +30,6 @@ export async function deleteRsvp(input: unknown): Promise<ActionResult<{ undoId:
 }
 
 /** Restore only a short-lived snapshot created by this server for this organiser. */
-export async function restoreRsvp(input: unknown): Promise<ActionResult> {
+export async function restoreRsvp(input: unknown): Promise<ActionResult<{ restoredWithoutParent: true } | undefined>> {
   return restoreRsvpForUser(await currentUserId(), input);
 }

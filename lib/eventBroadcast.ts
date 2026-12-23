@@ -49,7 +49,7 @@ export async function resolveBroadcastRecipients(
 ): Promise<BroadcastRecipient[]> {
   const rsvps = await client.rSVP.findMany({
     where: broadcastRecipientWhere(eventId, audience),
-    select: { id: true, status: true, guestEmail: true, attendeeKey: true, user: { select: { email: true } } },
+    select: { id: true, status: true, guestEmail: true, attendeeKey: true, user: { select: { email: true } }, pass: { select: { isChild: true } } },
     orderBy: { createdAt: "asc" },
   });
   const byEmail = new Map<string, BroadcastRecipient & { confirmed: boolean; child: boolean }>();
@@ -60,7 +60,7 @@ export async function resolveBroadcastRecipients(
     // Children a parent registered share the parent's address: one email per
     // family, addressed through the parent's own registration when it is in
     // the audience (docs/FEATURES.md, "Registering children").
-    const child = typeof rsvp.attendeeKey === "string" && rsvp.attendeeKey.startsWith("child:");
+    const child = (typeof rsvp.attendeeKey === "string" && rsvp.attendeeKey.startsWith("child:")) || rsvp.pass?.isChild === true;
     const existing = byEmail.get(email);
     if (existing) {
       const better = (confirmed && !existing.confirmed) || (confirmed === existing.confirmed && existing.child && !child);

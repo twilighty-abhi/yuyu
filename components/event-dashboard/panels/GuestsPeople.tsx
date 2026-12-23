@@ -503,7 +503,7 @@ export function GuestsPeople({
                   startTransition(async () => {
                     const restored = await restoreRsvp({ organisationSlug, undoId: res.data!.undoId });
                     if (restored.ok) {
-                      showToast("Attendee restored", "success");
+                      showToast(restored.data?.restoredWithoutParent ? "Attendee restored. Their parent is no longer registered, so they are on their own." : "Attendee restored", "success");
                       router.refresh();
                     } else {
                       showToast(restored.error, "error");

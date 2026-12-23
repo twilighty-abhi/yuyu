@@ -322,7 +322,9 @@ export async function eligibleRegistrationByEmail(tx: Prisma.TransactionClient, 
   // parent's email (docs/FEATURES.md, "Registering children"), and the
   // certificate is for the person who owns the address.
   const own = await tx.rSVP.findFirst({ where: { ...byEmail, passId: null, NOT: { attendeeKey: { startsWith: "child:" } } }, select });
-  const passes = own ? [] : await tx.rSVP.findMany({ where: { ...byEmail, passId: { not: null } }, select, take: 2 });
+  // On an event group, the booking contact's own pass, never a child's: a
+  // parent and the children they registered share the contact's email.
+  const passes = own ? [] : await tx.rSVP.findMany({ where: { ...byEmail, passId: { not: null }, pass: { isChild: false } }, select, take: 2 });
   const rsvp = own ?? (passes.length === 1 ? passes[0]! : null);
   if (!rsvp || !isCertificateEligible(rsvp, form)) return null;
   const to = rsvp.user?.email?.trim() || rsvp.guestEmail?.trim();

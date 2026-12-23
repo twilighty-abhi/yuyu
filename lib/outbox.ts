@@ -581,8 +581,10 @@ async function getCurrentRsvp(checkInToken: string) {
       status: true,
       isCrew: true,
       guestName: true,
+      id: true,
       attendeeKey: true,
       guardianName: true,
+      guardianRsvpId: true,
       ...rsvpAddressSelect,
       user: { select: { name: true, email: true } },
       event: { select: { startDateTime: true, endDateTime: true, timezone: true, location: true } },
@@ -615,16 +617,24 @@ function greetingName(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
   return attendeeName(rsvp);
 }
 
+/** Whether two registrations are one single-event family (a parent and the children pointing at it). */
+function sameFamily(a: { id: string; guardianRsvpId: string | null }, b: { id: string; guardianRsvpId: string | null }) {
+  return b.guardianRsvpId === a.id || a.guardianRsvpId === b.id || (a.guardianRsvpId != null && a.guardianRsvpId === b.guardianRsvpId);
+}
+
 /**
  * The other members of a family listed in one email, as they are now: a
- * member removed, moved to another address or no longer matching `keep`
- * since the email was queued is left out (never a dead or redirected link).
+ * member removed, no longer in this family or this mailbox, or no longer
+ * matching `keep` since the email was queued is left out (never a dead or
+ * redirected link). A child is recognised by its parent link, so it stays
+ * listed when its address changed with the parent's.
  */
-async function familyTickets(tokens: readonly string[] | undefined, to: string, keep: (status: RsvpStatus) => boolean) {
+async function familyTickets(tokens: readonly string[] | undefined, to: string, keep: (status: RsvpStatus) => boolean, primary: { id: string; guardianRsvpId: string | null } | null) {
   const members: Array<{ name: string; status: RsvpStatus; checkInToken: string }> = [];
   for (const token of tokens ?? []) {
     const member = await getCurrentRsvp(token);
-    if (member && stillAddressedTo(member, to) && keep(member.status)) members.push({ name: attendeeName(member) ?? "Your child", status: member.status, checkInToken: token });
+    if (!member || !keep(member.status)) continue;
+    if (stillAddressedTo(member, to) || (primary && sameFamily(primary, member))) members.push({ name: attendeeName(member) ?? "Your child", status: member.status, checkInToken: token });
   }
   return members;
 }
@@ -886,7 +896,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
-        const children = await familyTickets(payload.children, payload.to, (status) => status !== RsvpStatus.REJECTED);
+        const children = await familyTickets(payload.children, payload.to, (status) => status !== RsvpStatus.REJECTED, rsvp);
         const { children: _childTokens, ...ticket } = payload;
         void _childTokens;
         // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
@@ -900,7 +910,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
             continue;
           }
-          const children = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.CONFIRMED);
+          const children = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.CONFIRMED, rsvp);
           await sendRSVPConfirmation({
             to: payload.to,
             eventTitle: payload.eventTitle,
@@ -914,7 +924,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           });
         } else {
           // A declined family: one email naming everyone the decision applies to.
-          const declined = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.REJECTED);
+          const declined = await familyTickets(payload.children, payload.to, (status) => status === RsvpStatus.REJECTED, payload.checkInToken ? await getCurrentRsvp(payload.checkInToken) : null);
           const { children: _childTokens, checkInToken: _token, ...notice } = payload;
           void _childTokens;
           void _token;
@@ -1252,7 +1262,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             eventId: payload.eventId,
             status: RsvpStatus.CONFIRMED,
             // The organiser's own ticket, never a child registered with their address.
-            NOT: { attendeeKey: { startsWith: "child:" } },
+            NOT: [{ attendeeKey: { startsWith: "child:" } }, { pass: { is: { isChild: true } } }],
             OR: [{ user: { email: { equals: payload.to, mode: "insensitive" } } }, { guestEmail: { equals: payload.to, mode: "insensitive" } }],
           },
           select: { checkInToken: true },

@@ -229,6 +229,11 @@ async function addCrewMemberTx(
       // duplicate so the link reveals nothing about who is registered.
       if (existing && options.joinedViaLink) return fail(LINK_SIGNUP_IGNORED);
       if (existing?.teamId) return fail("This person is registered in a team. Remove them from their team before adding them to the crew.");
+      // A parent's registration carries their children's (docs/FEATURES.md,
+      // "Registering children"); a crew ticket can't be cancelled with them.
+      if (existing && (await tx.rSVP.count({ where: { guardianRsvpId: existing.id } })) > 0) {
+        return fail("This person registered children with their ticket. Remove the children's registrations first, or add them to the crew with another email.");
+      }
       let rsvp: { id: string; checkInToken: string };
       let created = false;
       if (existing) {

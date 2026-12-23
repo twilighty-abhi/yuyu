@@ -597,6 +597,13 @@ export async function bookGroupPasses(
   try {
     outcome = await prisma.$transaction(async (tx) => {
       await lockGroupShared(tx, group.id);
+      // The organiser may have turned children off or lowered the limit since
+      // the form loaded: re-read under the group share lock (a settings update waits for it).
+      if (childCount > 0) {
+        const settings = await tx.eventGroup.findUnique({ where: { id: group.id }, select: { allowChildren: true, maxChildrenPerRegistration: true } });
+        if (!settings?.allowChildren) throw new PassRefusal("Register one person at a time.");
+        if (childCount > settings.maxChildrenPerRegistration) throw new PassRefusal(settings.maxChildrenPerRegistration === 1 ? "Register at most 1 child with you." : `Register at most ${settings.maxChildrenPerRegistration} children with you.`);
+      }
       const existing = await tx.passBooking.findUnique({ where: { eventGroupId_contactEmail: { eventGroupId: group.id, contactEmail: data.contactEmail } }, select: { id: true } });
       if (existing) throw new ExistingBooking();
       const events = await lockOpenGroupEvents(tx, group.id, people.flatMap((person) => person.eventIds), now);

@@ -1266,6 +1266,41 @@ model RSVP {
   @@index([checkInToken])
 }
 
+/// Append-only history of registration status changes (docs/ARCHITECTURE.md,
+/// "Registration status history"). Written only by the database trigger
+/// `rsvp_status_history` on "RSVP" (never by application code), so every path
+/// is covered, including deletes that cancel or remove a registration. A
+/// transaction may name why with `setRsvpChangeReason` (lib/rsvpStatusHistory.ts);
+/// otherwise the reason is 'unknown'. Holds no name, email, token or answer:
+/// only opaque ids, the two statuses, the reason, two flags and the time.
+/// There is deliberately no foreign key: a key check would take a row lock on
+/// Event/EventInstance from every status change. Rows are deleted with their
+/// event or occurrence by the `rsvp_status_history_cleanup_*` triggers
+/// (docs/DECISIONS.md, 2027-01-13).
+model RsvpStatusChange {
+  /// Set by the trigger (gen_random_uuid()).
+  id              String      @id @default(uuid())
+  /// Exactly one of eventId and eventInstanceId (CHECK RsvpStatusChange_one_target).
+  eventId         String?
+  eventInstanceId String?
+  /// The registration's id; it may no longer exist (cancelled or removed).
+  rsvpId          String
+  /// Null when the registration was created.
+  fromStatus      RsvpStatus?
+  /// Null when the registration was deleted (cancelled or removed).
+  toStatus        RsvpStatus?
+  /// One of RSVP_CHANGE_REASONS (lib/rsvpStatusHistory.ts); text with a CHECK, not an enum.
+  reason          String      @default("unknown")
+  /// The registration's crew and walk-in flags at the time of the change.
+  isCrew          Boolean     @default(false)
+  isWalkIn        Boolean     @default(false)
+  /// UTC wall-clock time of the change (clock_timestamp(), microseconds).
+  occurredAt      DateTime    @default(now()) @db.Timestamp(6)
+
+  @@index([eventId, occurredAt])
+  @@index([eventInstanceId, occurredAt])
+}
+
 /// A registration unit on a TEAM event. Capacity counts each team once,
 /// however many members it has. Every mutation locks the Event row first
 /// (lib/core/teams.ts) so team changes serialise with all capacity changes.

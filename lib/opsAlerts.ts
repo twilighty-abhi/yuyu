@@ -6,6 +6,7 @@ import { inspect } from "node:util";
 import { prisma } from "@/lib/db";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
+import { isNulCharacterDatabaseError } from "@/lib/nulCharacter";
 import { describeOperationalError, redactSensitiveText } from "@/lib/redactSensitiveText";
 
 /**
@@ -405,6 +406,16 @@ export function isClientDisconnectNoise(args: unknown[]): boolean {
   });
 }
 
+/**
+ * The database refusing a NUL character a request carried (lib/nulCharacter.ts)
+ * is invalid client input, not a server fault: a Server Action or route that
+ * passed one to a query without schema validation fails, but no alert is sent.
+ */
+export function isInvalidTextInputNoise(args: unknown[]): boolean {
+  // Only the thrown error itself, never a log line's text, which can carry request data.
+  return args.some((arg) => arg instanceof Error && isNulCharacterDatabaseError(arg));
+}
+
 function consoleAlert(level: "error" | "warning", args: unknown[]): OpsAlert {
   const error = args.find((arg): arg is Error => arg instanceof Error);
   const text = args
@@ -432,7 +443,7 @@ export function installOpsAlertForwarding() {
       original(...args);
       if (deliveryScope().getStore()) return;
       try {
-        if (isClientDisconnectNoise(args)) return;
+        if (isClientDisconnectNoise(args) || isInvalidTextInputNoise(args)) return;
         const alert = consoleAlert(level, args);
         // Give onRequestError a moment to report the same error with route
         // context first; the shared fingerprint then collapses this copy.

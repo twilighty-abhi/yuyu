@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { ContentVisibility } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
+import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { sanitizeRichText } from "@/lib/richText";
 import { accentStyle } from "@/lib/theme/accent";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -42,6 +43,8 @@ export default async function SpeakerPage({ params }: { params: Promise<{ orgSlu
   const websiteHref = safeHttpUrl(speaker.websiteUrl);
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[832px] flex-col gap-8">
+      {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
+      {!access.preview && event.status === "PUBLISHED" && event.page?.isPublished === true ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <Breadcrumb items={[{ label: event.title, href: `/${org.slug}/${event.slug}` }, { label: "Speakers", href: `/${org.slug}/${event.slug}#speakers` }]} />
       <header className="flex flex-col gap-6 sm:flex-row sm:items-center sm:gap-7">
         <Avatar name={speaker.name} src={speaker.photoUrl} tone="accent" className="size-28 text-4xl sm:size-[136px] sm:text-5xl" />

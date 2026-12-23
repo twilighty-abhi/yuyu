@@ -5,6 +5,7 @@ import { ContentVisibility } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
+import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { sanitizeRichText } from "@/lib/richText";
 import { accentStyle } from "@/lib/theme/accent";
 import { formatDayShort, formatTime, formatTimeRange } from "@/lib/format/datetime";
@@ -38,6 +39,8 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
 
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_300px] md:gap-14">
+      {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
+      {!access.preview && event.status === "PUBLISHED" && event.page?.isPublished === true ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <article className="flex min-w-0 flex-col gap-5">
         <Breadcrumb items={[{ label: event.title, href: `/${org.slug}/${event.slug}` }, { label: "Programme", href: `/${org.slug}/${event.slug}/schedule` }]} />
         <div className="flex flex-wrap gap-1.5">

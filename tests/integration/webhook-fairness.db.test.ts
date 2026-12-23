@@ -16,6 +16,7 @@ process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 5).toString("base64");
 import { prisma } from "@/lib/db";
 import { WEBHOOK_SLOW_SUCCESS_MS, deliverWebhookBatch, deliverWebhookNow } from "@/lib/webhooks/delivery";
 import { encryptWebhookSecret } from "@/lib/webhooks/secrets";
+import { clearWebhookQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
 let server: http.Server;
@@ -35,6 +36,8 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
+  // Only this file's deliveries are due: the pass order is what is tested.
+  await clearWebhookQueue();
   const noisy = await prisma.organisation.create({ data: { name: "Noisy org", slug: `wh-noisy-${suffix}` } });
   const victim = await prisma.organisation.create({ data: { name: "Victim org", slug: `wh-victim-${suffix}` } });
   noisyOrgId = noisy.id;
@@ -115,5 +118,33 @@ describe("webhook delivery fairness across organisations", () => {
     expect(delivered).toMatchObject({ status: WebhookDeliveryStatus.SUCCEEDED });
     expect(delivered.lastError).toMatch(/^Slow reply \(5\.\d s\)$/);
     await expect(prisma.webhookEndpoint.findUniqueOrThrow({ where: { id: noisyEndpointId } })).resolves.toMatchObject({ enabled: true, consecutiveFailures: 4 });
+  });
+});
+
+describe("one webhook pass claims at most its batch", () => {
+  it("even when the planner believes the queue is empty", async () => {
+    // Statistics from an empty table (a new or quiet instance) once made the
+    // planner re-run the claim's locking subquery per row, and each re-run
+    // claimed the next rows: a pass took every due row instead of 25. Files run
+    // one at a time, so this one may empty the table to set that up.
+    await prisma.webhookDelivery.deleteMany({});
+    await prisma.$executeRaw`ANALYZE "WebhookDelivery"`;
+    const org = await prisma.organisation.create({ data: { name: "Batch org", slug: `wh-batch-${suffix}` } });
+    try {
+      const endpoint = await prisma.webhookEndpoint.create({ data: { organisationId: org.id, url: `${base}/fast`, eventTypes: ["registration.created"], secretEncrypted: encryptWebhookSecret("whsec_" + "c".repeat(43)) } });
+      const older = Date.now() - 5 * 60_000;
+      await prisma.webhookDelivery.createMany({
+        data: Array.from({ length: 40 }, (_, index) => ({
+          endpointId: endpoint.id, organisationId: org.id, eventId: `evt_batch_${suffix}_${index}`, eventType: "registration.created",
+          payload: { id: index }, nextAttemptAt: new Date(older + index),
+        })),
+      });
+      await expect(deliverWebhookBatch(10)).resolves.toEqual({ delivered: 10, failed: 0 });
+      const byStatus = await prisma.webhookDelivery.groupBy({ by: ["status"], where: { organisationId: org.id }, _count: true });
+      expect(Object.fromEntries(byStatus.map((row) => [row.status, row._count]))).toEqual({ [WebhookDeliveryStatus.SUCCEEDED]: 10, [WebhookDeliveryStatus.PENDING]: 30 });
+    } finally {
+      await prisma.deliveryTurn.deleteMany({ where: { organisationId: org.id } });
+      await prisma.organisation.delete({ where: { id: org.id } });
+    }
   });
 });

@@ -204,6 +204,13 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
   // least recently goes first (DeliveryTurn), so with more organisations than
   // a pass holds each is still reached within a few passes. Rows another
   // worker holds are skipped.
+  //
+  // The rows are picked in a MATERIALIZED CTE, run exactly once. As an
+  // `IN (subquery)` the planner may choose a nested loop that re-runs the
+  // locking subquery for every row (it did when the table's statistics said
+  // it was nearly empty); each re-run skips the rows this statement has just
+  // claimed and takes the next ones, so one pass claimed every due row instead
+  // of `limit`.
   return prisma.$queryRaw<ClaimedRow[]>`
     WITH "due" AS (
       SELECT w."id", w."nextAttemptAt", t."lastServedAt",
@@ -211,10 +218,7 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
       FROM "WebhookDelivery" AS w
       LEFT JOIN "DeliveryTurn" AS t ON t."queue" = 'webhook' AND t."organisationId" = w."organisationId"
       WHERE w."status" = 'PENDING' AND w."nextAttemptAt" <= ${sqlUtcTimestamp(dueBy)} ${byId}
-    )
-    UPDATE "WebhookDelivery" AS d
-    SET "status" = 'PROCESSING', "lockedAt" = ${sqlUtcTimestamp(now)}, "attempts" = d."attempts" + 1, "lastAttemptAt" = ${sqlUtcTimestamp(now)}
-    WHERE d."id" IN (
+    ), "picked" AS MATERIALIZED (
       SELECT w."id" FROM "WebhookDelivery" AS w
       JOIN "due" ON "due"."id" = w."id"
       WHERE w."status" = 'PENDING'
@@ -222,6 +226,10 @@ async function claimDeliveries(options: { limit: number; deliveryId?: string }) 
       LIMIT ${options.limit}
       FOR UPDATE OF w SKIP LOCKED
     )
+    UPDATE "WebhookDelivery" AS d
+    SET "status" = 'PROCESSING', "lockedAt" = ${sqlUtcTimestamp(now)}, "attempts" = d."attempts" + 1, "lastAttemptAt" = ${sqlUtcTimestamp(now)}
+    FROM "picked"
+    WHERE d."id" = "picked"."id"
     RETURNING d."id", d."endpointId", d."organisationId", d."eventId", d."eventType", d."payload", d."attempts", d."lockedAt"
   `;
 }

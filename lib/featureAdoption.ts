@@ -1,0 +1,125 @@
+import "server-only";
+
+import { EventPrivacyType, EventStatus, RegistrationMode, type Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import { DAY_MS } from "@/lib/superAdminInsights";
+
+/*
+ * Super admin → Adoption: which Yuyu features organisations use. Read-only
+ * counts over existing tables, computed when the page opens; nothing is
+ * collected for it. No names, emails, answers or tokens are selected, and
+ * every query is a bounded count or a group-by on an indexed column.
+ */
+
+/** Events that ran or are live: drafts and cancelled events are left out. */
+const COUNTED: Prisma.EventWhereInput = { status: { in: [EventStatus.PUBLISHED, EventStatus.HIDDEN] } };
+
+/** How recent "lately" is for events, organisations and people. */
+export const RECENT_DAYS = 90;
+export const ACTIVE_DAYS = 30;
+
+export type FeatureGroup = "Registration" | "On the day" | "After the event" | "Organising";
+
+/** A feature used on an event: an organisation uses it when any of its counted events does. */
+type EventFeature = { key: string; label: string; group: FeatureGroup; where: Prisma.EventWhereInput };
+
+export const EVENT_FEATURES: EventFeature[] = [
+  { key: "questions", label: "Custom registration questions", group: "Registration", where: { registrationForm: { is: { fields: { some: {} } } } } },
+  { key: "approval", label: "Approval required", group: "Registration", where: { privacyType: EventPrivacyType.APPROVAL_REQUIRED } },
+  { key: "inviteOnly", label: "Invite only", group: "Registration", where: { privacyType: EventPrivacyType.INVITE_ONLY } },
+  { key: "teams", label: "Team registration", group: "Registration", where: { registrationMode: RegistrationMode.TEAM } },
+  { key: "groups", label: "Part of an event group", group: "Registration", where: { eventGroupId: { not: null } } },
+  { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
+  { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
+  { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
+  { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
+  { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
+  { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
+  { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
+  { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
+  { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
+  { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },
+];
+
+export type FeatureRow = {
+  key: string;
+  label: string;
+  group: FeatureGroup | "Organisation";
+  /** Organisations that have used it at least once. */
+  organisations: number;
+  /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
+  recent: number | null;
+};
+
+export type AdoptionData = {
+  /** Organisations with at least one counted event or series. */
+  organisationsWithEvents: number;
+  /** Organisations with an event or series date that started in the last ACTIVE_DAYS days. */
+  activeOrganisations: number;
+  /** Counted events that started in the last RECENT_DAYS days. */
+  recentEvents: number;
+  /** People who changed something in an organisation (audited actions) in the last 7 and 28 days. */
+  activeOrganisers: { week: number; month: number };
+  /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
+  appUsers: number;
+  features: FeatureRow[];
+};
+
+/** Distinct organisations among events matching `where`. */
+async function organisationsUsing(where: Prisma.EventWhereInput) {
+  const groups = await prisma.event.groupBy({ by: ["organisationId"], where: { AND: [COUNTED, where] } });
+  return groups.length;
+}
+
+export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionData> {
+  const recentSince = new Date(now.getTime() - RECENT_DAYS * DAY_MS);
+  const activeSince = new Date(now.getTime() - ACTIVE_DAYS * DAY_MS);
+  const recentEvent: Prisma.EventWhereInput = { startDateTime: { gte: recentSince, lte: now } };
+
+  const [withEvents, withSeries, activeEventOrgs, activeSeriesOrgs, recentEvents, weekActors, monthActors, appUsers] = await Promise.all([
+    prisma.event.groupBy({ by: ["organisationId"], where: COUNTED }),
+    prisma.eventSeries.groupBy({ by: ["organisationId"], where: { status: { in: [EventStatus.PUBLISHED, EventStatus.HIDDEN] } } }),
+    prisma.event.groupBy({ by: ["organisationId"], where: { AND: [COUNTED, { startDateTime: { gte: activeSince, lte: now } }] } }),
+    prisma.eventSeries.groupBy({ by: ["organisationId"], where: { instances: { some: { startDateTime: { gte: activeSince, lte: now } } } } }),
+    prisma.event.count({ where: { AND: [COUNTED, recentEvent] } }),
+    prisma.auditEvent.groupBy({ by: ["actorUserId"], where: { actorUserId: { not: null }, organisationId: { not: null }, createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } } }),
+    prisma.auditEvent.groupBy({ by: ["actorUserId"], where: { actorUserId: { not: null }, organisationId: { not: null }, createdAt: { gte: new Date(now.getTime() - 28 * DAY_MS) } } }),
+    prisma.mobileSession.groupBy({ by: ["userId"], where: { lastUsedAt: { gte: activeSince } } }),
+  ]);
+
+  const eventRows = await Promise.all(
+    EVENT_FEATURES.map(async (feature): Promise<FeatureRow> => {
+      const [organisations, recent] = await Promise.all([organisationsUsing(feature.where), prisma.event.count({ where: { AND: [COUNTED, recentEvent, feature.where] } })]);
+      return { key: feature.key, label: feature.label, group: feature.group, organisations, recent };
+    }),
+  );
+
+  const recentItem = { createdAt: { gte: recentSince } };
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent] = await Promise.all([
+    prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.eventSeries.count({ where: recentItem }),
+    prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.eventGroup.count({ where: recentItem }),
+    prisma.webhookEndpoint.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.webhookEndpoint.count({ where: recentItem }),
+    prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: recentItem }),
+  ]);
+  const organisationRows: FeatureRow[] = [
+    { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
+    { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
+    { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
+    { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+  ];
+
+  return {
+    organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
+    activeOrganisations: new Set([...activeEventOrgs, ...activeSeriesOrgs].map((row) => row.organisationId)).size,
+    recentEvents,
+    activeOrganisers: { week: weekActors.length, month: monthActors.length },
+    appUsers: appUsers.length,
+    features: [...eventRows, ...organisationRows],
+  };
+}

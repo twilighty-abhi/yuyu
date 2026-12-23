@@ -14,6 +14,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } fr
 const sections = [
   { label: "Overview", href: "/super-admin" },
   { label: "Activity", href: "/super-admin/activity" },
+  { label: "Adoption", href: "/super-admin/adoption" },
   { label: "Monitoring", href: "/super-admin/monitoring" },
   { label: "Operations", href: "/super-admin/operations" },
   { label: "Email", href: "/super-admin/email" },

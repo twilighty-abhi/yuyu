@@ -1283,11 +1283,11 @@ export function EventCheckInClient(props: {
                 {lookupRows.map((row) => (
                   <li key={row.rsvpId} className="flex items-center gap-3 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <button type="button" onClick={() => viewAttendee(row)} disabled={pending} className="block max-w-full truncate text-left text-[15px] font-semibold text-ink underline-offset-4 hover:underline">
+                      <button type="button" onClick={() => viewAttendee(row)} disabled={pending} className="block max-w-full truncate text-left text-[15px] font-semibold text-ink underline-offset-4 hover:underline" title={row.displayName}>
                         {row.displayName}
                       </button>
-                      {row.email ? <p className="truncate text-sm text-ink-muted">{row.email}</p> : null}
-                      {row.teamName ? <p className="truncate text-sm text-ink-secondary"><span className="sr-only">Team: </span>{row.teamName}</p> : null}
+                      {row.email ? <p className="truncate text-sm text-ink-muted" title={row.email}>{row.email}</p> : null}
+                      {row.teamName ? <p className="relative truncate text-sm text-ink-secondary" title={row.teamName}><span className="sr-only">Team: </span>{row.teamName}</p> : null}
                       <div className="mt-1 flex flex-wrap gap-1">
                         <StatusChip status={row.status} />
                         <AttendanceChip state={row.attendance} />
@@ -1322,9 +1322,9 @@ export function EventCheckInClient(props: {
           <DialogBody className="flex flex-col gap-2">
             {scanPreview ? (
               <>
-                <p className="font-display text-[24px] font-extrabold leading-tight text-ink">{scanPreview.displayName}</p>
-                <p className="text-sm text-ink-muted">{scanPreview.email ?? "—"}</p>
-                {scanPreview.teamName ? <p className="flex items-center gap-1.5 text-sm font-semibold text-ink"><Users aria-hidden className="size-4 shrink-0" />Team: {scanPreview.teamName}</p> : null}
+                <p className="font-display text-[24px] font-extrabold leading-tight text-ink wrap-anywhere">{scanPreview.displayName}</p>
+                <p className="text-sm text-ink-muted wrap-anywhere">{scanPreview.email ?? "—"}</p>
+                {scanPreview.teamName ? <p className="flex items-center gap-1.5 text-sm font-semibold text-ink"><Users aria-hidden className="size-4 shrink-0" /><span className="min-w-0 wrap-anywhere">Team: {scanPreview.teamName}</span></p> : null}
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   <StatusChip status={scanPreview.status} />
                   <CrewChip data={scanPreview} />
@@ -1340,7 +1340,7 @@ export function EventCheckInClient(props: {
                     <ul className="flex flex-col gap-1">
                       {scanPreview.bookingCompanions.map((person) => (
                         <li key={person.rsvpId} className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink">
-                          <span className="min-w-0 break-words font-semibold">{person.displayName}</span>
+                          <span className="min-w-0 font-semibold wrap-anywhere">{person.displayName}</span>
                           {person.alreadyCheckedIn ? <Chip size="sm" tone="success" icon={<Check />}>Checked in</Chip> : <StatusChip status={person.status} />}
                         </li>
                       ))}
@@ -1392,7 +1392,7 @@ export function EventCheckInClient(props: {
           <DialogBody className="flex flex-col gap-2">
             {walkInDialog ? (
               <>
-                <p className="font-display text-[24px] font-extrabold leading-tight text-ink">{walkInDialog.preview.name}</p>
+                <p className="font-display text-[24px] font-extrabold leading-tight text-ink wrap-anywhere">{walkInDialog.preview.name}</p>
                 <div className="flex flex-wrap gap-1.5">
                   {walkInDialog.preview.registration === "waitlisted" ? <Chip size="sm" tone="warning">Waitlisted</Chip> : <Chip size="sm" tone="neutral">Not registered for this event</Chip>}
                 </div>
@@ -1496,8 +1496,8 @@ export function EventCheckInClient(props: {
                 <li key={r.rsvpId} className="flex items-center gap-3 py-3">
                   <Check aria-hidden className="size-4 shrink-0 text-success-fg" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[15px] font-semibold text-ink">{r.displayName}</p>
-                    {r.email ? <p className="truncate text-sm text-ink-muted">{r.email}</p> : null}
+                    <p className="truncate text-[15px] font-semibold text-ink" title={r.displayName}>{r.displayName}</p>
+                    {r.email ? <p className="truncate text-sm text-ink-muted" title={r.email}>{r.email}</p> : null}
                     <p className="text-caption text-ink-muted"><CheckInTimestamp value={r.checkedInAt} /></p>
                   </div>
                   <Button size="sm" variant="quiet" onClick={() => onUndo(r.rsvpId)} disabled={pending || !isOnline}>Undo check-in</Button>

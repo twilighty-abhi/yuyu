@@ -398,7 +398,7 @@ function ContentCollection({
             <li key={row.id} className="rounded-xl border border-line px-3.5 py-2.5">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="truncate text-[15px] font-semibold text-ink">{row.title}</span>
+                  <span className="truncate text-[15px] font-semibold text-ink" title={row.title}>{row.title}</span>
                   <Chip size="sm" tone={visibilityTones[row.visibility] ?? "neutral"}>{visibilityLabels[row.visibility] ?? row.visibility.toLowerCase()}</Chip>
                 </div>
                 <div className="flex shrink-0 gap-1">

@@ -394,12 +394,12 @@ export function JudgeWorkspaceClient({
                       className="flex w-full items-center gap-3 rounded-lg border border-line bg-canvas p-4 text-left transition-colors hover:bg-subtle disabled:cursor-progress focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--yy-focus)]"
                     >
                       <span className="flex min-w-0 flex-1 flex-col gap-1">
-                        <span className="truncate text-[17px] font-bold text-ink">{submission.title}</span>
+                        <span className="line-clamp-2 text-[17px] font-bold text-ink wrap-anywhere" title={submission.title}>{submission.title}</span>
                         <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-muted">
                           {submission.isTeam ? <Users aria-hidden className="size-3.5 shrink-0" /> : null}
-                          <span className="truncate">{submission.entrantName}</span>
+                          <span className="truncate" title={submission.entrantName}>{submission.entrantName}</span>
                         </span>
-                        {submission.summary ? <span className="line-clamp-2 text-body-ui text-ink-secondary">{submission.summary}</span> : null}
+                        {submission.summary ? <span className="line-clamp-2 text-body-ui text-ink-secondary wrap-anywhere">{submission.summary}</span> : null}
                       </span>
                       <span className="flex shrink-0 items-center gap-2">
                         <Chip tone={chip.tone} size="sm">{chip.label}</Chip>

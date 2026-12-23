@@ -195,10 +195,10 @@ export function EventProgramScheduleManager({ organisationSlug, eventId, eventSt
         {sortedTracks.map((track) => {
           const sessionsInTrack = trackSessions(track.id);
           return (
-            <section key={track.id} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-canvas p-4 sm:p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="text-title text-ink">{track.name}</h3>
+            <section key={track.id} className="flex h-full min-w-0 flex-col gap-3 rounded-lg border border-line bg-canvas p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 basis-48">
+                  <h3 className="text-title text-ink wrap-anywhere">{track.name}</h3>
                   <p className="text-sm text-ink-muted">{sessionsInTrack.length} session{sessionsInTrack.length === 1 ? "" : "s"} · delays stay in this track</p>
                 </div>
                 <Button variant="primary" size="sm" startIcon={<Plus />} disabled={pending || addingTrackId !== null} onClick={() => { setSelectedSpeakerIds([]); setAddingTrackId(track.id); }}>Add session</Button>
@@ -227,9 +227,9 @@ export function EventProgramScheduleManager({ organisationSlug, eventId, eventSt
                       ) : (
                         <>
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <p className="text-[16px] font-bold text-ink">{session.title}</p>
+                                <p className="min-w-0 text-[16px] font-bold text-ink wrap-anywhere">{session.title}</p>
                                 {session.hasConflict ? <Chip size="sm" tone="warning">Time overlap</Chip> : null}
                               </div>
                               <p className="text-sm text-ink-muted">Planned: {display(session.startDateTime, timeZone)} – {display(session.endDateTime, timeZone)}</p>

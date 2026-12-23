@@ -45,7 +45,7 @@ export function CrewJoinLinkCard({ organisationSlug, eventId, joinUrl }: { organ
   }
 
   return (
-    <Card as="section" aria-labelledby="crew-link-title" aria-busy={pending || undefined}>
+    <Card as="section" aria-labelledby="crew-link-title" aria-busy={pending || undefined} className="min-w-0">
       <CardHeader
         title={<span id="crew-link-title">Crew sign-up link</span>}
         titleAs="h3"

@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { z } from "@/lib/zod";
 import { checkSignInRateLimit } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
-import { knownDeviceCookieName, knownDeviceUserId } from "@/lib/knownDevice";
+import { knownDeviceCookieName, knownDeviceUserId, readMobileDeviceToken } from "@/lib/knownDevice";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 import { attemptSecondFactor } from "@/lib/mfaLockout";
 
@@ -59,14 +59,19 @@ function consumeRecoveryCodeAtSignIn(userId: string, code: string) {
   });
 }
 
-export async function verifyPasswordCredentials(raw: unknown): Promise<CredentialVerification> {
+export type CredentialOptions = {
+  /** Mobile sign-in only: the `X-Yuyu-Device-Token` header (lib/knownDevice.ts). */
+  deviceToken?: string | null;
+};
+
+export async function verifyPasswordCredentials(raw: unknown, options: CredentialOptions = {}): Promise<CredentialVerification> {
   const parsed = credentialsSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, reason: "invalid" };
   const { email, password } = parsed.data;
   // Per client address, per (account, client address) and per account, in
-  // that order; see checkSignInRateLimit. A browser that signed in to this
-  // account before skips only the account-wide key.
-  const limit = await checkSignInRateLimit(email, { knownDevice: await isKnownDevice(email) });
+  // that order; see checkSignInRateLimit. A browser or app that signed in to
+  // this account before skips only the account-wide key.
+  const limit = await checkSignInRateLimit(email, { knownDevice: await isKnownDevice(email, options.deviceToken) });
   if (limit.accountLimitTripped) await recordAccountSignInLimit(email);
   if (limit.limited) return { ok: false, reason: "rate_limited" };
 
@@ -116,21 +121,25 @@ export async function verifyPasswordCredentials(raw: unknown): Promise<Credentia
 }
 
 /**
- * True when this browser carries a valid known-device proof (lib/knownDevice.ts)
- * for this email and its user id still owns the email. Mobile sign-in has no
- * cookie and always answers false.
+ * True when this browser carries a valid known-device cookie, or this app sent
+ * a valid device token, for this email (lib/knownDevice.ts), and the user id
+ * it names still owns the email. A device token must also carry the user's
+ * current `sessionVersion`. Both only choose which rate-limit keys apply.
  */
-async function isKnownDevice(email: string) {
+async function isKnownDevice(email: string, deviceToken: string | null | undefined) {
+  const fromToken = readMobileDeviceToken(deviceToken, email);
   let value: string | undefined;
   try {
     value = (await cookies()).get(knownDeviceCookieName())?.value;
   } catch {
-    return false; // Not inside a request.
+    value = undefined; // Not inside a request.
   }
-  const userId = value ? knownDeviceUserId(value, email) : null;
-  if (!userId) return false;
-  const owner = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-  return owner?.id === userId;
+  const fromCookie = value ? knownDeviceUserId(value, email) : null;
+  if (!fromToken && !fromCookie) return false;
+  const owner = await prisma.user.findUnique({ where: { email }, select: { id: true, sessionVersion: true } });
+  if (!owner) return false;
+  if (fromToken && fromToken.userId === owner.id && fromToken.sessionVersion === owner.sessionVersion) return true;
+  return fromCookie === owner.id;
 }
 
 /**

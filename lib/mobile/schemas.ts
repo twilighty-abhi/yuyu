@@ -58,6 +58,7 @@ export const sessionDtoSchema = z.object({
   refreshToken: z.string(),
   refreshTokenExpiresAt: iso,
   user: userDtoSchema,
+  deviceToken: z.string().optional(),
 }).strict();
 
 export const authConfigDtoSchema = z.object({

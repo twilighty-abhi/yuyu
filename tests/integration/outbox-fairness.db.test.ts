@@ -34,6 +34,7 @@ import { resetLocalSendBudget } from "@/lib/email/sendRate";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { GUEST_CONFIRMATIONS_PER_EVENT_PER_HOUR, GUEST_CONFIRMATION_LATEST_BEFORE_START_MS, deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation, enqueueRsvpStatusNotification } from "@/lib/outbox";
+import { enqueueFeedbackCertificateMail } from "@/lib/feedbackCertificateMail";
 import { clearOutboxQueue } from "../helpers/queues";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
@@ -129,6 +130,19 @@ describe("outbox fairness between organisations", () => {
     await expect(prisma.outboxMessage.findUniqueOrThrow({ where: { id: confirmation.id } })).resolves.toMatchObject({ status: OutboxStatus.PENDING });
     expect(mocks.confirmation).toHaveBeenCalledTimes(1);
     expect(mocks.confirmation.mock.calls[0]![0]).toMatchObject({ to: approved.guestEmail });
+  });
+
+  it("sends an organiser's notice before an older certificate link of the same organisation", async () => {
+    const guest = await guestRsvp(eventId, "cert-tier");
+    const link = await enqueueFeedbackCertificateMail(prisma, { to: guest.guestEmail!, responseId: "resp-cert-tier", rsvpId: guest.id });
+    expect(link.organisationId).toBe(victimOrgId);
+    await prisma.outboxMessage.update({ where: { id: link.id }, data: { createdAt: new Date(Date.now() - 60_000) } });
+    const approved = await guestRsvp(eventId, "approved-cert");
+    const notice = await enqueueRsvpStatusNotification(prisma, { to: approved.guestEmail!, eventTitle: "Event", approved: true, checkInToken: approved.checkInToken });
+    await deliverOutboxBatchWithCount(1);
+    await expect(prisma.outboxMessage.findUnique({ where: { id: notice.id } })).resolves.toBeNull();
+    await expect(prisma.outboxMessage.findUniqueOrThrow({ where: { id: link.id } })).resolves.toMatchObject({ status: OutboxStatus.PENDING });
+    await prisma.outboxMessage.delete({ where: { id: link.id } });
   });
 
   it("spreads a flooded event's guest confirmations at the hourly pace, counting only guests' own sign-ups", async () => {

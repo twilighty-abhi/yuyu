@@ -19,6 +19,7 @@
  * "zod" directly (enforced by ESLint).
  */
 import {
+  config as zodConfig,
   any as zodAny,
   string as zodString,
   unknown as zodUnknown,
@@ -29,6 +30,12 @@ import {
   type ZodURL,
 } from "zod";
 import { NUL_CHARACTER_MESSAGE, containsNulCharacter } from "@/lib/nulCharacter";
+
+// In the browser, turn off Zod's JIT: deciding whether to use it, Zod probes
+// `new Function("")`, which the strict Content-Security-Policy (no
+// 'unsafe-eval', proxy.ts) blocks and reports as a CSP violation even though
+// Zod catches the error. Servers have no CSP and keep the faster JIT.
+if (typeof window !== "undefined") zodConfig({ jitless: true });
 
 export * from "zod";
 

@@ -56,9 +56,10 @@ describe.runIf(Boolean(writePath || checkPath))("judging outputs at full scale",
     }
 
     // countedReviewKeys is a set (its order was never defined): compare it sorted.
+    // The cached ranking is shared and frozen: sort a copy.
     for (const key of ["resultsRaw", "resultsZ"] as const) {
       const result = outputs[key] as { countedReviewKeys: string[] } | null;
-      if (result) result.countedReviewKeys = [...result.countedReviewKeys].sort();
+      if (result) outputs[key] = { ...result, countedReviewKeys: [...result.countedReviewKeys].sort() };
     }
     const json = JSON.parse(JSON.stringify(outputs)) as Record<string, unknown>;
     if (writePath) writeFileSync(writePath, JSON.stringify(json));

@@ -7,7 +7,7 @@ import type { LegalSection } from "@/components/legal/LegalPage";
  */
 
 /** Shown as "Last updated" while nothing is saved. */
-export const BASE_TERMS_UPDATED = "15 October 2026";
+export const BASE_TERMS_UPDATED = "23 December 2026";
 
 export const BASE_TERMS_NOTICE =
   "These terms are a starting point for any Yuyu instance. Each operator must add its legal name, contact details, governing law and how disputes are handled, and should have them reviewed by a lawyer. They are not legal advice.";
@@ -90,7 +90,7 @@ export const BASE_TERMS_SECTIONS: readonly LegalSection[] = [
     title: "The service",
     body: [
       "The operator works to keep Yuyu available and secure, but it is provided “as is” and “as available”. Features may change, and the service may sometimes be unavailable for maintenance or for reasons outside the operator’s control. Keep your own copy of anything important, such as your guest list.",
-      "Yuyu’s source code is published under its open-source licence. That licence governs your use of the code. These terms govern your use of this instance.",
+      "Yuyu’s source code is published under the GNU Affero General Public License, version 3 (AGPL-3.0). That licence governs your use of the code, and the “Source code” link at the foot of the site leads to it. These terms govern your use of this instance.",
     ],
   },
   {

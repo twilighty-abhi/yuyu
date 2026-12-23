@@ -9,7 +9,7 @@
 
 ## 1. What Yuyu is, and what the design must do
 
-Yuyu is a free, open-source, self-hostable platform for running **free** community events (no tickets, payments or ad trackers). Most organisers are volunteers and small groups — clubs, meetups, NGOs, campus groups — not ops teams. Most attendees open an event link on a phone.
+Yuyu is a free, open-source (AGPL-3.0-only), self-hostable platform for running **free** community events (no tickets, payments or ad trackers). Most organisers are volunteers and small groups — clubs, meetups, NGOs, campus groups — not ops teams. Most attendees open an event link on a phone.
 
 The design direction is called **A+ ("Commons, refined")**:
 
@@ -367,9 +367,9 @@ Phone-first. Heading "You're in, {firstName}!" (display, 34px). Stub card `r-2xl
 
 ### 4.14 Public chrome
 
-- **Yuyu site header** (home, about, features, discover, legal): `DotLockup` · Discover · Features · About (active = muted pill) · right: Sign in (secondary) + Start organising (primary). Footer: `DotLockup` + "Free events, run by communities." · links (incl. GitHub) · "Built by Abhiram · Hosted on {provider}", where the hosting credit is an instance setting (Super admin → Settings; default IdliStack) and can be hidden, which also drops its separator.
-- **Open source:** the homepage hero links to the GitHub repo, the Self-host band ends with a "Built in the open" row (star, report a bug, suggest an idea, contribute), and About's "Open and yours" section links issues, discussions and `CONTRIBUTING.md`. All repo URLs come from `lib/openSource.ts`.
-- **Event-context header** (event, programme, session, speaker, series, feedback, org page): **organiser** logo + name on the left (not Yuyu); right: Discover events + Sign in, or an accent "Register — free" on sub-pages. Footer: 18px `DotMark` + "Free event, powered by Yuyu" · Privacy · Terms. Embedded events (`/embed/…`) end with the same credit, opening Yuyu in a new tab.
+- **Yuyu site header** (home, about, features, discover, legal): `DotLockup` · Discover · Features · About (active = muted pill) · right: Sign in (secondary) + Start organising (primary). Footer: `DotLockup` + "Free events, run by communities." · links (incl. Source code) · "Built by Abhiram · Hosted on {provider}", where the hosting credit is an instance setting (Super admin → Settings; default IdliStack) and can be hidden, which also drops its separator.
+- **Open source:** the homepage hero links to the GitHub repo, the Self-host band ends with a "Built in the open" row (star, report a bug, suggest an idea, contribute), and About's "Open and yours" section links issues, discussions, `CONTRIBUTING.md` and the licence (AGPL-3.0). All repo URLs come from `lib/openSource.ts`. The site footer, the event footer and the dashboard account menu link **Source code** to `SOURCE_CODE_URL` (default: the repo), so every deployment offers its source as the AGPL requires.
+- **Event-context header** (event, programme, session, speaker, series, feedback, org page): **organiser** logo + name on the left (not Yuyu); right: Discover events + Sign in, or an accent "Register — free" on sub-pages. Footer: 18px `DotMark` + "Free event, powered by Yuyu" · Privacy · Terms · Source code. Embedded events (`/embed/…`) end with the same credit, opening Yuyu in a new tab.
 - **Instance branding:** with a super-admin instance name or logo, the header and footer mark (`InstanceMark` in `components/chrome/SiteHeader.tsx`) shows the logo (36px tall, at most 200px wide) or the name in the display font instead of `DotLockup`, and the footer credit line starts with "Powered by Yuyu". With nothing saved the chrome is unchanged.
 - The hosting credit ("Hosted on IdliStack" by default, configurable per instance) lives in the footer and on the About page only — never in the top nav.
 - **Auth pages:** minimal header (logo only), centered card `r-2xl` max 440–480px, or split layout on sign-in (form left, peach-tint brand panel right).

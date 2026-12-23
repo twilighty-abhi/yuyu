@@ -73,7 +73,7 @@ const faqs = [
   { q: "Who is Yuyu for?", a: "Clubs, meetups, NGOs, campus groups and any community that runs free events, usually with a small team of volunteers." },
   { q: "Do my guests need an account?", a: "No. Guests can register with a name and email and get their ticket by email. They can create an account later if they want one." },
   { q: "Can I run it on my own server?", a: "Yes. Yuyu ships as a Docker image with a Helm chart. You will need PostgreSQL, Redis, S3-compatible storage and an SMTP provider." },
-  { q: "Is Yuyu open source?", a: "Yes. All of the code is public on GitHub, where anyone can read it, report bugs, suggest ideas and send improvements." },
+  { q: "Is Yuyu open source?", a: "Yes. Yuyu is free software under the GNU Affero General Public License v3.0 (AGPL-3.0), and all of the code is public on GitHub, where anyone can read it, report bugs and suggest ideas. If you run a changed version for other people, the licence requires you to offer them its source code too." },
   { q: "What happens if the internet drops at the venue?", a: "Download the guest list before doors open and keep checking people in. Everything syncs when the connection comes back." },
 ];
 
@@ -315,7 +315,7 @@ export function HomePage({ getStartedHref }: { getStartedHref: string }) {
           <div className="flex flex-col gap-2 border-t border-line pt-12 lg:pt-14">
             <p className="text-overline text-ink-muted">Open source</p>
             <h3 className="text-h2 text-ink">Built in the open</h3>
-            <p className="max-w-[680px] text-body-l text-ink-secondary">Every line of Yuyu is public on GitHub. Read how it works, tell us what is missing, or help build it.</p>
+            <p className="max-w-[680px] text-body-l text-ink-secondary">Every line of Yuyu is public on GitHub under the AGPL-3.0 licence. Read how it works, tell us what is missing, or help build it.</p>
           </div>
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {openLinks.map(({ title, body, href, Icon }) => (

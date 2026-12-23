@@ -4,7 +4,7 @@ import { DotFace } from "@/components/brand/DotFace";
 import { DotMark } from "@/components/brand/DotMark";
 import type { DotFaceMood } from "@/components/brand/patterns";
 import { GitHubMark } from "@/components/ui/github-mark";
-import { CONTRIBUTING_URL, DISCUSSIONS_URL, GITHUB_REPO, GITHUB_URL, NEW_ISSUE_URL, SETUP_GUIDE_URL } from "@/lib/openSource";
+import { CONTRIBUTING_URL, DISCUSSIONS_URL, GITHUB_REPO, GITHUB_URL, LICENSE_URL, NEW_ISSUE_URL, SETUP_GUIDE_URL } from "@/lib/openSource";
 import { Container, DotIcon, SectionHeading } from "../primitives";
 import { BuildingNote } from "./BuildingNote";
 import { MakerSection } from "./MakerSection";
@@ -27,7 +27,7 @@ const principles: Array<{ title: string; body: string; face: DotFaceMood }> = [
 ];
 
 const openCards = [
-  { title: "Read the code", body: "The whole app is on GitHub, from the event page to the check-in station.", icon: "about-icon-code" },
+  { title: "Read the code", body: "The whole app is on GitHub under the AGPL-3.0, from the event page to the check-in station.", icon: "about-icon-code" },
   { title: "Run your own", body: "A Docker image and Helm chart get your community its own Yuyu.", icon: "about-icon-lock" },
   { title: "Help shape it", body: "Report a bug or suggest an idea on GitHub. Organisers’ feedback decides what comes next.", icon: "about-icon-feedback" },
 ];
@@ -104,6 +104,8 @@ export function AboutPage({ getStartedHref, hostingCredit }: { getStartedHref: s
             <p className="text-body-ui text-ink-secondary">
               The code lives at{" "}
               <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className="font-mono text-[14px] text-ink underline underline-offset-4">{GITHUB_REPO}</a>
+              {" "}under the{" "}
+              <a href={LICENSE_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">GNU AGPL v3.0</a>
               . You can{" "}
               <a href={NEW_ISSUE_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">report a bug</a>
               ,{" "}

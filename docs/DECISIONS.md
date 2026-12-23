@@ -4,6 +4,33 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-23: Yuyu is licensed under AGPL-3.0-only
+
+**Decision.** The owner licensed Yuyu under the GNU Affero General Public
+License, version 3 only (SPDX `AGPL-3.0-only`), copyright "Copyright (C) 2026
+Abhiram". The unmodified licence text is `LICENSE`; `package.json`, the Docker
+image labels (`org.opencontainers.image.licenses`) and the Helm chart
+annotation carry the identifier. Source files get no per-file headers. The
+version stays 0.1.0, and outside contributions are still not accepted
+(`CONTRIBUTING.md`).
+
+To meet section 13 (users of a network service must be offered its
+corresponding source), every page offers a **Source code** link: the site
+footer, the event footer and the dashboard account menu. It points to
+`SOURCE_CODE_URL`, a runtime server variable read by the root layout
+(`lib/openSource.ts`), defaulting to the official repository. An operator who
+runs a modified version sets it to their own source; a production server
+refuses to start with a value that is not an absolute `https://` URL. It is
+deliberately not a `NEXT_PUBLIC_` variable, so changing it needs no rebuild.
+
+**Why.** The AGPL keeps Yuyu free for communities that self-host it and
+makes hosted, modified copies share their changes with the people who use
+them.
+
+**Revisit when** the owner chooses another licence, or contributions from
+outside the core team are accepted (then decide whether a contributor
+agreement is needed).
+
 ## 2027-01-03: Outbox takes turns between organisations; guest sign-up mail is bounded
 
 **Decision.** The send rate stays as decided below (20 a minute by default,

@@ -603,6 +603,9 @@ model EventGroup {
   /// Public group page switch (docs/EVENT_GROUPS.md, "Publishing"): set by
   /// setEventGroupPublished; false keeps the page to owners/admins as a preview.
   isPublished                Boolean   @default(false)
+  /// Optional 7-character share code served at /{shortCode}, like
+  /// Event.shortCode. A code is never used by an event and a group at once.
+  shortCode                  String?   @unique
   /// Legacy: people one contact could register in one booking ("Me and
   /// others"). No longer offered or accepted for new bookings; kept so
   /// existing bookings and old values stay readable. CHECK keeps it in 1..20.

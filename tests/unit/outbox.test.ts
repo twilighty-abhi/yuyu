@@ -61,9 +61,16 @@ function message(overrides: Record<string, unknown>) {
   };
 }
 
+// Every test starts from fresh mocks: resetting (not only clearing) drops the
+// implementations an earlier test installed, so results never depend on order.
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.queryRaw.mockResolvedValue([]);
+  mocks.rsvpFindFirst.mockResolvedValue(null);
+});
+
 describe("outbox delivery", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     // stale-claim recovery, then per-message claim/finalization
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.deleteMany.mockResolvedValue({ count: 1 });
@@ -210,7 +217,6 @@ describe("event broadcast delivery", () => {
   };
 
   beforeEach(() => {
-    vi.clearAllMocks();
     mocks.updateMany.mockResolvedValue({ count: 1 });
     mocks.deleteMany.mockResolvedValue({ count: 1 });
     mocks.broadcastFind.mockResolvedValue({

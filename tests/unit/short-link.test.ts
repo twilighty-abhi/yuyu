@@ -4,13 +4,11 @@ import { createOrganisationSchema } from "@/lib/validators";
 
 describe("short link codes", () => {
   it("are 7 alphanumeric characters with at least one uppercase letter", () => {
-    for (let i = 0; i < 5000; i++) {
-      const code = generateShortCode();
-      expect(code).toHaveLength(SHORT_CODE_LENGTH);
-      expect(code).toMatch(/^[A-Za-z0-9]{7}$/);
-      expect(code).toMatch(/[A-Z]/);
-      expect(isShortCodeShape(code)).toBe(true);
-    }
+    // Checked in plain code and asserted once: 20,000 expect calls took over
+    // 5 s in a full parallel run on a busy machine.
+    const codes = Array.from({ length: 5000 }, generateShortCode);
+    const wrong = codes.filter((code) => !(code.length === SHORT_CODE_LENGTH && /^[A-Za-z0-9]{7}$/.test(code) && /[A-Z]/.test(code) && isShortCodeShape(code)));
+    expect(wrong).toEqual([]);
   });
 
   it("are not predictable from one another", () => {

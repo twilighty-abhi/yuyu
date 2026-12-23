@@ -58,6 +58,30 @@ pulling new migrations. `TEST_DATABASE_URL` is mandatory
 `DATABASE_URL` for every Prisma client in the run, so the suite cannot silently
 inherit the application's database. Files run one at a time.
 
+Keep each file independent of the others and of the wall clock, so the suites
+pass in any file order (`--sequence.shuffle.files`) and at any hour:
+
+- Name rows with a per-run random suffix, and build distinct ids from one random
+  stem with fixed, different endings (a random ending can equal a fixed one).
+- The email outbox and the webhook queue are each one queue for the whole
+  database. A test that runs `deliverOutboxBatch`, `drainOutbox`, the
+  scheduler or `deliverWebhookBatch` and checks what a batch claimed first
+  calls `clearOutboxQueue()` or `clearWebhookQueue()`
+  (`tests/helpers/queues.ts`), so rows another file left behind cannot fill or
+  reorder its batch.
+- Tests of rules built on the rate limiter use its in-process store (clear
+  `REDIS_URL`, as `proxy-page-limit` does): Redis keys outlive the run, and
+  thousands of round trips are slow on a busy machine.
+- Build events around now on calendar days (see `daily-check-in-mobile`), or
+  read the expected day from `currentCheckInDay`, never "now ± hours" with a
+  fixed day number: the operating day starts at 04:00 in the event's time zone.
+- A test that guards against runaway work (regex backtracking, unbounded
+  expansion, a slow encoder) measures CPU time with `cpuMs`
+  (`tests/helpers/cpuTime.ts`), not the wall clock, which also counts the time a
+  busy machine kept the process waiting. A test doing a fixed amount of heavy
+  work (full certificate renders) sets its own timeout instead of relying on
+  the default 5 s.
+
 | Suite (`tests/integration/`) | Covers |
 | --- | --- |
 | `api-v1.db.test.ts` | Machine API: persisted credential hashes, cross-tenant event access, participant privacy, bounded collections |

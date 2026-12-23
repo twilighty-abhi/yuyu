@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildRecurrenceIcs, isSupportedRecurrenceRule, materializeInstances } from "@/lib/recurrence";
 import { createSeriesSchema } from "@/lib/validators";
+import { cpuMs } from "../helpers/cpuTime";
 
 describe("recurrence safety", () => {
   it("bounds dense rules while preserving chronological windows", () => {
@@ -109,12 +110,15 @@ describe("a rule that never matches cannot stall the server", () => {
   ];
   for (const rule of rules) {
     it(`expands or rejects "${rule}" within 1 second`, () => {
-      const started = Date.now();
-      const windows = materializeInstances(buildRecurrenceIcs(new Date("2027-01-05T18:00:00Z"), rule), 60_000, {
-        from: new Date("2027-01-01T00:00:00Z"),
-        timeZone: "Europe/London",
+      let windows: ReturnType<typeof materializeInstances> = [];
+      // CPU time, so a busy machine's scheduling delay is not counted as expansion work.
+      const ms = cpuMs(() => {
+        windows = materializeInstances(buildRecurrenceIcs(new Date("2027-01-05T18:00:00Z"), rule), 60_000, {
+          from: new Date("2027-01-01T00:00:00Z"),
+          timeZone: "Europe/London",
+        });
       });
-      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(ms).toBeLessThan(1_000);
       expect(windows).toEqual([]);
     }, 60_000);
   }

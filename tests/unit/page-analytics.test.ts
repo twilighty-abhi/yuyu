@@ -15,9 +15,10 @@ import {
   sourceKey,
   sourceLabel,
   utcDay,
+  viewTarget,
 } from "@/lib/pageAnalytics/normalize";
 import { capSources } from "@/lib/pageAnalytics/flush";
-import { memoryStore } from "@/lib/pageAnalytics/store";
+import { counterKeys, memoryStore, pairTarget } from "@/lib/pageAnalytics/store";
 import { fillDays, rankSources } from "@/lib/pageAnalytics/read";
 
 describe("normalising sources", () => {
@@ -68,6 +69,21 @@ describe("the beacon body", () => {
     expect(pageViewBodySchema.safeParse({ e: id, url: "https://example.org/?token=secret" }).success).toBe(false);
     expect(pageViewBodySchema.safeParse({ e: "../etc/passwd" }).success).toBe(false);
     expect(pageViewBodySchema.safeParse({ e: id, s: "x".repeat(201) }).success).toBe(false);
+  });
+
+  it("accepts exactly one target: an event (e) or an event group (g)", () => {
+    const group = "cm0000000000000000000002";
+    const parsed = pageViewBodySchema.safeParse({ g: group, i: true });
+    expect(parsed.success).toBe(true);
+    expect(viewTarget(parsed.data!)).toEqual({ kind: "group", id: group });
+    expect(viewTarget(pageViewBodySchema.parse({ e: id, s: "a" }))).toEqual({ kind: "event", id });
+    expect(pageViewBodySchema.safeParse({ g: group, h: "example.org", s: "a", m: "b", c: "c" }).success).toBe(true);
+    expect(pageViewBodySchema.safeParse({ e: id, g: group }).success).toBe(false);
+    expect(pageViewBodySchema.safeParse({}).success).toBe(false);
+    expect(pageViewBodySchema.safeParse({ i: true, s: "a" }).success).toBe(false);
+    expect(pageViewBodySchema.safeParse({ g: "../etc/passwd" }).success).toBe(false);
+    expect(pageViewBodySchema.safeParse({ g: group, extra: 1 }).success).toBe(false);
+    expect(pageViewBodySchema.safeParse({ g: group, m: "x".repeat(201) }).success).toBe(false);
   });
 });
 
@@ -128,6 +144,52 @@ describe("memoryStore", () => {
     await store.restore(pair!);
     const [again] = await store.take(10);
     expect(again!.counts).toEqual({ views: 3, mobile: 1, short: 1 });
+  });
+
+  it("keeps an event group's counts apart from an event with the same id", async () => {
+    const store = memoryStore();
+    const source = { source: "poster", medium: "print", campaign: "" };
+    await store.addView("2027-01-04", "same_id", { mobile: false, visitorHash: "h1", source });
+    await store.addView("2027-01-04", { kind: "group", id: "same_id" }, { mobile: true, visitorHash: "h1", source });
+    await store.addView("2027-01-04", { kind: "group", id: "same_id" }, { mobile: false, visitorHash: "h2", source: null });
+    await store.addShortLinkVisit("2027-01-04", { kind: "group", id: "same_id" });
+    await store.addRegistration("2027-01-04", { kind: "group", id: "same_id" }, source);
+
+    const taken = await store.take(10);
+    expect(taken).toHaveLength(2);
+    const event = taken.find((pair) => pair.kind === "event")!;
+    const group = taken.find((pair) => pair.kind === "group")!;
+    expect(event).toMatchObject({ eventId: "same_id", counts: { views: 1, mobile: 0, short: 0 }, visitors: 1 });
+    expect(event.groupId).toBeUndefined();
+    expect(group).toMatchObject({ groupId: "same_id", counts: { views: 2, mobile: 1, short: 1 }, visitors: 2 });
+    expect(group.eventId).toBeUndefined();
+    expect(group.sources.get(sourceKey(source))).toEqual({ views: 1, registrations: 1 });
+    expect(pairTarget(group)).toEqual({ kind: "group", id: "same_id" });
+
+    await store.restore(group);
+    const [again] = await store.take(10);
+    expect(again).toMatchObject({ kind: "group", groupId: "same_id", counts: { views: 2, mobile: 1, short: 1 } });
+  });
+});
+
+describe("Redis keys", () => {
+  it("leaves event keys as they were and gives groups their own keys and queue", () => {
+    expect(counterKeys("2027-01-04", { kind: "event", id: "evt1" })).toEqual({
+      counts: "yuyu:pa:c:2027-01-04:evt1",
+      sourceViews: "yuyu:pa:sv:2027-01-04:evt1",
+      sourceRegistrations: "yuyu:pa:sr:2027-01-04:evt1",
+      visitors: "yuyu:pa:u:2027-01-04:evt1",
+      dirty: "yuyu:pa:dirty",
+      member: "2027-01-04:evt1",
+    });
+    expect(counterKeys("2027-01-04", { kind: "group", id: "evt1" })).toEqual({
+      counts: "yuyu:pa:g:c:2027-01-04:evt1",
+      sourceViews: "yuyu:pa:g:sv:2027-01-04:evt1",
+      sourceRegistrations: "yuyu:pa:g:sr:2027-01-04:evt1",
+      visitors: "yuyu:pa:g:u:2027-01-04:evt1",
+      dirty: "yuyu:pa:g:dirty",
+      member: "2027-01-04:evt1",
+    });
   });
 });
 

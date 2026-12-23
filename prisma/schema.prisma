@@ -631,11 +631,13 @@ model EventGroup {
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt
 
-  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  events       Event[]
-  fields       EventGroupField[]
-  bookings     PassBooking[]
-  passes       Pass[]
+  organisation   Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events         Event[]
+  fields         EventGroupField[]
+  bookings       PassBooking[]
+  passes         Pass[]
+  pageStats      EventGroupPageDailyStat[]
+  trafficSources EventGroupTrafficSource[]
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -2083,4 +2085,42 @@ model EventTrafficSource {
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@id([eventId, day, source, medium, campaign])
+}
+
+/// Visits to one event group's public page (/{orgSlug}/g/{groupSlug}) on one
+/// UTC day, counted exactly like EventPageDailyStat (docs/EVENT_GROUPS.md,
+/// "Page visits"). CHECK constraints keep every count at zero or more.
+model EventGroupPageDailyStat {
+  groupId         String
+  day             DateTime @db.Date
+  views           Int      @default(0)
+  /// Distinct visitors that day (HyperLogLog estimate, daily salt never stored).
+  visitors        Int      @default(0)
+  /// Views from phones (by user agent).
+  mobileViews     Int      @default(0)
+  /// Visits through the group's short link.
+  shortLinkVisits Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day])
+}
+
+/// Where an event group page's visits and bookings came from on one UTC day,
+/// with the same value rules and 50-sources-a-day cap as EventTrafficSource.
+model EventGroupTrafficSource {
+  groupId       String
+  day           DateTime @db.Date
+  source        String
+  medium        String   @default("")
+  campaign      String   @default("")
+  /// Entry views: the first view of the group page in a visit.
+  views         Int      @default(0)
+  /// Bookings made in a visit that arrived this way: one per booking,
+  /// however many people or events it holds.
+  registrations Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day, source, medium, campaign])
 }

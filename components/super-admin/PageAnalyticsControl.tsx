@@ -15,7 +15,7 @@ export function PageAnalyticsControl({ initialEnabled }: { initialEnabled: boole
     <Card as="section" className="rounded-2xl">
       <CardHeader
         title="Page visits"
-        description="Count visits to public event pages for organisers' analytics: daily totals, the site or link that sent each visit, and sign-ups during a visit. No cookies, no stored IP addresses, and visitors with Do Not Track are skipped. Turning it off stops counting and keeps the numbers already counted. The built-in privacy policy describes it."
+        description="Count visits to public event pages and event group pages for organisers' analytics: daily totals, the site or link that sent each visit, and sign-ups during a visit. No cookies, no stored IP addresses, and visitors with Do Not Track are skipped. Turning it off stops counting and keeps the numbers already counted. The built-in privacy policy describes it."
       />
       <div className="flex flex-col gap-3">
         {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}

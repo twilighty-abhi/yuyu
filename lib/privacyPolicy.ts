@@ -78,7 +78,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     body: [
       "We use only the cookies needed to run the service: a sign-in cookie, security cookies that protect forms, a short-lived cookie for administrator verification, and a cookie that keeps a door station unlocked for up to 24 hours. We also remember your light or dark theme and sidebar preference for up to a year.",
       "After you register, your browser remembers your ticket for that event so the page can show it again. Cancelling removes it. If an organiser downloads a guest list for offline check-in, it is kept on their device for up to 24 hours and then deleted.",
-      "When you open an event page, your browser remembers for that tab only which site or link brought you there, so a registration you make in the same visit can be counted for it (see “Page visit counts”). It is deleted when you close the tab.",
+      "When you open an event page or an event group's registration page, your browser remembers for that tab only which site or link brought you there, so a registration you make in the same visit can be counted for it (see “Page visit counts”). It is deleted when you close the tab.",
       "We do not use advertising or cross-site tracking cookies.",
     ],
   },
@@ -86,9 +86,9 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     id: "page-visit-counts",
     title: "Page visit counts",
     body: [
-      "Unless the operator turns it off, we count visits to public event pages so organisers can see how many people looked at their event and which sites or links sent them. We keep only daily totals per event: the number of views and visitors, how many were on a phone, the website that linked to the page (its name only, never the full address), the campaign labels in the link (utm_source, utm_medium and utm_campaign), and how many people registered during a visit.",
-      "We do not use cookies for this and do not store your IP address, browser details or any identifier. To count each visitor once a day, we briefly combine your IP address and browser details with a random value that changes every day and is then deleted, so the result cannot be linked back to you or across days or events.",
-      "If your browser sends Do Not Track or Global Privacy Control, your visit is not counted. Visits by organisers who can edit the event are not counted either.",
+      "Unless the operator turns it off, we count visits to public event pages and event group registration pages so organisers can see how many people looked at their event and which sites or links sent them. We keep only daily totals per event or event group: the number of views and visitors, how many were on a phone, the website that linked to the page (its name only, never the full address), the campaign labels in the link (utm_source, utm_medium and utm_campaign), and how many people registered during a visit.",
+      "We do not use cookies for this and do not store your IP address, browser details or any identifier. To count each visitor once a day, we briefly combine your IP address and browser details with a random value that changes every day and is then deleted, so the result cannot be linked back to you or across days, events or event groups.",
+      "If your browser sends Do Not Track or Global Privacy Control, your visit is not counted. Visits by organisers who can edit the event or manage the event group are not counted either.",
     ],
   },
   {

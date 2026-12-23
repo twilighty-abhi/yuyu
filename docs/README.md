@@ -7,7 +7,7 @@ This directory is the source of truth for the current product, its operation, an
 | Document | Purpose |
 | --- | --- |
 | [Design system](DESIGN.md) | V1 visual design brief: tokens, the dot-sign brand (§2.3), typography, components, motion, page patterns, dark mode, and voice |
-| [Contributing](../CONTRIBUTING.md) | How to report bugs, suggest ideas, and prepare a pull request |
+| [Contributing](../CONTRIBUTING.md) | How to report bugs, suggest ideas, report a security issue privately, and prepare a pull request |
 | [Features](FEATURES.md) | Current user-facing and administrative capabilities |
 | [Team registration](TEAMS.md) | Design contract for team events: settings, capacity units, team status, join links, the team page, looking for a team, and organiser team actions |
 | [Event crew](CREW.md) ([test conditions](CREW_TEST_CONDITIONS.md)) | Design contract for an event's organising team: crew tickets outside capacity, the crew join link, the public Crew section, and what the guest flows refuse |

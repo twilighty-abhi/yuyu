@@ -4,8 +4,29 @@ import type { EventDashboardContext } from "@/lib/eventDashboard/context";
 import { loadCapacityUsed, loadRsvpStatusCounts } from "@/lib/eventDashboard/data";
 import { teamCapacityLabel } from "@/lib/teamCapacityDisplay";
 import { loadAllSignupDates, loadFeedbackCount } from "@/lib/eventDashboard/overview";
-import { FunnelCard, KeyNumbers, StatusMixCard, TimelineCard, type MixPart } from "../analytics/AnalyticsSections";
-import { busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
+import { loadCheckInLists } from "@/lib/eventDashboard/checkInLists";
+import {
+  loadAttendanceOutcome,
+  loadCheckInSources,
+  loadCheckInTimes,
+  loadDayCheckIns,
+  loadRegistrationChoiceSummary,
+  loadReturningGuests,
+  loadTeamMetrics,
+} from "@/lib/eventDashboard/analytics";
+import {
+  ArrivalsCard,
+  AttendanceOutcomeCard,
+  CheckInListsCard,
+  FunnelCard,
+  KeyNumbers,
+  RegistrationAnswersCard,
+  StatusMixCard,
+  TeamsCard,
+  TimelineCard,
+  type MixPart,
+} from "../analytics/AnalyticsSections";
+import { arrivalWindows, attendanceOutcomeSentence, busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
 import { NoPermission } from "./shared";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
@@ -21,6 +42,22 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
     loadAllSignupDates(event.id),
     teamMode ? loadCapacityUsed(event.id, event.registrationMode) : null,
   ]);
+  // The deeper sections are counts only (lib/eventDashboard/analytics.ts); the door ones load once check-in has started.
+  const checkInStarted = counts.checkedIn > 0;
+  const [checkInTimes, sources, days, returning, lists, outcome, teams, questions] = counts.total === 0
+    ? [[], null, null, null, [], null, null, []]
+    : await Promise.all([
+        checkInStarted ? loadCheckInTimes(event.id) : [],
+        checkInStarted ? loadCheckInSources(event.id) : null,
+        checkInStarted && event.dailyCheckIn ? loadDayCheckIns(event) : null,
+        checkInStarted && event.dailyCheckIn ? loadReturningGuests(event.id) : null,
+        loadCheckInLists(event.id),
+        loadAttendanceOutcome(event.id),
+        teamMode ? loadTeamMetrics(event.id) : null,
+        loadRegistrationChoiceSummary(event.id),
+      ]);
+  const arrivals = arrivalWindows(checkInTimes, event.timezone);
+  const openLists = lists.filter((list) => !list.archived);
   const ended = event.endDateTime < now;
   const steps = funnelSteps({ responded: counts.total, going: counts.confirmed, checkedIn: counts.checkedIn, feedback, ended });
   const checkedIn = steps.find((step) => step.key === "checkedIn")!.value;
@@ -107,6 +144,15 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
             <StatusMixCard parts={parts} />
             {timeline ? <TimelineCard timeline={timeline} busiest={busiest} lastWeek={lastWeek} /> : null}
           </div>
+          {arrivals && sources ? <ArrivalsCard arrivals={arrivals} sources={sources} days={days} returning={returning} going={counts.confirmed} /> : null}
+          {outcome || openLists.length > 0 || teams ? (
+            <div className="grid gap-5 lg:grid-cols-2">
+              {outcome ? <AttendanceOutcomeCard outcome={outcome} sentence={attendanceOutcomeSentence(outcome, checkInStarted)} /> : null}
+              {openLists.length > 0 ? <CheckInListsCard lists={openLists} /> : null}
+              {teams ? <TeamsCard teams={teams} /> : null}
+            </div>
+          ) : null}
+          {questions.length > 0 ? <RegistrationAnswersCard questions={questions} /> : null}
         </>
       )}
     </div>

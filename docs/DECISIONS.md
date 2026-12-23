@@ -4,6 +4,24 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-24: Event group pages count visits, and a group booking is one sign-up
+
+A grouped event registers only through its group page, so without counting
+that page organisers could not see which posts or posters bring group
+sign-ups. The group page is counted with the same rules as event pages
+(daily totals, no cookie, daily salt, Do Not Track, owners and admins never
+counted, the same super-admin switch), into its own tables
+(`EventGroupPageDailyStat`, `EventGroupTrafficSource`) rather than spread
+over the group's events, because one booking can cover several events and
+splitting it would double-count. **A booking counts as one sign-up**, however
+many people or events it holds: the question is which link brought someone
+to register, and a parent registering their children made one decision. The
+UI says "Bookings" for the group card. Organisation analytics adds a group's
+page when any of its events started in the period, so a group is never
+counted without an event in the period. Revisit if organisers ask for
+people rather than bookings; that would need a second counter, not a change
+to this one.
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

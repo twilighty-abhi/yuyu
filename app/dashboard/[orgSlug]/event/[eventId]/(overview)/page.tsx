@@ -69,6 +69,7 @@ export default async function EventManagePage({ params, searchParams }: Props) {
             startDateTime: event.startDateTime,
             endDateTime: event.endDateTime,
             timezone: event.timezone,
+            checkInDayStartMinute: event.checkInDayStartMinute,
             accentColor: event.page?.accentColor,
           }}
         />
@@ -126,6 +127,7 @@ export default async function EventManagePage({ params, searchParams }: Props) {
           startDateTime: event.startDateTime,
           endDateTime: event.endDateTime,
           timezone: event.timezone,
+          checkInDayStartMinute: event.checkInDayStartMinute,
           location: event.location,
           isOnline: event.isOnline,
           accentColor: event.page?.accentColor,

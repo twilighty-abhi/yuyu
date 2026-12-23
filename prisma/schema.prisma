@@ -539,6 +539,11 @@ model Event {
   /// capacity. Both off by default; signed-in desks follow the CHECK_IN grant.
   stationCanAdmitWalkIns              Boolean            @default(false)
   stationCanOverrideCapacity          Boolean            @default(false)
+  /// A parent registering may also register their own children in the same
+  /// form (docs/FEATURES.md, "Registering children"). Off by default.
+  allowChildren                       Boolean            @default(false)
+  /// Most children one parent may register in one go. CHECK keeps it in 1..10.
+  maxChildrenPerRegistration          Int                @default(3)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -584,36 +589,42 @@ model Event {
 /// work onwards, one QR pass per person (docs/EVENT_GROUPS.md). Each member
 /// event keeps its own places, waitlist, guest list and check-in.
 model EventGroup {
-  id                      String    @id @default(cuid())
-  organisationId          String
-  title                   String
-  slug                    String
-  description             String    @default("")
-  coverImageUrl           String?
-  startDateTime           DateTime
-  endDateTime             DateTime
-  timezone                String
-  location                String    @default("")
-  mapLinkUrl              String?
+  id                         String    @id @default(cuid())
+  organisationId             String
+  title                      String
+  slug                       String
+  description                String    @default("")
+  coverImageUrl              String?
+  startDateTime              DateTime
+  endDateTime                DateTime
+  timezone                   String
+  location                   String    @default("")
+  mapLinkUrl                 String?
   /// Public group page switch (docs/EVENT_GROUPS.md, "Publishing"): set by
   /// setEventGroupPublished; false keeps the page to owners/admins as a preview.
-  isPublished             Boolean   @default(false)
-  /// People one contact may register in one booking; 1 turns off registering
-  /// others. A CHECK constraint keeps it in 1..20.
-  maxPeoplePerBooking     Int       @default(1)
+  isPublished                Boolean   @default(false)
+  /// Legacy: people one contact could register in one booking ("Me and
+  /// others"). No longer offered or accepted for new bookings; kept so
+  /// existing bookings and old values stay readable. CHECK keeps it in 1..20.
+  maxPeoplePerBooking        Int       @default(1)
+  /// A parent may also register their own children in the same booking
+  /// (docs/EVENT_GROUPS.md, "Registering children"). Off by default.
+  allowChildren              Boolean   @default(false)
+  /// Most children one parent may register in one booking. CHECK keeps it in 1..10.
+  maxChildrenPerRegistration Int       @default(3)
   /// Ask whether each person is a minor and require guardian details and consent.
-  collectMinorDetails     Boolean   @default(false)
+  collectMinorDetails        Boolean   @default(false)
   /// People under this age count as minors. A CHECK constraint keeps it in 1..25.
-  minorAgeLimit           Int       @default(18)
+  minorAgeLimit              Int       @default(18)
   /// Registering for an activity also needs a main-entry event on the same date.
-  activitiesNeedMainEntry Boolean   @default(false)
+  activitiesNeedMainEntry    Boolean   @default(false)
   /// Optional "#rrggbb" accent for the public group page; null uses Yuyu's default.
-  accentColor             String?
+  accentColor                String?
   /// When an owner/admin last removed guardian details and question answers
   /// after the group ended (lib/core/groupPersonalData.ts); null if never.
-  personalDataRemovedAt   DateTime?
-  createdAt               DateTime  @default(now())
-  updatedAt               DateTime  @updatedAt
+  personalDataRemovedAt      DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
 
   organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   events       Event[]
@@ -690,6 +701,9 @@ model Pass {
   isMinor       Boolean  @default(false)
   guardianName  String?
   guardianPhone String?
+  /// A child's age in years, asked when the group collects minor details
+  /// (docs/EVENT_GROUPS.md, "Registering children"); null otherwise. CHECK 0..24.
+  age           Int?
   scanCode      String   @unique
   viewToken     String   @unique
   sortOrder     Int      @default(0)
@@ -1189,6 +1203,11 @@ model RSVP {
   /// organiser, not a pass or crew registration). Counted per event and hour
   /// to spread confirmation emails of a flooded event (lib/outbox.ts).
   guestSelfSignUp Boolean    @default(false)
+  /// A child registered by their parent in the same form (docs/FEATURES.md,
+  /// "Registering children"): the parent's registration. Child registrations
+  /// use attendeeKey `child:<parentRsvpId>:<n>` and the parent's email; a
+  /// CHECK allows this only on such keys. Cleared if the parent's is deleted.
+  guardianRsvpId  String?
   createdAt       DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1210,11 +1229,14 @@ model RSVP {
   dayCheckIns        RsvpDayCheckIn[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
+  guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
+  childRsvps         RSVP[]                  @relation("ChildRegistrations")
 
   @@unique([eventId, passId])
   @@index([eventId])
   @@index([teamId])
   @@index([passId])
+  @@index([guardianRsvpId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")
@@ -1564,17 +1586,17 @@ model RsvpAnswer {
 /// A public, opt-in feedback form. It is deliberately separate from the
 /// registration form so changing questions never alters RSVP data.
 model EventFeedbackForm {
-  id                  String   @id @default(cuid())
-  eventId             String   @unique
-  isOpen              Boolean  @default(false)
-  title               String   @default("Event feedback")
-  thankYouMessage     String   @default("Thanks for sharing your feedback.")
-  certificateEnabled  Boolean  @default(false)
+  id                         String   @id @default(cuid())
+  eventId                    String   @unique
+  isOpen                     Boolean  @default(false)
+  title                      String   @default("Event feedback")
+  thankYouMessage            String   @default("Thanks for sharing your feedback.")
+  certificateEnabled         Boolean  @default(false)
   /// Certificates only for guests who checked in (off: any confirmed guest).
-  certificateRequiresCheckIn Boolean @default(false)
-  certificateTemplate Json?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  certificateRequiresCheckIn Boolean  @default(false)
+  certificateTemplate        Json?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
 
   event     Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   fields    EventFeedbackField[]
@@ -1776,16 +1798,16 @@ model CheckInListEvent {
 /// Durable queue for transactional messages. A background worker claims and
 /// retries these rows; request handlers only enqueue them.
 model OutboxMessage {
-  id          String       @id @default(cuid())
-  kind        String
-  payload     Json
-  status      OutboxStatus @default(PENDING)
-  attempts    Int          @default(0)
-  availableAt DateTime     @default(now())
-  lockedAt    DateTime?
-  sentAt      DateTime?
-  lastError   String?
-  createdAt   DateTime     @default(now())
+  id             String       @id @default(cuid())
+  kind           String
+  payload        Json
+  status         OutboxStatus @default(PENDING)
+  attempts       Int          @default(0)
+  availableAt    DateTime     @default(now())
+  lockedAt       DateTime?
+  sentAt         DateTime?
+  lastError      String?
+  createdAt      DateTime     @default(now())
   /// The organisation whose event or booking the message is about, set by the
   /// enqueue helpers in lib/outbox.ts; null for account mail (password reset,
   /// verification) and older rows. Delivery takes turns between organisations

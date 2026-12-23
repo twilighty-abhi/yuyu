@@ -7,6 +7,9 @@ import { loadAllSignupDates, loadFeedbackCount } from "@/lib/eventDashboard/over
 import { FunnelCard, KeyNumbers, StatusMixCard, TimelineCard, type MixPart } from "../analytics/AnalyticsSections";
 import { busiestDay, capacityStatus, funnelSentence, funnelSteps, percentOf, signupsLastWeek, signupTimeline } from "../analytics/metrics";
 import { NoPermission } from "./shared";
+import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
+import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
+import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 
 /** Analytics tab: registration numbers follow the RSVP actions; the PDF report stays with organisation admins. */
 export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -15,11 +18,13 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
 
   // TEAM events fill capacity in units (teams plus solo registrants), not people.
   const teamMode = event.registrationMode === "TEAM";
-  const [counts, feedback, signupDates, units] = await Promise.all([
+  const [counts, feedback, signupDates, units, visits, countingOn] = await Promise.all([
     loadRsvpStatusCounts(event.id),
     loadFeedbackCount(event.id),
     loadAllSignupDates(event.id),
     teamMode ? loadCapacityUsed(event.id, event.registrationMode) : null,
+    loadEventPageVisits(event.id, now),
+    isPageAnalyticsEnabled(),
   ]);
   const ended = event.endDateTime < now;
   const steps = funnelSteps({ responded: counts.total, going: counts.confirmed, checkedIn: counts.checkedIn, feedback, ended });
@@ -109,6 +114,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
           </div>
         </>
       )}
+      {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
     </div>
   );
 }

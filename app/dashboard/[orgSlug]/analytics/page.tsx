@@ -18,6 +18,9 @@ import {
 import { OrgPageHeader } from "@/components/dashboard/org/OrgPageHeader";
 import { EventsTable, PeriodChart, RepeatCard } from "@/components/org-analytics/OrgAnalyticsSections";
 import { HelpLink } from "@/components/help/HelpLink";
+import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
+import { loadOrgPageVisits } from "@/lib/pageAnalytics/read";
+import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { buttonClasses } from "@/components/ui/button";
 import { EmptyState, StatTile } from "@/components/ui/display";
 import { NavTabs } from "@/components/ui/tabs";
@@ -47,7 +50,12 @@ export default async function OrgAnalyticsPage({ params, searchParams }: Props) 
     prisma.organisation.findUniqueOrThrow({ where: { id: organisation.id }, select: { logoUrl: true } }),
     loadOrgAnalyticsRows(organisation.id, window),
   ]);
-  const repeat = await loadRepeatAttendance(rows);
+  const [repeat, visits, countingOn] = await Promise.all([
+    loadRepeatAttendance(rows),
+    // Page visits of the one-off events in the period (series dates have no counted page).
+    loadOrgPageVisits(rows.filter((row) => row.kind === "event").map((row) => row.id), now),
+    isPageAnalyticsEnabled(),
+  ]);
   const totals = orgTotals(rows, now);
   const period = periodColumns(rows, window);
   const sorted = sortOrgRows(rows, sort, now);
@@ -115,6 +123,7 @@ export default async function OrgAnalyticsPage({ params, searchParams }: Props) 
             <PeriodChart unit={period.unit} columns={period.columns} />
             <RepeatCard repeat={repeat} />
           </div>
+          {visits ? <PageVisitsCard visits={visits} scope="organisation" countingOff={!countingOn} /> : null}
           <EventsTable rows={sorted.slice(0, TABLE_ROWS)} total={rows.length} sort={sort} sortHref={(value) => href({ sort: value })} orgSlug={organisation.slug} now={now} />
         </>
       )}

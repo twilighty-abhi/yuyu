@@ -181,3 +181,24 @@ test("a super-admin edits the terms, the public page shows them, and a reset res
   await visitor.close();
   await admin.close();
 });
+
+// Super admin → Adoption (lib/featureAdoption.ts) shares this file's
+// super-admin sign-in: the page opens from the top bar and lists features.
+test("a super-admin opens Adoption from the top bar", async ({ browser }) => {
+  test.skip(!superAdminEmail, "SUPER_ADMIN_EMAIL is not set for this run.");
+  const errors: string[] = [];
+  const admin = await newContext(browser);
+  const page = await admin.newPage();
+  page.on("pageerror", (error) => errors.push(error.message));
+  await signInAsSuperAdmin(page);
+
+  await page.goto("/super-admin");
+  await page.getByRole("link", { name: "Adoption", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Adoption", level: 1 })).toBeVisible();
+  const table = page.getByRole("region", { name: "Feature adoption" });
+  await expect(table.getByRole("cell", { name: "Team registration" })).toBeVisible();
+  await expect(table.getByRole("cell", { name: "Recurring series" })).toBeVisible();
+
+  expect(errors).toEqual([]);
+  await admin.close();
+});

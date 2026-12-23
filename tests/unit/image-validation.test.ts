@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { CERTIFICATE_ASSET_DERIVATIVE, CERTIFICATE_BACKGROUND_DERIVATIVE, createSafeWebpDerivative, validateEventCoverImage } from "@/lib/imageValidation";
+import { cpuMsAsync } from "../helpers/cpuTime";
 
 describe("image validation", () => {
   it("uses binary content, decodes under a pixel limit, and re-encodes a metadata-free WebP", async () => {
@@ -40,21 +41,23 @@ describe("image validation", () => {
     expect(derivative).not.toHaveProperty("error");
   });
 
-  it("encodes a large, detailed certificate background quickly and at no more than A4 print size", async () => {
+  it("encodes a large, detailed certificate background cheaply and at no more than A4 print size", async () => {
     // High-entropy 25 MP input: lossless encoding of this took 10-14 s of the
     // shared libuv pool per upload, stalling file and DNS work for everyone.
-    // Alone it now takes about 1.3 s; the bound leaves room for a busy runner.
+    // Measured in CPU time, not wall time: in a full parallel run on a busy
+    // machine the same encode waited past a 4 s wall-clock bound while using
+    // no more CPU. Lossy, it takes about 1.3 s alone.
     const raw = Buffer.alloc(5000 * 5000 * 3);
     for (let i = 0; i < raw.length; i += 1) raw[i] = (i * 2654435761) >>> 24;
     const jpeg = await sharp(raw, { raw: { width: 5000, height: 5000, channels: 3 } }).jpeg({ quality: 20 }).toBuffer();
-    const started = performance.now();
-    const result = await createSafeWebpDerivative(new File([jpeg], "background.jpg", { type: "image/jpeg" }), CERTIFICATE_BACKGROUND_DERIVATIVE);
-    const elapsed = performance.now() - started;
+    const { value: result, ms } = await cpuMsAsync(() => createSafeWebpDerivative(new File([jpeg], "background.jpg", { type: "image/jpeg" }), CERTIFICATE_BACKGROUND_DERIVATIVE));
     expect(result).not.toHaveProperty("error");
     if ("error" in result) return;
     const metadata = await sharp(result.body).metadata();
     expect(Math.max(metadata.width ?? 0, metadata.height ?? 0)).toBeLessThanOrEqual(3508);
-    expect(elapsed).toBeLessThan(4000);
+    // Lossy WebP ("VP8 "), not lossless ("VP8L").
+    expect(result.body.subarray(12, 16).toString()).toBe("VP8 ");
+    expect(ms).toBeLessThan(8000);
   }, 60_000);
 
   it("keeps certificate layers small and their transparency", async () => {

@@ -13,6 +13,7 @@ import {
 } from "@/lib/legalMarkup";
 import { BASE_PRIVACY_SECTIONS } from "@/lib/privacyPolicy";
 import { BASE_TERMS_SECTIONS } from "@/lib/termsOfUse";
+import { cpuMs } from "../helpers/cpuTime";
 
 const html = (source: string) => {
   const document = parseLegalMarkup(source);
@@ -173,9 +174,8 @@ describe("legal markup safety", () => {
       `${"**a".repeat(LEGAL_BODY_MAX / 3)}`,
     ];
     for (const source of hostile) {
-      const started = performance.now();
-      parseLegalMarkup(source + source);
-      expect(performance.now() - started).toBeLessThan(2000);
+      // CPU time, so a busy machine's scheduling delay is not counted as backtracking.
+      expect(cpuMs(() => parseLegalMarkup(source + source))).toBeLessThan(2000);
     }
     // Only the first LEGAL_BODY_MAX characters are read.
     const long = parseLegalMarkup("a".repeat(LEGAL_BODY_MAX + 5000));

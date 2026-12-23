@@ -46,7 +46,7 @@ export function ChromeSwitch({ children }: { children: ReactNode }) {
       <>
         <a className="skip-link" href="#main-content">Skip to main content</a>
         <SiteHeader />
-        <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
+        <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 wrap-anywhere focus:outline-none">
           {FULL_BLEED.includes(pathname) ? children : <div className="mx-auto w-full max-w-[1160px] px-4 py-8 sm:px-6 sm:py-10">{children}</div>}
         </main>
         <SiteFooter />
@@ -61,7 +61,7 @@ export function ChromeSwitch({ children }: { children: ReactNode }) {
         <header className="px-4 py-5 sm:px-8">
           <YuyuWordmark />
         </header>
-        <main id="main-content" tabIndex={-1} className="flex flex-1 items-start justify-center px-4 pb-16 pt-6 focus:outline-none sm:pt-12">
+        <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 items-start justify-center px-4 pb-16 pt-6 wrap-anywhere focus:outline-none sm:pt-12">
           {children}
         </main>
       </>

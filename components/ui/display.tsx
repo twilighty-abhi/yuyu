@@ -37,7 +37,7 @@ export function Chip({ tone = "neutral", icon, className, children, size = "md",
       )}
     >
       {icon ? <span aria-hidden className="inline-flex">{icon}</span> : null}
-      <span className={wrap ? "min-w-0 break-words [overflow-wrap:anywhere]" : "truncate"}>{children}</span>
+      <span title={!wrap && typeof children === "string" ? children : undefined} className={wrap ? "min-w-0 wrap-anywhere" : "truncate"}>{children}</span>
     </span>
   );
 }
@@ -258,7 +258,7 @@ export function PageHeader({ kicker, title, description, actions, className }: {
     <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between", className)}>
       <div className="min-w-0">
         {kicker ? <p className="mb-1.5 text-body-ui text-ink-muted">{kicker}</p> : null}
-        <h1 className="break-words text-h1 text-ink">{title}</h1>
+        <h1 className="wrap-anywhere text-h1 text-ink">{title}</h1>
         {description ? <p className="mt-2 max-w-[640px] text-body-ui text-ink-secondary">{description}</p> : null}
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2.5">{actions}</div> : null}

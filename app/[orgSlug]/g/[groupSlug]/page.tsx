@@ -86,7 +86,7 @@ export default async function EventGroupPage({ params }: Props) {
         ) : null}
         <div className="flex flex-col gap-2">
           <p className="text-label text-ink-muted">{group.organisationName}</p>
-          <h1 className="text-display-l min-w-0 break-words text-accent-text">{group.title}</h1>
+          <h1 className="text-display-l min-w-0 wrap-anywhere text-accent-text">{group.title}</h1>
           <p className="flex items-center gap-2 text-body-ui text-ink">
             <CalendarDays aria-hidden className="size-4 shrink-0 text-ink-muted" />
             {dates}
@@ -108,7 +108,7 @@ export default async function EventGroupPage({ params }: Props) {
         {group.description ? <p className="whitespace-pre-line text-body text-ink-secondary">{group.description}</p> : null}
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <section aria-labelledby="group-events-title" className="flex flex-col gap-3">
           <h2 id="group-events-title" className="text-h3 text-ink">Events</h2>
           {group.events.length === 0 ? (

@@ -54,7 +54,7 @@ export function DiscoverEventCard({ event }: { event: DiscoverEvent }) {
           {event.label ? <span className="min-w-0 max-w-full rounded-full bg-accent-soft px-[11px] [overflow-wrap:anywhere] py-1 text-[13px] font-bold leading-[1.4] text-accent-text">{event.label}</span> : null}
           <span className="rounded-full bg-muted px-[11px] py-1 text-[13px] font-bold leading-[1.4] text-ink-secondary">{event.isOnline ? "Online" : "In person"}</span>
         </div>
-        <h3 className="break-words [overflow-wrap:anywhere] font-display text-[22px] font-extrabold leading-tight tracking-[-0.01em] text-ink">{event.title}</h3>
+        <h3 className="wrap-anywhere font-display text-[22px] font-extrabold leading-tight tracking-[-0.01em] text-ink">{event.title}</h3>
         <p className="text-body-ui text-ink-muted [overflow-wrap:anywhere]">{meta}</p>
         <div className="mt-auto flex items-start justify-between gap-3 border-t border-line pt-2.5 text-caption text-ink-secondary">
           <span className="min-w-0 truncate">{event.organisationName}</span>

@@ -133,7 +133,7 @@ export function RadioCard({ value, label, description, disabled, className }: { 
         className,
       )}
     >
-      <span className="break-words text-[17px] font-bold leading-tight text-ink">{label}</span>
+      <span className="wrap-anywhere text-[17px] font-bold leading-tight text-ink">{label}</span>
       {description ? <span className="text-caption text-ink-muted">{description}</span> : null}
     </RadioGroupPrimitive.Item>
   );

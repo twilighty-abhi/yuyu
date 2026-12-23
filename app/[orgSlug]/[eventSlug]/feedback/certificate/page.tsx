@@ -39,7 +39,7 @@ export default async function FeedbackCertificatePage({ params, searchParams }: 
     <div style={accentStyle(event?.page?.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[592px] flex-col gap-6 py-2 sm:py-6">
       <header className="flex flex-col gap-2">
         {valid && event ? <p className="text-sm font-bold text-accent-text">{event.title}</p> : null}
-        <h1 className="text-display-m break-words text-ink">Your certificate</h1>
+        <h1 className="text-display-m wrap-anywhere text-ink">Your certificate</h1>
       </header>
       <div className="flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 shadow-raised sm:p-7">
         {valid && typeof raw === "string" ? (
@@ -50,7 +50,7 @@ export default async function FeedbackCertificatePage({ params, searchParams }: 
                 {response.answers.map((answer) => (
                   <div key={answer.id}>
                     <dt className="text-caption text-ink-muted">{answer.fieldLabel}</dt>
-                    <dd className="whitespace-pre-line break-words text-body text-ink">{answerText(answer)}</dd>
+                    <dd className="whitespace-pre-line wrap-anywhere text-body text-ink">{answerText(answer)}</dd>
                   </div>
                 ))}
               </dl>

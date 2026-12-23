@@ -176,7 +176,7 @@ export default async function EventProjectsPage({ params, searchParams }: Props)
               <Link href={galleryPath} className="font-semibold text-ink underline underline-offset-4">Show all projects</Link>
             </EmptyState>
           ) : (
-            <ul className="grid gap-4 md:grid-cols-2">
+            <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {gallery.projects.map((project) => (
                 <li key={project.id}>
                   <ProjectCard project={project} />
@@ -196,14 +196,14 @@ function ProjectCard({ project }: { project: PublicGalleryItemDto }) {
   return (
     <article aria-labelledby={`project-${project.id}`} className="flex h-full flex-col gap-3 rounded-lg border border-line bg-canvas p-5">
       <div className="flex flex-col gap-1.5">
-        <h2 id={`project-${project.id}`} className="break-words text-[19px] font-bold leading-snug text-ink">{project.title}</h2>
+        <h2 id={`project-${project.id}`} className="wrap-anywhere text-[19px] font-bold leading-snug text-ink">{project.title}</h2>
         <p className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
           {project.isTeam ? <Chip size="sm" tone="accent" icon={<Users aria-hidden className="size-3.5" />}>Team</Chip> : null}
-          <span className="min-w-0 break-words">{project.entrantName}</span>
+          <span className="min-w-0 wrap-anywhere">{project.entrantName}</span>
         </p>
       </div>
       <AwardBadges awards={project.awards} />
-      {project.summary ? <p className="whitespace-pre-line break-words text-body text-ink-secondary">{project.summary}</p> : null}
+      {project.summary ? <p className="whitespace-pre-line wrap-anywhere text-body text-ink-secondary">{project.summary}</p> : null}
       <ProjectLinks links={project} projectTitle={project.title} className="mt-auto flex flex-wrap gap-x-4 gap-y-1 pt-1" />
     </article>
   );

@@ -14,7 +14,7 @@ export default async function HelpLayout({ children }: { children: ReactNode }) 
   }));
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-12">
+    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-12">
       <aside className="flex flex-col gap-5 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-48px)] lg:self-start lg:overflow-y-auto lg:pb-6 lg:pr-1">
         <HelpSearch />
         <details className="group rounded-[16px] border border-line lg:hidden">

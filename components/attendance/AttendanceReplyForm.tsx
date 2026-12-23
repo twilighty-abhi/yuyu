@@ -112,7 +112,7 @@ export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
       <dl className="grid gap-3">
         <div>
           <dt className="text-overline text-ink-muted">Name</dt>
-          <dd className="break-words text-[15px] font-bold text-ink">{attendeeName}</dd>
+          <dd className="wrap-anywhere text-[15px] font-bold text-ink">{attendeeName}</dd>
         </div>
         {attendeeEmail ? (
           <div>
@@ -123,7 +123,7 @@ export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
         {teamName ? (
           <div>
             <dt className="text-overline text-ink-muted">Team</dt>
-            <dd className="break-words text-[15px] font-bold text-ink">{teamName}</dd>
+            <dd className="wrap-anywhere text-[15px] font-bold text-ink">{teamName}</dd>
           </div>
         ) : null}
       </dl>
@@ -136,7 +136,7 @@ export function AttendanceReplyForm(props: AttendanceReplyFormProps) {
       <p className="text-[17px] font-bold text-ink">{ANSWER_LABELS[saved.response]}</p>
       {saved.respondedAt ? <p className="text-caption text-ink-muted">Answered {formatDayTime(saved.respondedAt, timeZone)}</p> : null}
       {saved.note ? (
-        <p className="mt-1 whitespace-pre-line break-words text-body-ui text-ink-secondary">
+        <p className="mt-1 whitespace-pre-line wrap-anywhere text-body-ui text-ink-secondary">
           <span className="sr-only">Your note: </span>
           {saved.note}
         </p>

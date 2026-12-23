@@ -65,7 +65,7 @@ export default async function PassPage({ params, searchParams }: Props) {
       <article className="overflow-hidden rounded-xl border border-line bg-canvas shadow-raised">
         <div className="flex flex-col gap-1 border-b border-line px-6 pb-4 pt-6">
           <p className="text-label text-ink-muted">{pass.group.organisationName}</p>
-          <h1 className="text-display-m break-words text-ink">{pass.name}</h1>
+          <h1 className="text-display-m wrap-anywhere text-ink">{pass.name}</h1>
           <p className="text-body-ui text-ink-secondary">{pass.group.title}</p>
         </div>
         <TicketQrPanel token={pass.scanCode} caption="Show this code at each of your events. It checks you in to that event only." />

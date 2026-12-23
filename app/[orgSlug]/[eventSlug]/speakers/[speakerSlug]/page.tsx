@@ -46,7 +46,7 @@ export default async function SpeakerPage({ params }: { params: Promise<{ orgSlu
       <header className="flex flex-col gap-6 sm:flex-row sm:items-center sm:gap-7">
         <Avatar name={speaker.name} src={speaker.photoUrl} tone="accent" className="size-28 text-4xl sm:size-[136px] sm:text-5xl" />
         <div className="flex min-w-0 flex-col items-start gap-2">
-          <h1 className="text-display-m break-words text-ink">{speaker.name}</h1>
+          <h1 className="text-display-m wrap-anywhere text-ink">{speaker.name}</h1>
           {speaker.headline || speaker.organisation ? <p className="text-body-l text-ink-secondary">{[speaker.headline, speaker.organisation].filter(Boolean).join(" · ")}</p> : null}
           {websiteHref ? (
             <Button asChild variant="secondary" size="sm" className="mt-1">

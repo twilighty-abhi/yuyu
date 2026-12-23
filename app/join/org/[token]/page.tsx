@@ -34,7 +34,7 @@ export default async function JoinOrganisationPage({ params }: { params: Promise
       <OrgLogo name={invite.organisation.name} src={invite.organisation.logoUrl} size="lg" />
       <div className="flex flex-col gap-1.5">
         <p className="text-sm text-ink-muted">You’ve been invited to join</p>
-        <h1 className="text-h1 break-words text-ink">{invite.organisation.name}</h1>
+        <h1 className="text-h1 wrap-anywhere text-ink">{invite.organisation.name}</h1>
       </div>
       <Chip size="sm">as {invite.role === "ADMIN" ? "an" : "a"} {roleLabels[invite.role]}</Chip>
       <p className="text-body-ui text-ink-secondary">Accept this single-use invitation to become a member.</p>

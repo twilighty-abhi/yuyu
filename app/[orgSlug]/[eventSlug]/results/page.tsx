@@ -117,8 +117,8 @@ export default async function EventResultsPage({ params, searchParams }: Props) 
                     <Trophy className="size-5" />
                   </span>
                   <div className="min-w-0">
-                    <h2 id={headingId} className="break-words text-h2 text-ink">{award.name}</h2>
-                    {award.description ? <p className="mt-1 whitespace-pre-line break-words text-body text-ink-secondary">{award.description}</p> : null}
+                    <h2 id={headingId} className="wrap-anywhere text-h2 text-ink">{award.name}</h2>
+                    {award.description ? <p className="mt-1 whitespace-pre-line wrap-anywhere text-body text-ink-secondary">{award.description}</p> : null}
                   </div>
                 </div>
                 <ol className="flex flex-col gap-3">
@@ -130,8 +130,8 @@ export default async function EventResultsPage({ params, searchParams }: Props) 
                           <Chip size="sm" tone={first ? "ink" : "neutral"}>{placeLabel(winner.place)}</Chip>
                           {winner.isTeam ? <Chip size="sm" tone="outline" icon={<Users aria-hidden className="size-3.5" />}>Team</Chip> : null}
                         </div>
-                        <p className={cn("break-words text-[19px] font-bold leading-snug", first ? "text-accent-text" : "text-ink")}>{winner.title}</p>
-                        <p className="break-words text-sm text-ink-secondary">{winner.entrantName}</p>
+                        <p className={cn("wrap-anywhere text-[19px] font-bold leading-snug", first ? "text-accent-text" : "text-ink")}>{winner.title}</p>
+                        <p className="wrap-anywhere text-sm text-ink-secondary">{winner.entrantName}</p>
                         <ProjectLinks links={winner} projectTitle={winner.title} />
                       </li>
                     );

@@ -44,7 +44,7 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
           <Chip tone="accent" size="sm">{session.track.name}</Chip>
           {session.type ? <Chip size="sm">{session.type}</Chip> : null}
         </div>
-        <h1 className="text-display-m break-words text-ink">{session.title}</h1>
+        <h1 className="text-display-m wrap-anywhere text-ink">{session.title}</h1>
         <p className="flex flex-wrap gap-x-6 gap-y-1 text-body-ui text-ink-secondary">
           <span><strong className="text-ink">{formatDayShort(effective.effectiveStartDateTime, event.timezone)}</strong> · {formatTimeRange(effective.effectiveStartDateTime, effective.effectiveEndDateTime, event.timezone)}</span>
           <span>{session.track.name}</span>

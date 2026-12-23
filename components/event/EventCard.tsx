@@ -71,7 +71,7 @@ export function EventCard(props: {
       >
         <DateBlock month={date.month} day={date.day} tone={draft ? "draft" : "accent"} />
         <div className="min-w-0 flex-1">
-          <h3 className="break-words text-[17px] font-bold leading-snug text-ink">{event.title}</h3>
+          <h3 className="wrap-anywhere text-[17px] font-bold leading-snug text-ink">{event.title}</h3>
           <p className="mt-0.5 text-sm text-ink-muted">
             {formatEventRange(event.startDateTime, event.endDateTime, event.timezone)}
             {event.location ? ` · ${event.location}` : ""}
@@ -90,7 +90,7 @@ export function EventCard(props: {
       ) : null}
       <div className="flex flex-1 flex-col gap-2 p-5">
         {chips}
-        <h3 className="break-words text-title text-ink">{event.title}</h3>
+        <h3 className="wrap-anywhere text-title text-ink">{event.title}</h3>
         <p className="text-sm text-ink-muted">{formatEventRange(event.startDateTime, event.endDateTime, event.timezone)}</p>
         {desc ? <p className="text-sm text-ink-secondary">{desc}</p> : null}
       </div>

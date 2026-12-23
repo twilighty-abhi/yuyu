@@ -45,7 +45,7 @@ export function Field({ label, optional, helperText, error, hideLabel, className
       })
     : children;
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-1.5 wrap-anywhere", className)}>
       <label htmlFor={controlId} className={cn("text-label text-ink", hideLabel && "sr-only")}>
         {label}
         {optional ? <span className="ml-1.5 font-normal text-ink-muted">Optional</span> : null}
@@ -54,7 +54,7 @@ export function Field({ label, optional, helperText, error, hideLabel, className
       {error ? (
         <p id={describedBy} className="flex items-start gap-1.5 text-caption text-danger-fg">
           <AlertCircle aria-hidden className="mt-px size-4 shrink-0" />
-          <span>{error}</span>
+          <span className="min-w-0">{error}</span>
         </p>
       ) : helperText ? (
         <p id={describedBy} className="text-caption text-ink-muted">{helperText}</p>

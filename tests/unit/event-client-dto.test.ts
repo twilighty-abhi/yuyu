@@ -33,6 +33,8 @@ describe("event browser DTO", () => {
       walkInPlaces: null,
       stationCanAdmitWalkIns: false,
       stationCanOverrideCapacity: false,
+      allowChildren: false,
+      maxChildrenPerRegistration: 3,
       registrationManuallyClosedAt: new Date("2034-01-01T00:00:00Z"),
       registrationCutoffBeforeManualClose: null,
       registrationLeadBeforeManualClose: 90,

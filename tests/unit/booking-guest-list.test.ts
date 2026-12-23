@@ -35,6 +35,7 @@ describe("pass booking details after personal details were removed", () => {
     isMinor: false,
     guardianName: null,
     guardianPhone: null,
+    age: null as number | null,
     answers: [],
     booking: { contactName: "Asha Rao", contactEmail: "asha@example.test", dataRemovedAt: null as Date | null, answers: [] },
   };
@@ -42,6 +43,12 @@ describe("pass booking details after personal details were removed", () => {
   it("shows minor and guardian details while they exist", () => {
     const details = passBookingDetails({ ...base, isMinor: true, guardianName: "Ravi Rao", guardianPhone: "+10000000000" });
     expect(details.map((d) => d.label)).toEqual(["Booked by", "Minor", "Parent or guardian", "Guardian phone"]);
+  });
+
+  it("shows a child's age when the group asked for it", () => {
+    const details = passBookingDetails({ ...base, isMinor: true, age: 9, guardianName: "Asha Rao", guardianPhone: "+10000000000" });
+    expect(details).toContainEqual({ label: "Age", value: "9" });
+    expect(details.map((d) => d.label)).toEqual(["Booked by", "Minor", "Age", "Parent or guardian", "Guardian phone"]);
   });
 
   it("says the details were removed instead of showing blanks", () => {

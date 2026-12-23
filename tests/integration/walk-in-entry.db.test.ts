@@ -343,11 +343,11 @@ describe("registration and walk-in (BOTH)", () => {
 
   it("needs a place for every person in a booking within the online share, never splitting it", async () => {
     const span = { startDateTime: new Date(Date.now() - 24 * 60 * 60 * 1000), endDateTime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000), timezone: "UTC" };
-    const family = await prisma.eventGroup.create({ data: { organisationId, title: "Family day", slug: `family-${suffix}`, maxPeoplePerBooking: 4, isPublished: true, ...span } });
+    const family = await prisma.eventGroup.create({ data: { organisationId, title: "Family day", slug: `family-${suffix}`, allowChildren: true, maxChildrenPerRegistration: 3, isPublished: true, ...span } });
     const event = await makeEvent("both-family", { groupId: family.id, capacity: 5, entryMode: EventEntryMode.BOTH, walkInPlaces: 2 });
     const book = (label: string, names: string[]) =>
       bookGroupPasses(
-        { orgSlug, groupSlug: `family-${suffix}`, contactName: names[0], contactEmail: `${label}-${suffix}@example.test`, people: names.map((name) => ({ name, eventIds: [event.id] })) },
+        { orgSlug, groupSlug: `family-${suffix}`, contactName: names[0], contactEmail: `${label}-${suffix}@example.test`, guardianConsent: true, people: names.map((name) => ({ name, eventIds: [event.id] })) },
         { userId: null },
       );
     // Online share is 5 - 2 = 3. Two people fit; then one place is left online,

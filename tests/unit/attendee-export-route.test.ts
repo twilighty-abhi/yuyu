@@ -16,7 +16,8 @@ vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/db", () => ({ prisma: {
   event: { findUnique: mocks.event },
-  rSVP: { findMany: mocks.rsvps },
+  // findFirst: any child a parent registered (none here, so no child columns).
+  rSVP: { findMany: mocks.rsvps, findFirst: vi.fn().mockResolvedValue(null) },
   attendanceCheck: { findFirst: mocks.attendanceAsked },
   eventCollaborator: { findFirst: mocks.collaborator },
 } }));

@@ -24,10 +24,10 @@ const startedAt = new Date();
 let organisationId = "";
 let sequence = 0;
 
-async function makeGroup(maxPeoplePerBooking = 20): Promise<EventGroup> {
+async function makeGroup(maxChildrenPerRegistration = 10): Promise<EventGroup> {
   sequence += 1;
   return prisma.eventGroup.create({
-    data: { organisationId, title: `Lock fest ${sequence}`, slug: `lock-fest-${sequence}`, startDateTime: new Date(Date.now() - 3_600_000), endDateTime: new Date(Date.now() + 3 * 86_400_000), timezone: "UTC", isPublished: true, maxPeoplePerBooking },
+    data: { organisationId, title: `Lock fest ${sequence}`, slug: `lock-fest-${sequence}`, startDateTime: new Date(Date.now() - 3_600_000), endDateTime: new Date(Date.now() + 3 * 86_400_000), timezone: "UTC", isPublished: true, allowChildren: true, maxChildrenPerRegistration },
   });
 }
 
@@ -74,6 +74,8 @@ function bookingInput(group: EventGroup, people: number, eventIds: string[]) {
     contactName: "Big Contact",
     contactEmail: `big-${sequence}-${suffix}@example.test`,
     bookingAnswers: {},
+    // A parent and their children (docs/EVENT_GROUPS.md, "Registering children").
+    guardianConsent: people > 1,
     people: Array.from({ length: people }, (_, index) => ({ name: `Person ${String.fromCharCode(65 + index)}`, eventIds, answers: {} })),
   };
 }
@@ -122,7 +124,7 @@ describe.sequential("group bookings and door check-in locks", () => {
     expect(Date.now() - t0).toBeLessThan(1000);
     t0 = Date.now();
     const tooMany = await bookGroupPasses(bookingInput(group, 3, eventIds.slice(0, 14)), { userId: null });
-    expect(tooMany).toMatchObject({ ok: false, error: expect.stringContaining(`at most ${MAX_REGISTRATIONS_PER_BOOKING} registrations`) });
+    expect(tooMany).toMatchObject({ ok: false, error: expect.stringContaining(`at most ${MAX_REGISTRATIONS_PER_BOOKING} places across events`) });
     expect(Date.now() - t0).toBeLessThan(1000);
     expect(await prisma.rSVP.count({ where: { eventId: { in: eventIds } } })).toBe(0);
   });

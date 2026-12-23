@@ -45,7 +45,7 @@ describe("group booking burst on a small pool", () => {
 
   it("60 parallel bookings each get a booking or a friendly refusal, and capacity holds", async () => {
     const group = await prisma.eventGroup.create({
-      data: { organisationId, title: "Burst fest", slug: "burst-fest", startDateTime: new Date(Date.now() - 3_600_000), endDateTime: new Date(Date.now() + 2 * 86_400_000), timezone: "UTC", isPublished: true, maxPeoplePerBooking: 4 },
+      data: { organisationId, title: "Burst fest", slug: "burst-fest", startDateTime: new Date(Date.now() - 3_600_000), endDateTime: new Date(Date.now() + 2 * 86_400_000), timezone: "UTC", isPublished: true, allowChildren: true, maxChildrenPerRegistration: 3 },
     });
     const events = [];
     for (const [index, capacity] of [[0, 120], [1, 30]] as const) {
@@ -58,7 +58,7 @@ describe("group booking burst on a small pool", () => {
     const eventIds = events.map((event) => event.id);
     const outcomes = await Promise.all(Array.from({ length: 60 }, (_, index) =>
       bookGroupPasses(
-        { orgSlug, groupSlug: group.slug, contactName: "Burst Contact", contactEmail: `burst-${index}-${suffix}@example.test`, bookingAnswers: {}, people: [{ name: "Burst A", eventIds, answers: {} }, { name: "Burst B", eventIds, answers: {} }] },
+        { orgSlug, groupSlug: group.slug, contactName: "Burst Contact", contactEmail: `burst-${index}-${suffix}@example.test`, bookingAnswers: {}, guardianConsent: true, people: [{ name: "Burst A", eventIds, answers: {} }, { name: "Burst B", eventIds, answers: {} }] },
         { userId: null },
       ).then((result) => ({ thrown: false as const, result }), (error: unknown) => ({ thrown: true as const, error: String((error as Error)?.message ?? error).slice(0, 160) })),
     ));

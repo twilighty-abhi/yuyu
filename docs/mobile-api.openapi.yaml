@@ -291,6 +291,7 @@ paths:
     get:
       tags: [Public]
       summary: Resolve an event short link
+      description: Event codes only. An event group's short code, like an unknown, unpublished or rate-limited code, is 404 NOT_FOUND.
       security: [{}, { bearerAuth: [] }]
       parameters:
         - { name: code, in: path, required: true, schema: { type: string, minLength: 7, maxLength: 7 } }

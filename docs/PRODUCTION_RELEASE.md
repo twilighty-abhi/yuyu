@@ -812,3 +812,19 @@ if they really are invalid. A cleared image simply disappears from its page.
   ```
 
   The columns can stay; rolling forward picks the settings up again.
+
+### `20270105000000_event_group_short_code`
+
+- **What it adds.** Short links for event groups
+  ([Event groups](EVENT_GROUPS.md#short-links)): a nullable
+  `EventGroup.shortCode` with the unique index `EventGroup_shortCode_key`,
+  like `Event.shortCode`. No enum changes, no CHECKs, and no existing row
+  changes: every group starts without a short link.
+- **Locks.** `ALTER TABLE "EventGroup"` takes ACCESS EXCLUSIVE briefly; the
+  column has no default, so nothing is rewritten, and the unique index is
+  built with one scan of the (small) `EventGroup` table.
+- **Rollback.** The previous release's Prisma client never selects the
+  column, so an image-only rollback keeps working: group short links stop
+  resolving (they show not-found) and the control disappears from the group
+  page. Rolling forward makes the same codes work again. The column can stay.
+

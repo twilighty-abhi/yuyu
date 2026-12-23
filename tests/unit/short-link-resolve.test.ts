@@ -3,13 +3,14 @@ import { EventStatus } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
+  groupFindUnique: vi.fn(),
   rateLimited: vi.fn(),
 }));
 
-vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.findUnique } } }));
+vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.findUnique }, eventGroup: { findUnique: mocks.groupFindUnique } } }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
 
-import { resolveShortCode, resolveShortLinkSegment } from "@/lib/shortLinkResolve";
+import { resolveShortCode, resolveShortLinkSegment, resolveShortLinkTarget } from "@/lib/shortLinkResolve";
 
 function event(overrides: Partial<{ status: EventStatus; page: { isPublished: boolean } | null }> = {}) {
   return {
@@ -24,6 +25,7 @@ function event(overrides: Partial<{ status: EventStatus; page: { isPublished: bo
 describe("resolveShortCode", () => {
   beforeEach(() => {
     mocks.findUnique.mockReset();
+    mocks.groupFindUnique.mockReset().mockResolvedValue(null);
     mocks.rateLimited.mockReset().mockResolvedValue(false);
   });
 
@@ -68,6 +70,7 @@ describe("resolveShortCode", () => {
 describe("resolveShortLinkSegment", () => {
   beforeEach(() => {
     mocks.findUnique.mockReset();
+    mocks.groupFindUnique.mockReset().mockResolvedValue(null);
     mocks.rateLimited.mockReset().mockResolvedValue(false);
   });
 
@@ -87,5 +90,45 @@ describe("resolveShortLinkSegment", () => {
     await expect(resolveShortLinkSegment("no-such-org")).resolves.toBeNull();
     expect(mocks.rateLimited).not.toHaveBeenCalled();
     expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("event group short codes", () => {
+  beforeEach(() => {
+    mocks.findUnique.mockReset().mockResolvedValue(null);
+    mocks.groupFindUnique.mockReset();
+    mocks.rateLimited.mockReset().mockResolvedValue(false);
+  });
+
+  it("returns the group page path for a published group", async () => {
+    mocks.groupFindUnique.mockResolvedValue({ slug: "makerfaire", isPublished: true, organisation: { slug: "maker-faire-kochi" } });
+    await expect(resolveShortCode("Gr0up12")).resolves.toBe("/maker-faire-kochi/g/makerfaire");
+    await expect(resolveShortLinkTarget("Gr0up12")).resolves.toEqual({ kind: "group", orgSlug: "maker-faire-kochi", groupSlug: "makerfaire" });
+    expect(mocks.groupFindUnique).toHaveBeenCalledWith({
+      where: { shortCode: "Gr0up12" },
+      select: { slug: true, isPublished: true, organisation: { select: { slug: true } } },
+    });
+  });
+
+  it("never reveals the slug of an unpublished group", async () => {
+    mocks.groupFindUnique.mockResolvedValue({ slug: "secret-plans", isPublished: false, organisation: { slug: "maker-faire-kochi" } });
+    await expect(resolveShortCode("Gr0up12")).resolves.toBeNull();
+  });
+
+  it("does not look for a group when an event owns the code, even an unreleased one", async () => {
+    mocks.findUnique.mockResolvedValue(event({ status: EventStatus.DRAFT }));
+    await expect(resolveShortCode("aB3x9Kq")).resolves.toBeNull();
+    expect(mocks.groupFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns null when neither an event nor a group has the code", async () => {
+    mocks.groupFindUnique.mockResolvedValue(null);
+    await expect(resolveShortCode("Gr0up12")).resolves.toBeNull();
+  });
+
+  it("rate limits group lookups like event lookups", async () => {
+    mocks.rateLimited.mockResolvedValue(true);
+    await expect(resolveShortLinkSegment("Gr0up99")).resolves.toBeNull();
+    expect(mocks.groupFindUnique).not.toHaveBeenCalled();
   });
 });

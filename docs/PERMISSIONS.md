@@ -228,6 +228,7 @@ collaborator grant reaches.
 | Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |
 | Event groups: cover image upload | `uploadEventCoverImage` (`canCreateEvent`, `upload` rate limit), then `updateEventGroupAction` | Yes | Yes | — | — |
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
+| Event groups: short link create, regenerate and copy | `createEventGroupShortLink`/`regenerateEventGroupShortLink` in `app/actions/shortLink.ts`: `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |
 | Event groups: **Remove personal details** (after the group and its events end) | `removeGroupPersonalDataAction` (`lib/core/groupPersonalData.ts`): `canManageEvents`, `action` rate limit, audited with counts only | Yes | Yes | — | — |
 
 Every webhook query includes the organisation, so an endpoint or delivery id

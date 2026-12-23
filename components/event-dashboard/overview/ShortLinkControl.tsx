@@ -5,24 +5,28 @@ import { Copy, Link as LinkIcon, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/feedback/ToastProvider";
-import { createEventShortLink, regenerateEventShortLink } from "@/app/actions/shortLink";
+import { createEventGroupShortLink, createEventShortLink, regenerateEventGroupShortLink, regenerateEventShortLink } from "@/app/actions/shortLink";
+
+/** Which page the short link is for: an event (`eventId`) or an event group (`groupId`). */
+type ShortLinkPage = { eventId: string; groupId?: never } | { groupId: string; eventId?: never };
 
 /**
- * The event's short link in the Share card. Members see and copy an existing
- * link; only organisation owners/admins (`canManage`) can create or replace
- * one. The server actions enforce the same rule.
+ * The short link of an event (in its Share card) or of an event group (on the
+ * group page). Members see and copy an existing link; only organisation
+ * owners/admins (`canManage`) can create or replace one. The server actions
+ * enforce the same rule.
  */
 export function ShortLinkControl({
   organisationSlug,
   eventId,
+  groupId,
   title,
   origin,
   initialCode,
   canManage,
   published,
-}: {
+}: ShortLinkPage & {
   organisationSlug: string;
-  eventId: string;
   title: string;
   origin: string;
   initialCode: string | null;
@@ -39,7 +43,7 @@ export function ShortLinkControl({
 
   const create = () =>
     startCreate(async () => {
-      const result = await createEventShortLink({ organisationSlug, eventId });
+      const result = groupId ? await createEventGroupShortLink({ organisationSlug, groupId }) : await createEventShortLink({ organisationSlug, eventId: eventId! });
       if (result.ok) {
         setCode(result.code);
         showToast("Short link created", "success", null, 2500);
@@ -48,7 +52,7 @@ export function ShortLinkControl({
 
   const regenerate = () =>
     startRegenerate(async () => {
-      const result = await regenerateEventShortLink({ organisationSlug, eventId });
+      const result = groupId ? await regenerateEventGroupShortLink({ organisationSlug, groupId }) : await regenerateEventShortLink({ organisationSlug, eventId: eventId! });
       setConfirming(false);
       if (result.ok) {
         setCode(result.code);

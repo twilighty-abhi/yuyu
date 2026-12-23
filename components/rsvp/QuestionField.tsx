@@ -177,6 +177,7 @@ export function QuestionField({ field, value, other, error, onChange }: Question
             onChange={(next) => onChange(next)}
             required={field.required}
             placeholder={placeholder}
+            fieldLabel={field.label}
             aria-invalid={invalid || undefined}
             aria-describedby={describedBy(help && id.help, error && id.error)}
           />

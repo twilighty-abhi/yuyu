@@ -13,11 +13,11 @@ export function normalizeInternationalPhone(value: string) {
 /**
  * Validate an E.164 number. Only Indian (+91) numbers get a format rule: an
  * Indian mobile number is exactly ten digits and begins 6–9. Every other
- * country is only checked for shape (digits, at most 15 of them, a number
- * after the calling code); there are deliberately no other per-country rules.
+ * country is only checked for shape (4 to 15 digits, and a number after a
+ * calling code we list); there are deliberately no other per-country rules.
  */
 export function isValidInternationalPhone(value: string) {
-  if (!/^\+[1-9]\d{1,14}$/.test(value)) return false;
+  if (!/^\+[1-9]\d{3,14}$/.test(value)) return false;
   if (value.startsWith("+91")) return /^\+91[6-9]\d{9}$/.test(value);
   const country = phoneCountryForNumber(value);
   return !country || value.length > country.dial.length + 1;

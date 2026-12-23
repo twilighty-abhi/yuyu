@@ -5,8 +5,8 @@ import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown } from "lucide-react";
 import { controlClasses } from "@/components/ui/styles";
 import { cn } from "@/lib/cn";
-import { phoneHint, phoneValueFromInput, splitPhoneValue } from "@/lib/phoneInput";
-import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryFlag, countryForTimeZone, phoneCountry, type PhoneCountry } from "@/lib/phoneCountries";
+import { isInternationalText, phoneHint, phoneValueFromInput, splitPhoneValue } from "@/lib/phoneInput";
+import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, countryFlag, countryForTimeZone, phoneCountry, phoneCountryForNumber, type PhoneCountry } from "@/lib/phoneCountries";
 
 const subscribeNever = () => () => {};
 
@@ -33,8 +33,10 @@ function filterCountries(query: string) {
   return [...starts, ...contains];
 }
 
-function CountryCodePicker({ country, onPick, focusAfterPick, invalid, disabled }: {
+function CountryCodePicker({ country, fieldLabel, onPick, focusAfterPick, invalid, disabled }: {
   country: PhoneCountry | undefined;
+  /** The phone field's label, so the button and popover say which field they belong to. */
+  fieldLabel?: string;
   onPick: (country: PhoneCountry) => void;
   /** Where focus goes once a country is chosen (Escape returns it to the button). */
   focusAfterPick: RefObject<HTMLElement | null>;
@@ -86,7 +88,8 @@ function CountryCodePicker({ country, onPick, focusAfterPick, invalid, disabled 
     }
   }
 
-  const label = country ? `Country code: ${country.name} +${country.dial}` : "Country code: other";
+  const forField = fieldLabel ? ` for ${fieldLabel}` : "";
+  const label = `Country code${forField}: ${country ? `${country.name} +${country.dial}` : "other"}`;
   return (
     <Popover.Root open={open} onOpenChange={openChange}>
       <Popover.Trigger asChild>
@@ -107,6 +110,7 @@ function CountryCodePicker({ country, onPick, focusAfterPick, invalid, disabled 
           align="start"
           sideOffset={6}
           collisionPadding={16}
+          aria-label={`Choose country code${forField}`}
           onCloseAutoFocus={(event) => {
             if (!justPicked.current) return;
             justPicked.current = false;
@@ -149,7 +153,12 @@ function CountryCodePicker({ country, onPick, focusAfterPick, invalid, disabled 
                 <span aria-hidden className="text-lg leading-none">{countryFlag(item.iso)}</span>
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
                 <span className="shrink-0 tabular-nums text-ink-muted">+{item.dial}</span>
-                {item.iso === country?.iso ? <Check aria-label="current" className="size-4 shrink-0" /> : <span aria-hidden className="size-4 shrink-0" />}
+                {item.iso === country?.iso ? (
+                  <>
+                    <Check aria-hidden className="size-4 shrink-0" />
+                    <span className="sr-only">(current)</span>
+                  </>
+                ) : <span aria-hidden className="size-4 shrink-0" />}
               </li>
             ))}
           </ul>
@@ -174,16 +183,21 @@ export type PhoneNumberInputProps = {
   defaultCountry?: string;
   "aria-invalid"?: boolean;
   "aria-describedby"?: string;
+  /** The field's visible label, used to name the country-code button ("Country code for Phone"). */
+  fieldLabel?: string;
 };
 
 /**
  * Phone number with a searchable country-code picker. The value is always
- * E.164 (or ""); the hint and length limit follow the chosen country. The
- * limit is applied to the digits on each change rather than with `maxLength`,
- * which would cut a typed or pasted "+44 7700 900123" short. Works inside
- * `Field`, which passes the id, `aria-*` and `required` props.
+ * E.164 (or ""); the hint follows the chosen country. While someone types,
+ * the box keeps exactly what they typed (the draft), so "+44 7700…" or
+ * "0044…" entered one key at a time works like a paste: the calling code
+ * picks the country and is never added twice. On blur the box shows the
+ * number after the code. No `maxLength` on the digits: a wrong length shows
+ * a validation message instead of being cut short. Works inside `Field`,
+ * which passes the id, `aria-*` and `required` props.
  */
-export function PhoneNumberInput({ id, value, onChange, required, disabled, placeholder, autoComplete = "tel-national", defaultCountry, "aria-invalid": invalid, "aria-describedby": describedBy }: PhoneNumberInputProps) {
+export function PhoneNumberInput({ id, value, onChange, required, disabled, placeholder, autoComplete = "tel-national", defaultCountry, "aria-invalid": invalid, "aria-describedby": describedBy, fieldLabel }: PhoneNumberInputProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const hintId = `${inputId}-phone-hint`;
@@ -192,10 +206,16 @@ export function PhoneNumberInput({ id, value, onChange, required, disabled, plac
   const [picked, setPicked] = useState<string | null>(null);
   const chosen = phoneCountry(picked) ?? phoneCountry(defaultCountry) ?? phoneCountry(visitorCountry) ?? phoneCountry(DEFAULT_PHONE_COUNTRY)!;
   const { country, national } = splitPhoneValue(value, chosen);
+  /** What was typed, kept while it still produces `value` (a change from outside drops it). */
+  const [draft, setDraft] = useState<{ text: string; value: string } | null>(null);
+  const shown = draft && draft.value === value ? draft.text : national;
+  // While "+4…" is typed and no code is recognisable yet, say so instead of showing the old country.
+  const shownCountry = isInternationalText(shown) && !(value && phoneCountryForNumber(value, country?.iso)) ? undefined : country;
 
   function update(text: string) {
     const next = phoneValueFromInput(text, country);
     if (next.country) setPicked(next.country.iso);
+    setDraft({ text, value: next.value });
     onChange(next.value);
   }
 
@@ -206,7 +226,7 @@ export function PhoneNumberInput({ id, value, onChange, required, disabled, plac
     event.preventDefault();
     const target = event.currentTarget;
     const trimmed = pasted.trim();
-    if (trimmed.startsWith("+") || trimmed.startsWith("00")) return update(trimmed);
+    if (isInternationalText(trimmed)) return update(trimmed);
     const start = target.selectionStart ?? target.value.length;
     const end = target.selectionEnd ?? target.value.length;
     update(`${target.value.slice(0, start)}${trimmed}${target.value.slice(end)}`);
@@ -216,14 +236,16 @@ export function PhoneNumberInput({ id, value, onChange, required, disabled, plac
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 gap-2">
         <CountryCodePicker
-          country={country}
+          country={shownCountry}
           invalid={invalid}
           disabled={disabled}
+          fieldLabel={fieldLabel}
           focusAfterPick={inputRef}
           onPick={(next) => {
             setPicked(next.iso);
-            const digits = country ? national : national.replace(/^\+/, "");
-            onChange(digits ? phoneValueFromInput(digits, next).value : "");
+            setDraft(null);
+            // Digits after an unlisted code belong to that code, so they don't carry over.
+            onChange(country && national ? phoneValueFromInput(national, next).value : "");
           }}
         />
         <input
@@ -232,8 +254,10 @@ export function PhoneNumberInput({ id, value, onChange, required, disabled, plac
           type="tel"
           inputMode="tel"
           autoComplete={autoComplete}
-          value={national}
+          value={shown}
+          maxLength={32}
           onChange={(event) => update(event.target.value)}
+          onBlur={() => setDraft(null)}
           onPaste={onPaste}
           placeholder={placeholder ?? "Phone number"}
           required={required}
@@ -243,7 +267,7 @@ export function PhoneNumberInput({ id, value, onChange, required, disabled, plac
           className={cn(controlClasses, "min-w-0 flex-1")}
         />
       </div>
-      <p id={hintId} className="text-caption text-ink-muted">{phoneHint(country)}</p>
+      <p id={hintId} className="text-caption text-ink-muted">{phoneHint(shownCountry)}</p>
     </div>
   );
 }

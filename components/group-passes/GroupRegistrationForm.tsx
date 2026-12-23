@@ -130,7 +130,7 @@ function MinorFields({ question, minorAgeLimit, state, onChange, problems }: {
           </div>
           <div data-question-key="__guardianPhone">
             <Field label="Parent or guardian's phone" required error={problems.guardianPhone}>
-              <PhoneNumberInput value={state.guardianPhone} autoComplete="off" onChange={(guardianPhone) => onChange({ guardianPhone })} />
+              <PhoneNumberInput value={state.guardianPhone} fieldLabel="Parent or guardian's phone" autoComplete="off" onChange={(guardianPhone) => onChange({ guardianPhone })} />
             </Field>
           </div>
         </div>

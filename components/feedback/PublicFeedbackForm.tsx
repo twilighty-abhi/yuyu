@@ -26,7 +26,7 @@ function FeedbackQuestion({ field, value, onChange }: { field: RegistrationField
     case "PHONE":
       return (
         <Field label={field.label} optional={optional} required={field.required}>
-          <PhoneNumberInput value={typeof value === "string" ? value : ""} onChange={onChange} />
+          <PhoneNumberInput value={typeof value === "string" ? value : ""} fieldLabel={field.label} onChange={onChange} />
         </Field>
       );
     case "NUMBER":

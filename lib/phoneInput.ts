@@ -1,14 +1,20 @@
 /**
  * Pure helpers behind the phone number box (components/rsvp/PhoneNumberInput):
- * how a stored E.164 value splits into calling code and number, and what
- * typing or pasting into the box stores. Server checks live in lib/phone.ts.
+ * how a stored E.164 value splits into calling code and number, and what the
+ * text in the box stores. Server checks live in lib/phone.ts.
  */
 import { phoneCountryForNumber, type PhoneCountry } from "@/lib/phoneCountries";
 
-/** E.164 allows 15 digits including the calling code; Indian mobiles have 10 after +91. */
-export function nationalMaxLength(country: PhoneCountry) {
-  return country.dial === "91" ? 10 : Math.max(1, 15 - country.dial.length);
-}
+/**
+ * Countries whose numbers are written at home with a leading trunk "0" that
+ * is dropped in international form (UK "07700 900123" is +44 7700 900123).
+ * Countries that keep the 0 internationally (Italy, Côte d'Ivoire…) are not
+ * listed, and neither is anywhere we aren't sure of: their digits are kept.
+ */
+const TRUNK_ZERO = new Set([
+  "GB", "IE", "AU", "NZ", "DE", "FR", "NL", "BE", "CH", "AT", "SE", "FI", "DK", "NO", "PT", "PL", "IL", "TR", "EG", "ZA", "NG", "KE",
+  "AE", "SA", "QA", "OM", "KW", "BH", "PK", "BD", "LK", "NP", "MY", "ID", "TH", "PH", "JP", "KR", "CN", "TW", "VN",
+]);
 
 export function phoneHint(country: PhoneCountry | undefined) {
   if (!country) return "Enter the full international number, starting with +.";
@@ -28,25 +34,43 @@ export function splitPhoneValue(value: string, chosen: PhoneCountry): { country:
 }
 
 /**
- * The stored value after someone types or pastes `text` into the number box
- * while `country` is chosen. A number starting with "+" or "00" is taken as
- * complete (its calling code picks the country); anything else is the number
- * after the chosen code. Only digits are kept, at most 15 in all.
+ * Tidies the digits after a calling code: drops the home trunk "0" where the
+ * country uses one, and for India a repeated "91" (12 digits) or a leading 0
+ * (11 digits). Anything else is kept as typed, so a wrong length shows an
+ * error instead of being cut short.
+ */
+function cleanNational(country: PhoneCountry, digits: string) {
+  if (country.dial === "91") {
+    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+    return digits;
+  }
+  return TRUNK_ZERO.has(country.iso) && digits.startsWith("0") ? digits.slice(1) : digits;
+}
+
+/** Text in the box that is a complete international number (or the start of one). */
+export function isInternationalText(text: string) {
+  const trimmed = text.trim();
+  return trimmed.startsWith("+") || trimmed.startsWith("00");
+}
+
+/**
+ * The stored value for the text in the number box while `country` is
+ * chosen. Text starting with "+" or "00" is a complete number: its calling
+ * code, once recognisable, picks the country (returned) and is never added a
+ * second time. Anything else is the number after the chosen code. Only
+ * digits are kept; nothing is cut, so a number that is too long fails
+ * validation with a message rather than being saved shortened.
  */
 export function phoneValueFromInput(text: string, country: PhoneCountry | undefined): { value: string; country?: PhoneCountry } {
   const trimmed = text.trim();
-  if (trimmed.startsWith("+") || trimmed.startsWith("00") || !country) {
-    const digits = (trimmed.startsWith("00") ? trimmed.slice(2) : trimmed).replace(/\D/g, "").slice(0, 15);
+  if (isInternationalText(trimmed) || !country) {
+    const digits = (trimmed.startsWith("00") ? trimmed.slice(2) : trimmed).replace(/\D/g, "");
     if (!digits) return { value: "" };
-    const value = `+${digits}`;
-    return { value, country: phoneCountryForNumber(value, country?.iso) };
+    const found = phoneCountryForNumber(`+${digits}`, country?.iso);
+    if (!found) return { value: `+${digits}` };
+    return { value: `+${found.dial}${cleanNational(found, digits.slice(found.dial.length))}`, country: found };
   }
-  let digits = trimmed.replace(/\D/g, "");
-  // Indian numbers are often written with a leading 0 or 91; keep the ten digits.
-  if (country.dial === "91" && digits.length > 10) {
-    if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
-    else if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
-  }
-  digits = digits.slice(0, nationalMaxLength(country));
+  const digits = cleanNational(country, trimmed.replace(/\D/g, ""));
   return { value: digits ? `+${country.dial}${digits}` : "" };
 }

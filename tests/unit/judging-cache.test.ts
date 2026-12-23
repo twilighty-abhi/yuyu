@@ -20,6 +20,7 @@ vi.mock("@/lib/db", () => ({
 
 import {
   JUDGING_CACHE_MAX_ENTRIES,
+  JUDGING_CACHE_MIN_PROJECTS,
   JUDGING_CACHE_TTL_MS,
   cachedJudgingAggregate,
   invalidateJudgingAggregates,
@@ -56,8 +57,8 @@ let store: ReturnType<typeof fakeStore>;
 
 beforeEach(() => {
   store = fakeStore();
-  resetJudgingCache(store);
-  db.stamp = { submissions: "3:100", teams: "1:50" };
+  resetJudgingCache(store, { minProjects: 0 });
+  db.stamp = { submissions: "300:100", teams: "1:50" };
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -129,9 +130,9 @@ describe("judging aggregate cache", () => {
   it("recomputes when the projects or teams stamp changes, with no version bump", async () => {
     const compute = counter(() => ({}));
     await cachedJudgingAggregate({ kind: "results:RAW", eventId: "e1", key: "k", compute });
-    db.stamp = { submissions: "2:60", teams: "1:50" }; // a project removed with its registration
+    db.stamp = { submissions: "299:60", teams: "1:50" }; // a project removed with its registration
     await cachedJudgingAggregate({ kind: "results:RAW", eventId: "e1", key: "k", compute });
-    db.stamp = { submissions: "2:60", teams: "1:51" }; // a team renamed
+    db.stamp = { submissions: "299:60", teams: "1:51" }; // a team renamed
     await cachedJudgingAggregate({ kind: "results:RAW", eventId: "e1", key: "k", compute });
     expect(compute).toHaveBeenCalledTimes(3);
   });
@@ -146,6 +147,19 @@ describe("judging aggregate cache", () => {
     vi.setSystemTime(Date.now() + 2);
     await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
     expect(compute).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves events with few projects uncached (they compute in milliseconds)", async () => {
+    resetJudgingCache(store);
+    const compute = counter(() => ({}));
+    db.stamp = { submissions: `${JUDGING_CACHE_MIN_PROJECTS - 1}:100`, teams: "0:0" };
+    await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
+    await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
+    expect(compute).toHaveBeenCalledTimes(2);
+    db.stamp = { submissions: `${JUDGING_CACHE_MIN_PROJECTS}:100`, teams: "0:0" };
+    await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
+    await cachedJudgingAggregate({ kind: "progress", eventId: "e1", key: "k", compute });
+    expect(compute).toHaveBeenCalledTimes(3);
   });
 
   it("computes without the cache when the version can't be read", async () => {

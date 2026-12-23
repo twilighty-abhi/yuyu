@@ -7,7 +7,7 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { prisma } from "@/lib/db";
-import { judgingCacheStats } from "@/lib/judgingCache";
+import { judgingCacheStats, resetJudgingCache } from "@/lib/judgingCache";
 import { resolveJudgeContext, resolveJudgingOrganiser, type JudgeContext, type JudgingOrganiserContext } from "@/lib/judgingAccess";
 import {
   assignJudge,
@@ -136,6 +136,8 @@ describe.sequential("judging aggregate cache", () => {
   let solo: { rsvpId: string; submissionId: string };
 
   beforeAll(async () => {
+    // Production caches events from JUDGING_CACHE_MIN_PROJECTS projects; these events are small.
+    resetJudgingCache(undefined, { minProjects: 0 });
     const [org, other] = await Promise.all([
       prisma.organisation.create({ data: { name: `Judging cache ${suffix}`, slug: orgSlug } }),
       prisma.organisation.create({ data: { name: `Judging cache other ${suffix}`, slug: otherOrgSlug } }),
@@ -165,6 +167,7 @@ describe.sequential("judging aggregate cache", () => {
   });
 
   afterAll(async () => {
+    resetJudgingCache();
     for (const id of [organisationId, otherOrganisationId]) if (id) await prisma.organisation.delete({ where: { id } });
     await prisma.user.deleteMany({ where: { id: { in: Object.values(users).filter(Boolean) } } });
     await prisma.$disconnect();

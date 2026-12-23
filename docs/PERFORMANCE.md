@@ -273,8 +273,10 @@ still matches, all read fresh on each request:
 | Projects and teams stamp | one statement: count and the sum of `updatedAt` of the event's `Submission` and `Team` rows | projects removed or restored with their registration or team (cancellation, removal, Undo, moves), team renames, by any code path and whatever the replicas' clocks |
 | Judges digest | eligible judges (with name and email) and each judge's conflicts of interest, which the computation needs anyway | grants given or revoked, owners and admins added, removed or demoted, a judge registering on an entrant, deleted accounts |
 
-What none of these see, an entrant renaming their own account, shows within
-30 seconds, when every entry expires. Concurrent requests for the same key
+Events with fewer than 100 projects are not cached: their aggregates take a
+few milliseconds, so they are computed on every request as before. What
+none of the key parts see, an entrant renaming their own account, shows
+within 30 seconds, when every entry expires. Concurrent requests for the same key
 share one computation. Cached values are frozen and shared, so callers must
 not change them; the judging CSV export computes the ranking fresh.
 

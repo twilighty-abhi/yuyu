@@ -32,7 +32,8 @@ import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
  *   grants and the judges' own registrations.
  *
  * What none of these see (an entrant renaming their account) shows after at
- * most JUDGING_CACHE_TTL_MS. If the version can't be read (Redis down), the
+ * most JUDGING_CACHE_TTL_MS. Events with fewer than JUDGING_CACHE_MIN_PROJECTS
+ * projects are not cached at all. If the version can't be read (Redis down), the
  * aggregate is computed without the cache, never served stale.
  *
  * Entries are this process's memory only, keyed by event id: callers resolve
@@ -44,6 +45,11 @@ import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
 export const JUDGING_CACHE_TTL_MS = 30_000;
 /** Entries kept per process. One event holds at most four (results under each score method, Progress, Judges). */
 export const JUDGING_CACHE_MAX_ENTRIES = 24;
+/**
+ * Events with fewer projects are computed on every request: their aggregates
+ * take a few milliseconds, so caching them would only add staleness risk.
+ */
+export const JUDGING_CACHE_MIN_PROJECTS = 100;
 
 const VERSION_PREFIX = "yuyu:judging-version:";
 /** Versions outlive every entry by far; an expired one restarts at 0, under a key no live entry uses. */
@@ -63,6 +69,7 @@ type CacheState = {
   entries: Map<string, Entry>;
   localVersions: Map<string, number>;
   store: JudgingVersionStore | null;
+  minProjects: number;
   stats: { hits: number; misses: number; bypassed: number };
 };
 
@@ -72,7 +79,7 @@ const STATE_KEY = Symbol.for("yuyu.judgingAggregateCache");
 
 function state(): CacheState {
   const scope = globalThis as typeof globalThis & { [STATE_KEY]?: CacheState };
-  scope[STATE_KEY] ??= { entries: new Map(), localVersions: new Map(), store: null, stats: { hits: 0, misses: 0, bypassed: 0 } };
+  scope[STATE_KEY] ??= { entries: new Map(), localVersions: new Map(), store: null, minProjects: JUDGING_CACHE_MIN_PROJECTS, stats: { hits: 0, misses: 0, bypassed: 0 } };
   return scope[STATE_KEY]!;
 }
 
@@ -148,12 +155,12 @@ export function judgingKeyDigest(parts: unknown): string {
  * in milliseconds: any insert, delete or update of one of those rows changes
  * it, whatever the clocks of the replicas that wrote them.
  */
-export async function judgingDataStamp(eventId: string): Promise<string> {
+export async function judgingDataStamp(eventId: string): Promise<{ stamp: string; projects: number }> {
   const [row] = await prisma.$queryRaw<Array<{ submissions: string; teams: string }>>`
     SELECT
       (SELECT count(*) || ':' || coalesce(sum((extract(epoch FROM "updatedAt") * 1000)::bigint), 0) FROM "Submission" WHERE "eventId" = ${eventId}) AS "submissions",
       (SELECT count(*) || ':' || coalesce(sum((extract(epoch FROM "updatedAt") * 1000)::bigint), 0) FROM "Team" WHERE "eventId" = ${eventId}) AS "teams"`;
-  return `${row?.submissions ?? "-"}/${row?.teams ?? "-"}`;
+  return { stamp: `${row?.submissions ?? "-"}/${row?.teams ?? "-"}`, projects: Number.parseInt(row?.submissions ?? "0", 10) || 0 };
 }
 
 /** Freeze the value and its direct members, so a caller that tries to change a shared value fails loudly. */
@@ -177,7 +184,12 @@ export async function cachedJudgingAggregate<T>(params: { kind: string; eventId:
   let version: string;
   let stamp: string;
   try {
-    [version, stamp] = await Promise.all([versionStore().read(params.eventId), judgingDataStamp(params.eventId)]);
+    let projects: number;
+    [version, { stamp, projects }] = await Promise.all([versionStore().read(params.eventId), judgingDataStamp(params.eventId)]);
+    if (projects < current.minProjects) {
+      current.stats.bypassed += 1;
+      return params.compute();
+    }
   } catch {
     current.stats.bypassed += 1;
     return params.compute();
@@ -218,11 +230,15 @@ export function judgingCacheStats(): { hits: number; misses: number; bypassed: n
   return { ...current.stats, entries: current.entries.size };
 }
 
-/** Tests: forget every entry and counter, and optionally use another version store. */
-export function resetJudgingCache(store?: JudgingVersionStore | null) {
+/**
+ * Tests: forget every entry and counter, optionally use another version
+ * store, and set the project threshold (tests cache small events with 0).
+ */
+export function resetJudgingCache(store?: JudgingVersionStore | null, options: { minProjects?: number } = {}) {
   const current = state();
   current.entries.clear();
   current.localVersions.clear();
   current.stats = { hits: 0, misses: 0, bypassed: 0 };
+  current.minProjects = options.minProjects ?? JUDGING_CACHE_MIN_PROJECTS;
   if (store !== undefined) current.store = store;
 }

@@ -8,6 +8,14 @@ import type { DotFaceMood } from "@/components/brand/patterns";
 
 /* ---------- Chips (docs/DESIGN.md §4.5) ---------- */
 
+/** The text of a label made only of strings and numbers (e.g. `{count} going`), for a hover title. */
+function plainText(children: ReactNode): string | undefined {
+  const parts = Array.isArray(children) ? children : [children];
+  if (!parts.every((part) => typeof part === "string" || typeof part === "number")) return undefined;
+  const text = parts.join("").trim();
+  return text || undefined;
+}
+
 export type ChipTone = "neutral" | "success" | "warning" | "danger" | "accent" | "ink" | "outline";
 
 const chipTones: Record<ChipTone, string> = {
@@ -37,7 +45,7 @@ export function Chip({ tone = "neutral", icon, className, children, size = "md",
       )}
     >
       {icon ? <span aria-hidden className="inline-flex">{icon}</span> : null}
-      <span title={!wrap && typeof children === "string" ? children : undefined} className={wrap ? "min-w-0 wrap-anywhere" : "truncate"}>{children}</span>
+      <span title={wrap ? undefined : plainText(children)} className={wrap ? "min-w-0 wrap-anywhere" : "truncate"}>{children}</span>
     </span>
   );
 }

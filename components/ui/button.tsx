@@ -47,7 +47,7 @@ const quietSizes: Record<ButtonSize, string> = {
  * and balanced, and an unbroken string (a long URL or slug) breaks only when
  * it would otherwise overflow.
  */
-const wrapLabel = "min-w-0 max-w-full whitespace-normal text-center leading-tight text-balance [overflow-wrap:break-word]";
+const wrapLabel = "min-w-0 max-w-full whitespace-normal text-center text-balance [overflow-wrap:break-word]";
 /** Half the minimum height: a one-line label is still a pill, a wrapped one a rounded rectangle rather than an oval. */
 const wrapRadius: Record<ButtonSize, string> = { sm: "rounded-[18px]", md: "rounded-[22px]", lg: "rounded-[26px]" };
 
@@ -55,7 +55,17 @@ export function buttonClasses(options: { variant?: ButtonVariant; size?: ButtonS
   const { variant = "secondary", size = "md", fullWidth = false, className } = options;
   const quiet = variant === "quiet" || variant === "dangerQuiet";
   const wrap = options.wrap ?? (fullWidth || size === "lg");
-  return cn(base, wrap ? [wrapLabel, wrapRadius[size]] : "whitespace-nowrap", variants[variant], disabledVariants[variant], quiet ? quietSizes[size] : sizes[size], fullWidth && "w-full", className);
+  return cn(
+    base,
+    wrap ? [wrapLabel, wrapRadius[size]] : "whitespace-nowrap",
+    variants[variant],
+    disabledVariants[variant],
+    quiet ? quietSizes[size] : sizes[size],
+    // After the size class: tailwind-merge lets a later font size drop an earlier line height.
+    wrap && "leading-tight",
+    fullWidth && "w-full",
+    className,
+  );
 }
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {

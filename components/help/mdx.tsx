@@ -100,7 +100,7 @@ export function Screenshot({ name, alt, caption }: { name: string; alt: string; 
 function Table({ children }: { children: ReactNode }) {
   return (
     <div className="my-6 overflow-x-auto rounded-[16px] border border-line">
-      <table className="w-full border-collapse text-left text-body-ui">{children}</table>
+      <table className="w-full border-collapse text-left text-body-ui wrap-break-word">{children}</table>
     </div>
   );
 }

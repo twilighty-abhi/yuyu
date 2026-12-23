@@ -238,7 +238,7 @@ Each lists anatomy, variants, sizes and rules. Names match the Figma layers and 
 
 ### 4.1 Button
 
-Pill shape (`r-full`), Figtree 600–700.
+Pill shape (`r-full`), Figtree 600–700. A `fullWidth` or `lg` button whose label wraps becomes a rounded rectangle; see "Long labels" below.
 
 | Variant | Light | Dark | When |
 |---|---|---|---|

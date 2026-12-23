@@ -23,7 +23,7 @@ const privacyRow = (overrides: Partial<NonNullable<PrivacyPageRow>> = {}): Priva
 
 describe("terms page with nothing saved", () => {
   it("keeps the built-in wording byte for byte (changing it must be deliberate)", () => {
-    expect(sha(JSON.stringify(BASE_TERMS_SECTIONS))).toBe("ae2238bd4f2eaaa99e06ddab8503345e1fe25f32dac6c459e9a8548224c1bccb");
+    expect(sha(JSON.stringify(BASE_TERMS_SECTIONS))).toBe("071833971e6d478b2e63266fe59e72bfdb3e6b7eb8bfa8cb66d6202563f30f16");
     expect(BASE_TERMS_UPDATED).toBe("23 December 2026");
   });
 

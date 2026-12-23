@@ -49,7 +49,7 @@ describe("source code link (AGPL-3.0 section 13)", () => {
       return createElement("span", null, useSourceCodeUrl());
     }
     expect(renderToStaticMarkup(createElement(Probe))).toBe(`<span>${GITHUB_URL}</span>`);
-    expect(renderToStaticMarkup(createElement(SourceCodeUrlProvider, { value: "https://git.example.org/x" }, createElement(Probe)))).toBe("<span>https://git.example.org/x</span>");
+    expect(renderToStaticMarkup(createElement(SourceCodeUrlProvider, { value: "https://git.example.org/x", children: createElement(Probe) }))).toBe("<span>https://git.example.org/x</span>");
   });
 
   it("is wired into the root layout from the runtime variable, the site footer and the account menu", () => {

@@ -229,7 +229,11 @@ build, the old build on the new schema, and a restore drill).
    (a short outage). As a safety net, the new release returns to the queue,
    once, any new-kind email the old worker failed in the last 7 days.
 6. **Watch the start.** With an alerts webhook configured, each new process
-   posts an *Instance started* note. Then use **Send test email** and **Send
+   posts an *Instance started* note. A release that refuses its configuration
+   prints every problem in one `Invalid production environment configuration`
+   message and exits with status 1, so the container restarts or stays exited
+   and `/api/health` does not answer; see
+   [If the new release refuses to start](DEPLOYMENT_DOCKER.md#if-the-new-release-refuses-to-start). Then use **Send test email** and **Send
    test message** in Super admin → Settings.
 
 ### After the deploy

@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { validateRuntimeEnvironment } from "@/lib/env";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enforceRuntimeEnvironment, InvalidRuntimeEnvironmentError, validateRuntimeEnvironment } from "@/lib/env";
 
 const original = { ...process.env };
 /** What `openssl rand -base64 32` prints: a new value on every call. */
@@ -27,6 +27,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const name of Object.keys(process.env)) if (!(name in original)) delete process.env[name];
   Object.assign(process.env, original);
 });
@@ -172,5 +173,75 @@ describe("production secret rules at startup", () => {
       delete process.env.CI;
       delete process.env.ALLOW_INSECURE_PRODUCTION_TESTS;
     }
+  });
+});
+
+/** Four independent mistakes, each of which used to be reported on its own start. */
+function breakFourThings() {
+  Object.assign(process.env, {
+    AUTH_URL: "https://auth.example.test",
+    DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=disable",
+    REDIS_URL: "redis://redis.example.test",
+    CRON_SECRET: "change-me-before-going-to-production-0001",
+  });
+}
+
+describe("refused production configuration", () => {
+  it("lists every problem in one error instead of stopping at the first", () => {
+    breakFourThings();
+    let error: unknown;
+    try { validateRuntimeEnvironment(); } catch (caught) { error = caught; }
+    expect(error).toBeInstanceOf(InvalidRuntimeEnvironmentError);
+    const { message, problems } = error as InvalidRuntimeEnvironmentError;
+    expect(problems).toHaveLength(4);
+    expect(message).toMatch(/\(4 problems\)/);
+    expect(message).toMatch(/CRON_SECRET looks like a template placeholder/);
+    expect(message).toMatch(/same HTTPS origin/);
+    expect(message).toMatch(/DATABASE_URL must require TLS/);
+    expect(message).toMatch(/REDIS_URL must use TLS/);
+  });
+
+  it("still checks the rest when a value is missing or not a URL", () => {
+    delete process.env.REDIS_URL;
+    process.env.NEXT_PUBLIC_BASE_URL = "not a url";
+    process.env.S3_ENDPOINT = "http://s3.example.test";
+    let problems: string[] = [];
+    try { validateRuntimeEnvironment(); } catch (error) { problems = (error as InvalidRuntimeEnvironmentError).problems; }
+    expect(problems.join("\n")).toMatch(/REDIS_URL: required in production/);
+    expect(problems.join("\n")).toMatch(/NEXT_PUBLIC_BASE_URL/);
+    expect(problems.join("\n")).toMatch(/S3_ENDPOINT must use HTTPS/);
+  });
+
+  it("logs all problems and exits with status 1 so the container stops instead of answering 500", () => {
+    breakFourThings();
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    enforceRuntimeEnvironment();
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(logged).toHaveBeenCalledTimes(1);
+    const output = String(logged.mock.calls[0]?.[0]);
+    for (const pattern of [/CRON_SECRET/, /same HTTPS origin/, /DATABASE_URL/, /REDIS_URL/, /refuses to start/]) expect(output).toMatch(pattern);
+    expect(output).not.toContain("change-me-before-going-to-production-0001");
+  });
+
+  it("starts normally with a valid configuration", () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    expect(enforceRuntimeEnvironment).not.toThrow();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("never validates or exits outside production", () => {
+    breakFourThings();
+    Object.assign(process.env, { NODE_ENV: "development" });
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    expect(enforceRuntimeEnvironment).not.toThrow();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the thrown error in CI's insecure production-build test mode", () => {
+    Object.assign(process.env, { CI: "true", ALLOW_INSECURE_PRODUCTION_TESTS: "1", CRON_SECRET: secrets.AUTH_SECRET });
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    expect(enforceRuntimeEnvironment).toThrow(InvalidRuntimeEnvironmentError);
+    expect(exit).not.toHaveBeenCalled();
   });
 });

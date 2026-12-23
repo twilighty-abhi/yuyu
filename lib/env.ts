@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "@/lib/zod";
 import { applicationSecretProblems } from "../scripts/production-secret-rules.mjs";
 import { databaseTlsStatus } from "../scripts/database-tls-rules.mjs";
-import { isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
+import { insecureTestModeEnabled, isLocalServiceHost, plaintextLocalServicesEnabled, relaxedTransportNotice } from "../scripts/transport-relaxations.mjs";
 import { parseSourceCodeUrl } from "@/lib/openSource";
 
 const secret = z.string().min(32, "must be at least 32 characters");
@@ -104,6 +104,86 @@ function issueMessages(error: z.ZodError) {
   return error.issues.map((issue) => `${issue.path.join(".") || "environment"}: ${issue.message}`);
 }
 
+function parsedUrl(value: string | undefined) {
+  if (!value?.trim()) return null;
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every reason a production server must refuse this configuration, plus the
+ * warnings it should log, collected in one pass so an operator can fix them all
+ * before the next restart instead of discovering them one start at a time.
+ * Checks that depend on a value that is missing or not a URL are skipped; the
+ * schema or required-value message already names that variable.
+ */
+export function runtimeEnvironmentProblems(): { problems: string[]; warnings: string[] } {
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const parsed = envSchema.safeParse(environmentValues());
+  if (!parsed.success) problems.push(...issueMessages(parsed.error));
+  const missing = ["AUTH_URL", "NEXT_PUBLIC_BASE_URL", "REDIS_URL", "CRON_SECRET", "HEALTHCHECK_SECRET", "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "MFA_ENCRYPTION_KEY", "TRUSTED_PROXY_IP_HEADER", "S3_BUCKET", "S3_REGION"]
+    .filter((key) => !process.env[key]?.trim());
+  problems.push(...missing.map((key) => `${key}: required in production`));
+  if (Boolean(process.env.S3_ACCESS_KEY_ID) !== Boolean(process.env.S3_SECRET_ACCESS_KEY)) {
+    problems.push("both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither when using an IAM role: required in production");
+  }
+  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
+  // Same rules as `npm run production:check`: no published placeholder, no
+  // hand-typed value, no value shared by two secrets. Refusing to start is
+  // deliberate, because a server that runs on a public AUTH_SECRET accepts
+  // forged sessions.
+  problems.push(...applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest }));
+  const baseUrl = parsedUrl(process.env.NEXT_PUBLIC_BASE_URL);
+  const authUrl = parsedUrl(process.env.AUTH_URL);
+  if (baseUrl && authUrl && ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin)) {
+    problems.push("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin in production.");
+  }
+  // ALLOW_PLAINTEXT_LOCAL_SERVICES=1 lifts TLS for a backing service on the same host or container network, and nothing else.
+  const localPlaintext = (url: URL) => plaintextLocalServicesEnabled() && isLocalServiceHost(url.hostname);
+  const databaseUrl = parsedUrl(process.env.DATABASE_URL);
+  if (databaseUrl && !insecureCiTest && !localPlaintext(databaseUrl)) {
+    // Prisma, not libpq, decides what the TLS parameters mean: see scripts/database-tls-rules.mjs.
+    const databaseTls = databaseTlsStatus(process.env.DATABASE_URL!, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
+    if (databaseTls.error) problems.push(databaseTls.error);
+    if (databaseTls.warning) warnings.push(databaseTls.warning);
+  }
+  const redisUrl = parsedUrl(process.env.REDIS_URL);
+  if (redisUrl && !insecureCiTest && redisUrl.protocol !== "rediss:" && !(redisUrl.protocol === "redis:" && localPlaintext(redisUrl))) {
+    problems.push("REDIS_URL must use TLS (rediss://) in production.");
+  }
+  const s3Endpoint = parsedUrl(process.env.S3_ENDPOINT);
+  if (s3Endpoint && !insecureCiTest && s3Endpoint.protocol !== "https:" && !(s3Endpoint.protocol === "http:" && localPlaintext(s3Endpoint))) {
+    problems.push("S3_ENDPOINT must use HTTPS in production.");
+  }
+  for (const value of (process.env.ALLOWED_EMBED_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean)) {
+    const origin = parsedUrl(value);
+    if (!origin) {
+      problems.push("ALLOWED_EMBED_ORIGINS must contain valid origins only.");
+      break;
+    }
+    if (origin.origin !== value || (!insecureCiTest && origin.protocol !== "https:")) {
+      problems.push("ALLOWED_EMBED_ORIGINS must contain exact HTTPS origins without paths.");
+      break;
+    }
+  }
+  return { problems, warnings };
+}
+
+/** A configuration the production server refuses; `problems` lists every reason. */
+export class InvalidRuntimeEnvironmentError extends Error {
+  readonly problems: string[];
+
+  constructor(problems: string[]) {
+    super(`Invalid production environment configuration (${problems.length} ${problems.length === 1 ? "problem" : "problems"}):\n${problems.map((problem) => `  - ${problem}`).join("\n")}`);
+    this.name = "InvalidRuntimeEnvironmentError";
+    this.problems = problems;
+  }
+}
+
 /**
  * Validate only when a production server starts, never as an import side effect.
  *
@@ -119,59 +199,28 @@ function issueMessages(error: z.ZodError) {
  */
 export function validateRuntimeEnvironment() {
   if (process.env.NODE_ENV !== "production") return;
-  const parsed = envSchema.safeParse(environmentValues());
-  const missing = ["AUTH_URL", "NEXT_PUBLIC_BASE_URL", "REDIS_URL", "CRON_SECRET", "HEALTHCHECK_SECRET", "NEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "MFA_ENCRYPTION_KEY", "TRUSTED_PROXY_IP_HEADER", "S3_BUCKET", "S3_REGION"]
-    .filter((key) => !process.env[key]?.trim());
-  if (Boolean(process.env.S3_ACCESS_KEY_ID) !== Boolean(process.env.S3_SECRET_ACCESS_KEY)) {
-    missing.push("both S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY, or neither when using an IAM role");
-  }
-  if (!parsed.success || missing.length > 0) {
-    const details = [...(parsed.success ? [] : issueMessages(parsed.error)), ...missing.map((key) => `${key}: required in production`)];
-    throw new Error(`Invalid production environment configuration: ${details.join("; ")}`);
-  }
-  const insecureCiTest = process.env.CI === "true" && process.env.ALLOW_INSECURE_PRODUCTION_TESTS === "1";
-  // Same rules as `npm run production:check`: no published placeholder, no
-  // hand-typed value, no value shared by two secrets. Refusing to start is
-  // deliberate, because a server that runs on a public AUTH_SECRET accepts
-  // forged sessions.
-  const secretProblems = applicationSecretProblems(process.env, { allowPublishedTestValues: insecureCiTest });
-  if (secretProblems.length > 0) {
-    throw new Error(`Invalid production environment configuration: ${secretProblems.join(" ")}`);
-  }
-  const baseUrl = new URL(process.env.NEXT_PUBLIC_BASE_URL!);
-  const authUrl = new URL(process.env.AUTH_URL!);
-  if ((!insecureCiTest && (baseUrl.protocol !== "https:" || authUrl.protocol !== "https:")) || baseUrl.origin !== authUrl.origin) {
-    throw new Error("AUTH_URL and NEXT_PUBLIC_BASE_URL must be the same HTTPS origin in production.");
-  }
-  const databaseUrl = new URL(process.env.DATABASE_URL!);
-  // ALLOW_PLAINTEXT_LOCAL_SERVICES=1 lifts TLS for a backing service on the same host or container network, and nothing else.
-  const localPlaintext = (url: URL) => plaintextLocalServicesEnabled() && isLocalServiceHost(url.hostname);
-  // Prisma, not libpq, decides what the TLS parameters mean: see scripts/database-tls-rules.mjs.
-  const databaseTls = localPlaintext(databaseUrl)
-    ? { error: null, warning: null }
-    : databaseTlsStatus(process.env.DATABASE_URL!, { allowUnverified: process.env.DATABASE_TLS_ALLOW_UNVERIFIED === "1" });
-  if (!insecureCiTest && databaseTls.error) {
-    throw new Error(databaseTls.error);
-  }
-  if (!insecureCiTest && databaseTls.warning) console.warn(databaseTls.warning);
-  const redisUrl = new URL(process.env.REDIS_URL!);
-  if (!insecureCiTest && redisUrl.protocol !== "rediss:" && !(redisUrl.protocol === "redis:" && localPlaintext(redisUrl))) {
-    throw new Error("REDIS_URL must use TLS (rediss://) in production.");
-  }
-  const s3Endpoint = process.env.S3_ENDPOINT ? new URL(process.env.S3_ENDPOINT) : null;
-  if (!insecureCiTest && s3Endpoint && s3Endpoint.protocol !== "https:" && !(s3Endpoint.protocol === "http:" && localPlaintext(s3Endpoint))) {
-    throw new Error("S3_ENDPOINT must use HTTPS in production.");
-  }
-  for (const value of (process.env.ALLOWED_EMBED_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean)) {
-    let origin: URL;
-    try {
-      origin = new URL(value);
-    } catch {
-      throw new Error("ALLOWED_EMBED_ORIGINS must contain valid origins only.");
-    }
-    if (origin.origin !== value || (!insecureCiTest && origin.protocol !== "https:")) {
-      throw new Error("ALLOWED_EMBED_ORIGINS must contain exact HTTPS origins without paths.");
-    }
+  const { problems, warnings } = runtimeEnvironmentProblems();
+  for (const warning of warnings) console.warn(warning);
+  if (problems.length > 0) throw new InvalidRuntimeEnvironmentError(problems);
+}
+
+/**
+ * Called from instrumentation.ts `register()`. Next.js caches a rejected
+ * `register()` and then answers 500 on every request while the process stays
+ * up, so a container with a refused configuration would look healthy to
+ * Docker. Instead, a production server logs every problem in one message and
+ * exits with status 1, which `docker compose ps`, restart policies and
+ * Kubernetes probes all show. CI's insecure production-build test mode keeps
+ * the previous behaviour (the error propagates), and development and test
+ * servers are never validated here.
+ */
+export function enforceRuntimeEnvironment() {
+  try {
+    validateRuntimeEnvironment();
+  } catch (error) {
+    if (!(error instanceof InvalidRuntimeEnvironmentError) || insecureTestModeEnabled()) throw error;
+    console.error(`${error.message}\nYuyu refuses to start with this configuration. Fix every problem above (npm run production:check lists the same checks) and start the server again.`);
+    process.exit(1);
   }
 }
 

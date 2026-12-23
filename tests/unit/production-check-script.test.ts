@@ -51,6 +51,24 @@ const templateFiles = [".env.example", ".env.staging.example"];
 const shippedFiles = [...templateFiles, ...workflowFiles, "docker-compose.yml", "compose.staging.yml", "charts/yuyu/values.yaml"];
 
 describe("npm run production:check", () => {
+  it("reports every problem in one run instead of stopping at the first", () => {
+    const result = run({
+      ...base,
+      AUTH_URL: "https://auth.example.test",
+      DATABASE_URL: "postgresql://user:pass@db.example.test/yuyu?sslmode=disable",
+      REDIS_URL: "redis://redis.example.test",
+      CRON_SECRET: "c".repeat(32),
+      HEALTHCHECK_SECRET: "too-short",
+      S3_BUCKET: "",
+    }, []);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/preflight failed \(\d+ problems\)/);
+    for (const pattern of [/Missing required production configuration: S3_BUCKET/, /HEALTHCHECK_SECRET must be at least 32 characters/, /CRON_SECRET is predictable/, /same HTTPS origin/, /DATABASE_URL must require TLS/, /REDIS_URL must use TLS/]) {
+      expect(result.stderr).toMatch(pattern);
+    }
+    expect(result.stdout).not.toMatch(/preflight passed/);
+  });
+
   it("passes without SMTP or Google environment values, noting that the panel must supply SMTP", () => {
     const result = run(base);
     expect(result.status).toBe(0);

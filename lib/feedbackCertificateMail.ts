@@ -29,8 +29,8 @@ export function isCertificateEligible(rsvp: { status: RsvpStatus; checkedInAt: D
 /**
  * Records the registration's organisation (OutboxMessage.organisationId) like
  * every other organisation mail, so a certificate link takes its turn between
- * organisations. A message without an organisation is account mail, which is
- * sent ahead of every organisation's queue.
+ * organisations (in the tier of mail caused by a public form). Without one it
+ * would share the group of messages that have no organisation.
  */
 export async function enqueueFeedbackCertificateMail(client: OutboxClient, payload: FeedbackCertificateMailPayload) {
   const rsvp = await client.rSVP.findUnique({

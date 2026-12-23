@@ -2,6 +2,7 @@ import "server-only";
 
 import { EventPrivacyType, EventStatus, RegistrationMode, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
 
 /*
@@ -35,6 +36,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
+  // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
+  { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
@@ -64,6 +67,8 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
+  pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
 };
 
@@ -78,7 +83,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   const activeSince = new Date(now.getTime() - ACTIVE_DAYS * DAY_MS);
   const recentEvent: Prisma.EventWhereInput = { startDateTime: { gte: recentSince, lte: now } };
 
-  const [withEvents, withSeries, activeEventOrgs, activeSeriesOrgs, recentEvents, weekActors, monthActors, appUsers] = await Promise.all([
+  const [withEvents, withSeries, activeEventOrgs, activeSeriesOrgs, recentEvents, weekActors, monthActors, appUsers, settings] = await Promise.all([
     prisma.event.groupBy({ by: ["organisationId"], where: COUNTED }),
     prisma.eventSeries.groupBy({ by: ["organisationId"], where: { status: { in: [EventStatus.PUBLISHED, EventStatus.HIDDEN] } } }),
     prisma.event.groupBy({ by: ["organisationId"], where: { AND: [COUNTED, { startDateTime: { gte: activeSince, lte: now } }] } }),
@@ -87,6 +92,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.auditEvent.groupBy({ by: ["actorUserId"], where: { actorUserId: { not: null }, organisationId: { not: null }, createdAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } } }),
     prisma.auditEvent.groupBy({ by: ["actorUserId"], where: { actorUserId: { not: null }, organisationId: { not: null }, createdAt: { gte: new Date(now.getTime() - 28 * DAY_MS) } } }),
     prisma.mobileSession.groupBy({ by: ["userId"], where: { lastUsedAt: { gte: activeSince } } }),
+    // Read fresh, like the Settings page, rather than through the request path's short cache.
+    prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } }),
   ]);
 
   const eventRows = await Promise.all(
@@ -120,6 +127,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };
 }

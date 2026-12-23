@@ -8,6 +8,7 @@ import {
   SoloPolicy,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
 import {
   isValidAttendeeName,
@@ -232,6 +233,7 @@ async function reserveRsvp(params: {
   const guestInitiated = !params.data.userId && params.enforceOpen !== false;
   const childNames = params.children ?? [];
   const reservation = await prisma.$transaction(async (tx) => {
+    await setRsvpChangeReason(tx, "register");
     let capacity = params.capacity;
     let privacyType = params.privacyType;
     let teamEvent: { registrationMode: RegistrationMode; teamMaxSize: number | null; soloPolicy: SoloPolicy } | null = null;

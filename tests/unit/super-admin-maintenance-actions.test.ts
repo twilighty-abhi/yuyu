@@ -14,8 +14,8 @@ vi.mock("@/lib/permissions", () => ({ requireSuperAdminMfa: mocks.requireSuperAd
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }));
 vi.mock("@/lib/db", () => ({ prisma: {
   verificationToken: { deleteMany: mocks.tokenDelete },
-  outboxMessage: { updateMany: mocks.outboxUpdate },
 } }));
+vi.mock("@/lib/outbox", () => ({ requeueFailedOutboxMessages: mocks.outboxUpdate }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/outboxWorker", () => ({ drainOutbox: mocks.deliver }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
@@ -33,24 +33,20 @@ beforeEach(() => {
   mocks.rateLimit.mockResolvedValue(false);
   mocks.deliver.mockResolvedValue({ sent: 2, failed: 1 });
   mocks.tokenDelete.mockResolvedValue({ count: 4 });
-  mocks.outboxUpdate.mockResolvedValue({ count: 3 });
+  mocks.outboxUpdate.mockResolvedValue(3);
   mocks.audit.mockResolvedValue({});
 });
 
 describe("super-admin maintenance actions", () => {
-  it("requeues failed email as due now (UTC Date), with a fresh retry budget and cleared lock", async () => {
-    const before = Date.now();
+  // The requeued rows' state (due now in UTC, fresh retry budget, cleared
+  // lock, broadcast failed counts reversed) is checked against PostgreSQL in
+  // tests/integration/broadcast-delivery-counts.db.test.ts.
+  it("requeues failed email from the last 7 days and audits the count", async () => {
     await expect(retryFailedOutboxMessages()).resolves.toEqual({ ok: true, data: { retried: 3 } });
-    const call = mocks.outboxUpdate.mock.calls[0]![0];
-    expect(call.where.status).toBe("FAILED");
     // Only failures from the last 7 days are resent.
-    const cutoff = call.where.createdAt.gte.getTime();
+    const cutoff = (mocks.outboxUpdate.mock.calls[0]![0] as Date).getTime();
     expect(Date.now() - cutoff).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000 - 1_000);
     expect(Date.now() - cutoff).toBeLessThan(7 * 24 * 60 * 60_000 + 60_000);
-    expect(call.data).toMatchObject({ status: "PENDING", attempts: 0, lockedAt: null, lastError: null });
-    expect(call.data.availableAt).toBeInstanceOf(Date);
-    expect(call.data.availableAt.getTime()).toBeGreaterThanOrEqual(before);
-    expect(call.data.availableAt.getTime()).toBeLessThanOrEqual(Date.now());
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "FAILED_OUTBOX_MESSAGES_REQUEUED", actorUserId: "admin_1", metadata: { retried: 3 } }));
   });
 

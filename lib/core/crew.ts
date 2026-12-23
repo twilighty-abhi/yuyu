@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { enqueueRsvpConfirmation } from "@/lib/outbox";
 import { hasPlainUploadPath, isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
@@ -214,6 +215,7 @@ async function addCrewMemberTx(
     return await prisma.$transaction(async (tx) => {
       const locked = await lockEventForCrew(tx, event.id);
       if (!locked) return fail("Event not found.");
+      await setRsvpChangeReason(tx, "crew");
       if ((await tx.eventCrewMember.count({ where: { eventId: event.id } })) >= MAX_CREW_MEMBERS) return fail(`An event can have up to ${MAX_CREW_MEMBERS} crew members.`);
       if (await tx.eventCrewMember.findUnique({ where: { eventId_email: { eventId: event.id, email: data.email } }, select: { id: true } })) {
         return fail(ALREADY_ON_CREW);

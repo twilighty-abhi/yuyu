@@ -87,7 +87,7 @@ describe("summariseChoiceCounts", () => {
 });
 
 describe("attendanceOutcomeSentence", () => {
-  const outcome: AttendanceOutcome = { coming: 40, notComing: 3, noReply: 7, comingCheckedIn: 38, noReplyCheckedIn: 2 };
+  const outcome: AttendanceOutcome = { coming: 40, notComing: 3, noReply: 7, comingCheckedIn: 38, noReplyCheckedIn: 2, notComingCheckedIn: 1, medianReplyMinutes: 95 };
 
   it("stays quiet until check-in starts or when nobody said yes", () => {
     expect(attendanceOutcomeSentence(outcome, false)).toBeNull();

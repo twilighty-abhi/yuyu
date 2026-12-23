@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "@/app/actions/org";
 import { z } from "@/lib/zod";
@@ -80,6 +81,12 @@ export async function cancelRsvpForUser(
      * cancelling a whole booking), so the per-ticket check is skipped.
      */
     callerRateLimited?: boolean;
+    /**
+     * Why, for the status history (lib/rsvpStatusHistory.ts): the attendance
+     * reply's release on "No", or an event-group booking's manage link.
+     * Default 'guest-cancel'.
+     */
+    historyReason?: "attendance-decline" | "pass-cancel";
   } = {},
 ): Promise<ActionResult<{ cancelled: true; children?: number }>> {
   const parsed = cancelRsvpSchema.safeParse(input);
@@ -138,6 +145,7 @@ export async function cancelRsvpForUser(
     } else if (rsvp.eventInstanceId) {
       await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${rsvp.eventInstanceId} FOR UPDATE`;
     }
+    await setRsvpChangeReason(tx, options.historyReason ?? "guest-cancel");
     const current = await tx.rSVP.findUnique({ where: { id: rsvp.id } });
     if (!current) return { error: "RSVP not found." };
     if (current.checkedInAt) return { error: "Cannot cancel — you have already checked in." };

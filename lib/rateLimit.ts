@@ -48,6 +48,7 @@ export type Bucket =
   | "apiWrite"
   | "dataExport"
   | "orgAnalyticsExport"
+  | "analyticsLive"
   | "pageView"
   | "formEvent"
   | "ticketStatus"
@@ -165,6 +166,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },
+  // The event Analytics tab's "Live now" card (GET /api/events/:eventId/analytics/live)
+  // per signed-in user: it polls every 15 seconds while visible, so this leaves
+  // room for several open tabs while capping what one account can make it count.
+  analyticsLive: { max: 60, windowMs: 60_000 },
   // Page visit beacons (POST /api/visits) per client address. Generous, as
   // a venue or office shares one address; past it views are simply not counted.
   pageView: { max: 120, windowMs: 60_000 },

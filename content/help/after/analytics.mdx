@@ -2,7 +2,7 @@ The **Analytics** tab shows how your event is doing in plain numbers: how many p
 
 <Callout kind="permission">
 
-Owners and admins of the organisation, and co-organisers with the **Registrations** permission. Downloading the PDF report is for owners and admins only.
+Owners and admins of the organisation, and co-organisers with the **Registrations** permission. Downloading the PDF report and comparing with your other events are for owners and admins only.
 
 </Callout>
 
@@ -59,18 +59,87 @@ Next to the chart you'll find:
 
 Use it to see which announcements brought people in.
 
+## Day and hour of sign-ups
+
+A grid with a row for each day of the week and a column for each hour, in the event's time zone. The darker a square, the more people signed up in that hour. A sentence above it names the busiest hour, and you'll also see the busiest day and the busiest time of day. Use it to pick when to post about your event or send a reminder.
+
+## How far ahead people sign up
+
+How long before the start people signed up: less than a day, 1–2 days, 3–7 days, 8–14 days, 15–30 days, or more than 30 days, with a sentence such as "Half of the sign-ups came at least 9 days before the start." Use it to decide when to start promoting your next event.
+
+Once check-in starts, each group also shows the share of people going who came, so you can see whether last-minute sign-ups turn up less often.
+
+## Sign-up pace
+
+Before the event starts, this card shows how many places were taken in the last 7 days and on how many of those days people signed up. When there's enough to go on (at least 10 places taken, and sign-ups on 3 of the last 7 days), it adds an **estimate**: when the event will be full at this pace, or how many places will be taken by the start. It's a straight line from the last week, not a promise. Team events don't show an estimate, because their places are counted in teams.
+
+<Callout kind="note">
+
+The heatmap and the lead time count sign-ups: crew, people added at the door and children registered with a parent are left out (a parent and their children count as one sign-up). These cards, the sign-up chart and the comparison below count **current registrations**: when someone cancels, their registration is removed, so it no longer counts.
+
+</Callout>
+
+## Compared with your other events
+
+Owners and admins also see how this event compares with your organisation's earlier events:
+
+- **Last event**: your most recent comparable event that has finished.
+- **Your usual**: the middle value over your last 10 comparable finished events. It needs at least 3.
+
+Comparable events are the ones in the same event group if there are at least 3, otherwise the ones that share a tag with this event if there are at least 3, otherwise all your published or hidden events that had registrations.
+
+Before the event, the first row compares **registrations at this point**: how many people had registered the same number of days before the start. Then come registrations 30, 14, 7 and 1 days before the start and by the start, and, as the event goes on, going, turnout and feedback per person checked in. A sentence sums it up, for example "Registrations are 12% ahead of your last event and level with your usual at this point (9 days before the start)." A dash means the point is still ahead.
+
+Co-organisers don't see this card, because it shows your other events.
+
 ## At the door
 
 Once check-in starts, this card shows when people arrived: a bar chart of check-ins per 15 minutes (or longer windows for a long day), in the event's time zone, with the busiest window. Below it, **How people got in** splits check-ins between the **Check-in desk**, the **Venue station** and **Offline** check-ins synced later. Each guest counts once, by the way they were last checked in.
 
 On events with a separate check-in for each day, the card also lists every day's check-ins against everyone going, and how many people **came on more than one day**. See [Separate check-in for each day](/help/check-in/daily-check-in).
 
+## Live now
+
+While your event is on, from two hours before it starts until it ends, a **Live now** card shows what's happening at the door without opening the check-in desk:
+
+- **Checked in**: how many guests are in, out of everyone going. On events with a check-in each day, it counts today's check-ins.
+- **Last 15 minutes**: check-ins in the last quarter of an hour, and about how many that is a minute.
+- **Last hour**: check-ins in the last 60 minutes.
+- **Open check-in lists**: how far each list has got, such as "38 of 120" for Lunch.
+
+The card updates itself every 15 seconds while the tab is open on your screen, and pauses while it's in the background. It stops once the event ends; reload the page for the final numbers.
+
+## How the door ran
+
+Once anyone has been checked in, this card shows how the check-in went. Unlike the guest counts above, it counts every check-in: a guest checked in, undone and checked in again counts twice, and on events with a check-in each day a guest counts once a day.
+
+| Number | What it tells you |
+| --- | --- |
+| **Check-ins** | Every check-in at entry. |
+| **Busiest minute** | The most check-ins in a single minute, and when. |
+| **Best 5 minutes, per minute** | The busiest five minutes in a row, as check-ins per minute. Use it to plan how many people to put on the door next time. |
+| **Check-ins undone** | How many check-ins someone undid, for example after checking in the wrong person. |
+
+Below them:
+
+- How many people from your team checked guests in, and whether the door station was used.
+- **How check-ins were made**: the **Check-in desk** in a browser, the **Yuyu app**, the **Door station**, and check-ins made **Offline** and synced later.
+- **Each day**, on events with a check-in each day: every day's check-ins, undos, busiest minute and best five minutes.
+- **Who checked people in**, for owners and admins only: each team member's check-ins and undos by name. Check-ins at the door station show as **Door station**, and those by an account that has since been deleted as **Removed account**. Co-organisers with the **Registrations** permission see only how many people checked guests in.
+- **Check-in lists**: every list's check-ins, undos and busiest minute.
+
+<Callout kind="note">
+
+If a walk-in's check-in is undone, Yuyu removes the walk-in's registration, and both the check-in and the undo leave this card.
+
+</Callout>
+
 ## Check-in lists, replies and teams
 
 These cards appear when they have something to show:
 
 - **Check-in lists**: for each open list, such as "Swag" or "Lunch – Day 1", how many guests were checked into it out of everyone who can be. See [Check-in lists](/help/check-in/check-in-lists).
-- **Are you still coming?**: the replies to your attendance confirmation, and once check-in starts, how many who said yes were actually checked in, for example "38 of 40 who said yes were checked in (95%)."
+- **Are you still coming?**: the replies to your attendance confirmation, the share of people asked who replied, and the typical reply time (the middle one, counted from your latest question or reminder). Once check-in starts, it shows how many who said yes were actually checked in, for example "38 of 40 who said yes were checked in (95%)", and how many who said no came anyway.
 - **Teams**: on team events, how many teams and solo registrants there are, how many of each have a place, and the average team size.
 
 ## What guests told you
@@ -80,6 +149,23 @@ Counts for the choice questions on your registration form (dropdowns, single cho
 <Callout kind="note">
 
 Answers people typed in themselves, such as an "Other" answer, are counted as **Other** and never shown here. Free-text questions are left out. To read individual answers, use the guest list or its export.
+
+</Callout>
+
+## Sign-ups, cancellations and the waitlist
+
+The other cards count the registrations you have now. This one also remembers the ones that are gone: Yuyu records every sign-up, every change of status and every cancellation or removal as it happens, so you can see how many people signed up in total, how many dropped out and when. It shows up once the first change is recorded for the event. Crew and walk-ins are left out.
+
+- **Sign-ups recorded**, **Cancelled or removed** and **Registered now**, and the share of sign-ups that the guests themselves cancelled.
+- A chart of sign-ups (above the line) and cancellations (below it) per day, in the event's time zone.
+- **Cancellations**: why registrations ended (cancelled by the guest, said they're not coming to your attendance confirmation, removed by an organiser, or other) and how long before the start, from "15 or more days before" to "After it started".
+- **Waitlist**: how many joined it, how many got a place (automatically when a place was freed, or given by an organiser), the median time they waited, and how many left without a place.
+- **Approvals**: on events that need approval, how many asked, how many you approved or declined, the median time to decide, and how long the open requests have waited.
+- **No-shows**: after the event, how many guests with a place weren't checked in, and how that compares for people who came off the waitlist or were approved.
+
+<Callout kind="note">
+
+Recording started when your Yuyu site was upgraded to the version with this card. If your event already had registrations then, the card says how many, and those aren't counted as sign-ups. Only counts and times are kept: no names or emails.
 
 </Callout>
 
@@ -99,6 +185,27 @@ Below them, a chart of views per day over the last 30 days, and **Where visits c
 <Callout kind="note">
 
 Visits are counted without cookies, and only as daily totals: Yuyu never stores who visited. Visitors whose browser sends Do Not Track or Global Privacy Control aren't counted, and neither are you or other organisers who can edit the event. The super-admin of your Yuyu site can turn counting off.
+
+</Callout>
+
+For an event in an [event group](/help/events/event-groups), people register on the group page, so sign-ups from posts and posters show on the group's own **Page visits** card, on its dashboard page. See [See which posts bring sign-ups](/help/events/event-groups#see-which-posts-bring-sign-ups).
+
+## Emails
+
+Once you've sent an email from the **Emails** tab, this card shows how far your emails reached and what they brought:
+
+| Number | What it tells you |
+| --- | --- |
+| **Emails sent** | How many emails you've sent to guests of this event. |
+| **Delivered** | How many messages the mail server accepted, out of everyone they went to. |
+| **Visits from emails** | Visits that started from the event page or programme link in one of your emails. |
+| **Sign-ups from emails** | Registrations made during those visits. |
+
+A line below says how many messages failed or were skipped, and how many older emails were sent before Yuyu counted delivery. Owners and admins also see the latest three emails by subject; choose **Every email in the Emails tab** for the rest. See [Emailing your guests](/help/guests/emailing-guests#how-far-an-email-reached).
+
+<Callout kind="note">
+
+Yuyu doesn't track opens or clicks, and nobody's visit is tied to their email. Links to your event page and programme in each email carry a campaign label (`utm_source=yuyu`), and visits are counted the same way as other page visits.
 
 </Callout>
 
@@ -136,6 +243,7 @@ Once the event ends, the tab switches to final numbers, and owners and admins se
 
 ## Good to know
 
-- The numbers are counts only: no names, emails or typed answers. To see who registered, use the **Guests** tab. See [The guest list](/help/guests/guest-list).
+- The numbers are counts only: no guest names, emails or typed answers. The only names are your own team's, in **Who checked people in**, for owners and admins. To see who registered, use the **Guests** tab. See [The guest list](/help/guests/guest-list).
+- On a recurring series, **How each date went** on the series page also shows how far ahead people signed up for each date.
 - To download the guest list with check-in times, see [Exporting guest data](/help/guests/exports).
 - Feedback numbers come from your feedback form. See [Feedback forms](/help/after/feedback).

@@ -22,12 +22,6 @@ export const loadRecentSignupDates = cache(async (eventId: string, now: Date): P
   return rows.map((row) => row.createdAt);
 });
 
-/** Every RSVP creation time for the event (organisation admins only). */
-export const loadAllSignupDates = cache(async (eventId: string): Promise<Date[]> => {
-  const rows = await prisma.rSVP.findMany({ where: { eventId }, select: { createdAt: true } });
-  return rows.map((row) => row.createdAt);
-});
-
 /** `familySize`: a parent waiting with the children they registered (docs/FEATURES.md, "Registering children"), approved or declined together. */
 export type PendingRequest = { id: string; name: string; createdAt: string; familySize?: number };
 

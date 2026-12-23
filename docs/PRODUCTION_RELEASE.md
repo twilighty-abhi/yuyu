@@ -859,6 +859,106 @@ if they really are invalid. A cleared image simply disappears from its page.
   runs, and the counts made before stay. Counters still waiting in Redis
   (`yuyu:pa:*`) expire after three days.
 
+### `20270111000000_event_group_page_analytics`
+
+- **What it adds.** Page visit counts for event group pages
+  ([Event groups](EVENT_GROUPS.md#page-visits)): the tables
+  `EventGroupPageDailyStat` (primary key group and day, CHECK
+  `EventGroupPageDailyStat_counts_non_negative`) and `EventGroupTrafficSource`
+  (primary key group, day, source, medium and campaign, CHECKs
+  `EventGroupTrafficSource_counts_non_negative` and
+  `EventGroupTrafficSource_value_shape`), both with `ON DELETE CASCADE`
+  foreign keys to `EventGroup`. No new columns, no enum changes and no
+  existing row changes.
+- **Locks.** The new tables are empty, so their CHECKs and primary keys cost
+  nothing; adding the two foreign keys takes a brief SHARE ROW EXCLUSIVE lock
+  on `EventGroup` (reads go on; group edits and bookings wait for the
+  catalogue change only). No registration or check-in table is touched.
+- **Rollback.** The previous release ignores the tables, so an image-only
+  rollback keeps working: group page visits are no longer counted (its
+  `POST /api/visits` refuses a body with `g` and still answers an empty
+  204), and the counts made before stay. Group counters still waiting in
+  Redis (`yuyu:pa:g:*`, queued in `yuyu:pa:g:dirty`, which the previous
+  release never reads) expire after three days. Event page counting is
+  unchanged in both directions. The tables can stay.
+### `20270113000000_rsvp_status_changes`
+
+- **What it adds.** The registration status history ([Architecture](ARCHITECTURE.md),
+  "Registration status history"): the `RsvpStatusChange` table (opaque ids,
+  the two statuses, a text `reason` with the CHECK
+  `RsvpStatusChange_known_reason`, `RsvpStatusChange_one_target` and
+  `RsvpStatusChange_changed`, the crew and walk-in flags and the time; two
+  indexes; no foreign keys), the functions `record_rsvp_status_change` and
+  `delete_rsvp_status_history`, the trigger `rsvp_status_history` on `RSVP`
+  and the cleanup triggers `rsvp_status_history_cleanup_event` on `Event`
+  and `rsvp_status_history_cleanup_instance` on `EventInstance`. No enum
+  changes, no existing row changes and no backfill: history starts at the
+  upgrade, and the Analytics tab says from when.
+- **Locks.** Creating the table and its indexes touches no existing table.
+  Each `CREATE TRIGGER` takes a SHARE ROW EXCLUSIVE lock on `RSVP`, `Event`
+  and `EventInstance` and holds it until the migration commits: reads go on,
+  but registrations, cancellations, check-ins and event edits wait. Nothing
+  is scanned, so the wait is the migration's own few milliseconds plus any
+  long transaction already holding those tables. **Run it outside
+  doors-open hours** and, as for every migration here, see the
+  [lock checklist](production-operations.md#lock-checklist-for-the-team-judging-and-large-event-migrations).
+- **Grants.** The trigger runs as the role that writes the registration. If
+  the runtime role is separate from the migration role and does not get
+  default privileges on new tables, grant it
+  `SELECT, INSERT, DELETE ON "RsvpStatusChange"`. Without the grant nothing
+  fails: the trigger logs `rsvp_status_history: change not recorded
+  (SQLSTATE 42501)` as a warning and the registration write goes ahead
+  unrecorded.
+- **Rollback.** Image-only rollback is safe: the previous release never
+  reads the table, and the trigger keeps recording its changes (with reason
+  `unknown`, since the old code names none). A full rollback deletes the
+  history only:
+
+  ```sql
+  DROP TRIGGER IF EXISTS "rsvp_status_history" ON "RSVP";
+  DROP TRIGGER IF EXISTS "rsvp_status_history_cleanup_event" ON "Event";
+  DROP TRIGGER IF EXISTS "rsvp_status_history_cleanup_instance" ON "EventInstance";
+  DROP FUNCTION IF EXISTS "record_rsvp_status_change"();
+  DROP FUNCTION IF EXISTS "delete_rsvp_status_history"();
+  DROP TABLE IF EXISTS "RsvpStatusChange";
+  DELETE FROM "_prisma_migrations" WHERE "migration_name" = '20270113000000_rsvp_status_changes';
+  ```
+
+  Drop the triggers first: a writer trigger without its table would only
+  log warnings, but there is no reason to leave it.
+- **Audit unchanged.** `AuditEvent` keeps its current rows: `RSVP_CANCELLED`
+  still has no event id, and the `DB_RSVP_*` fallback rows are still
+  written. The history is a separate read model, not an audit trail.
+
+### `20270113000100_broadcast_delivery_counts`
+
+- **What it adds.** Per-broadcast delivery counts ([Features](FEATURES.md),
+  "Email reach"): nullable `EventBroadcast.deliveredCount`, `failedCount`
+  and `skippedCount` with the CHECK `EventBroadcast_delivery_counts_shape`
+  (all three null or all three set, none negative). Existing broadcasts keep
+  NULL and show "Delivery not tracked"; broadcasts sent by the new release
+  start at 0. No enum changes and no existing row changes. The campaign tags
+  on broadcast links need no schema change (they reuse `EventTrafficSource`).
+- **Locks.** `ALTER TABLE "EventBroadcast"` takes a brief ACCESS EXCLUSIVE
+  lock on a small table written only when an organiser sends (no default, so
+  no rewrite). The CHECK is added `NOT VALID` and then validated under SHARE
+  UPDATE EXCLUSIVE, which does not block reads or writes; every existing row
+  is NULL. `npm run db:verify` checks the columns and that the CHECK is
+  validated.
+- **Rolling update.** While both releases run, a message the previous
+  release's worker finishes is not counted, so a broadcast sent during the
+  overlap can show fewer delivered than it had (its counts then add up to
+  less than its recipients; the Emails tab shows "sending" only for messages
+  still in the queue). Broadcasts the previous release creates have no counts.
+- **Rollback.** The previous release never selects the columns, so an
+  image-only rollback keeps working; messages it sends are simply not
+  counted, and its new broadcasts are untracked. To remove the columns:
+
+  ```sql
+  ALTER TABLE "EventBroadcast" DROP CONSTRAINT "EventBroadcast_delivery_counts_shape",
+    DROP COLUMN "deliveredCount", DROP COLUMN "failedCount", DROP COLUMN "skippedCount";
+  ```
+
 ### `20270113000200_form_analytics`
 
 - **What it adds.** Registration form counts ([Features](FEATURES.md),

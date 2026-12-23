@@ -7,9 +7,10 @@ import { MAX_SOURCES_PER_DAY, OTHER_SOURCE, parseSourceKey, sourceKey, type Traf
 /*
  * The scheduler side of page visit counting: once a minute (runOutboxScheduler)
  * the counters gathered since the last pass are added to EventPageDailyStat
- * and EventTrafficSource. Every replica may run it at once: taking an
- * event-day removes it from the store, so each count is added exactly once.
- * A failed write puts that event-day back for the next pass.
+ * and EventTrafficSource (event pages) and to EventGroupPageDailyStat and
+ * EventGroupTrafficSource (event group pages). Every replica may run it at
+ * once: taking an event-day or group-day removes it from the store, so each
+ * count is added exactly once. A failed write puts it back for the next pass.
  */
 
 const BATCH = 200;
@@ -19,7 +20,7 @@ const MAX_PAIRS_PER_PASS = 2_000;
 export type FlushResult = { eventDays: number; views: number; failed: number };
 
 /**
- * Sources beyond MAX_SOURCES_PER_DAY for one event-day are added to "other",
+ * Sources beyond MAX_SOURCES_PER_DAY for one event-day (or group-day) are added to "other",
  * so a stream of made-up utm values cannot grow the table without limit.
  */
 export function capSources(existing: ReadonlySet<string>, incoming: Map<string, { views: number; registrations: number }>) {
@@ -43,7 +44,12 @@ export function capSources(existing: ReadonlySet<string>, incoming: Map<string, 
 }
 
 async function writePair(pair: PendingPair) {
-  const { day, eventId, counts, visitors } = pair;
+  if (pair.kind === "group") return writeGroupPair(pair.day, pair.groupId, pair);
+  return writeEventPair(pair.day, pair.eventId, pair);
+}
+
+async function writeEventPair(day: string, eventId: string, pair: PendingPair) {
+  const { counts, visitors } = pair;
   await prisma.$transaction(async (tx) => {
     // WHERE EXISTS: an event deleted since the view simply loses its counts.
     if (counts.views || counts.mobile || counts.short || visitors) {
@@ -71,6 +77,41 @@ async function writePair(pair: PendingPair) {
         ON CONFLICT ("eventId", "day", "source", "medium", "campaign") DO UPDATE SET
           "views" = "EventTrafficSource"."views" + EXCLUDED."views",
           "registrations" = "EventTrafficSource"."registrations" + EXCLUDED."registrations"
+      `;
+    }
+  });
+}
+
+/** The same for an event group's page, into EventGroupPageDailyStat and EventGroupTrafficSource. */
+async function writeGroupPair(day: string, groupId: string, pair: PendingPair) {
+  const { counts, visitors } = pair;
+  await prisma.$transaction(async (tx) => {
+    // WHERE EXISTS: a group deleted since the view simply loses its counts.
+    if (counts.views || counts.mobile || counts.short || visitors) {
+      await tx.$executeRaw`
+        INSERT INTO "EventGroupPageDailyStat" ("groupId", "day", "views", "visitors", "mobileViews", "shortLinkVisits")
+        SELECT ${groupId}, CAST(${day} AS date), CAST(${counts.views} AS integer), CAST(${visitors} AS integer), CAST(${counts.mobile} AS integer), CAST(${counts.short} AS integer)
+        WHERE EXISTS (SELECT 1 FROM "EventGroup" WHERE "id" = ${groupId})
+        ON CONFLICT ("groupId", "day") DO UPDATE SET
+          "views" = "EventGroupPageDailyStat"."views" + EXCLUDED."views",
+          "visitors" = GREATEST("EventGroupPageDailyStat"."visitors", EXCLUDED."visitors"),
+          "mobileViews" = "EventGroupPageDailyStat"."mobileViews" + EXCLUDED."mobileViews",
+          "shortLinkVisits" = "EventGroupPageDailyStat"."shortLinkVisits" + EXCLUDED."shortLinkVisits"
+      `;
+    }
+    if (pair.sources.size === 0) return;
+    const existingRows = await tx.$queryRaw<Array<{ source: string; medium: string; campaign: string }>>`
+      SELECT "source", "medium", "campaign" FROM "EventGroupTrafficSource" WHERE "groupId" = ${groupId} AND "day" = CAST(${day} AS date)
+    `;
+    const existing = new Set(existingRows.map((row) => sourceKey(row)));
+    for (const entry of capSources(existing, pair.sources)) {
+      await tx.$executeRaw`
+        INSERT INTO "EventGroupTrafficSource" ("groupId", "day", "source", "medium", "campaign", "views", "registrations")
+        SELECT ${groupId}, CAST(${day} AS date), ${entry.source.source}, ${entry.source.medium}, ${entry.source.campaign}, CAST(${entry.views} AS integer), CAST(${entry.registrations} AS integer)
+        WHERE EXISTS (SELECT 1 FROM "EventGroup" WHERE "id" = ${groupId})
+        ON CONFLICT ("groupId", "day", "source", "medium", "campaign") DO UPDATE SET
+          "views" = "EventGroupTrafficSource"."views" + EXCLUDED."views",
+          "registrations" = "EventGroupTrafficSource"."registrations" + EXCLUDED."registrations"
       `;
     }
   });

@@ -5,8 +5,10 @@ import { expect, test, type Locator } from "@playwright/test";
 // Registering children on a group page (docs/EVENT_GROUPS.md, "Registering
 // children"). The page is form first: a compact header, then the form across
 // the main width with the group's events inside it as the choices. A parent
-// registers themself and two children (ages and the parent's phone, since the
-// group asks about minors); the second child picks a different activity.
+// registers themself and two children (ages, since the group asks about
+// minors; the parent's phone comes from their own answer, never asked twice);
+// children are asked only the questions marked "Also ask children"; the
+// second child picks a different activity.
 // Three passes appear, and "Print all passes" shows them. "Me and others" is
 // no longer offered.
 test.describe.configure({ mode: "serial", timeout: 180_000 });
@@ -49,7 +51,13 @@ test.beforeAll(async () => {
       maxChildrenPerRegistration: 3,
       collectMinorDetails: true,
       minorAgeLimit: 18,
-      fields: { create: { key: "badge", label: "Name on badge", type: RegistrationFieldType.TEXT, required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 1 } },
+      fields: {
+        create: [
+          { key: "badge", label: "Name on badge", type: RegistrationFieldType.TEXT, required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 1, settings: { askChildren: true } },
+          { key: "describes", label: "Which best describes you?", type: RegistrationFieldType.RADIO, options: ["Student", "Professional"], required: true, askPer: GroupQuestionScope.PERSON, sortOrder: 2 },
+          { key: "mobile", label: "Mobile number", type: RegistrationFieldType.PHONE, required: false, askPer: GroupQuestionScope.BOOKING, sortOrder: 3 },
+        ],
+      },
     },
   });
   groupId = group.id;
@@ -143,10 +151,13 @@ test("a parent registers themself and two children with different activities", a
   const withChildren = form.getByRole("checkbox", { name: /^I'm also registering my child/ });
   await hydrated(withChildren);
 
+  // Parents see that children can be added without opening the description.
+  await expect(form.getByText("You can register your own children in this form (up to 3).")).toBeVisible();
   const you = form.locator('[data-person="contact"]');
   await you.getByLabel("Name", { exact: true }).fill(contact.name);
   await you.getByLabel("Email", { exact: true }).fill(contact.email);
   await you.getByLabel("Name on badge").fill("Asha");
+  await you.getByRole("radio", { name: "Professional" }).check();
   await you.getByRole("radio", { name: "No" }).check();
   await you.getByRole("checkbox", { name: new RegExp(mainTitle) }).check();
   await you.getByRole("checkbox", { name: new RegExp(robotsTitle) }).check();
@@ -157,6 +168,8 @@ test("a parent registers themself and two children with different activities", a
   await first.getByLabel("Child's name").fill("Ben Parent");
   await first.getByLabel("Age").fill("9");
   await first.getByLabel("Name on badge").fill("Ben");
+  // An adults' question is not asked of children.
+  await expect(first.getByText("Which best describes you?")).toHaveCount(0);
   await expect(first.getByRole("checkbox", { name: `Same events as ${contact.name}` })).toBeChecked();
 
   await form.getByRole("button", { name: "Add another child" }).click();
@@ -169,10 +182,15 @@ test("a parent registers themself and two children with different activities", a
   await second.getByRole("checkbox", { name: new RegExp(robotsTitle) }).uncheck();
   await second.getByRole("checkbox", { name: new RegExp(paintingTitle) }).check();
 
-  await form.getByLabel("Your phone number", { exact: true }).fill("+44 7700 900123");
-  // Registering without the consent is stopped on the form.
+  // The parent's phone is their "Mobile number": no second phone box, and it's needed now.
+  await expect(form.getByLabel("Your phone number", { exact: true })).toHaveCount(0);
+  await expect(form.getByText("You're recorded as their parent or guardian.")).toBeVisible();
+  // Registering without the phone or the consent is stopped on the form.
   await form.getByRole("button", { name: "Register me and 2 children" }).click();
   await expect(form.getByText("Agree to registering your children before you register.")).toBeVisible();
+  await expect(you.getByText("Please enter a phone number.")).toBeVisible();
+  const mobile = you.getByLabel("Mobile number", { exact: true });
+  await mobile.pressSequentially("+44 7700 900123");
   await form.getByRole("checkbox", { name: /I am the parent or guardian/ }).check();
   await form.getByRole("button", { name: "Register me and 2 children" }).click();
   await expect(page.getByText("You're registered: 3 passes")).toBeVisible({ timeout: 60_000 });

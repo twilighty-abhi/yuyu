@@ -66,12 +66,16 @@ for (const viewport of [{ name: "phone", width: 390, height: 844, ip: "198.51.10
     await open.click();
     const dialog = page.getByRole("dialog", { name: `Register for ${onTitle}` });
     await expect(dialog).toBeVisible();
+    // A short note near the top, so parents see it even with the description folded.
+    await expect(dialog.getByText("You can register your own children in this form (up to 3).")).toBeVisible();
     await dialog.getByRole("textbox", { name: /^Name/ }).fill("Priya Parent");
     await dialog.getByRole("textbox", { name: /^Email/ }).fill(email);
     await dialog.getByRole("checkbox", { name: /^I'm also registering my child/ }).check();
     await dialog.getByLabel("Child 1's name").fill("Kiran Parent");
     await dialog.getByRole("button", { name: "Add another child" }).click();
     await dialog.getByLabel("Child 2's name").fill("Meera Parent");
+    // The parent is the guardian from the details already given: nothing is asked twice.
+    await expect(dialog.getByText("You're recorded as their parent or guardian.")).toBeVisible();
     // The consent is needed once, before registering.
     await dialog.getByRole("button", { name: "Register me and 2 children" }).click();
     await expect(dialog.getByText("Agree to registering your children before you register.")).toBeVisible();

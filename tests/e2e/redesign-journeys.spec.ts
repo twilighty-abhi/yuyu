@@ -110,6 +110,10 @@ async function register(context: BrowserContext, guest: { name: string; email: s
   await dialog.getByRole("textbox", { name: /^Name/ }).fill(guest.name);
   await dialog.getByRole("textbox", { name: /^Email/ }).fill(guest.email);
   await dialog.getByRole("button", { name: "Register", exact: true }).click();
+  // A guest's ticket is emailed, never shown: the dialog says where to look.
+  await expect(dialog.getByText("Check your email.", { exact: true })).toBeVisible();
+  await expect(dialog).toContainText(guest.email);
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await discardQueuedTestEmail();
   expect(errors).toEqual([]);
@@ -268,24 +272,22 @@ test("a guest registers through the event card and reaches their ticket", async 
 
   const context = await newContext(browser);
   const page = await register(context, firstGuest, "Register — it's free");
-  await expect(page.getByText("You're in", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "View your ticket" }).first().click();
-  await page.waitForURL(/\/ticket\//);
-  firstTicketPath = new URL(page.url()).pathname;
+  // The ticket link arrives by email; open the registration's ticket page.
+  const rsvp = await prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: firstGuest.email }, select: { checkInToken: true, status: true } });
+  expect(rsvp.status).toBe("CONFIRMED");
+  firstTicketPath = `/ticket/${rsvp.checkInToken}`;
+  await page.goto(firstTicketPath);
   await expect(page.getByRole("heading", { level: 1, name: eventTitle })).toBeVisible();
   await expect(page.getByText(new RegExp(`You.re in, ${firstGuest.name}`))).toBeVisible();
   await expect(page.getByRole("link", { name: "Event page" })).toBeVisible();
-  // A reload keeps the registered state from this browser's saved ticket.
   await page.goto(`/${orgSlug}/${eventSlug}`);
-  await expect(page.getByText("You're in", { exact: true })).toBeVisible();
   await expect(page.getByText("0 spots left")).toBeVisible();
   await context.close();
 });
 
 test("a full event offers its waitlist instead of a seat", async ({ browser }) => {
   const context = await newContext(browser);
-  const page = await register(context, secondGuest, "Join the waitlist");
-  await expect(page.getByText("On the waitlist", { exact: true })).toBeVisible();
+  await register(context, secondGuest, "Join the waitlist");
   const rsvp = await prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: secondGuest.email } });
   expect(rsvp.status).toBe("WAITLISTED");
   await context.close();

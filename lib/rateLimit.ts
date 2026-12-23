@@ -20,6 +20,7 @@ export type Bucket =
   | "groupBookingPlacesIp"
   | "passManageLinkIp"
   | "passManageLinkEmail"
+  | "registrationNotice"
   | "feedback"
   | "upload"
   | "invite"
@@ -92,6 +93,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Kept apart from `passwordReset` so neither can use up the other.
   passManageLinkIp: { max: 100, windowMs: 60 * 60_000 },
   passManageLinkEmail: { max: 5, windowMs: 60 * 60_000 },
+  // The guest form's repeat answer for an address that is already registered
+  // or belongs to an account (lib/rsvpCore.ts): at most one resent ticket or
+  // "sign in to register" email per address and event every 15 minutes. The
+  // on-screen answer is the same either way; extra emails are skipped silently.
+  registrationNotice: { max: 1, windowMs: 15 * 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.

@@ -317,9 +317,26 @@ The same body, service (`submitRsvpCore`) and IP/email limits as
 `POST /api/rsvp`: `{ "orgSlug", "eventSlug" | "eventInstanceId", "name", "guestEmail", "answers": { "<field key>": value } }`.
 With a valid bearer the signed-in flow applies (`guestEmail` is ignored and
 `name` is needed only if the account has none); otherwise the guest flow
-(`name` and `guestEmail` required; invite-only events refuse guests).
+(`name` and `guestEmail` required; invite-only events refuse guests, with the
+same `CONFLICT` "This event is not open for RSVP." as an unknown event, so the
+answer does not confirm that the event exists).
 Success: `{ "rsvpId", "status": "CONFIRMED|WAITLISTED|PENDING_APPROVAL", "ticketToken|null" }`,
 with `ticketToken` only when `CONFIRMED`.
+
+**Guests (no bearer), changed in the December 2026 security release:** the
+answer is always `{ "rsvpId": "", "status", "ticketToken": null }`, whatever
+the status. There is no registration id and no ticket in the response: the
+ticket (or the waitlist or approval notice) goes only to the email address.
+An address that is already registered for the event, or that belongs to an
+account, gets exactly the same answer (`status` is what a new registration
+would get), no second registration is made, and the address is emailed its
+existing ticket or a "sign in to register" notice (at most once per address
+and event every 15 minutes). A client must therefore not treat a guest's
+`status: "CONFIRMED"` as "you have a ticket": show a neutral "Check your email:
+we've sent the next step to <address>" and never store an empty `rsvpId`.
+Signed-in callers are unchanged: their own `rsvpId` and, when `CONFIRMED`,
+their ticket; one who is already registered (by account or by their
+account's email) gets `CONFLICT`.
 
 Team events ([Team registration](TEAMS.md)): the app cannot create or join a
 team yet, so this endpoint always registers solo. That works when the event
@@ -353,6 +370,11 @@ These keep their own response formats (not the mobile envelope):
 - `POST /api/feedback`.
 - `GET /api/feedback/certificate/:token` (certificate JPEG).
 - `POST /api/check-in/station` (cookie-based station proof; keep a per-station cookie jar).
+
+Send both POSTs with `Content-Type: application/json` and without an `Origin`
+header (native HTTP clients send none): anything else is answered `415`, and a
+foreign `Origin` `403`, both as `{ "ok": false, "error": string }`. Bodies over
+128 KiB (feedback) or 16 KiB (station) are answered `413`.
 
 ## Organiser (auth)
 

@@ -5,6 +5,8 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { readBoundedJson } from "@/lib/boundedBody";
+import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { attendanceStateOf, type AttendanceResponseValue } from "@/lib/attendanceCheck";
 import { getClientIpFromHeaders, checkRateLimitById, recordRateLimitHit, releaseRateLimitHit } from "@/lib/rateLimit";
 import { recordAuditEvent } from "@/lib/audit";
@@ -177,8 +179,14 @@ async function reportStationLocked(event: { id: string; organisationId: string; 
 }
 
 export async function POST(request: Request) {
+  // The station proof is a cookie: refuse requests another site started (lib/sameOriginGuard.ts).
+  const refused = refuseCrossSiteJsonMutation(request);
+  if (refused) return refused;
   let input: z.infer<typeof bodySchema>;
-  try { input = bodySchema.parse(await request.json()); } catch { return failure("Invalid request."); }
+  // 16 KiB: the largest valid request (a pasted 2,048-character ticket input) is far below it.
+  const body = await readBoundedJson(request, 16 * 1024);
+  if ("tooLarge" in body) return failure("Request is too large.", 413);
+  try { input = bodySchema.parse("value" in body ? body.value : undefined); } catch { return failure("Invalid request."); }
   const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
   const ip = getClientIpFromHeaders(request.headers);
   // No station: unknown event, station off, switched off automatically 7

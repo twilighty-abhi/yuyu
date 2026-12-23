@@ -126,8 +126,8 @@ type Registered = { rsvpId: string; ticketToken: string; email: string; status: 
 async function registerOk(event: Event, label: string, team?: TeamRegistrationIntent): Promise<Registered> {
   const { result, guestEmail } = await register(event, label, team);
   if (!result.ok || !result.data) throw new Error(`registration failed: ${result.ok ? "no data" : result.error}`);
-  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken } });
-  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken, email: guestEmail, status: rsvp.status, teamId: rsvp.teamId };
+  const rsvp = await prisma.rSVP.findUniqueOrThrow({ where: { checkInToken: result.data.ticketToken! } });
+  return { rsvpId: rsvp.id, ticketToken: result.data.ticketToken!, email: guestEmail, status: rsvp.status, teamId: rsvp.teamId };
 }
 
 async function createTeam(event: Event, name: string) {
@@ -379,7 +379,7 @@ describe.sequential("team registration integration", () => {
     await expectTeamInvariants(event);
   });
 
-  it("refuses rename, link resets, leadership transfer and matching for a declined team, but still allows removal and disbanding", async () => {
+  it("refuses rename, link resets, leadership transfer, matching, removal and disbanding for a declined team", async () => {
     const event = await createEvent({ privacyType: EventPrivacyType.APPROVAL_REQUIRED, soloPolicy: SoloPolicy.SOLO_WITH_MATCHING });
     const ctx = await organiser(event);
     const { team } = await createTeam(event, "Turned Down");
@@ -389,7 +389,7 @@ describe.sequential("team registration integration", () => {
     await expect(transitionTeamStatus(ctx, team.id, "reject")).resolves.toEqual({ ok: true, data: { status: RsvpStatus.REJECTED } });
     const before = await prisma.team.findUniqueOrThrow({ where: { id: team.id } });
 
-    const declined = { ok: false, error: "The organisers declined this team, so it can't be changed. You can still remove members or disband it." };
+    const declined = { ok: false, error: "The organisers declined this team, so it can't be changed." };
     await expect(renameTeam(auth, { name: "Renamed Anyway" })).resolves.toEqual(declined);
     await expect(regenerateJoinToken(auth)).resolves.toEqual(declined);
     await expect(regenerateManageToken(auth)).resolves.toEqual(declined);
@@ -402,10 +402,11 @@ describe.sequential("team registration integration", () => {
     await expect(resolveTeamByManageToken(await currentManageToken(team.id))).resolves.not.toBeNull();
     await expectTeamInvariants(event);
 
-    // Removing a member and disbanding (cancelling) stay available.
-    await expect(removeTeamMember(auth, third.rsvpId)).resolves.toEqual({ ok: true });
-    await expect(disbandTeam(auth)).resolves.toEqual({ ok: true, data: { cancelled: 2 } });
-    await expect(prisma.team.count({ where: { id: team.id } })).resolves.toBe(0);
+    // Removing a member or disbanding would delete the declined rows and free
+    // their keys to register again (audit Y-25): both are refused.
+    await expect(removeTeamMember(auth, third.rsvpId)).resolves.toEqual(declined);
+    await expect(disbandTeam(auth)).resolves.toEqual(declined);
+    await expect(prisma.rSVP.count({ where: { teamId: team.id, status: RsvpStatus.REJECTED } })).resolves.toBe(3);
   });
 
   it("accepting a seeker frees their solo unit and promotes the oldest waitlisted unit", async () => {

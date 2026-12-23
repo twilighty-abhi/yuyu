@@ -344,7 +344,12 @@ async function lockOpenGroupEvents(tx: Prisma.TransactionClient, groupId: string
   return events.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-type PlaceCounts = Map<string, { confirmed: number; confirmedWalkIns: number }>;
+/**
+ * `waiting`: someone is already on the waitlist of this limited event
+ * (organisers promote by hand after a delete or a capacity raise), so a new
+ * booking must not take a free place ahead of them (D5, as in lib/rsvpCore.ts).
+ */
+type PlaceCounts = Map<string, { confirmed: number; confirmedWalkIns: number; waiting: boolean }>;
 
 /**
  * Places taken at each locked event, counted once per event (two grouped
@@ -354,12 +359,15 @@ type PlaceCounts = Map<string, { confirmed: number; confirmedWalkIns: number }>;
  */
 async function countPlaces(tx: Prisma.TransactionClient, events: readonly LockedEvent[]): Promise<PlaceCounts> {
   const ids = events.map((event) => event.id);
-  const [confirmed, walkIns] = await Promise.all([
+  const limited = events.filter((event) => event.capacity != null).map((event) => event.id);
+  const [confirmed, walkIns, waiting] = await Promise.all([
     tx.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: ids }, status: RsvpStatus.CONFIRMED, ...takesCapacity }, _count: { _all: true } }),
     tx.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: ids }, status: RsvpStatus.CONFIRMED, isWalkIn: true }, _count: { _all: true } }),
+    limited.length ? tx.rSVP.groupBy({ by: ["eventId"], where: { eventId: { in: limited }, status: RsvpStatus.WAITLISTED, ...takesCapacity }, _count: { _all: true } }) : Promise.resolve([]),
   ]);
   const walkInCounts = new Map(walkIns.map((row) => [row.eventId, row._count._all]));
-  return new Map(ids.map((id) => [id, { confirmed: confirmed.find((row) => row.eventId === id)?._count._all ?? 0, confirmedWalkIns: walkInCounts.get(id) ?? 0 }]));
+  const waitingIds = new Set(waiting.map((row) => row.eventId));
+  return new Map(ids.map((id) => [id, { confirmed: confirmed.find((row) => row.eventId === id)?._count._all ?? 0, confirmedWalkIns: walkInCounts.get(id) ?? 0, waiting: waitingIds.has(id) }]));
 }
 
 /**
@@ -386,8 +394,9 @@ async function reservePassPlaces(
     for (const event of events) {
       if (heldKeys.has(`${pass.id}:${event.id}`)) continue;
       heldKeys.add(`${pass.id}:${event.id}`);
-      const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0 };
-      const full = onlineRegistrationFull(event, { confirmed: count.confirmed, confirmedOnline: count.confirmed - count.confirmedWalkIns });
+      const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0, waiting: false };
+      // A limited event with people already waiting has no place for a newcomer either.
+      const full = onlineRegistrationFull(event, { confirmed: count.confirmed, confirmedOnline: count.confirmed - count.confirmedWalkIns }) || count.waiting;
       // decideRsvpStatus with the place rule above: full means "no place left".
       const status = full ? RsvpStatus.WAITLISTED : decideRsvpStatus({ capacity: null, confirmedCount: count.confirmed, privacyType: event.privacyType });
       if (status === RsvpStatus.CONFIRMED) counts.set(event.id, { ...count, confirmed: count.confirmed + 1 });
@@ -416,9 +425,11 @@ function assertRoomForEveryone(events: readonly LockedEvent[], demand: ReadonlyM
   for (const event of events) {
     const wanted = demand.get(event.id) ?? 0;
     if (event.capacity == null || wanted <= 1) continue;
+    const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0, waiting: false };
+    // People already waiting: everyone in this booking joins the waitlist too.
+    if (count.waiting) continue;
     // Places this booking may take online: for "registration and walk-in"
     // events, the share not held for the door (lib/walkInRules.ts).
-    const count = counts.get(event.id) ?? { confirmed: 0, confirmedWalkIns: 0 };
     const left = onlinePlacesLeft(event, { confirmed: count.confirmed, confirmedOnline: count.confirmed - count.confirmedWalkIns })!;
     if (isShortOfPlaces(left, wanted)) throw new PassRefusal(shortOfPlacesMessage({ title: event.title, left, wanted }));
   }

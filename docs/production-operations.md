@@ -156,8 +156,8 @@ These notes apply when the running release predates the migrations above
 **Do not run the old and new release side by side.** The old release's
 outbox worker does not know the new email kinds (`team-created`,
 `team-member-added`, `submission-received`, `submission-link`,
-`results-published`, `attendance-check`, and the event-group
-`group-booking`; the full list is `OUTBOX_KINDS_ADDED_AFTER_1_0` in
+`results-published`, `attendance-check`, the event-group
+`group-booking`, and the guest form's `registration-sign-in`; the full list is `OUTBOX_KINDS_ADDED_AFTER_1_0` in
 `lib/outbox.ts`): if it claims one, it marks it
 `FAILED` with `PermanentOutboxError`. Cut over in one step: the
 [Docker guide](DEPLOYMENT_DOCKER.md) already stops the old container before
@@ -259,3 +259,14 @@ The backup fields do not run, retain, or restore backups. Keep those controls wi
 - Users can download their own data from `/account/registrations` (`GET /api/exports/account`, audited as `ACCOUNT_DATA_EXPORTED`). Fulfil other access, correction, and deletion requests through audited administrator workflows.
 - Purge expired verification tokens, old offline rosters, unused assets, and guest registration data according to the published retention policy.
 - Do not place passwords, reset tokens, ticket tokens, full registration answers, or email addresses in application logs or audit metadata.
+- One person holds one registration per event (account or guest email; docs/SECURITY.md). Registrations made before that check may still pair an account registration with a guest registration of the same email. To list them (read-only; resolve each with the organiser, for example by removing the guest row from Guests):
+
+  ```sql
+  SELECT r."eventId", r."eventInstanceId", p."email", count(*) AS registrations
+  FROM "RSVP" r
+  LEFT JOIN "User" u ON u."id" = r."userId"
+  CROSS JOIN LATERAL (SELECT lower(coalesce(u."email", r."guestEmail")) AS "email") p
+  WHERE r."passId" IS NULL AND p."email" IS NOT NULL
+  GROUP BY r."eventId", r."eventInstanceId", p."email"
+  HAVING count(*) > 1;
+  ```

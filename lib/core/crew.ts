@@ -5,7 +5,7 @@ import { EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { enqueueRsvpConfirmation } from "@/lib/outbox";
-import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
+import { hasPlainUploadPath, isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { rsvpWebhookSnapshot, rsvpWebhookSnapshotSelect } from "@/lib/teamUnits";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
@@ -100,7 +100,7 @@ function toOrganiserCrewMember(row: Prisma.EventCrewMemberGetPayload<{ select: t
     foodPreference: row.foodPreference,
     role: row.role,
     bio: row.bio,
-    photoUrl: row.photoUrl,
+    photoUrl: storedCrewPhoto(row.photoUrl),
     linkedinUrl: row.linkedinUrl,
     showOnPage: row.showOnPage,
     joinedViaLink: row.joinedViaLink,
@@ -139,12 +139,25 @@ export async function listCrewForOrganiser(ctx: OrganiserCrewContext): Promise<{
 export type PublicCrewMember = { id: string; name: string; role: string; bio: string; photoUrl: string | null; linkedinUrl: string | null };
 
 export async function listPublicCrew(eventId: string): Promise<PublicCrewMember[]> {
-  return prisma.eventCrewMember.findMany({
+  const rows = await prisma.eventCrewMember.findMany({
     where: { eventId, showOnPage: true },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     select: { id: true, name: true, role: true, bio: true, photoUrl: true, linkedinUrl: true },
     take: MAX_CREW_MEMBERS,
   });
+  return rows.map((row) => ({ ...row, photoUrl: storedCrewPhoto(row.photoUrl) }));
+}
+
+/**
+ * A stored crew photo URL only when it is still a plain upload delivery path.
+ * Rows saved before upload URLs were validated strictly (anyone with the crew
+ * join link could set one) may point elsewhere on this site; showing them as
+ * an image would make every viewer's browser request that URL. They read as
+ * "no photo" until `scripts/clear-invalid-upload-urls.mjs` clears them. Only
+ * the path is checked, so photos saved under an earlier domain still show.
+ */
+export function storedCrewPhoto(value: string | null): string | null {
+  return value && hasPlainUploadPath(value) ? value : null;
 }
 
 type EventForCrew = { id: string; organisationId: string; title: string; status: EventStatus; endDateTime: Date };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isOrganisationUploadUrl, isUploadedImageUrl, isUserUploadUrl, uploadKeyFromUrl } from "@/lib/uploadUrl";
+import { hasPlainUploadPath, isOrganisationUploadUrl, isUploadedImageUrl, isUserUploadUrl, uploadKeyFromUrl } from "@/lib/uploadUrl";
 
 const ORG = "clorg0000000000000000000";
 const KEY = `organisations/${ORG}/event-crew/3f2b8c1e-9a4d-4c7b-8e21-0d5f6a7b8c9d.webp`;
@@ -54,5 +54,30 @@ describe("upload URL validation", () => {
     vi.stubEnv("NEXT_PUBLIC_BASE_URL", "");
     expect(isUploadedImageUrl(`${BASE}/api/uploads/${KEY}`)).toBe(false);
     expect(isOrganisationUploadUrl(`https://evil.example/api/uploads/${KEY}`, ORG, "event-crew")).toBe(false);
+  });
+});
+
+describe("hasPlainUploadPath (stored values)", () => {
+  it("accepts an upload path under any origin, so a domain change keeps stored images", () => {
+    expect(hasPlainUploadPath(`/api/uploads/${KEY}`)).toBe(true);
+    expect(hasPlainUploadPath(`https://old-domain.example/api/uploads/${KEY}`)).toBe(true);
+    expect(hasPlainUploadPath(`http://localhost:3000/api/uploads/${KEY}`)).toBe(true);
+  });
+
+  it("refuses anything whose path is not a plain upload path", () => {
+    for (const value of [
+      "/api/uploads/x/../../exports/account",
+      "/api/uploads/x/%2e%2e/exports/account",
+      "/api/uploads/x\\..\\exports",
+      `/api/uploads/${KEY}?x=1`,
+      `/api/uploads/${KEY}#f`,
+      "/api/exports/account",
+      `//evil.example/api/uploads/${KEY}`,
+      `https://user@evil.example/api/uploads/${KEY}`,
+      `javascript:alert(1)//api/uploads/${KEY}`,
+      "",
+    ]) {
+      expect(hasPlainUploadPath(value), value).toBe(false);
+    }
   });
 });

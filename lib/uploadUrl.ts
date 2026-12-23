@@ -17,6 +17,21 @@ function uploadPath(value: string): string | null {
   return UPLOAD_PATH.test(path) ? path : null;
 }
 
+const ANY_ORIGIN = /^https?:\/\/[^/?#\\@]+(?=\/)/i;
+
+/**
+ * For showing a value already stored in the database: true when its path is a
+ * plain upload delivery path, whatever origin it was saved under, so a domain
+ * change does not hide stored images. Checked the same way as
+ * `scripts/clear-invalid-upload-urls.mjs`. New input goes through
+ * `isUploadedImageUrl` (current base URL only).
+ */
+export function hasPlainUploadPath(value: string): boolean {
+  if (value.startsWith("/")) return UPLOAD_PATH.test(value);
+  const origin = ANY_ORIGIN.exec(value);
+  return origin ? UPLOAD_PATH.test(value.slice(origin[0].length)) : false;
+}
+
 /** True only for application-controlled upload delivery URLs. */
 export function isUploadedImageUrl(value: string) {
   return uploadPath(value) !== null;

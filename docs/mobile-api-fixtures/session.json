@@ -12,6 +12,7 @@
       "imageUrl": "https://yuyu.example/api/uploads/users/cluser0000000000000000001/profile-images/avatar.webp",
       "emailVerified": true,
       "mfaEnabled": false
-    }
+    },
+    "deviceToken": "ykd_EXAMPLEdeviceTokenPayloadEXAMPLE.EXAMPLEsignatureEXAMPLE"
   }
 }

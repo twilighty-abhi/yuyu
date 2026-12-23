@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.5.0"
+  version: "1.6.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -41,6 +41,17 @@ info:
     different message is refused (`409 CONFLICT`). Without the header nothing
     changes, so earlier clients keep working unchanged.
 
+    1.6.0 adds an optional `deviceToken` to `Session` (sign-in, Google
+    sign-in and refresh) and an optional `X-Yuyu-Device-Token` request header
+    to `POST /api/mobile/v1/auth/login`. The token is proof that this app has
+    signed in to this account before: sent back on a later password sign-in
+    to the same account, it exempts that attempt from the account-wide
+    sign-in limit only (the per-address limits still apply), so attempts from
+    many other addresses cannot pause the owner's sign-in in the app. It
+    grants no access on its own. Without the header nothing changes, and a
+    server before 1.6.0 ignores it, so earlier clients and servers keep
+    working unchanged.
+
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
 servers:
@@ -69,7 +80,20 @@ paths:
     post:
       tags: [Auth]
       summary: Sign in with email and password
+      description: |
+        Contract 1.6.0: send the `deviceToken` from this account's most
+        recent `Session` in the `X-Yuyu-Device-Token` header. A token that is
+        genuine, unexpired, issued for this email and still current (no
+        password change, reset, MFA change or "sign out everywhere" since)
+        exempts the attempt from the account-wide sign-in limit; anything else
+        is ignored. It never changes the credential checks.
       security: []
+      parameters:
+        - name: X-Yuyu-Device-Token
+          in: header
+          required: false
+          description: The `deviceToken` from this account's latest `Session`. Never log it.
+          schema: { type: string, maxLength: 512 }
       requestBody:
         required: true
         content:
@@ -1186,6 +1210,14 @@ components:
         refreshToken: { type: string }
         refreshTokenExpiresAt: { $ref: "#/components/schemas/DateTime" }
         user: { $ref: "#/components/schemas/User" }
+        deviceToken:
+          type: string
+          description: |
+            Contract 1.6.0, opaque (prefix `ykd_`). Store it securely per
+            account, replace it whenever a new one arrives, send it in the
+            `X-Yuyu-Device-Token` header of password sign-in to the same
+            account, and delete it when the account is removed from the app.
+            Absent from servers before 1.6.0. Never log it.
 
     AuthConfig:
       type: object

@@ -116,7 +116,9 @@ both are stored only for support and audit.
 `totp` is optional and accepts an authenticator code or a recovery code. Uses
 the same verifier as web sign-in (`lib/credentialsAuth.ts`): per-email and
 per-IP limits, equal-work bcrypt comparison, inbox verification and MFA.
-Errors: `INVALID_REQUEST` with "Email or password is incorrect." for any bad
+An optional `X-Yuyu-Device-Token` header (contract 1.6.0) carries the
+`deviceToken` from this account's latest `Session`; see "Known-device token"
+below. Errors: `INVALID_REQUEST` with "Email or password is incorrect." for any bad
 credential or malformed body, `MFA_REQUIRED` only after a correct password,
 `EMAIL_VERIFICATION_REQUIRED` for an unverified password account,
 `RATE_LIMITED`.
@@ -127,9 +129,35 @@ Success → `Session`:
 {
   "accessToken": "yma_…", "accessTokenExpiresAt": "…",
   "refreshToken": "ymr_…", "refreshTokenExpiresAt": "…",
-  "user": { "id": "…", "name": "…|null", "email": "…|null", "imageUrl": "…|null", "emailVerified": true, "mfaEnabled": false }
+  "user": { "id": "…", "name": "…|null", "email": "…|null", "imageUrl": "…|null", "emailVerified": true, "mfaEnabled": false },
+  "deviceToken": "ykd_…"
 }
 ```
+
+#### Known-device token (contract 1.6.0)
+
+Password sign-in is limited per client address, per account and address, and
+per account across all addresses (600 an hour; `docs/SECURITY.md`, "Abuse
+protection"). Browsers that signed in before skip the account-wide limit with
+a known-device cookie; the apps do the same with `deviceToken`:
+
+- Every `Session` (sign-in, Google sign-in, refresh) carries a fresh
+  `deviceToken` (`ykd_…`, opaque, 180 days). It names the account, its user id
+  and its current `sessionVersion`, signed by the server.
+- Store it in the app's encrypted storage, one per account; replace it
+  whenever a new one arrives; keep it across sign-out (it is what lets that
+  person back in while the account is under attack); delete it when the
+  account is removed from the app.
+- On `POST /auth/login`, send the stored token for the email being signed in
+  as `X-Yuyu-Device-Token`. If it is genuine, unexpired, for that email, and
+  the `sessionVersion` is still current, the attempt skips only the
+  account-wide key; the per-address keys and every credential check still
+  apply. A password change, password reset, MFA change or "sign out
+  everywhere" retires all earlier tokens. An invalid token is ignored, never
+  an error.
+- It grants no access on its own. Never log it. It is a header rather than a
+  body field so that a server before 1.6.0 ignores it instead of refusing an
+  unknown field.
 
 ### `POST /auth/google`
 
@@ -157,7 +185,7 @@ account instead).
 ### `POST /auth/refresh`
 
 `{ "refreshToken": "ymr_…" }` → `Session` with new access **and** refresh
-tokens. `UNAUTHENTICATED` for unknown, expired, revoked, reused or
+tokens (and a fresh `deviceToken`). `UNAUTHENTICATED` for unknown, expired, revoked, reused or
 version-stale tokens (indistinguishable). Rate limited per IP.
 
 ### `POST /auth/logout` (auth)

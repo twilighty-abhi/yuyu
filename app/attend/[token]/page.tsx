@@ -45,7 +45,7 @@ export default async function AttendPage({ params, searchParams }: Props) {
     <div style={accentStyle(view.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[560px] flex-col gap-5 py-2 sm:py-6">
       <header className="flex flex-col gap-1.5">
         <p className="text-overline text-ink-muted">{view.organisationName}</p>
-        <h1 className="text-h1 break-words text-ink">Are you still coming to {view.eventTitle}?</h1>
+        <h1 className="text-h1 wrap-anywhere text-ink">Are you still coming to {view.eventTitle}?</h1>
         <p className="text-body-ui text-ink-secondary">
           The organisers are checking who is still coming so they can plan. It only takes a moment.
         </p>
@@ -55,12 +55,12 @@ export default async function AttendPage({ params, searchParams }: Props) {
         <dl className="grid gap-3">
           <div>
             <dt className="text-overline text-ink-muted">When</dt>
-            <dd className="break-words text-[15px] font-bold text-ink">{when}</dd>
+            <dd className="wrap-anywhere text-[15px] font-bold text-ink">{when}</dd>
           </div>
           {where ? (
             <div>
               <dt className="text-overline text-ink-muted">Where</dt>
-              <dd className="break-words text-[15px] font-bold text-ink">{where}</dd>
+              <dd className="wrap-anywhere text-[15px] font-bold text-ink">{where}</dd>
             </div>
           ) : null}
         </dl>

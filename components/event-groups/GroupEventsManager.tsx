@@ -70,7 +70,7 @@ export function GroupEventsManager(props: { organisationSlug: string; groupId: s
   return (
     <Card as="section" padding="lg" aria-labelledby="group-events-title" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-64">
           <h2 id="group-events-title" className="text-h4 text-ink">Events</h2>
           <p className="mt-0.5 text-body-ui text-ink-muted">
             Each event keeps its own places, waitlist, guest list and check-in. {GROUP_ROLE_LABELS.MAIN_ENTRY}: {GROUP_ROLE_DESCRIPTIONS.MAIN_ENTRY.toLowerCase()}. {GROUP_ROLE_LABELS.ACTIVITY}: {GROUP_ROLE_DESCRIPTIONS.ACTIVITY.toLowerCase()}.
@@ -88,7 +88,7 @@ export function GroupEventsManager(props: { organisationSlug: string; groupId: s
           {events.map((event) => (
             <li key={event.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:gap-3">
               <div className="min-w-0 flex-1">
-                <Link href={`${base}/event/${event.id}`} className="font-semibold text-ink underline-offset-4 hover:underline">
+                <Link href={`${base}/event/${event.id}`} className="font-semibold text-ink wrap-anywhere underline-offset-4 hover:underline">
                   {event.title}
                 </Link>
                 <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-ink-muted">

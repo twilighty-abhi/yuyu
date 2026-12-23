@@ -240,7 +240,7 @@ export function HomePage({ getStartedHref }: { getStartedHref: string }) {
           </div>
           <div aria-hidden className="mx-auto flex w-full max-w-[552px] flex-col gap-3.5 rounded-[28px] bg-muted p-5 lg:mx-0 lg:justify-self-end">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="min-w-0 flex-1 text-label text-ink">Demo Summit · Station 1</span>
+              <span className="min-w-0 flex-[1_1_12rem] text-label text-ink">Demo Summit · Station 1</span>
               <span className="text-body-ui text-ink-secondary">58 / 60 checked in</span>
               <span className="rounded-full bg-warning-bg px-[11px] py-1 text-[13px] font-bold leading-[1.4] text-warning-fg">Offline · syncs later</span>
             </div>

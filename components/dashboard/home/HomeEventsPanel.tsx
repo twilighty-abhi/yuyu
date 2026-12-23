@@ -34,7 +34,7 @@ function EventRow({ row }: { row: HomeEventRowView }) {
     <>
       <DateBlock month={row.month} day={row.day} size="sm" series={row.isSeries} tone={row.isDraft ? "draft" : "accent"} color={row.isDraft ? undefined : row.accent} />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-base font-bold text-ink">{row.title}</span>
+        <span className="truncate text-base font-bold text-ink" title={row.title}>{row.title}</span>
         <span className="truncate text-caption text-ink-muted">
           {row.meta}
           {row.organisationName ? ` · ${row.organisationName}` : ""}

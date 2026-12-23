@@ -5,7 +5,7 @@ import { cn } from "@/lib/cn";
 export function Table({ className, children, label, ...props }: HTMLAttributes<HTMLTableElement> & { label?: string }) {
   return (
     <div className="relative w-full overflow-x-auto rounded-lg border border-line bg-canvas" role="region" aria-label={label} tabIndex={label ? 0 : undefined}>
-      <table className={cn("w-full border-collapse text-left text-body-ui", className)} {...props}>
+      <table className={cn("w-full border-collapse text-left text-body-ui wrap-break-word", className)} {...props}>
         {children}
       </table>
     </div>

@@ -29,7 +29,7 @@ export default async function JoinEventCollaboratorPage({ params }: { params: Pr
   return (
     <div className="mx-auto flex w-full max-w-[440px] flex-col gap-4 rounded-2xl border border-line bg-canvas p-6 shadow-raised sm:p-8">
       <p className="text-sm text-ink-muted">Co-organiser invitation</p>
-      <h1 className="text-h1 break-words text-ink">{invite.event?.title ?? invite.series?.title ?? "this event"}</h1>
+      <h1 className="text-h1 wrap-anywhere text-ink">{invite.event?.title ?? invite.series?.title ?? "this event"}</h1>
       <p className="rounded-lg bg-muted px-4 py-3 text-body-ui text-ink-secondary">Accept the invitation to help manage <strong className="font-semibold text-ink">{invite.event?.title ?? invite.series?.title ?? "this event"}</strong>.</p>
       <div className="w-full [&>div]:items-stretch [&_button]:w-full">
         <AcceptInviteButton kind="collaborator" token={token} />

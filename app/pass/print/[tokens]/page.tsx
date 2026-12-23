@@ -30,7 +30,7 @@ export default async function PrintPassesPage({ params }: Props) {
   const group = passes[0]!.group;
 
   return (
-    <main id="main-content" tabIndex={-1} className="mx-auto flex w-full max-w-[640px] flex-col gap-6 px-4 py-8 focus:outline-none print:p-0">
+    <main id="main-content" tabIndex={-1} className="mx-auto flex w-full max-w-[640px] flex-col gap-6 px-4 py-8 wrap-anywhere focus:outline-none print:p-0">
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-display-m text-ink">Print passes</h1>
@@ -48,7 +48,7 @@ export default async function PrintPassesPage({ params }: Props) {
         >
           <div className="flex flex-col gap-1 border-b border-line px-6 pb-4 pt-6">
             <p className="text-label text-ink-muted">{pass.group.organisationName}</p>
-            <h2 className="text-display-m break-words text-ink">{pass.name}</h2>
+            <h2 className="text-display-m wrap-anywhere text-ink">{pass.name}</h2>
             <p className="text-body-ui text-ink-secondary">{pass.group.title}</p>
           </div>
           <TicketQrPanel token={pass.scanCode} caption="Show this code at each event. It checks this person in to that event only." />

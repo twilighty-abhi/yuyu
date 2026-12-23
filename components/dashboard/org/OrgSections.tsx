@@ -45,10 +45,10 @@ export function OrgBanner({
       <div className="flex flex-col gap-5 px-5 pb-6 sm:px-7 lg:flex-row lg:items-end">
         <OrgLogo name={organisation.name} src={organisation.logoUrl} size="xl" className="-mt-12 border-4 border-canvas" />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5 lg:pt-5">
-          <h1 className="text-h1 text-ink">{organisation.name}</h1>
-          {organisation.description.trim() ? <p className="line-clamp-2 max-w-[680px] text-body-ui text-ink-secondary">{organisation.description}</p> : null}
+          <h1 className="text-h1 text-ink wrap-anywhere">{organisation.name}</h1>
+          {organisation.description.trim() ? <p className="line-clamp-2 max-w-[680px] text-body-ui text-ink-secondary wrap-anywhere">{organisation.description}</p> : null}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-caption text-ink-muted">
-            <span className="rounded-full bg-muted px-2.5 py-0.5 font-mono text-[13px] text-ink-secondary">/{organisation.slug}</span>
+            <span className="max-w-full rounded-full bg-muted px-2.5 py-0.5 font-mono text-[13px] text-ink-secondary wrap-anywhere">/{organisation.slug}</span>
             <CopyOrganisationUrl slug={organisation.slug} />
             <Link href={`/${organisation.slug}`} className="inline-flex items-center gap-1 font-semibold text-ink-secondary underline-offset-4 hover:text-ink hover:underline">
               Public page
@@ -134,7 +134,7 @@ function OrgEventRowItem({ row, now }: { row: OrgEventRow; now: Date }) {
     <>
       <DateBlock month={month} day={day} size="sm" tone={row.isDraft ? "draft" : "accent"} color={row.isDraft ? undefined : row.accent} />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="truncate text-base font-bold text-ink underline-offset-4 group-hover:underline">{row.title}</span>
+        <span className="truncate text-base font-bold text-ink underline-offset-4 group-hover:underline" title={row.title}>{row.title}</span>
         <span className="truncate text-caption text-ink-muted">{row.isDraft ? `Draft · ${when}` : `${when} · ${row.meta}`}</span>
         <span className="flex flex-wrap gap-1.5">
           <Chip size="sm">{row.privacy}</Chip>

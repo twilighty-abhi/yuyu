@@ -316,7 +316,7 @@ export function TeamManager(props: TeamManagerProps) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-overline text-ink-muted">Your team</p>
-            <h1 className="break-words font-display text-[30px] font-extrabold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">{team.name}</h1>
+            <h1 className="wrap-anywhere font-display text-[30px] font-extrabold leading-tight tracking-[-0.02em] text-ink sm:text-[38px]">{team.name}</h1>
             <p className="mt-1 text-body-ui text-ink-muted">{event.whenLabel}</p>
           </div>
           {/* A declined team can only be viewed, trimmed or disbanded; the cores refuse the rest too. */}
@@ -416,7 +416,7 @@ export function TeamManager(props: TeamManagerProps) {
           {canAdd ? (
             <form onSubmit={submitMember} className="mt-3 flex flex-col gap-3.5" noValidate>
               <p className="text-caption text-ink-muted">We&apos;ll email them their own ticket. They don&apos;t need to fill in the registration form.</p>
-              <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <Field label="Name" error={memberErrors.name?.[0]}>
                   <Input value={memberName} onChange={(e) => setMemberName(e.target.value)} autoComplete="off" maxLength={200} required />
                 </Field>
@@ -637,7 +637,7 @@ function PersonSummary({ name, headline, skills }: { name: string; headline: str
       <Avatar name={name} size="sm" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-label text-ink">{name}</p>
-        {headline ? <p className="break-words text-sm text-ink-secondary">{headline}</p> : null}
+        {headline ? <p className="wrap-anywhere text-sm text-ink-secondary">{headline}</p> : null}
         {skills.length ? (
           <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Skills">
             {skills.map((skill) => (

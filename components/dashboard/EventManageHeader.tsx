@@ -66,8 +66,8 @@ export function EventManageHeader({
                 <Chip size="sm">{privacyLabels[event.privacyType] ?? event.privacyType}</Chip>
                 <Chip size="sm" tone="accent">{relative}</Chip>
               </span>
-              <h1 className="break-words font-display text-[28px] font-extrabold leading-[1.1] tracking-[-0.02em] text-ink sm:text-[32px]">{event.title}</h1>
-              <p className="text-body-ui text-ink-secondary">
+              <h1 className="wrap-anywhere font-display text-[28px] font-extrabold leading-[1.1] tracking-[-0.02em] text-ink sm:text-[32px]">{event.title}</h1>
+              <p className="line-clamp-3 text-body-ui text-ink-secondary wrap-anywhere" title={where ? `${when} · ${where}` : undefined}>
                 {when}
                 {where ? ` · ${where}` : ""}
               </p>
@@ -81,7 +81,7 @@ export function EventManageHeader({
               <div key={stat.label} className={cn("flex min-w-0 flex-col gap-1 px-5 py-3", index % 2 === 1 && "border-l border-line", index >= 2 && "border-t border-line sm:border-t-0", index === 2 && "sm:border-l")}>
                 <dt className="text-caption text-ink-muted">{stat.label}</dt>
                 <dd className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-display text-[22px] font-extrabold leading-tight text-ink">{stat.value}</span>
+                  <span className="min-w-0 font-display text-[22px] font-extrabold leading-tight text-ink wrap-anywhere">{stat.value}</span>
                   {stat.meter ? (
                     <DotMeter
                       filled={meterDots(stat.meter.filled, stat.meter.total, 10)}

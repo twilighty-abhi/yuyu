@@ -438,7 +438,7 @@ export function GroupRegistrationForm(props: {
         <ul className="flex flex-col gap-2" aria-label="Passes in this registration">
           {booked.passes.map((pass) => (
             <li key={pass.viewToken} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-canvas p-3">
-              <span className="min-w-0 break-words font-semibold text-ink">{pass.name}</span>
+              <span className="min-w-0 wrap-anywhere font-semibold text-ink">{pass.name}</span>
               <Link href={passViewPath(pass.viewToken)} className="shrink-0 text-sm font-semibold underline underline-offset-4">
                 Open pass<span className="sr-only"> for {pass.name}</span>
               </Link>

@@ -170,7 +170,7 @@ export function TeamRegistrationFields({ controller }: { controller: TeamRegistr
         </span>
         <div className="min-w-0">
           <p className="text-caption text-ink-muted">You’re joining</p>
-          <p className="break-words text-[17px] font-bold leading-tight text-ink">{team.name}</p>
+          <p className="wrap-anywhere text-[17px] font-bold leading-tight text-ink">{team.name}</p>
           <p className="mt-0.5 text-caption text-ink-muted">
             {team.maxSize != null ? `${team.size} of ${team.maxSize} members` : `${team.size} ${team.size === 1 ? "member" : "members"}`}
           </p>

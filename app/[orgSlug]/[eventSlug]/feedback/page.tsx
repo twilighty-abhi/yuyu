@@ -29,7 +29,7 @@ export default async function FeedbackPage({ params, searchParams }: Props) {
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[592px] flex-col gap-6 py-2 sm:py-6">
       <header className="flex flex-col gap-2">
         <p className="text-sm font-bold text-accent-text">{event.title} · {formatDayShort(event.startDateTime, event.timezone)}</p>
-        <h1 className="text-display-m break-words text-ink">{event.feedbackForm.title}</h1>
+        <h1 className="text-display-m wrap-anywhere text-ink">{event.feedbackForm.title}</h1>
       </header>
       <div className="rounded-xl border border-line bg-canvas p-5 shadow-raised sm:p-7">
         <PublicFeedbackForm

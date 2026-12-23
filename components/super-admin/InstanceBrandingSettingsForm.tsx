@@ -94,7 +94,7 @@ export function InstanceBrandingSettingsForm({ initial, logoSrc }: { initial: In
                   accept="image/png,image/jpeg,image/webp"
                   aria-label="Choose a logo image"
                   onChange={(event) => setFileChosen(Boolean(event.target.files?.length))}
-                  className="text-body-ui text-ink-secondary file:mr-3 file:rounded-full file:border file:border-line file:bg-canvas file:px-3 file:py-1.5 file:text-label file:text-ink"
+                  className="min-w-0 max-w-full text-body-ui text-ink-secondary file:mr-3 file:rounded-full file:border file:border-line file:bg-canvas file:px-3 file:py-1.5 file:text-label file:text-ink"
                 />
                 <Button type="button" onClick={upload} loading={logoPending} disabled={!fileChosen || pending}>Upload logo</Button>
                 {logoSrc ? <Button type="button" variant="quiet" onClick={removeLogo} disabled={logoPending || pending}>Remove logo</Button> : null}

@@ -172,7 +172,7 @@ export function ManageCheckInListsDialog({ organisationSlug, eventId, lists, tri
               <ul aria-label="Archived lists" className="flex flex-col divide-y divide-line rounded-lg border border-line px-3">
                 {archived.map((list) => (
                   <li key={list.id} className="flex items-center justify-between gap-3 py-2">
-                    <span className="min-w-0 truncate text-sm text-ink-secondary">{list.name}</span>
+                    <span className="min-w-0 truncate text-sm text-ink-secondary" title={list.name}>{list.name}</span>
                     <Button size="sm" variant="quiet" startIcon={<RotateCcw />} onClick={() => run(() => updateCheckInList({ ...target, listId: list.id, archived: false }), `Restored ${list.name}.`)} disabled={pending}>
                       Restore
                     </Button>

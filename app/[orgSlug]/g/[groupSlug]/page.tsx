@@ -93,7 +93,7 @@ export default async function EventGroupPage({ params }: Props) {
         ) : null}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <p className="truncate text-caption text-ink-muted">{group.organisationName}</p>
-          <h1 className="text-h2 min-w-0 break-words text-accent-text">{group.title}</h1>
+          <h1 className="text-h2 min-w-0 wrap-anywhere text-accent-text">{group.title}</h1>
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-ui text-ink">
             <span className="flex min-w-0 items-center gap-1.5">
               <CalendarDays aria-hidden className="size-4 shrink-0 text-ink-muted" />

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { ATTENDEE_ATTENDANCE_FILTERS, ATTENDEE_KIND_FILTERS, ATTENDEE_STATUS_FILTERS, ATTENDEE_TEAM_FILTERS, GROUP_ANSWER_PATTERN } from "@/lib/attendeeListQuery";
 import { ORGANISER_TEAM_FILTERS } from "@/lib/organiserTeamFilters";
 import { RESULTS_SCORE_FILTERS, SUBMISSION_VIEW_FILTERS } from "@/lib/judgingOrganiserPaging";

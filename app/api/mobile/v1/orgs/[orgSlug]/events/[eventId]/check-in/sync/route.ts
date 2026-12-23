@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 import { syncOfflineCheckInsForUser } from "@/lib/core/checkin";
 import { eventRoute } from "@/lib/mobile/eventRoute";
 import { mobileActionError, mobileError, mobileOk, parseJsonBody } from "@/lib/mobile/http";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 export const slugParam = z.string().trim().min(1).max(160);
 export const idParam = z.string().trim().min(1).max(128);

@@ -10,8 +10,18 @@ import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { getPublicUrl, uploadFile } from "@/lib/storage";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "./org";
+import { flattenZodErrors } from "./utils";
+import { uploadTargetSchema } from "@/lib/validators";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** The upload's organisation slug and event id, or a validation failure. */
+function uploadTarget(formData: FormData) {
+  return uploadTargetSchema.safeParse({
+    organisationSlug: formData.get("organisationSlug") ?? "",
+    eventId: formData.get("eventId") ?? "",
+  });
+}
 
 async function imageFile(formData: FormData) {
   const file = formData.get("file");
@@ -34,7 +44,9 @@ export async function uploadOrganisationLogo(
   if (!session?.user?.id) return { ok: false, error: "You must be signed in." };
   if (await isActionRateLimited("upload", session.user.id))
     return { ok: false, error: "Too many uploads. Please try again later." };
-  const slug = String(formData.get("organisationSlug") ?? "").trim();
+  const target = uploadTarget(formData);
+  if (!target.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(target.error) };
+  const slug = target.data.organisationSlug;
   const org = slug
     ? await prisma.organisation.findUnique({
         where: { slug },
@@ -76,10 +88,9 @@ export async function uploadEventPageLogo(
   if (!session?.user?.id) return { ok: false, error: "You must be signed in." };
   if (await isActionRateLimited("upload", session.user.id))
     return { ok: false, error: "Too many uploads. Please try again later." };
-  const organisationSlug = String(
-    formData.get("organisationSlug") ?? "",
-  ).trim();
-  const eventId = String(formData.get("eventId") ?? "").trim();
+  const target = uploadTarget(formData);
+  if (!target.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(target.error) };
+  const { organisationSlug, eventId } = target.data;
   const org = organisationSlug
     ? await prisma.organisation.findUnique({
         where: { slug: organisationSlug },

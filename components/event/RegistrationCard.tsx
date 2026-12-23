@@ -13,6 +13,7 @@ import { Callout, Chip, OrgLogo, ProgressBar } from "@/components/ui/display";
 import { Dialog, DialogBody, DialogContent, DialogHeader } from "@/components/ui/dialog";
 import { accentStyle } from "@/lib/theme/accent";
 import { registrationActionLabel } from "@/lib/registrationLabel";
+import { useRegistrationDialog } from "@/components/event/useRegistrationDialog";
 
 type RegistrationState = {
   cancelled: boolean;
@@ -91,7 +92,9 @@ export function RegistrationCard(props: {
   const storageKey = eventInstanceId ? `yuyu:rsvp:${orgSlug}:i:${eventInstanceId}` : `yuyu:rsvp:${orgSlug}:e:${eventSlug ?? ""}`;
   const router = useRouter();
   const [saved, setSaved] = useSavedRsvp(storageKey);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  // The dialog keeps the variant it opened with: the refresh after a save
+  // must not turn a guest's confirmation into the waitlist dialog.
+  const dialog = useRegistrationDialog(state.full);
   const [shared, setShared] = useState(false);
   const [cardVisible, setCardVisible] = useState(true);
   const cardRef = useRef<HTMLElement | null>(null);
@@ -123,7 +126,7 @@ export function RegistrationCard(props: {
       <Link href={`/ticket/${saved.token}`}>{savedLabel.action}</Link>
     </Button>
   ) : state.open ? (
-    <Button variant="accent" size="lg" fullWidth onClick={() => setDialogOpen(true)}>
+    <Button variant="accent" size="lg" fullWidth onClick={dialog.openDialog}>
       {registerLabel}
     </Button>
   ) : groupEntry ? (
@@ -182,13 +185,13 @@ export function RegistrationCard(props: {
         </div>
       ) : null}
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialog.open} onOpenChange={dialog.setOpen}>
         <DialogContent size="md" style={accentStyle(accentColor)} className="yy-accent-scope">
           <DialogHeader
-            title={state.full ? `Join the waitlist for ${eventTitle}` : `Register for ${eventTitle}`}
+            title={dialog.full ? `Join the waitlist for ${eventTitle}` : `Register for ${eventTitle}`}
             description={
               // A full event takes waitlist sign-ups: no ticket until a place opens.
-              state.full
+              dialog.full
                 ? "This event is full. Join the waitlist and we'll email you if a place opens up."
                 : team
                 ? team.soloPolicy === "TEAMS_ONLY"
@@ -211,9 +214,10 @@ export function RegistrationCard(props: {
                 // link is on its way by email), and so does a guest, whose
                 // ticket is emailed rather than shown, so that dialog stays
                 // open. Otherwise close it and let the card switch to the ticket link.
-                if (teamMode !== "create" && ticketToken) setDialogOpen(false);
+                if (teamMode !== "create" && ticketToken) dialog.setOpen(false);
                 // `/api/rsvp` revalidates this page; refresh so the going/places
-                // count updates now. Client state (an open dialog) is kept.
+                // count updates now. Client state (an open dialog, its variant
+                // and the form's confirmation) is kept.
                 router.refresh();
               }}
             />

@@ -2,7 +2,7 @@ import "server-only";
 
 import { EventStatus, OutboxStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { sendApprovalNotification, sendAttendanceCheckEmail, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
+import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
@@ -254,6 +254,17 @@ export async function enqueueEventBroadcastRecipients(client: OutboxClient, reci
   return client.outboxMessage.createMany({
     data: recipients.map((payload) => ({ kind: "event-broadcast", payload: payload as Prisma.InputJsonValue, organisationId })),
   });
+}
+
+/**
+ * An organiser's test of an email template (docs/EMAIL_TEMPLATES.md): the
+ * message rendered with sample values when it was asked for, sent only to the
+ * organiser's own verified address. Sample values carry no capability.
+ */
+export type EmailTemplateTestPayload = { to: string; subject: string; html: string; text: string };
+
+export async function enqueueEmailTemplateTest(client: OutboxClient, organisationId: string, payload: EmailTemplateTestPayload) {
+  return client.outboxMessage.create({ data: { kind: "email-template-test", payload: payload as Prisma.InputJsonValue, organisationId } });
 }
 
 export async function enqueueEventBroadcastTest(client: OutboxClient, payload: EventBroadcastTestPayload) {
@@ -691,6 +702,13 @@ function asEventBroadcastTestPayload(value: Prisma.JsonValue): EventBroadcastTes
   return payload as EventBroadcastTestPayload;
 }
 
+function asEmailTemplateTestPayload(value: Prisma.JsonValue): EmailTemplateTestPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (!isEmail(payload.to) || !isBoundedString(payload.subject, 260) || !isBoundedString(payload.html, 400_000) || !isBoundedString(payload.text, 400_000)) return null;
+  return payload as EmailTemplateTestPayload;
+}
+
 const broadcastEventSelect = {
   title: true,
   slug: true,
@@ -807,7 +825,7 @@ async function dueMessages(take: number) {
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -900,7 +918,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const { children: _childTokens, ...ticket } = payload;
         void _childTokens;
         // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
-        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, ...(children.length > 0 ? { children } : {}) });
+        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, organisationId: message.organisationId, ...(children.length > 0 ? { children } : {}) });
       } else if (message.kind === "rsvp-status") {
         const payload = asRsvpStatusPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -920,6 +938,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             calendarEvent: calendarEvent(rsvp),
             teamName: payload.teamName,
             messageId: stableMessageId,
+            organisationId: message.organisationId,
             ...(children.length > 0 ? { children } : {}),
           });
         } else {
@@ -928,7 +947,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           const { children: _childTokens, checkInToken: _token, ...notice } = payload;
           void _childTokens;
           void _token;
-          await sendApprovalNotification({ ...notice, messageId: stableMessageId, ...(declined.length > 0 ? { alsoFor: declined.map((child) => child.name) } : {}) });
+          await sendApprovalNotification({ ...notice, messageId: stableMessageId, organisationId: message.organisationId, ...(declined.length > 0 ? { alsoFor: declined.map((child) => child.name) } : {}) });
         }
       } else if (message.kind === "group-booking") {
         const payload = asGroupBookingPayload(message.payload);
@@ -971,6 +990,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
               .map((rsvp) => ({ title: rsvp.event!.title, when: formatDayTime(rsvp.event!.startDateTime, rsvp.event!.timezone), status: rsvp.status })),
           })),
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "team-created") {
         const payload = asTeamCreatedPayload(message.payload);
@@ -1000,6 +1020,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           reason: payload.reason ?? "created",
           recipientName: team.leaderRsvp?.user?.name?.trim() || team.leaderRsvp?.guestName?.trim() || undefined,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "team-member-added") {
         const payload = asTeamMemberAddedPayload(message.payload);
@@ -1028,11 +1049,12 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           addedByName: payload.addedByName,
           recipientName: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || undefined,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "registration-sign-in") {
         const payload = asRegistrationSignInPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
-        await sendRegistrationSignInEmail({ ...payload, messageId: stableMessageId });
+        await sendRegistrationSignInEmail({ ...payload, messageId: stableMessageId, organisationId: message.organisationId });
       } else if (message.kind === "submission-received") {
         const payload = asSubmissionReceivedPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1057,6 +1079,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           eventPath: `/${encodeURIComponent(submission.event.organisation.slug)}/${encodeURIComponent(submission.event.slug)}`,
           recipientName: payload.recipientName,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "submission-link") {
         const payload = asSubmissionLinkPayload(message.payload);
@@ -1080,9 +1103,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           submitPath: submissionLinkPath(payload.token),
           recipientName: link.rsvp.user?.name?.trim() || link.rsvp.guestName?.trim() || undefined,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND) {
-        const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId);
+        const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId, message.organisationId);
         if (outcome === "invalid") throw new PermanentOutboxError();
         if (outcome === "drop") {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
@@ -1105,6 +1129,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           resultsPath: resultsPath(event.organisation.slug, event.slug),
           recipientName: payload.recipientName,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "attendance-check") {
         const payload = asAttendanceCheckPayload(message.payload);
@@ -1149,6 +1174,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           reminder: payload.reminder === true,
           releaseOnDecline: check.event.attendanceCheckReleaseOnDecline,
           messageId: stableMessageId,
+          organisationId: message.organisationId,
         });
       } else if (message.kind === "password-reset") {
         const payload = asPasswordResetPayload(message.payload);
@@ -1181,7 +1207,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
-        await sendEventInvitation({ ...payload, messageId: stableMessageId });
+        await sendEventInvitation({ ...payload, messageId: stableMessageId, organisationId: message.organisationId });
       } else if (message.kind === "collaborator-invite") {
         const payload = asCollaboratorInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1280,6 +1306,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           brand: broadcastBrandFor(event),
           messageId: stableMessageId,
         });
+      } else if (message.kind === "email-template-test") {
+        const payload = asEmailTemplateTestPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        await sendEmailTemplateTest({ ...payload, messageId: stableMessageId });
       } else {
         throw new PermanentOutboxError();
       }

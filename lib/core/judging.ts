@@ -990,17 +990,16 @@ export async function conflictKeysFor(tx: Prisma.TransactionClient, eventId: str
   }
   if (judgeByEmail.size > 0) {
     const emails = [...judgeByEmail.keys()];
-    const guestRows = await tx.rSVP.findMany({
-      where: {
-        eventId,
-        userId: null,
-        OR: [
-          { attendeeKey: { in: emails.map((email) => `guest:${email}`) } },
-          ...emails.map((email) => ({ guestEmail: { equals: email, mode: "insensitive" as const } })),
-        ],
-      },
-      select: { id: true, teamId: true, attendeeKey: true, guestEmail: true, createdAt: true },
-    });
+    // One equality per row against the lower-cased judge emails (a hash
+    // lookup), not one case-insensitive pattern per judge: on a large event
+    // that was every row of the event times every judge. Rows are matched to
+    // a judge exactly below, as before.
+    const guestRows = await tx.$queryRaw<Array<{ id: string; teamId: string | null; attendeeKey: string; guestEmail: string | null; createdAt: Date }>>`
+      SELECT "id", "teamId", "attendeeKey", "guestEmail", "createdAt"
+      FROM "RSVP"
+      WHERE "eventId" = ${eventId}
+        AND "userId" IS NULL
+        AND ("attendeeKey" = ANY(${emails.map((email) => `guest:${email}`)}::text[]) OR lower("guestEmail") = ANY(${emails}::text[]))`;
     for (const row of guestRows) {
       const byKey = row.attendeeKey.startsWith("guest:") ? judgeByEmail.get(row.attendeeKey.slice("guest:".length)) : undefined;
       addEmailOnly(byKey, row);
@@ -2145,9 +2144,14 @@ function countBy(rows: Array<{ judgeUserId: string; _count: { _all: number } }>)
 export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<JudgeProgressRowDto[] | null> {
   const event = await prisma.event.findFirst({ where: { id: ctx.eventId, organisationId: ctx.organisationId }, select: { id: true, judgesSeeAll: true } });
   if (!event) return null;
+  const panel = await judgingPanel(ctx, event.id);
+  return cachedJudgingAggregate({ kind: "judges", eventId: event.id, key: judgingKeyDigest([event.judgesSeeAll, panel.digest]), compute: () => computeJudgeProgress(event, panel) });
+}
+
+async function computeJudgeProgress(event: { id: string; judgesSeeAll: boolean }, panel: { eligible: EligibleJudgeDto[]; conflicts: Map<string, ConflictKeys> }): Promise<JudgeProgressRowDto[]> {
+  const { eligible } = panel;
   const submittedOnly = { eventId: event.id, status: SubmissionStatus.SUBMITTED };
-  const [eligible, reviewAuthors, scorers, assignedAll, assignedSubmitted, countedReviews, submittedCount] = await Promise.all([
-    listEligibleJudges(ctx),
+  const [reviewAuthors, scorers, assignedAll, assignedSubmitted, countedReviews, submittedCount] = await Promise.all([
     prisma.judgeReview.groupBy({ by: ["judgeUserId"], where: { submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
     prisma.judgeScore.groupBy({ by: ["judgeUserId"], where: { submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
     prisma.judgeAssignment.groupBy({ by: ["judgeUserId"], where: { eventId: event.id, submission: { eventId: event.id } }, _count: { _all: true }, orderBy: { judgeUserId: "asc" } }),
@@ -2162,7 +2166,8 @@ export async function loadJudgeProgress(ctx: JudgingOrganiserContext): Promise<J
 
   // Conflicts of interest are rare and small (a judge's own registrations),
   // so the SUBMITTED projects they touch are read row by row.
-  const conflicts = await conflictKeysFor(prisma, event.id, [...counted]);
+  // Each judge's conflicts are their own (`conflictKeysFor`), so the panel's, read for every eligible judge, serve.
+  const conflicts = new Map([...counted].map((userId) => [userId, panel.conflicts.get(userId) ?? { rsvpIds: new Set<string>(), teamIds: new Set<string>() }]));
   const teamIds = [...conflicts.values()].flatMap((keys) => [...keys.teamIds]);
   const rsvpIds = [...conflicts.values()].flatMap((keys) => [...keys.rsvpIds]);
   const conflicted =

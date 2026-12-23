@@ -7,11 +7,12 @@ import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
 
 /*
  * Cache for the organiser judging aggregates of one event (docs/PERFORMANCE.md,
- * "Judging aggregate cache"): the results ranking (`loadJudgingResults`) and
- * the Progress model (`loadJudgingProgress`). On a large hackathon each one
- * reads every judge's work on every project and costs about 100 ms of CPU, so
- * repeated views of the Judging tab, its "Load more"/page actions and the
- * Awards picker reuse one computation instead of repeating it.
+ * "Judging aggregate cache"): the results ranking (`loadJudgingResults`), the
+ * Progress model (`loadJudgingProgress`) and the Judges list
+ * (`loadJudgeProgress`). On a large hackathon each one reads every judge's
+ * work on every project and costs up to a few hundred milliseconds, so
+ * repeated views of the Judging tab, its page actions and the Awards picker
+ * reuse one computation instead of repeating it.
  *
  * Correctness does not depend on catching every write. An entry is found only
  * under a key built from, all read fresh on each request:
@@ -41,7 +42,7 @@ import { REDIS_FAIL_FAST_OPTIONS } from "@/lib/redisOptions";
  */
 
 export const JUDGING_CACHE_TTL_MS = 30_000;
-/** Entries kept per process. One event holds at most three (results under each score method, Progress). */
+/** Entries kept per process. One event holds at most four (results under each score method, Progress, Judges). */
 export const JUDGING_CACHE_MAX_ENTRIES = 24;
 
 const VERSION_PREFIX = "yuyu:judging-version:";

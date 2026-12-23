@@ -31,6 +31,7 @@ import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { recordAuditEvent } from "@/lib/audit";
 import { z } from "zod";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 
@@ -291,6 +292,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
     return { ok: false, error: "Start time must be now or in the future." };
   }
   if (endDateTime <= startDateTime) return { ok: false, error: "End must be after start." };
+  const previousPageLogoUrl = data.pageLogoUrl === undefined ? null : (await prisma.eventPage.findUnique({ where: { eventId: event.id }, select: { logoUrl: true } }))?.logoUrl ?? null;
   const aboutHtml =
     data.pageAboutHtml !== undefined
       ? sanitizeRichText(data.pageAboutHtml)
@@ -468,6 +470,8 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
     if (data.status !== saved.previousStatus && (data.status === EventStatus.PUBLISHED || data.status === EventStatus.CANCELLED)) {
       emitWebhookEvent({ type: data.status === EventStatus.PUBLISHED ? "event.published" : "event.cancelled", eventId: event.id, previousStatus: saved.previousStatus });
     }
+    // Replaced or removed images stop being served (lib/uploadCleanup.ts).
+    await releaseUploads([event.coverImageUrl, previousPageLogoUrl], [data.coverImageUrl || null, data.pageLogoUrl || null]);
     revalidateEventPaths(org.slug, event.slug, event.id);
     return { ok: true };
   } catch {

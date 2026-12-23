@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { isRegistrationClosed } from "@/lib/registrationCutoff";
 import { eventGroupInputSchema } from "@/lib/validators";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, parseFieldSettings, resolveShowIfRule, settingsForType, type FieldSettings } from "@/lib/registrationFields";
@@ -108,11 +109,14 @@ export async function createEventGroup(ctx: OrganiserGroupContext, input: unknow
 export async function updateEventGroup(ctx: OrganiserGroupContext, groupId: string, input: unknown): Promise<GroupResult> {
   const parsed = parseGroupInput(ctx, input);
   if (!parsed.ok) return parsed;
+  const previous = await prisma.eventGroup.findFirst({ where: { id: groupId, organisationId: ctx.organisationId }, select: { coverImageUrl: true } });
   const updated = await prisma.eventGroup.updateMany({
     where: { id: groupId, organisationId: ctx.organisationId },
     data: toGroupData(parsed.data),
   });
   if (updated.count !== 1) return fail(NOT_FOUND);
+  // A replaced or removed cover stops being served (lib/uploadCleanup.ts).
+  await releaseUploads([previous?.coverImageUrl], [parsed.data.coverImageUrl || null]);
   await audit(ctx, "EVENT_GROUP_UPDATED", "EventGroup", groupId, {
     maxPeoplePerBooking: parsed.data.maxPeoplePerBooking,
     collectMinorDetails: parsed.data.collectMinorDetails,

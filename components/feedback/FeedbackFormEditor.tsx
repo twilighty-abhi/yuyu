@@ -29,7 +29,7 @@ export function FeedbackFormEditor(props: {
   organisationSlug: string;
   eventId: string;
   feedbackUrl: string;
-  form: { isOpen: boolean; title: string; thankYouMessage: string; certificateEnabled: boolean; certificateTemplate?: unknown } | null;
+  form: { isOpen: boolean; title: string; thankYouMessage: string; certificateEnabled: boolean; certificateRequiresCheckIn?: boolean; certificateTemplate?: unknown } | null;
   fields: Field[];
   /** Server-rendered responses summary (or a no-permission note) shown above the questions. */
   responses?: ReactNode;
@@ -43,6 +43,7 @@ export function FeedbackFormEditor(props: {
   const [editingTitle, setEditingTitle] = useState(false);
   const [thankYouMessage, setThankYouMessage] = useState(props.form?.thankYouMessage ?? "Thanks for sharing your feedback.");
   const [certificateEnabled, setCertificateEnabled] = useState(props.form?.certificateEnabled ?? false);
+  const [certificateRequiresCheckIn, setCertificateRequiresCheckIn] = useState(props.form?.certificateRequiresCheckIn ?? false);
   const [certificateTemplate, setCertificateTemplate] = useState(() => parseCertificateTemplate(props.form?.certificateTemplate));
   const [certificateBusy, setCertificateBusy] = useState(false);
   const [certificateDialog, setCertificateDialog] = useState(false);
@@ -71,7 +72,7 @@ export function FeedbackFormEditor(props: {
    * call this straight away (with their new value); text and certificate
    * design changes wait for "Save changes".
    */
-  const persist = (overrides: { isOpen?: boolean; certificateEnabled?: boolean }, successMessage: string, revert?: () => void) => startTransition(async () => {
+  const persist = (overrides: { isOpen?: boolean; certificateEnabled?: boolean; certificateRequiresCheckIn?: boolean }, successMessage: string, revert?: () => void) => startTransition(async () => {
     const result = await saveFeedbackSettings({
       organisationSlug: props.organisationSlug,
       eventId: props.eventId,
@@ -79,6 +80,7 @@ export function FeedbackFormEditor(props: {
       title,
       thankYouMessage,
       certificateEnabled: overrides.certificateEnabled ?? certificateEnabled,
+      certificateRequiresCheckIn: overrides.certificateRequiresCheckIn ?? certificateRequiresCheckIn,
       certificateTemplate,
     });
     if (result.ok) {
@@ -100,6 +102,11 @@ export function FeedbackFormEditor(props: {
   const toggleCertificate = (next: boolean) => {
     setCertificateEnabled(next);
     persist({ certificateEnabled: next }, next ? "Certificates turned on." : "Certificates turned off.", () => setCertificateEnabled(!next));
+  };
+
+  const toggleCheckedInOnly = (next: boolean) => {
+    setCertificateRequiresCheckIn(next);
+    persist({ certificateRequiresCheckIn: next }, next ? "Certificates now only for checked-in guests." : "Certificates for every confirmed guest.", () => setCertificateRequiresCheckIn(!next));
   };
 
   const openFieldDialog = (field?: Field) => {
@@ -264,6 +271,13 @@ export function FeedbackFormEditor(props: {
                 ? "A JPEG certificate is offered after someone submits feedback. Upload your own artwork and place the name."
                 : "Turn on to offer a JPEG certificate after someone submits feedback."}
             </p>
+            <CheckboxField
+              label="Only for guests who checked in"
+              description="Off: every confirmed guest can get one."
+              checked={certificateRequiresCheckIn}
+              onCheckedChange={(checked) => toggleCheckedInOnly(checked === true)}
+              disabled={!certificateEnabled || pending || certificateBusy}
+            />
             <Button variant="secondary" size="sm" className="self-start" startIcon={<Award />} disabled={!certificateEnabled || pending} onClick={() => setCertificateDialog(true)}>Design certificate</Button>
           </section>
 

@@ -18,6 +18,7 @@ import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
+import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 
 export async function updateMemberRole(
@@ -186,6 +187,8 @@ export async function deleteOrganisation(input: unknown): Promise<ActionResult> 
     }),
     prisma.organisation.delete({ where: { id: org.id } }),
   ]);
+  // Its Asset rows went with it; remove the stored files too (lib/uploadCleanup.ts).
+  await purgeOrganisationUploads(org.id);
 
   revalidatePath("/dashboard");
   revalidatePath(`/${slug}`);

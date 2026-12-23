@@ -88,7 +88,7 @@ describe.sequential("a plain member's dashboard home and organisation overview",
       data: { eventId: next.id, guestName: NEXT_NAME, guestEmail: `next-${suffix}@example.test`, attendeeKey: `guest:next-${suffix}@example.test`, status: "CONFIRMED" },
     });
     const form = await prisma.eventFeedbackForm.create({ data: { eventId: live.id, isOpen: true, certificateEnabled: true } });
-    await prisma.eventFeedbackResponse.create({ data: { formId: form.id, rsvpId: author.id } });
+    await prisma.eventFeedbackResponse.create({ data: { formId: form.id, rsvpId: author.id, certificateToken: randomUUID().replace(/-/g, "") } });
   });
 
   afterAll(async () => {

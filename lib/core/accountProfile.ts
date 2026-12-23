@@ -8,6 +8,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { isUploadedImageUrl, isUserUploadUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { isValidAttendeeName } from "@/lib/validators";
 
 /* Profile updates shared by the account page and the mobile API. */
@@ -54,10 +55,13 @@ export async function updateAccountProfileForUser(
   ) {
     return { ok: false, error: "Choose your uploaded profile image." };
   }
+  const previous = await prisma.user.findUnique({ where: { id: userId }, select: { profileImageUrl: true } });
   await prisma.user.update({
     where: { id: userId },
     data: { name, profileImageUrl: savedProfileImageUrl },
   });
+  // A replaced or removed photo stops being served (lib/uploadCleanup.ts).
+  await releaseUploads([previous?.profileImageUrl], [savedProfileImageUrl]);
   await recordAuditEvent({
     action: "ACCOUNT_PROFILE_UPDATED",
     actorUserId: userId,

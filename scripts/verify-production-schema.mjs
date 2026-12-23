@@ -145,7 +145,7 @@ try {
   const indexNames = new Set(indexes.map((row) => row.indexname));
   const triggerNames = new Set(triggers.map((row) => row.trigger_name));
   const missing = [
-    ...(certificateFormColumns.some((row) => row.column_name === "certificateTemplate") ? [] : ["EventFeedbackForm.certificateTemplate"]),
+    ...["certificateTemplate", "certificateRequiresCheckIn"].filter((column) => !certificateFormColumns.some((row) => row.column_name === column)).map((column) => `EventFeedbackForm.${column}`),
     ...["fileData", "key"].filter((column) => !columnNames.has(column)),
     ...["mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaFailedAttempts", "mfaLastFailedAt"].filter((column) => !userColumnNames.has(column)),
     ...["rsvpId", "certificateToken", "certificateTemplate"].filter((column) => !nullableFeedbackColumns.has(column)),

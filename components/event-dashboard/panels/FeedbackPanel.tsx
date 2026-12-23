@@ -12,7 +12,7 @@ export async function FeedbackPanel({ ctx }: { ctx: EventDashboardContext }) {
   // The form, its settings and the certificate builder are organisation-admin actions.
   if (!permissions.canManageFeedback) return <NoPermission>You do not have permission to manage feedback for this event.</NoPermission>;
   const record = await prisma.eventFeedbackForm.findUnique({ where: { eventId: event.id }, include: { fields: { orderBy: { sortOrder: "asc" } } } });
-  const form = record ? { isOpen: record.isOpen, title: record.title, thankYouMessage: record.thankYouMessage, certificateEnabled: record.certificateEnabled, certificateTemplate: record.certificateTemplate } : null;
+  const form = record ? { isOpen: record.isOpen, title: record.title, thankYouMessage: record.thankYouMessage, certificateEnabled: record.certificateEnabled, certificateRequiresCheckIn: record.certificateRequiresCheckIn, certificateTemplate: record.certificateTemplate } : null;
   const fields = (record?.fields ?? []).map((field) => ({
     id: field.id, key: field.key, label: field.label, type: field.type, required: field.required, sortOrder: field.sortOrder,
     options: Array.isArray(field.options) ? field.options.filter((value): value is string => typeof value === "string") : [],

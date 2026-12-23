@@ -27,6 +27,9 @@ test.beforeAll(async () => {
       location: "Test venue",
       status: EventStatus.PUBLISHED,
       privacyType: EventPrivacyType.PUBLIC,
+      // A released website: the public feedback form follows the event page
+      // (lib/feedback.ts canReachFeedbackForm), as the publish switch guarantees.
+      page: { create: { isPublished: true } },
     },
   });
   const rsvp = await prisma.rSVP.create({
@@ -169,11 +172,21 @@ test("a waitlisted attendee cannot obtain a scannable ticket", async ({ page, re
   expect((await request.get(`/api/ticket/${waitlistedToken}/download`)).status()).toBe(404);
 });
 
-test("a confirmed attendee can submit feedback and download a white JPEG certificate", async ({ page, request }) => {
+test("a typed address gets the same answer whether or not it registered", async ({ page }) => {
   await page.goto(`/e2e-test-${suffix}/download-ticket-${suffix}/feedback`);
   const main = page.locator("#main-content");
-  await expect(main.getByRole("heading", { name: "Tell us what you thought" })).toBeVisible();
   await main.getByLabel("Email you registered with").fill(feedbackEmail);
+  await main.getByLabel("Your feedback").fill("Typed address.");
+  await main.getByRole("button", { name: "Send feedback & get certificate" }).click();
+  await expect(main.getByText("we've emailed it a link to get your certificate")).toBeVisible();
+  await expect(main.getByRole("link", { name: "Download certificate (JPG)" })).toHaveCount(0);
+});
+
+test("a confirmed attendee can submit feedback from their personal link and download a white JPEG certificate", async ({ page, request }) => {
+  await page.goto(`/e2e-test-${suffix}/download-ticket-${suffix}/feedback?t=${ticketToken}`);
+  const main = page.locator("#main-content");
+  await expect(main.getByRole("heading", { name: "Tell us what you thought" })).toBeVisible();
+  await expect(main.getByLabel("Email you registered with")).toHaveCount(0);
   await main.getByLabel("Your feedback").fill("Very useful event.");
   await main.getByRole("button", { name: "Send feedback & get certificate" }).click();
   const certificate = main.getByRole("link", { name: "Download certificate (JPG)" });

@@ -11,6 +11,7 @@ import { flattenZodErrors } from "./utils";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
+import { releaseUploads } from "@/lib/uploadCleanup";
 import { isReservedOrganisationSlug } from "@/lib/reservedSlugs";
 
 export type ActionResult<T = void> =
@@ -153,7 +154,7 @@ export async function updateOrganisation(
   const { organisationSlug, name, description, logoUrl } = parsed.data;
   const org = await prisma.organisation.findUnique({
     where: { slug: organisationSlug },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, logoUrl: true },
   });
   if (!org) return { ok: false, error: "Organisation not found." };
 
@@ -189,6 +190,7 @@ export async function updateOrganisation(
         logoUrl: logoUrl || null,
       },
     });
+    await releaseUploads([org.logoUrl], [logoUrl || null]);
     await recordAuditEvent({
       action: "ORGANISATION_UPDATED",
       actorUserId: session.user.id,

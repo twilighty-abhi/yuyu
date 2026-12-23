@@ -1,6 +1,7 @@
 import "server-only";
 
 import sharp from "sharp";
+import { HeavyImageBusyError, withHeavyImageSlot } from "@/lib/imageWork";
 
 const MAX_IMAGE_PIXELS = 25_000_000;
 
@@ -106,7 +107,23 @@ type DerivativeOptions = {
   fit: "inside" | "cover";
   position?: "attention";
   lossless?: boolean;
+  /** Lossy WebP quality (default 86). */
+  quality?: number;
+  /** WebP encoder effort, 0-6 (default 5). Lower is much faster on large images. */
+  effort?: number;
+  /** Never upscale a small image (default: only for `fit: "inside"`). */
+  withoutEnlargement?: boolean;
 };
+
+/**
+ * Certificate artwork. A4 at 300 dpi is 3508 px on the long side, so nothing
+ * larger is kept. Lossy quality 90 is visually lossless for print. Effort 2
+ * encodes a detailed 25 MP photo in about 1.3 s; lossless took 10-14 s and
+ * effort 4 about 2.3 s on the same machine.
+ */
+export const CERTIFICATE_BACKGROUND_DERIVATIVE = { width: 3508, height: 3508, fit: "inside", quality: 90, effort: 2 } as const satisfies DerivativeOptions;
+/** Logos, signatures and seals placed on a certificate (alpha is kept). */
+export const CERTIFICATE_ASSET_DERIVATIVE = { width: 2000, height: 2000, fit: "inside", quality: 90, effort: 2 } as const satisfies DerivativeOptions;
 
 /** Decode a validated, single-frame image under a hard pixel limit and strip metadata by re-encoding it. */
 export async function createSafeWebpDerivative(
@@ -118,35 +135,40 @@ export async function createSafeWebpDerivative(
   if ("error" in inspected) return inspected;
 
   try {
-    const decoder = sharp(body, {
-      failOn: "warning",
-      limitInputPixels: MAX_IMAGE_PIXELS,
-      sequentialRead: true,
-    });
-    const metadata = await decoder.metadata();
-    const expectedFormat = inspected.extension === "jpg" ? "jpeg" : inspected.extension;
-    if (
-      metadata.format !== expectedFormat ||
-      !dimensionsAreSafe(metadata.width ?? null, metadata.height ?? null) ||
-      (metadata.pages ?? 1) !== 1
-    ) {
-      return { error: "Use a valid, single-frame JPEG, PNG, or WebP image no larger than 25 megapixels." };
-    }
-
-    return {
-      body: await decoder
-        .rotate()
-        .resize({
-          width: options.width,
-          height: options.height,
-          fit: options.fit,
-          withoutEnlargement: options.fit === "inside",
-          ...(options.position ? { position: options.position } : {}),
-        })
-        .webp({ quality: 86, effort: 5, lossless: options.lossless ?? false })
-        .toBuffer(),
-    };
-  } catch {
+    return await withHeavyImageSlot(() => encodeDerivative(body, inspected, options));
+  } catch (error) {
+    if (error instanceof HeavyImageBusyError) return { error: "The server is busy processing images. Try again in a minute." };
     return { error: "Use a valid, single-frame JPEG, PNG, or WebP image no larger than 25 megapixels." };
   }
+}
+
+async function encodeDerivative(body: Buffer, inspected: SafeImage, options: DerivativeOptions): Promise<{ body: Buffer } | { error: string }> {
+  const decoder = sharp(body, {
+    failOn: "warning",
+    limitInputPixels: MAX_IMAGE_PIXELS,
+    sequentialRead: true,
+  });
+  const metadata = await decoder.metadata();
+  const expectedFormat = inspected.extension === "jpg" ? "jpeg" : inspected.extension;
+  if (
+    metadata.format !== expectedFormat ||
+    !dimensionsAreSafe(metadata.width ?? null, metadata.height ?? null) ||
+    (metadata.pages ?? 1) !== 1
+  ) {
+    return { error: "Use a valid, single-frame JPEG, PNG, or WebP image no larger than 25 megapixels." };
+  }
+
+  return {
+    body: await decoder
+      .rotate()
+      .resize({
+        width: options.width,
+        height: options.height,
+        fit: options.fit,
+        withoutEnlargement: options.withoutEnlargement ?? options.fit === "inside",
+        ...(options.position ? { position: options.position } : {}),
+      })
+      .webp({ quality: options.quality ?? 86, effort: options.effort ?? 5, lossless: options.lossless ?? false })
+      .toBuffer(),
+  };
 }

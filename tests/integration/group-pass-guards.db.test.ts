@@ -218,7 +218,7 @@ describe.sequential("event-group pass guards", () => {
     });
   });
 
-  describe("feedback lookup by email", () => {
+  describe("feedback lookup by email (which registration a typed address mails)", () => {
     async function feedbackEvent(group: EventGroup | null) {
       const event = await makeEvent(group);
       const form = await prisma.eventFeedbackForm.create({ data: { eventId: event.id, isOpen: true, certificateEnabled: true } });
@@ -226,14 +226,22 @@ describe.sequential("event-group pass guards", () => {
       return event;
     }
     const usedRsvp = async (eventId: string) => (await prisma.eventFeedbackResponse.findMany({ where: { form: { eventId } }, select: { rsvpId: true } })).map((row) => row.rsvpId);
+    // A typed address never links the response (docs/SECURITY.md): the
+    // registration it picks is the one whose own address gets the certificate link.
+    const mailedRsvps = async (eventId: string) => {
+      const ids = new Set((await prisma.rSVP.findMany({ where: { eventId }, select: { id: true } })).map((row) => row.id));
+      const rows = await prisma.outboxMessage.findMany({ where: { kind: "feedback-certificate" }, select: { payload: true } });
+      return rows.map((row) => (row.payload as { rsvpId: string }).rsvpId).filter((id) => ids.has(id));
+    };
 
     it("uses a single pass registration for that email", async () => {
       const group = await makeGroup();
       const event = await feedbackEvent(group);
       const { pass, contactEmail } = await bookPass(group, [event.id]);
       const result = await submitFeedback({ orgSlug, eventSlug: event.slug, email: contactEmail.toUpperCase(), answers: { comment: "Great" } });
-      expect(result).toMatchObject({ ok: true, data: { certificateToken: expect.any(String) } });
-      await expect(usedRsvp(event.id)).resolves.toEqual([pass.rsvps[0]!.id]);
+      expect(result).toEqual({ ok: true, data: { certificateToken: null } });
+      await expect(usedRsvp(event.id)).resolves.toEqual([null]);
+      await expect(mailedRsvps(event.id)).resolves.toEqual([pass.rsvps[0]!.id]);
     });
 
     it("refuses when several pass registrations share the email", async () => {
@@ -246,8 +254,10 @@ describe.sequential("event-group pass guards", () => {
       const second = await prisma.pass.create({ data: { bookingId: booking.id, eventGroupId: group.id, name: "Second Person", scanCode: `yyp_${randomUUID().replaceAll("-", "")}`, viewToken: `${randomUUID().replaceAll("-", "")}${randomUUID().replaceAll("-", "")}`.slice(0, 43), sortOrder: 1 } });
       await prisma.rSVP.create({ data: { eventId: event.id, passId: second.id, attendeeKey: `pass:${second.id}`, guestEmail: shared, guestName: "Second Person" } });
       const result = await submitFeedback({ orgSlug, eventSlug: event.slug, email: shared, answers: { comment: "Great" } });
-      expect(result).toMatchObject({ ok: false, error: expect.stringContaining("Several people") });
-      await expect(usedRsvp(event.id)).resolves.toEqual([]);
+      // The same answer as for any address; the address can't say whose certificate it is, so nobody is mailed.
+      expect(result).toEqual({ ok: true, data: { certificateToken: null } });
+      await expect(usedRsvp(event.id)).resolves.toEqual([null]);
+      await expect(mailedRsvps(event.id)).resolves.toEqual([]);
     });
 
     it("prefers the person's own registration over pass registrations", async () => {
@@ -261,7 +271,7 @@ describe.sequential("event-group pass guards", () => {
       const own = await prisma.rSVP.create({ data: { eventId: event.id, attendeeKey: `guest:${shared}`, guestEmail: shared, guestName: "Own Person" } });
       const result = await submitFeedback({ orgSlug, eventSlug: event.slug, email: shared, answers: { comment: "Great" } });
       expect(result.ok).toBe(true);
-      await expect(usedRsvp(event.id)).resolves.toEqual([own.id]);
+      await expect(mailedRsvps(event.id)).resolves.toEqual([own.id]);
       expect(passRsvp.id).not.toBe(own.id);
     });
   });

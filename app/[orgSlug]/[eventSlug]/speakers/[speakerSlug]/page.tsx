@@ -12,6 +12,7 @@ import { Breadcrumb } from "@/components/event/Breadcrumb";
 import { Avatar } from "@/components/ui/display";
 import { Button } from "@/components/ui/button";
 import type { Metadata } from "next";
+import { safeHttpUrl } from "@/lib/safeHttpUrl";
 
 export const metadata: Metadata = { title: "Event speaker" };
 
@@ -37,6 +38,8 @@ export default async function SpeakerPage({ params }: { params: Promise<{ orgSlu
     .map((session) => ({ ...session, start: startById.get(session.id) ?? session.startDateTime }))
     .sort((a, b) => a.start.getTime() - b.start.getTime());
 
+  // Stored links are checked again at render (defence in depth for old rows): http(s) only.
+  const websiteHref = safeHttpUrl(speaker.websiteUrl);
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[832px] flex-col gap-8">
       <Breadcrumb items={[{ label: event.title, href: `/${org.slug}/${event.slug}` }, { label: "Speakers", href: `/${org.slug}/${event.slug}#speakers` }]} />
@@ -45,9 +48,9 @@ export default async function SpeakerPage({ params }: { params: Promise<{ orgSlu
         <div className="flex min-w-0 flex-col items-start gap-2">
           <h1 className="text-display-m break-words text-ink">{speaker.name}</h1>
           {speaker.headline || speaker.organisation ? <p className="text-body-l text-ink-secondary">{[speaker.headline, speaker.organisation].filter(Boolean).join(" · ")}</p> : null}
-          {speaker.websiteUrl ? (
+          {websiteHref ? (
             <Button asChild variant="secondary" size="sm" className="mt-1">
-              <a href={speaker.websiteUrl} target="_blank" rel="noreferrer">
+              <a href={websiteHref} target="_blank" rel="noreferrer">
                 Website
                 <ArrowUpRight aria-hidden className="size-4" />
               </a>

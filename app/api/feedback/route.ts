@@ -1,5 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { optionalMobileUser } from "@/lib/mobileAuth";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { submitFeedback } from "@/lib/feedback";
 import { withApiMonitoring } from "@/lib/apiMonitor";
@@ -25,6 +27,11 @@ export const POST = withApiMonitoring("POST /api/feedback", async (request: Requ
     const subject = crypto.createHash("sha256").update(email).digest("hex").slice(0, 32);
     if (!(await checkRateLimitById("feedback", `email:${subject}`))) return json({ ok: false, error: "Too many attempts. Try again shortly." }, 429);
   }
-  const result = await submitFeedback(body);
+  // Who is asking decides whether they may reach the form of an invite-only
+  // event and, on a certificate form, whether their own registration gets the
+  // certificate at once (website session, else the mobile app's bearer).
+  const session = await auth();
+  const viewerUserId = session?.user?.id ?? (await optionalMobileUser(request))?.userId ?? null;
+  const result = await submitFeedback(body, { viewerUserId });
   return json(result, result.ok ? 200 : 400);
 });

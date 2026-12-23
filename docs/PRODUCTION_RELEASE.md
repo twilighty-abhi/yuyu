@@ -661,3 +661,46 @@ and its rollback note.
   action refuses the placeholder's `:`), and its Members page shows a
   placeholder URL for them: revoke them and create new links. Co-organiser
   grants and invites are unaffected; the new columns are ignored.
+
+### `20270103000800_feedback_certificate_rules`
+
+- **What it adds.** `EventFeedbackForm.certificateRequiresCheckIn` (default
+  `false`): the organiser switch "Certificates only for guests who checked
+  in". No enum changes, no constraints, and no existing row changes: every
+  form keeps issuing certificates to confirmed guests until an organiser
+  turns the switch on. The Prisma-side default of
+  `EventFeedbackResponse.certificateToken` is also dropped; it never existed
+  in the database, so it needs no SQL.
+- **Locks.** `ALTER TABLE "EventFeedbackForm"` takes a brief ACCESS EXCLUSIVE
+  lock on that table only (not a registration or check-in table). The
+  constant default is stored without a rewrite; the migration is effectively
+  instant.
+- **Rollback.** The previous release's Prisma client never selects the new
+  column, so an image-only rollback keeps working; it ignores the switch and
+  issues certificates to every confirmed guest again. The previous release
+  also shows certificate links on screen for an e-mail typed on the form
+  again (the behaviour this release removes). The column can stay.
+
+### Upload URL clean-up
+
+Image fields now accept only the plain delivery path of an upload. Values
+saved before this release may still hold an older shape (dot segments, a
+query string, percent-encoding). Once, after deploying, report them and then
+clear them with the migrator image and the application's environment:
+
+```bash
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs          # report only
+docker run --rm --env-file /secure/path/yuyu.env \
+  registry.example.com/yuyu-migrator:${YUYU_VERSION} \
+  node scripts/clear-invalid-upload-urls.mjs --apply  # clear them
+```
+
+On Kubernetes, run the same command in a one-off pod from the migrator image
+with the release's environment, for example
+`kubectl run yuyu-upload-urls --rm -it --restart=Never --image=<migrator image> --overrides='<pod spec with the release env>' -- node scripts/clear-invalid-upload-urls.mjs`.
+The report prints row ids only. `--apply` refuses to run without
+`NEXT_PUBLIC_BASE_URL` and stops without clearing anything when more than 10%
+of a column would be cleared; check those rows by hand and add `--force` only
+if they really are invalid. A cleared image simply disappears from its page.

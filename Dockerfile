@@ -37,8 +37,9 @@ COPY prisma ./prisma
 # Post-migration checks that need only Prisma and the runtime environment:
 # `node scripts/verify-production-schema.mjs` (schema contract) and
 # `node scripts/check-instance-secrets.mjs` (MFA_ENCRYPTION_KEY can decrypt the
-# Super admin -> Settings secrets already in the database).
-COPY scripts/verify-production-schema.mjs scripts/check-instance-secrets.mjs ./scripts/
+# Super admin -> Settings secrets already in the database), and the one-off
+# `node scripts/clear-invalid-upload-urls.mjs` (docs/PRODUCTION_RELEASE.md).
+COPY scripts/verify-production-schema.mjs scripts/check-instance-secrets.mjs scripts/clear-invalid-upload-urls.mjs ./scripts/
 # The migration image only reads /app and connects to the database, so it does
 # not need root. 1000:1000 is the `node` user that the official Node image
 # ships, with /home/node as its home. The ids are numeric so that Kubernetes

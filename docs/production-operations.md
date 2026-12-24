@@ -165,7 +165,8 @@ These notes apply when the running release predates the migrations above
    check that the **Publish Docker Hub images** workflow has run green for
    the commit you deploy; it needs the repository settings listed in
    [Docker Hub Actions](DOCKERHUB_ACTIONS.md) (`DOCKERHUB_USERNAME` and the
-   related settings).
+   related settings). Publishing is paused for now, so build from source
+   until it is turned back on.
 
 **Do not run the old and new release side by side.** The old release's
 outbox worker does not know the new email kinds (`team-created`,

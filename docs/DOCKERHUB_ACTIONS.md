@@ -8,6 +8,13 @@ both `yuyu` and `yuyu-migrator` for Linux x86-64 and ARM64. Pull requests never
 publish. The workflow builds and pushes images; it does not contact the server
 or apply database migrations.
 
+> **Paused.** Automatic publishing is switched off until the first image
+> release: the `workflow_run` trigger in `.github/workflows/publish-images.yml`
+> is commented out, so nothing runs after `Quality gate`. To turn it back on,
+> finish the setup below, then uncomment that trigger and remove
+> `workflow_dispatch:`. Until then, build the images from source
+> ([Docker deployment](DEPLOYMENT_DOCKER.md)).
+
 ## One-time setup
 
 1. In Docker Hub, create **private** repositories named `yuyu` and

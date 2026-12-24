@@ -1,10 +1,16 @@
 name: Publish Docker Hub images
 
+# PAUSED: images are not published yet. The trigger below is commented out so
+# nothing runs after Quality gate. `workflow_dispatch` only keeps the file
+# valid; a manual run is skipped by the job's `if`. To publish again, add the
+# Docker Hub settings (docs/DOCKERHUB_ACTIONS.md), delete `workflow_dispatch:`
+# and uncomment the `workflow_run` block.
 on:
-  workflow_run:
-    workflows: [Quality gate]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
+  # workflow_run:
+  #   workflows: [Quality gate]
+  #   types: [completed]
+  #   branches: [main]
 
 # No token permissions by default; each job asks for what it needs.
 permissions: {}

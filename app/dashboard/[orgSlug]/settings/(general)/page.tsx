@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ExternalLink, KeyRound, Webhook } from "lucide-react";
+import { ExternalLink, KeyRound, Mail, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { canDeleteOrg, requireOrgRole } from "@/lib/permissions";
 import { EditOrgForm } from "@/components/org/EditOrgForm";
@@ -55,6 +55,8 @@ export default async function OrgSettingsPage({ params }: Props) {
     : [0, 0];
   // The page itself is OWNER/ADMIN only, and so are webhooks (canManageWebhooks).
   const webhooks = await countWebhookEndpoints(organisation.id);
+  // Owners and admins design the organisation's emails too (canManageEmailTemplates).
+  const designedEmails = await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } });
 
   return (
     <div className="flex flex-col gap-7">
@@ -134,6 +136,24 @@ export default async function OrgSettingsPage({ params }: Props) {
               <Link href={`/dashboard/${org.slug}/settings/webhooks`}>
                 <Webhook aria-hidden className="size-4" />
                 Manage webhooks
+              </Link>
+            </Button>
+          </div>
+        </section>
+
+        <section id="email-templates" aria-labelledby="email-templates-title" className={cn(sectionCard, "flex flex-col gap-4 md:flex-row md:items-center")}>
+          <div className="min-w-0 flex-1">
+            <h2 id="email-templates-title" className="text-h4 text-ink">Email templates</h2>
+            <p className="mt-0.5 text-body-ui text-ink-muted">Design the emails Yuyu sends for you: tickets, waitlist and approval notices, invitations, team and hackathon emails.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Chip tone={designedEmails > 0 ? "success" : "neutral"}>
+              {designedEmails === 0 ? "Yuyu's designs" : `${designedEmails} customised`}
+            </Chip>
+            <Button asChild variant="secondary">
+              <Link href={`/dashboard/${org.slug}/settings/email-templates`}>
+                <Mail aria-hidden className="size-4" />
+                Design emails
               </Link>
             </Button>
           </div>

@@ -60,6 +60,11 @@ export function canManageWebhooks(m: Membership | null): boolean {
   return m != null && isOrgAdmin(m.role);
 }
 
+/** The organisation's email designs (docs/EMAIL_TEMPLATES.md) — OWNER/ADMIN only. */
+export function canManageEmailTemplates(m: Membership | null): boolean {
+  return m != null && isOrgAdmin(m.role);
+}
+
 export function canManageMembers(m: Membership | null): boolean {
   return m?.role === "OWNER";
 }

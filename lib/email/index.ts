@@ -4,6 +4,9 @@ import { calendarInviteFilename, createCalendarInvite, googleCalendarEventUrl } 
 import { safeTimeZone } from "@/lib/timeZone";
 import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { emailSafePersonName } from "./personName";
+import { greetingValues, organisationEmail } from "@/lib/emailTemplates/store";
+import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock } from "@/lib/emailTemplates/blocks";
+import type { EmailTemplateKindId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
 
 function escapeHtml(value: string) {
@@ -62,6 +65,8 @@ export async function sendRSVPConfirmation(params: {
   children?: Array<{ name: string; status: RsvpStatus; checkInToken: string }>;
   /** The address was already registered, so this many children in the new request were not added. */
   childrenNotAdded?: number;
+  /** The organisation the registration belongs to: its own email design is used when it has one (docs/EMAIL_TEMPLATES.md). */
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
@@ -184,6 +189,32 @@ export async function sendRSVPConfirmation(params: {
 
   const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
+
+  const templateKind: EmailTemplateKindId | null = crew
+    ? "crew-ticket"
+    : params.status === "CONFIRMED"
+      ? "registration-confirmed"
+      : params.status === "WAITLISTED"
+        ? "registration-waitlisted"
+        : params.status === "PENDING_APPROVAL"
+          ? "registration-pending"
+          : null;
+  const designed = templateKind
+    ? await organisationEmail(params.organisationId, templateKind, {
+      ...greetingValues(params.recipientName),
+      event: params.eventTitle,
+      teamName: params.teamName ?? "",
+      startsAt: eventDetails?.startsAt ?? "",
+      endsAt: eventDetails?.endsAt ?? "",
+      location: eventDetails?.location ?? "",
+      eventDetails: eventDetails ? eventDetailsBlock(eventDetails) : "",
+      calendarUrl: calendarUrl ?? "",
+      ticketUrl: ticketUrl ?? "",
+      childTickets: childTicketsBlock(childTickets),
+      childrenNotAdded: notAdded,
+    })
+    : null;
+
   if (!transporter) {
     // Email bodies can contain attendee PII and bearer ticket links. Mock
     // delivery must remain safe for shared developer and CI logs.
@@ -195,9 +226,9 @@ export async function sendRSVPConfirmation(params: {
     messageId: params.messageId,
     from,
     to: params.to,
-    subject,
-    text,
-    html,
+    subject: designed?.subject ?? subject,
+    text: designed?.text ?? text,
+    html: designed?.html ?? html,
     // `icalEvent` emits both a text/calendar MIME alternative (which mail
     // clients recognise as an add-to-calendar action) and an .ics fallback.
     icalEvent: params.status === "CONFIRMED" && params.calendarEvent
@@ -224,6 +255,7 @@ export async function sendApprovalNotification(params: {
   teamName?: string;
   /** The rest of a family the same decision applied to (docs/FEATURES.md, "Registering children"). */
   alsoFor?: string[];
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
 
@@ -267,6 +299,16 @@ export async function sendApprovalNotification(params: {
 
   const text = `RSVP Update: ${statusText}\n\n${salutation.text}\n\n${params.approved ? `Your RSVP for "${params.eventTitle}"${textTeam} was approved!` : `Your RSVP for "${params.eventTitle}"${textTeam} was declined.`}${alsoText}\n\nBest regards,\n${emailSenderName()}`;
 
+  // Only a decline reaches this email; an approval is a confirmation with a ticket.
+  const designed = params.approved
+    ? null
+    : await organisationEmail(params.organisationId, "registration-declined", {
+      ...greetingValues(params.recipientName),
+      event: params.eventTitle,
+      teamName: params.teamName ?? "",
+      alsoFor: joinNames(alsoNames),
+    });
+
   if (!transporter) {
     console.log("[EMAIL MOCK] RSVP update queued");
     return;
@@ -276,9 +318,9 @@ export async function sendApprovalNotification(params: {
     messageId: params.messageId,
     from,
     to: params.to,
-    subject: `RSVP Update: ${statusText} - ${subjectTitle}`,
-    text,
-    html,
+    subject: designed?.subject ?? `RSVP Update: ${statusText} - ${subjectTitle}`,
+    text: designed?.text ?? text,
+    html: designed?.html ?? html,
   });
 }
 
@@ -289,6 +331,7 @@ export async function sendEventInvitation(params: {
   orgSlug: string;
   eventSlug: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const eventUrl = `${getBaseUrl()}/${encodeURIComponent(params.orgSlug)}/${encodeURIComponent(params.eventSlug)}`;
@@ -313,12 +356,14 @@ export async function sendEventInvitation(params: {
       </div>
     </body></html>`;
 
+  const designed = await organisationEmail(params.organisationId, "event-invite", { ...greetingValues(null), event: params.eventTitle, eventUrl });
+
   if (!transporter) {
     console.log("[EMAIL MOCK] event invitation queued");
     return;
   }
 
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 function teamEmailShell(title: string, bodyHtml: string) {
@@ -356,6 +401,7 @@ export async function sendTeamCreatedEmail(params: {
   reason: "created" | "leader" | "reset";
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
@@ -389,12 +435,22 @@ export async function sendTeamCreatedEmail(params: {
           <p style="font-size:13px; color:#666; overflow-wrap:anywhere;"><a href="${escapeHtml(joinUrl)}" style="color:#18181B;">${escapeHtml(joinUrl)}</a></p>`);
   const text = `${subject}\n\n${salutation.text}\n\n${introText}\n\nManage your team (keep this link private):\n${manageUrl}\n\nShare this join link with your teammates:\n${joinUrl}\n\nBest regards,\n${emailSenderName()}`;
 
+  const designed = await organisationEmail(params.organisationId, "team-created", {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    teamName: params.teamName,
+    manageUrl,
+    joinUrl,
+    isNewTeam: params.reason === "created",
+    isNewLeader: params.reason === "leader",
+    isLinkReset: params.reason === "reset",
+  });
   if (!transporter) {
     // The management link is a bearer capability; never log it.
     console.log("[EMAIL MOCK] team page link queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /** A member the team leader added receives their own ticket link. */
@@ -407,6 +463,7 @@ export async function sendTeamMemberAddedEmail(params: {
   addedByName?: string;
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const ticketUrl = `${getBaseUrl()}/ticket/${params.checkInToken}`;
@@ -430,11 +487,19 @@ export async function sendTeamMemberAddedEmail(params: {
           ${teamButton(ticketUrl, "View your registration")}`);
   const text = `${subject}\n\n${salutation.text}\n\n${whoText} to team "${params.teamName}" for "${params.eventTitle}". ${statusLine}\n\nView your registration: ${ticketUrl}\n\nBest regards,\n${emailSenderName()}`;
 
+  const designed = await organisationEmail(params.organisationId, "team-member-added", {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    teamName: params.teamName,
+    addedBy,
+    statusLine,
+    ticketUrl,
+  });
   if (!transporter) {
     console.log("[EMAIL MOCK] team member ticket queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /** Confirmation that a hackathon project was submitted. Carries no capability. */
@@ -446,6 +511,7 @@ export async function sendSubmissionReceivedEmail(params: {
   eventPath: string;
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const eventUrl = `${getBaseUrl()}${params.eventPath}`;
@@ -459,11 +525,18 @@ export async function sendSubmissionReceivedEmail(params: {
           <p>You can still edit or withdraw it until submissions close.</p>
           ${teamButton(eventUrl, "View the event")}`);
   const text = `${subject}\n\n${salutation.text}\n\nWe received "${params.projectTitle}"${forTeamText} for "${params.eventTitle}".\nYou can still edit or withdraw it until submissions close.\n\n${eventUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "submission-received", {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    projectTitle: params.projectTitle,
+    teamName: params.teamName ?? "",
+    eventUrl,
+  });
   if (!transporter) {
     console.log("[EMAIL MOCK] submission confirmation queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /**
@@ -476,6 +549,7 @@ export async function sendSubmissionLinkEmail(params: {
   submitPath: string;
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const submitUrl = `${getBaseUrl()}${params.submitPath}`;
@@ -486,11 +560,12 @@ export async function sendSubmissionLinkEmail(params: {
           <p>${salutation.html}<br><br>Use this private link to draft, submit, edit, or withdraw your project for <strong>${escapeHtml(params.eventTitle)}</strong>. Keep it to yourself: anyone with it can change your submission. Requesting a new link retires this one.</p>
           ${teamButton(submitUrl, "Open your submission")}`);
   const text = `${subject}\n\n${salutation.text}\n\nUse this private link to draft, submit, edit, or withdraw your project for "${params.eventTitle}". Keep it to yourself: anyone with it can change your submission. Requesting a new link retires this one.\n\n${submitUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "submission-link", { ...greetingValues(params.recipientName), event: params.eventTitle, submitUrl });
   if (!transporter) {
     console.log("[EMAIL MOCK] submission link queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /**
@@ -505,6 +580,7 @@ export async function sendFeedbackCertificateEmail(params: {
   claimPath: string;
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const claimUrl = `${getBaseUrl()}${params.claimPath}`;
@@ -517,11 +593,12 @@ export async function sendFeedbackCertificateEmail(params: {
           <p><strong>${escapeHtml(params.eventTitle)}</strong></p>
           ${teamButton(claimUrl, "Get your certificate")}`);
   const text = `${subject}\n\n${salutation.text}\n\n${intro}\n\n"${params.eventTitle}"\n\n${claimUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "feedback-certificate", { ...greetingValues(params.recipientName), event: params.eventTitle, certificateUrl: claimUrl });
   if (!transporter) {
     console.log("[EMAIL MOCK] feedback certificate link queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /** Results are published: link to the public results page. Never includes scores. */
@@ -531,6 +608,7 @@ export async function sendResultsPublishedEmail(params: {
   resultsPath: string;
   recipientName?: string;
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const resultsUrl = `${getBaseUrl()}${params.resultsPath}`;
@@ -541,11 +619,12 @@ export async function sendResultsPublishedEmail(params: {
           <p>${salutation.html}<br><br>The organisers of <strong>${escapeHtml(params.eventTitle)}</strong> have published the results. Thank you for taking part.</p>
           ${teamButton(resultsUrl, "See the results")}`);
   const text = `${subject}\n\n${salutation.text}\n\nThe organisers of "${params.eventTitle}" have published the results. Thank you for taking part.\n\n${resultsUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "results-published", { ...greetingValues(params.recipientName), event: params.eventTitle, resultsUrl });
   if (!transporter) {
     console.log("[EMAIL MOCK] results announcement queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
 }
 
 /** Content of the "Are you still coming?" email; exported for the dashboard preview and unit tests. */
@@ -618,10 +697,28 @@ export function buildAttendanceCheckEmail(params: AttendanceCheckEmailParams): {
   return { subject, html, text };
 }
 
+/** Values for an organisation's own "Are you still coming?" template (docs/EMAIL_TEMPLATES.md). */
+function attendanceCheckTemplateValues(params: AttendanceCheckEmailParams) {
+  const baseUrl = (params.baseUrl ?? getBaseUrl()).replace(/\/$/, "");
+  const attendUrl = `${baseUrl}${params.attendPath}`;
+  const join = attendUrl.includes("?") ? "&" : "?";
+  return {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    eventDate: formatEventDateTime(params.startDateTime, params.timezone),
+    location: params.location.replace(/[\u0000-\u001F\u007F]+/g, " ").trim().slice(0, 300),
+    attendUrl,
+    yesUrl: `${attendUrl}${join}answer=yes`,
+    noUrl: `${attendUrl}${join}answer=no`,
+    isReminder: params.reminder === true,
+    releaseOnDecline: params.releaseOnDecline === true,
+  };
+}
+
 /** Sends one attendance confirmation question. The link is a bearer capability; never log it. */
-export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string }): Promise<void> {
+export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string; organisationId?: string | null }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
-  const email = buildAttendanceCheckEmail(params);
+  const email = (await organisationEmail(params.organisationId, "attendance-check", attendanceCheckTemplateValues(params))) ?? buildAttendanceCheckEmail(params);
   if (!transporter) {
     console.log("[EMAIL MOCK] attendance confirmation queued");
     return;
@@ -777,6 +874,7 @@ export async function sendGroupBookingEmail(params: {
   printPath?: string;
   passes: GroupBookingEmailPass[];
   messageId?: string;
+  organisationId?: string | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const baseUrl = getBaseUrl();
@@ -823,10 +921,39 @@ export async function sendGroupBookingEmail(params: {
           ${teamButton(manageUrl, "Manage your booking")}`);
   const text = `${subject}\n\n${salutation.text}\n\n${intro.text}\n\n${passText}${printUrl ? `\n\nPrint all passes: ${printUrl}` : ""}\n\nManage your booking (keep this link private${params.reason === "booked" ? "" : "; earlier links no longer work"}):\n${manageUrl}\n\nBest regards,\n${emailSenderName()}`;
 
+  const designed = await organisationEmail(params.organisationId, "group-booking", {
+    ...greetingValues(params.contactName),
+    group: params.groupTitle,
+    passes: passesBlock(passes.map((pass) => ({
+      name: pass.name,
+      url: `${baseUrl}${pass.passPath}`,
+      events: pass.events.map((event) => ({ title: event.title, when: event.when, status: groupBookingStatusLabel(event.status) })),
+    }))),
+    printUrl: printUrl ?? "",
+    manageUrl,
+    isNewBooking: params.reason === "booked",
+    isRepeatBooking: params.reason === "existing",
+    isLostPasses: params.reason === "lost",
+  });
+
   if (!transporter) {
     // Pass and manage links are bearer capabilities; never log them.
     console.log("[EMAIL MOCK] group booking email queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+}
+
+/**
+ * An organiser's test of an email template (docs/EMAIL_TEMPLATES.md), already
+ * rendered with sample values and sanitised when it was queued; sent only to
+ * the organiser's own verified address.
+ */
+export async function sendEmailTemplateTest(params: { to: string; subject: string; html: string; text: string; messageId?: string }): Promise<void> {
+  const { transporter, from } = await getEmailTransport();
+  if (!transporter) {
+    console.log("[EMAIL MOCK] email template test queued");
+    return;
+  }
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject: headerText(`[Test] ${params.subject}`), text: params.text, html: params.html });
 }

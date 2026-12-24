@@ -55,7 +55,7 @@ export function asFeedbackCertificateMailPayload(value: Prisma.JsonValue): Feedb
  * was claimed or removed, or the registration is no longer eligible), so the
  * message is deleted without sending.
  */
-export async function deliverFeedbackCertificateMail(value: Prisma.JsonValue, messageId: string): Promise<"invalid" | "drop" | "sent"> {
+export async function deliverFeedbackCertificateMail(value: Prisma.JsonValue, messageId: string, organisationId?: string | null): Promise<"invalid" | "drop" | "sent"> {
   const payload = asFeedbackCertificateMailPayload(value);
   if (!payload) return "invalid";
   const [response, rsvp] = await Promise.all([
@@ -77,6 +77,7 @@ export async function deliverFeedbackCertificateMail(value: Prisma.JsonValue, me
     claimPath: feedbackCertificateClaimPath(event.organisation.slug, event.slug, claim),
     recipientName: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || undefined,
     messageId,
+    organisationId,
   });
   return "sent";
 }

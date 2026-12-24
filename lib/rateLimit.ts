@@ -59,6 +59,9 @@ export type Bucket =
   | "mobileApi"
   | "clientError"
   | "webhookManage"
+  | "emailTemplateManage"
+  | "emailTemplatePreview"
+  | "emailTemplateTest"
   | "webhookTest"
   | "attendanceCheckSend"
   | "attendanceCheckSettings"
@@ -196,6 +199,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   clientError: { max: 10, windowMs: 60_000 },
   // Organisation webhook endpoint changes (create, edit, rotate, enable, delete).
   webhookManage: { max: 30, windowMs: 60_000 },
+  // Organisation email templates (docs/EMAIL_TEMPLATES.md): saves and resets,
+  // the editor's live preview (debounced while typing), and test sends.
+  emailTemplateManage: { max: 30, windowMs: 60_000 },
+  emailTemplatePreview: { max: 120, windowMs: 60_000 },
+  emailTemplateTest: { max: 10, windowMs: 60 * 60_000 },
   // Webhook test sends and manual redeliveries each make an outbound request.
   webhookTest: { max: 20, windowMs: 60 * 60_000 },
   // Attendance confirmation (docs/FEATURES.md): organiser sends and reminders

@@ -236,6 +236,8 @@ collaborator grant reaches.
 | Analytics → Download CSV (`/api/exports/orgs/:orgSlug/analytics`) | owner/admin membership, strict filter parsing, `orgAnalyticsExport` rate limit (20 an hour per user), audited (`ORG_ANALYTICS_EXPORTED`: period, basis, zone, filter names and row count, never filter values); empty 404 otherwise | Yes | Yes | — | — |
 | Add, edit, delete endpoint; rotate secret; enable/disable | `app/actions/webhooks.ts`: `canManageWebhooks` (`lib/permissions.ts`), `webhookManage` rate limit, audited | Yes | Yes | — | — |
 | Send test, Redeliver, delivery log | `app/actions/webhooks.ts`: `canManageWebhooks`, `webhookTest` rate limit | Yes | Yes | — | — |
+| Settings → Email templates (list and editor) | `requireOrgRole(ADMIN)`; others are redirected to the organisation | Yes | Yes | — | — |
+| Save, reset, preview, send test of an email template | `app/actions/email-templates.ts`: `canManageEmailTemplates` (`lib/permissions.ts`), `emailTemplateManage`/`emailTemplatePreview`/`emailTemplateTest` rate limits, saves, resets and tests audited | Yes | Yes | — | — |
 | Event groups ([Event groups](EVENT_GROUPS.md)): create, edit, delete; add, remove and change the role of events; group questions | `app/actions/event-groups.ts`: `canManageEvents`, `create`/`action` rate limits, audited; every core query scoped by organisation | Yes | Yes | — | — |
 | Event groups: cover image upload | `uploadEventCoverImage` (`canCreateEvent`, `upload` rate limit), then `updateEventGroupAction` | Yes | Yes | — | — |
 | Event groups: publish and unpublish | `setEventGroupPublishedAction` (`setEventGroupPublished`): `canManageEvents`, `action` rate limit, audited | Yes | Yes | — | — |

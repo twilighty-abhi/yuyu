@@ -80,6 +80,7 @@ export const helpSections = [
       { slug: "organisations/members", title: "Inviting and managing members", summary: "Invite people, change roles and remove members." },
       { slug: "organisations/co-organisers", title: "Event co-organisers", summary: "Give someone outside your organisation exact permissions on one event." },
       { slug: "organisations/settings", title: "Organisation settings", summary: "Name, address, logo, public page, and deleting an organisation." },
+      { slug: "organisations/email-templates", title: "Email templates", summary: "Design the emails Yuyu sends for your organisation, from presets or your own HTML." },
       { slug: "organisations/analytics", title: "Organisation analytics", summary: "Guests, turnout, feedback and people who come back, across all your events." },
     ],
   },

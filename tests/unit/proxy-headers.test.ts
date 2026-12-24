@@ -51,6 +51,22 @@ describe("capability page caching", () => {
     }
   });
 
+  it("marks personal feedback and certificate-claim links no-store", async () => {
+    for (const path of [
+      "/acme/launch/feedback?t=" + "t".repeat(25),
+      "/acme/launch/feedback/",
+      "/acme/launch/feedback/certificate?c=signed.claim",
+    ]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch/feedback-guide", "/help/feedback"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
   it("marks signed-in areas, invitations, and reset/verify links no-store", async () => {
     for (const path of [
       "/dashboard/acme",

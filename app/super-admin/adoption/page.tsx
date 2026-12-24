@@ -36,7 +36,7 @@ export default async function SuperAdminAdoptionPage() {
         Page visit counting is <strong className="font-semibold text-ink">{data.pageAnalyticsEnabled ? "on" : "off"}</strong> on this instance
         {data.pageAnalyticsEnabled ? "" : ", so no new visits are counted"}. Change it under{" "}
         <Link href="/super-admin/settings" className="font-semibold text-ink underline underline-offset-2 hover:no-underline">
-          Settings → Page visits
+          Settings → Count page visits and registration form use
         </Link>
         .
       </p>

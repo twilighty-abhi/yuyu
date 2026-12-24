@@ -106,12 +106,14 @@ build, the old build on the new schema, and a restore drill).
    confirm its Quality gate run is green (it builds the Docker image and
    smoke-tests the container). Fetch first: a local `main` checkout may be
    behind `origin/main`.
-2. **Image publishing.** The **Publish Docker Hub images** workflow needs the
+2. **Image publishing.** The **Publish Docker Hub images** workflow is paused
+   (its trigger is commented out), so build the images from source. To turn
+   it back on, uncomment the trigger; the workflow then needs the
    repository variables `DOCKERHUB_USERNAME` and `DOCKERHUB_NAMESPACE` and the
    secret `DOCKERHUB_TOKEN`, plus the `NEXT_PUBLIC_BASE_URL` variable and the
    `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` secret
    ([Docker Hub Actions](DOCKERHUB_ACTIONS.md)). Without them the publish
-   fails; build the application and migrator images from source instead.
+   fails.
 3. **Environment.** Remove `WEBHOOKS_ALLOW_PRIVATE_TARGETS`, `CI` and
    `ALLOW_INSECURE_PRODUCTION_TESTS` if any is set (`npm run production:check`
    refuses the first). Keep `NEXT_PUBLIC_BASE_URL` on `https`: in production

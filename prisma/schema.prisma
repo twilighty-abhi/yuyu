@@ -576,6 +576,8 @@ model Event {
   attendanceChecks    AttendanceCheck[]
   pageDailyStats      EventPageDailyStat[]
   trafficSources      EventTrafficSource[]
+  formDailyStats      EventFormDailyStat[]
+  formFieldStats      EventFormFieldDailyStat[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
   dayCheckIns         RsvpDayCheckIn[]
@@ -587,6 +589,7 @@ model Event {
   @@index([organisationId])
   @@index([organisationId, status])
   @@index([organisationId, status, privacyType])
+  @@index([organisationId, startDateTime])
 }
 
 /// A set of one-off events that share one registration and, from the pass
@@ -633,11 +636,13 @@ model EventGroup {
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt
 
-  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  events       Event[]
-  fields       EventGroupField[]
-  bookings     PassBooking[]
-  passes       Pass[]
+  organisation   Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events         Event[]
+  fields         EventGroupField[]
+  bookings       PassBooking[]
+  passes         Pass[]
+  pageStats      EventGroupPageDailyStat[]
+  trafficSources EventGroupTrafficSource[]
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -767,6 +772,14 @@ model EventBroadcast {
   /// Visual design id from lib/email/broadcastDesigns.ts; content is the same for every design.
   design          String                    @default("classic")
   recipientCount  Int                       @default(0)
+  /// Delivery counts kept by the outbox worker (lib/outbox.ts): each queued
+  /// recipient adds one to exactly one of them, in the transaction that marks
+  /// its message sent, permanently failed, or dropped as no longer eligible
+  /// (skipped). 0 when sent; null for broadcasts sent before delivery was
+  /// counted (shown as "not tracked"). A CHECK keeps all three null or all set.
+  deliveredCount  Int?
+  failedCount     Int?
+  skippedCount    Int?
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast
@@ -1265,7 +1278,44 @@ model RSVP {
   @@index([eventInstanceId])
   @@index([eventId, attendeeKey])
   @@index([eventInstanceId, attendeeKey])
+  @@index([eventInstanceId, createdAt])
+  @@index([attendeeKey, eventId])
   @@index([checkInToken])
+}
+
+/// Append-only history of registration status changes (docs/ARCHITECTURE.md,
+/// "Registration status history"). Written only by the database trigger
+/// `rsvp_status_history` on "RSVP" (never by application code), so every path
+/// is covered, including deletes that cancel or remove a registration. A
+/// transaction may name why with `setRsvpChangeReason` (lib/rsvpStatusHistory.ts);
+/// otherwise the reason is 'unknown'. Holds no name, email, token or answer:
+/// only opaque ids, the two statuses, the reason, two flags and the time.
+/// There is deliberately no foreign key: a key check would take a row lock on
+/// Event/EventInstance from every status change. Rows are deleted with their
+/// event or occurrence by the `rsvp_status_history_cleanup_*` triggers
+/// (docs/DECISIONS.md, 2027-01-13).
+model RsvpStatusChange {
+  /// Set by the trigger (gen_random_uuid()).
+  id              String      @id @default(uuid())
+  /// Exactly one of eventId and eventInstanceId (CHECK RsvpStatusChange_one_target).
+  eventId         String?
+  eventInstanceId String?
+  /// The registration's id; it may no longer exist (cancelled or removed).
+  rsvpId          String
+  /// Null when the registration was created.
+  fromStatus      RsvpStatus?
+  /// Null when the registration was deleted (cancelled or removed).
+  toStatus        RsvpStatus?
+  /// One of RSVP_CHANGE_REASONS (lib/rsvpStatusHistory.ts); text with a CHECK, not an enum.
+  reason          String      @default("unknown")
+  /// The registration's crew and walk-in flags at the time of the change.
+  isCrew          Boolean     @default(false)
+  isWalkIn        Boolean     @default(false)
+  /// UTC wall-clock time of the change (clock_timestamp(), microseconds).
+  occurredAt      DateTime    @default(now()) @db.Timestamp(6)
+
+  @@index([eventId, occurredAt])
+  @@index([eventInstanceId, occurredAt])
 }
 
 /// A registration unit on a TEAM event. Capacity counts each team once,
@@ -1656,6 +1706,7 @@ model EventFeedbackResponse {
   answers EventFeedbackAnswer[]
 
   @@index([rsvpId])
+  @@index([formId, submittedAt])
 }
 
 model EventFeedbackAnswer {
@@ -2066,6 +2117,58 @@ model EventPageDailyStat {
   @@id([eventId, day])
 }
 
+/// Registration form use on one event's public page on one UTC day
+/// (docs/FEATURES.md, "Registration form"). Counts of browser tabs and of
+/// requests, never people: nothing here identifies anyone and no answer is
+/// ever recorded. Opened, started, blocked and abandoned come from the
+/// browser (POST /api/form-events); the rest from POST /api/rsvp for forms
+/// that were tracked. CHECK constraints keep every count at zero or more.
+model EventFormDailyStat {
+  eventId          String
+  day              DateTime @db.Date
+  opened           Int      @default(0)
+  started          Int      @default(0)
+  /// Tabs where Register was pressed and the form's own checks asked for a fix.
+  blocked          Int      @default(0)
+  /// Registration requests sent from a tracked form.
+  submitted        Int      @default(0)
+  /// New registrations from a tracked form.
+  registered       Int      @default(0)
+  /// Of those, sent from a phone (by user agent).
+  mobileRegistered Int      @default(0)
+  /// Sent by someone already registered (a guest's answer looks the same as a new one).
+  existing         Int      @default(0)
+  refusedClosed    Int      @default(0)
+  refusedInvalid   Int      @default(0)
+  refusedLimited   Int      @default(0)
+  refusedOther     Int      @default(0)
+  /// Started and left without registering, net of later registrations in the same tab.
+  abandoned        Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day])
+}
+
+/// Per question, per UTC day: where people who left the registration form
+/// stopped (the last and the furthest question they touched) and which
+/// questions asked for a fix. `fieldKey` is the question's key
+/// (EventRegistrationField.key) or "@" and a built-in code (@name, @email,
+/// @team, @teamName, @seeker, @children, @consent, @other). At most 250 keys
+/// per event and day; later ones are added to @other.
+model EventFormFieldDailyStat {
+  eventId     String
+  day         DateTime @db.Date
+  fieldKey    String
+  lastTouched Int      @default(0)
+  furthest    Int      @default(0)
+  blocked     Int      @default(0)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, day, fieldKey])
+}
+
 /// Where an event's visits and registrations came from on one UTC day: the
 /// referring site (host name only) or the link's utm_source, utm_medium and
 /// utm_campaign. An empty source is a direct visit. Values are lowercased and
@@ -2112,4 +2215,42 @@ model OrganisationEmailTemplate {
   updatedBy    User?        @relation("OrganisationEmailTemplateUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([organisationId, kind])
+}
+
+/// Visits to one event group's public page (/{orgSlug}/g/{groupSlug}) on one
+/// UTC day, counted exactly like EventPageDailyStat (docs/EVENT_GROUPS.md,
+/// "Page visits"). CHECK constraints keep every count at zero or more.
+model EventGroupPageDailyStat {
+  groupId         String
+  day             DateTime @db.Date
+  views           Int      @default(0)
+  /// Distinct visitors that day (HyperLogLog estimate, daily salt never stored).
+  visitors        Int      @default(0)
+  /// Views from phones (by user agent).
+  mobileViews     Int      @default(0)
+  /// Visits through the group's short link.
+  shortLinkVisits Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day])
+}
+
+/// Where an event group page's visits and bookings came from on one UTC day,
+/// with the same value rules and 50-sources-a-day cap as EventTrafficSource.
+model EventGroupTrafficSource {
+  groupId       String
+  day           DateTime @db.Date
+  source        String
+  medium        String   @default("")
+  campaign      String   @default("")
+  /// Entry views: the first view of the group page in a visit.
+  views         Int      @default(0)
+  /// Bookings made in a visit that arrived this way: one per booking,
+  /// however many people or events it holds.
+  registrations Int      @default(0)
+
+  group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, day, source, medium, campaign])
 }

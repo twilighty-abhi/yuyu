@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { FeedbackResponsesPanel } from "@/components/feedback/FeedbackResponsesPanel";
 import type { FeedbackResponsesPage } from "@/lib/eventDashboard/feedbackResponses";
-import { RATING_DOTS, type FeedbackInsights } from "./helpers";
+import { RATING_DOTS, responseRateText, type FeedbackInsights } from "./helpers";
+import { FeedbackChoices, FeedbackTimeline } from "./FeedbackDepth";
 
 /** Rating labels can be numbers ("5") or words ("Excellent"); the label column fits the longest one. */
 function labelIsWord(rows: ReadonlyArray<{ value: string | number }>) {
@@ -19,8 +20,9 @@ function labelWidth(rows: ReadonlyArray<{ value: string | number }>) {
 }
 
 /**
- * Feedback summary for organisation admins: rating distributions, the latest
- * text answers and the full anonymous response list on demand, in numbered
+ * Feedback summary for organisation admins: the response rate and responses
+ * per day, rating distributions, choice-question counts, the latest text
+ * answers and the full anonymous response list on demand, in numbered
  * pages read on the server. Data arrives
  * pre-aggregated from the server and never includes attendee identity.
  */
@@ -60,6 +62,7 @@ export function ResponsesCard({
           <p className="mt-0.5 text-body-ui text-ink-muted">
             {count === 1 ? "1 response" : `${count} responses`} · shown without names
           </p>
+          {count > 0 && responseRateText(count, insights.checkedIn) ? <p className="text-caption text-ink-muted">{responseRateText(count, insights.checkedIn)}</p> : null}
         </div>
         {exportHref ? (
           <Button asChild variant="secondary" size="sm">
@@ -75,6 +78,8 @@ export function ResponsesCard({
         <p className="text-body-ui text-ink-muted">No feedback yet. Answers appear here as soon as people submit the form.</p>
       ) : (
         <>
+          {insights.timeline ? <FeedbackTimeline timeline={insights.timeline} /> : null}
+
           {insights.ratings.map((rating) => (
             <div key={rating.fieldId} className="flex flex-col gap-2">
               <h3 className="text-label text-ink wrap-anywhere">{rating.label}</h3>
@@ -117,6 +122,8 @@ export function ResponsesCard({
               )}
             </div>
           ))}
+
+          {insights.choices.length > 0 ? <FeedbackChoices choices={insights.choices} /> : null}
 
           {insights.texts.map((text) => (
             <div key={text.fieldId} className="flex flex-col gap-2">

@@ -5,6 +5,7 @@ import { enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { takesCapacity } from "@/lib/teamUnits";
 import { effectiveEntryMode, onlinePlacesLeft, onlineRegistrationFull, type PlacesEvent } from "@/lib/walkInRules";
 import { memberEmail, memberName, waitingFamiliesTx, type FamilyMember } from "@/lib/familyUnits";
+import { withRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 
 /**
  * Place counting and waitlist promotion for individual registrations
@@ -93,18 +94,23 @@ export async function promoteWaitlistedTx(
     left = capacity == null ? Number.POSITIVE_INFINITY : capacity - (await tx.rSVP.count({ where: { ...target, status: RsvpStatus.CONFIRMED, ...takesCapacity } }));
   }
   if (left <= 0 || freed <= 0) return [];
-  const promotedIds: string[] = [];
-  for (const unit of await waitingFamiliesTx(tx, target)) {
-    if (promotedIds.length >= freed) break;
-    if (unit.length > left) continue;
-    const ids = unit.map((member) => member.id);
-    const promoted = await tx.rSVP.updateMany({ where: { id: { in: ids }, status: RsvpStatus.WAITLISTED }, data: { status: RsvpStatus.CONFIRMED } });
-    if (promoted.count !== ids.length) throw new Error("Waitlist changed during promotion.");
-    left -= unit.length;
-    promotedIds.push(...ids);
-    await notifyFamilyStatusTx(tx, unit, { eventTitle, approved: true });
-  }
-  return promotedIds;
+  const units = await waitingFamiliesTx(tx, target);
+  if (units.length === 0) return [];
+  // Recorded as 'auto-promote' in the status history; the caller's reason comes back afterwards.
+  return withRsvpChangeReason(tx, "auto-promote", async () => {
+    const promotedIds: string[] = [];
+    for (const unit of units) {
+      if (promotedIds.length >= freed) break;
+      if (unit.length > left) continue;
+      const ids = unit.map((member) => member.id);
+      const promoted = await tx.rSVP.updateMany({ where: { id: { in: ids }, status: RsvpStatus.WAITLISTED }, data: { status: RsvpStatus.CONFIRMED } });
+      if (promoted.count !== ids.length) throw new Error("Waitlist changed during promotion.");
+      left -= unit.length;
+      promotedIds.push(...ids);
+      await notifyFamilyStatusTx(tx, unit, { eventTitle, approved: true });
+    }
+    return promotedIds;
+  });
 }
 
 /**

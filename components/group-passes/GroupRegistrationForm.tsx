@@ -21,6 +21,7 @@ import { passPrintPath, passViewPath } from "@/lib/passPaths";
 import { eventsShortOfPlaces, shortOfPlacesMessage } from "@/lib/groupBookingPlaces";
 import { OverlapWarning } from "@/components/group-passes/OverlapWarning";
 import { existingBookingMessage } from "./existingBookingMessage";
+import { groupVisitKey, readVisitSource } from "@/components/analytics/visitSource";
 
 export type GroupFormEvent = {
   id: string;
@@ -400,10 +401,13 @@ export function GroupRegistrationForm(props: {
     const bookingKeys = new Set(questions.filter((question) => question.askPer === "BOOKING").map((question) => question.key));
     const bookingAnswers = Object.fromEntries(Object.entries(all).filter(([key]) => bookingKeys.has(key)));
     const personAnswers = Object.fromEntries(Object.entries(all).filter(([key]) => !bookingKeys.has(key)));
+    // How this tab's visit to the group page began, so a new booking is credited to it (docs/EVENT_GROUPS.md, "Page visits").
+    const visit = readVisitSource(groupVisitKey(orgSlug, groupSlug));
     startTransition(async () => {
       const res = await bookGroupPassesAction({
         orgSlug,
         groupSlug,
+        ...(visit ? { visit } : {}),
         contactName: name,
         contactEmail: email,
         bookingAnswers,

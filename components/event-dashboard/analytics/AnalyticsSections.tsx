@@ -1,12 +1,13 @@
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { OpenTabButton } from "../EventDashboardTabs";
-import { percentOf, type ArrivalWindows, type AttendanceOutcome, type CheckInSourceCounts, type ChoiceSummary, type FunnelStep, type SignupTimeline } from "./metrics";
+import { attendanceReplyRate, formatDurationMinutes, percentOf, type ArrivalWindows, type AttendanceOutcome, type CheckInSourceCounts, type ChoiceSummary, type FunnelStep, type SignupTimeline } from "./metrics";
 
-const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
+/** The shell every Analytics card shares (docs/DESIGN.md §5.4). */
+export const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
 
 /** A rounded track with a filled share (0..1). Decorative: the number sits beside it. */
-function Bar({ share, tone, className }: { share: number; tone: string; className?: string }) {
+export function Bar({ share, tone, className }: { share: number; tone: string; className?: string }) {
   const width = share > 0 ? Math.max(2, Math.round(share * 100)) : 0;
   return (
     <span aria-hidden className={cn("block h-2.5 w-full overflow-hidden rounded-full bg-track", className)}>
@@ -212,11 +213,11 @@ export function TimelineCard({ timeline, busiest, lastWeek }: { timeline: Signup
 
 /* ---------- Small shared pieces ---------- */
 
-function plural(count: number, one: string, many = `${one}s`) {
+export function plural(count: number, one: string, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-function CardHeading({ id, title, children }: { id: string; title: string; children?: React.ReactNode }) {
+export function CardHeading({ id, title, children }: { id: string; title: string; children?: React.ReactNode }) {
   return (
     <div>
       <h2 id={id} className="text-h4 text-ink">
@@ -228,7 +229,7 @@ function CardHeading({ id, title, children }: { id: string; title: string; child
 }
 
 /** A labelled row with a bar measured against `whole`, the count and its share. */
-function ShareRow({ label, count, whole, tone, detail }: { label: string; count: number; whole: number; tone: string; detail?: string }) {
+export function ShareRow({ label, count, whole, tone, detail }: { label: string; count: number; whole: number; tone: string; detail?: string }) {
   const percent = percentOf(count, whole);
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5">
@@ -369,8 +370,14 @@ export function CheckInListsCard({ lists }: { lists: ListProgress[] }) {
 
 /* ---------- Attendance confirmation ---------- */
 
-export function AttendanceOutcomeCard({ outcome, sentence }: { outcome: AttendanceOutcome; sentence: string | null }) {
+export function AttendanceOutcomeCard({ outcome, sentence, checkInStarted }: { outcome: AttendanceOutcome; sentence: string | null; checkInStarted: boolean }) {
   const asked = outcome.coming + outcome.notComing + outcome.noReply;
+  const replyRate = attendanceReplyRate(outcome);
+  const stats = [
+    { label: "Replied", value: replyRate != null ? `${replyRate}%` : "—", detail: `${outcome.coming + outcome.notComing} of ${asked}` },
+    { label: "Typical reply time", value: outcome.medianReplyMinutes != null ? formatDurationMinutes(outcome.medianReplyMinutes) : "—", detail: "median, from the latest ask" },
+    checkInStarted ? { label: "Said no but came", value: String(outcome.notComingCheckedIn), detail: "Checked in anyway" } : null,
+  ].filter((stat): stat is { label: string; value: string; detail: string } => stat != null);
   const parts = [
     { key: "coming", label: "Still coming", value: outcome.coming, tone: "bg-success-solid" },
     { key: "notComing", label: "Not coming", value: outcome.notComing, tone: "bg-danger-solid" },
@@ -382,6 +389,16 @@ export function AttendanceOutcomeCard({ outcome, sentence }: { outcome: Attendan
         Replies from the {plural(asked, "guest")} you asked.
       </CardHeading>
       {sentence ? <p className="text-body-ui text-ink-secondary">{sentence}</p> : null}
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stats.map((stat) => (
+          <div key={stat.label} className="flex flex-col-reverse gap-0.5">
+            <dt className="text-caption text-ink-muted">
+              {stat.label} · {stat.detail}
+            </dt>
+            <dd className="font-display text-xl font-extrabold text-ink">{stat.value}</dd>
+          </div>
+        ))}
+      </dl>
       <ul className="flex flex-col gap-4">
         {parts.map((part) => (
           <ShareRow key={part.key} label={part.label} count={part.value} whole={asked} tone={part.tone} />

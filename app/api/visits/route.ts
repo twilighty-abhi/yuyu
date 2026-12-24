@@ -31,10 +31,12 @@ function fromOwnPage(headers: Headers) {
 
 /**
  * One view of a live event's public page (docs/FEATURES.md, "Page visits"),
- * sent by `PageVisitBeacon`. The answer is always an empty 204, whether the
- * view was counted or not, so the endpoint reveals nothing about an event.
- * The body is the event id, the referring host name (never a URL), and the
- * link's utm values; no cookie is read or set. Requests that are not a
+ * sent by `PageVisitBeacon`, or of a published event group's page
+ * (docs/EVENT_GROUPS.md, "Page visits"), sent by `GroupPageVisitBeacon`. The
+ * answer is always an empty 204, whether the view was counted or not, so the
+ * endpoint reveals nothing about an event or group. The body is exactly one
+ * of the event id (`e`) or the group id (`g`), the referring host name (never
+ * a URL), and the link's utm values; no cookie is read or set. Requests that are not a
  * same-origin browser fetch, too large, rate limited, malformed, from a
  * crawler, or with Global Privacy Control / Do Not Track are not counted.
  */

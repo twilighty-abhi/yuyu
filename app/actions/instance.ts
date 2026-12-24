@@ -1,11 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { OutboxStatus } from "@prisma/client";
 import { requireSuperAdminMfa } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { prisma } from "@/lib/db";
 import { drainOutbox } from "@/lib/outboxWorker";
+import { requeueFailedOutboxMessages } from "@/lib/outbox";
 import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "./org";
 
@@ -74,16 +74,15 @@ export async function retryFailedOutboxMessages(): Promise<ActionResult<{ retrie
   return runMaintenance("Could not requeue failed email. Try again.", async (actorUserId) => {
     // Older failures (e.g. broadcasts from before an outage) would arrive days
     // late; they are left for retention cleanup instead of being resent.
-    const result = await prisma.outboxMessage.updateMany({
-      where: { status: OutboxStatus.FAILED, createdAt: { gte: new Date(Date.now() - RETRY_FAILED_MAX_AGE_MS) } },
-      data: { status: OutboxStatus.PENDING, availableAt: new Date(), attempts: 0, lockedAt: null, lastError: null },
-    });
+    // A requeued broadcast recipient leaves its broadcast's failed count in
+    // the same statement, so the retry's outcome is counted once.
+    const retried = await requeueFailedOutboxMessages(new Date(Date.now() - RETRY_FAILED_MAX_AGE_MS));
     await recordAuditEvent({
       action: "FAILED_OUTBOX_MESSAGES_REQUEUED",
       actorUserId,
-      metadata: { retried: result.count },
+      metadata: { retried },
     });
-    return { retried: result.count };
+    return { retried };
   });
 }
 

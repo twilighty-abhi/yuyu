@@ -20,6 +20,141 @@ content means one change restyles every email, while an uploaded full
 document opts out of the layout. Kinds are strings, not an enum, so new kinds
 need no migration the previous release cannot read.
 
+## 2026-12-24: Event group pages count visits, and a group booking is one sign-up
+
+A grouped event registers only through its group page, so without counting
+that page organisers could not see which posts or posters bring group
+sign-ups. The group page is counted with the same rules as event pages
+(daily totals, no cookie, daily salt, Do Not Track, owners and admins never
+counted, the same super-admin switch), into its own tables
+(`EventGroupPageDailyStat`, `EventGroupTrafficSource`) rather than spread
+over the group's events, because one booking can cover several events and
+splitting it would double-count. **A booking counts as one sign-up**, however
+many people or events it holds: the question is which link brought someone
+to register, and a parent registering their children made one decision. The
+UI says "Bookings" for the group card. Organisation analytics adds a group's
+page when any of its events started in the period, so a group is never
+counted without an event in the period. Revisit if organisers ask for
+people rather than bookings; that would need a second counter, not a change
+to this one.
+## 2026-12-24: Registration status history is written by a database trigger, without foreign keys
+
+Organisers asked how many people cancelled, when, and how the waitlist and
+approvals moved. Cancellations delete the registration and the automatic
+waitlist promotion is not audited, so none of that was recorded. The history
+(`RsvpStatusChange`, docs/ARCHITECTURE.md "Registration status history") is
+written by an `AFTER` row trigger on `RSVP` rather than by application code,
+because a dozen code paths (and raw SQL) create, move and delete
+registrations, and a trigger cannot be forgotten by the next one. The
+application only names a reason per transaction (`set_config`, transaction-
+local); a path that does not is still recorded, as `unknown`. Reasons are
+text with a CHECK, not an enum, so adding one never needs an enum rollback
+note.
+
+The trigger must never fail or slow a registration: unchanged statuses and
+cascaded deletes are skipped before any write, and the insert runs in an
+exception block that only logs a warning (each recorded change costs a
+subtransaction; no path changes more than a family or team at once). The
+table deliberately has **no foreign keys**: a key check takes `FOR KEY SHARE`
+on the `Event` row, which a decline (it does not lock the event first) would
+then wait for behind a booking's `FOR UPDATE`, and could deadlock with a
+cancellation promoting the same person. Retention is two cleanup triggers on
+`Event` and `EventInstance` instead, so history still goes with its event.
+The `AuditEvent` rows (`RSVP_CANCELLED` without an event id, the `DB_RSVP_*`
+fallback rows) are unchanged. Revisit if the history must outlive the event
+(it would then need its own retention rule and privacy note) or if a bulk
+path starts changing thousands of registrations in one transaction (move the
+writer to a statement-level trigger with transition tables).
+## 2026-12-24: Broadcast reach: delivery counts, utm tags on own links only, no tracking pixels
+
+**Decision.** Each organiser broadcast keeps three counts on `EventBroadcast`
+(`deliveredCount`, `failedCount`, `skippedCount`). The outbox worker adds to
+exactly one of them in the transaction that finishes a recipient's message,
+and only when its claim-checked update or delete changed the row, so a retry,
+a second replica or a claim lost to stale-claim recovery never counts twice;
+the super-admin retry takes a requeued failure back out. To show what an email
+brought, a sent broadcast's links to the event page and programme (and the
+event-page fallback of `{{ticketLink}}`) carry
+`utm_source=yuyu&utm_medium=email&utm_campaign=b-<broadcast id>`, and the
+existing page-visit sources do the counting.
+
+**Never.** No open pixel, no click redirect, no per-recipient tracking. No
+utm values on ticket, pass, feedback, certificate, manage or any other
+capability link (analytics values must never travel with a secret, and those
+pages are not counted anyway), none on links the organiser typed into the
+message or to other sites, and none in test sends.
+
+**Why.** Organisers asked whether their emails arrived and whether they
+worked. Outbox rows are deleted after 30 days and dropped recipients are
+deleted at once, so only durable counts can answer the first. Opens are not
+measured: pixels track people, and Apple Mail Privacy Protection makes them
+meaningless anyway. The visit counts are daily totals per campaign, so a
+sign-up is never tied to a recipient.
+
+**Revisit** only with a consented, per-recipient model and a retention policy,
+or if a bulk kind other than `event-broadcast` gains a broadcast row (it would
+need the same finish-and-count path, and must stay out of
+`OUTBOX_KINDS_ADDED_AFTER_1_0` unless that requeue also reverses the count).
+## 2026-12-24: Registration form use is counted first-party, as daily totals, without answers
+
+Organisers asked how many people start the registration form and leave
+without registering, and where. Yuyu counts this itself, next to page
+visits, instead of using an outside analytics service: browser tabs (not
+people) that open the form, start it, are asked to fix an answer, send it,
+or leave it, and per question only the last and the furthest question
+touched by those who left and the questions that needed a fix. No answer,
+keystroke, timing, page address, cookie or identifier is collected, not even
+a daily-salted hash: each step is sent once per tab in `sessionStorage`, and
+the server-side steps are counted in `POST /api/rsvp` only for requests the
+event page's form marked. The page-visits switch, Do Not Track / Global
+Privacy Control and the organiser rule apply; team join links and series
+dates are not tracked. Per-person session replay and saved partial answers
+("resume your registration") were rejected: they would store personal data
+nobody chose to send, and would need consent and a retention policy first.
+Revisit only with both.
+## 2026-12-24: Organisation analytics leave crew out, read periods two ways, and use the events' time zone
+
+Organisation analytics gained custom periods, comparisons and event and
+people filters (`lib/orgAnalytics/*`). Four choices were made on purpose:
+
+- **Crew are left out of every number by default**, with a `crew=include`
+  filter. Before, "Going" included crew while fill and repeat attendance did
+  not, so the cards disagreed. Crew are the organiser's own team, so leaving
+  them out is the honest default; the page says so under the key numbers.
+  Existing totals drop by the number of crew tickets. Repeat attendance
+  always leaves crew out.
+- **Two readings of a period** (`basis`):
+
+  | Metric | `held` (default): events held in the period | `activity`: activity in the period |
+  | --- | --- | --- |
+  | Events | Events and series dates that started in it | Events with a registration made or a check-in in it |
+  | Registrations, going | All registrations of those events, whenever made | Registrations made in it, at any event (coming ones too) |
+  | Checked in | Confirmed and checked in at those events | Check-ins in it (the earliest day for per-day check-in) |
+  | Turnout, no-shows, fill | At finished events; fill per event | Not shown: a mixed cohort would mislead |
+  | Feedback | Responses to those events, and the rate vs checked in | Responses submitted in it; no rate |
+  | Repeat, new vs returning, timing | Registrations of those events | Registrations made in it |
+
+  Event-date and registration-date reports answer different questions
+  ("how did our events do" vs "how busy were we"), and mixing them in one
+  number made neither trustworthy.
+- **The default zone is the organisation's most common event zone**, with
+  a `tz` override written to links only when it differs. UTC (the old
+  behaviour) put evening events on the wrong day for most organisations;
+  the viewer's browser zone would give two admins different numbers for the
+  same link. Page visits stay in UTC days because they are stored that way.
+- **No pre-aggregated rollup table and no date-picker library.** Live SQL
+  aggregation over the capped row set (2,000 events and 2,000 series dates),
+  with indexes, one REPEATABLE READ snapshot and an 8-second statement
+  timeout, fits self-hosted scale and honours any people filter; a rollup
+  could not. Native date inputs are accessible and localised without a new
+  dependency. Saved personal views (a nullable `SavedView.eventId` and a new
+  surface value) are left for a later change; built-in presets and Copy link
+  cover the need without a migration.
+
+Revisit the rollup only if a tab's p95 exceeds about 1.5 s on real data.
+Waitlist-to-place conversion and cancellations are not shown because the
+data does not record them; do not ship a proxy labelled as conversion.
+
 ## 2026-12-24: Page visits are counted first-party, without cookies, as daily totals
 
 Organisers asked how people find their events. Yuyu counts visits to public

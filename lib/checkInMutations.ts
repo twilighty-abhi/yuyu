@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { Prisma, type RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { publishTicketCheckedIn } from "@/lib/ticketCheckInEvents";
 import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit";
 import { recordAuditEvent } from "@/lib/audit";
@@ -271,6 +272,7 @@ async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string
     select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
   });
   if (!row?.isWalkIn || row.checkedInAt) return null;
+  await setRsvpChangeReason(tx, "walk-in-undo");
   await tx.rSVP.delete({ where: { id: row.id } });
   const promotedIds =
     row.eventId && row.event && row.status === "CONFIRMED" && undoneWalkInMovesWaitlist(row.event)

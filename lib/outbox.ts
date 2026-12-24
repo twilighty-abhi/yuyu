@@ -11,7 +11,7 @@ import { formatDayTime } from "@/lib/format/datetime";
 import { attendancePath, hashAttendanceToken, isAttendanceTokenShape } from "@/lib/attendanceToken";
 import { attendanceCheckOpen } from "@/lib/attendanceCheck";
 import { broadcastHtmlToText, formatBroadcastEventDate, renderBroadcastHtml, renderBroadcastTemplate, sampleBroadcastVariables } from "@/lib/broadcastTemplate";
-import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
+import { broadcastBrandFor, broadcastBrandSelect, broadcastEventUrl, broadcastFeedbackUrl, broadcastPassUrl, broadcastScheduleUrl, broadcastTicketUrl, broadcastTrackedEventUrl, broadcastTrackedScheduleUrl, rsvpMatchesBroadcastAudience } from "@/lib/eventBroadcast";
 import { isBroadcastDesign } from "@/lib/email/broadcastDesigns";
 import { sendPasswordResetEmail } from "@/lib/email/passwordReset";
 import { getInstanceBranding } from "@/lib/instanceBrandingSettings";
@@ -730,8 +730,16 @@ type BroadcastEvent = {
   organisation: { name: string; slug: string; logoUrl: string | null };
 };
 
-function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string | null; ticketUrl?: string | null; feedbackTicketToken?: string | null }) {
-  const eventUrl = broadcastEventUrl(event.organisation.slug, event.slug);
+/**
+ * A recipient's placeholder values. A sent broadcast passes its id: the event
+ * page and programme links (and the event-page fallback of `{{ticketLink}}`)
+ * then carry its campaign tags (lib/broadcastLinks.ts). The ticket, pass and
+ * feedback links never do.
+ */
+function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string | null; ticketUrl?: string | null; feedbackTicketToken?: string | null }, broadcastId?: string) {
+  const eventUrl = broadcastId
+    ? broadcastTrackedEventUrl(event.organisation.slug, event.slug, broadcastId)
+    : broadcastEventUrl(event.organisation.slug, event.slug);
   return {
     name: recipient.name,
     event: event.title,
@@ -745,12 +753,81 @@ function broadcastVariablesFor(event: BroadcastEvent, recipient: { name?: string
     feedbackUrl: recipient.feedbackTicketToken
       ? `${broadcastFeedbackUrl(event.organisation.slug, event.slug)}?t=${encodeURIComponent(recipient.feedbackTicketToken)}`
       : broadcastFeedbackUrl(event.organisation.slug, event.slug),
-    scheduleUrl: broadcastScheduleUrl(event.organisation.slug, event.slug),
+    scheduleUrl: broadcastId
+      ? broadcastTrackedScheduleUrl(event.organisation.slug, event.slug, broadcastId)
+      : broadcastScheduleUrl(event.organisation.slug, event.slug),
     organisation: event.organisation.name,
   };
 }
 
 function asCollaboratorInvitePayload(value: Prisma.JsonValue): CollaboratorInvitePayload | null { if (!value || typeof value !== "object" || Array.isArray(value)) return null; const p = value as Record<string, unknown>; return isEmail(p.to) && isBoundedString(p.eventTitle, 200) && isSafeMessageUrl(p.inviteUrl) && (p.expiresAt === undefined || isIsoDate(p.expiresAt)) ? p as CollaboratorInvitePayload : null; }
+
+/**
+ * Which of a broadcast's delivery counts a finished message adds to
+ * (EventBroadcast.deliveredCount, failedCount, skippedCount).
+ */
+type BroadcastTally = "delivered" | "failed" | "skipped";
+
+const BROADCAST_TALLY: Record<BroadcastTally, (id: string) => Prisma.EventBroadcastUpdateManyArgs> = {
+  // Null counts mark a broadcast sent before delivery was counted: left alone.
+  delivered: (id) => ({ where: { id, deliveredCount: { not: null } }, data: { deliveredCount: { increment: 1 } } }),
+  failed: (id) => ({ where: { id, failedCount: { not: null } }, data: { failedCount: { increment: 1 } } }),
+  skipped: (id) => ({ where: { id, skippedCount: { not: null } }, data: { skippedCount: { increment: 1 } } }),
+};
+
+/**
+ * Finishes one claimed message: marks it sent or failed, or deletes it.
+ * `finish` must match the claim (status PROCESSING and this worker's
+ * `lockedAt`), so across retries, replicas and stale-claim recovery only one
+ * finish per message ever changes a row. For a broadcast recipient
+ * (`broadcastId` set) the broadcast's count goes up by one in the same
+ * transaction, and only when that change happened: a worker whose claim was
+ * taken over, or a transaction that rolls back, counts nothing. A message that
+ * goes back to the queue for a retry is not finished and counts nothing.
+ */
+async function finishMessage(broadcastId: string | null, tally: BroadcastTally, finish: (client: OutboxClient) => Promise<{ count: number }>): Promise<{ count: number }> {
+  if (!broadcastId) return finish(prisma);
+  return prisma.$transaction(async (tx) => {
+    const done = await finish(tx);
+    if (done.count === 1) await tx.eventBroadcast.updateMany(BROADCAST_TALLY[tally](broadcastId));
+    return done;
+  });
+}
+
+/** The broadcast a queued message belongs to, if it is a broadcast recipient's message with a valid payload. */
+function broadcastIdOf(message: { kind: string; payload: Prisma.JsonValue }): string | null {
+  return message.kind === "event-broadcast" ? (asEventBroadcastPayload(message.payload)?.broadcastId ?? null) : null;
+}
+
+/**
+ * Requeues permanently failed messages created since `since` for immediate
+ * delivery (the super-admin "Retry failed email" action) and, in the same
+ * statement, takes each requeued broadcast recipient back out of its
+ * broadcast's failed count, so the retry's outcome is counted once rather than
+ * on top of the earlier failure. Returns how many messages were requeued.
+ */
+export async function requeueFailedOutboxMessages(since: Date): Promise<number> {
+  const rows = await prisma.$queryRaw<{ count: number }[]>`
+    WITH "requeued" AS (
+      UPDATE "OutboxMessage"
+      SET "status" = 'PENDING', "availableAt" = ${sqlUtcTimestamp(new Date())}, "attempts" = 0, "lockedAt" = NULL, "lastError" = NULL
+      WHERE "status" = 'FAILED' AND "createdAt" >= ${sqlUtcTimestamp(since)}
+      RETURNING "kind", "payload"
+    ), "perBroadcast" AS (
+      SELECT "payload"->>'broadcastId' AS "id", count(*)::int AS "n"
+      FROM "requeued"
+      WHERE "kind" = 'event-broadcast' AND jsonb_typeof("payload"->'broadcastId') = 'string'
+      GROUP BY 1
+    ), "reversed" AS (
+      UPDATE "EventBroadcast" AS b
+      SET "failedCount" = GREATEST(b."failedCount" - p."n", 0)
+      FROM "perBroadcast" AS p
+      WHERE b."id" = p."id" AND b."failedCount" IS NOT NULL
+      RETURNING 1
+    )
+    SELECT count(*)::int AS "count" FROM "requeued"`;
+  return rows[0]?.count ?? 0;
+}
 
 /**
  * Kinds an organiser sends to a whole audience at once (thousands of rows in
@@ -824,6 +901,9 @@ async function dueMessages(take: number) {
  * would never be sent. This release returns such rows to the queue once:
  * the requeue changes `lastError`, and a second failure leaves `attempts` at
  * 2, so a genuinely undeliverable message is never retried in a loop.
+ * Never list "event-broadcast" here: it is a 1.0 kind (older releases send
+ * it), and this requeue does not take a failure back out of a broadcast's
+ * failed count the way requeueFailedOutboxMessages does.
  */
 export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
@@ -1234,8 +1314,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         // longer belongs to the audience it was selected for, or its address
         // was corrected since. Drop silently rather than sending wording that
         // no longer applies, or a ticket link to an address that is not theirs.
+        // Counted as skipped on the broadcast (a removed broadcast has no row to count on).
         if (!broadcast || !rsvp || rsvp.eventId !== broadcast.eventId || !rsvpMatchesBroadcastAudience(rsvp, broadcast) || !stillAddressedTo(rsvp, payload.to)) {
-          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          await finishMessage(broadcast ? payload.broadcastId : null, "skipped", (client) =>
+            client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
           continue;
         }
         // A pass registration (docs/EVENT_GROUPS.md) shares its address with
@@ -1250,7 +1332,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
               name: rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null,
               ticketUrl: rsvp.status === RsvpStatus.CONFIRMED ? broadcastTicketUrl(rsvp.checkInToken) : null,
               feedbackTicketToken: rsvp.status === RsvpStatus.CONFIRMED ? rsvp.checkInToken : null,
-            });
+            }, payload.broadcastId);
         const bodyHtml = renderBroadcastHtml(broadcast.body, variables);
         await sendEventBroadcast({
           to: payload.to,
@@ -1260,7 +1342,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           eventTitle: broadcast.event.title,
           organisationName: broadcast.event.organisation.name,
           design: isBroadcastDesign(broadcast.design) ? broadcast.design : undefined,
-          brand: broadcastBrandFor(broadcast.event),
+          brand: broadcastBrandFor(broadcast.event, payload.broadcastId),
           messageId: stableMessageId,
         });
       } else if (message.kind === "event-broadcast-test") {
@@ -1316,10 +1398,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       if (removeAfterDelivery) {
         await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
       } else {
-        await prisma.outboxMessage.updateMany({
+        await finishMessage(broadcastIdOf(message), "delivered", (client) => client.outboxMessage.updateMany({
           where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime },
           data: { status: OutboxStatus.SENT, sentAt: new Date(), lockedAt: null, lastError: null },
-        });
+        }));
       }
       sent += 1;
     } catch (error) {
@@ -1356,7 +1438,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       if (containsCapability(message.kind, message.payload) && terminal) {
         await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
       } else {
-        await prisma.outboxMessage.updateMany({
+        // Only a permanent failure finishes the message (and counts on its broadcast); a retry does not.
+        await finishMessage(terminal ? broadcastIdOf(message) : null, "failed", (client) => client.outboxMessage.updateMany({
           where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime },
           data: {
             status: terminal ? OutboxStatus.FAILED : OutboxStatus.PENDING,
@@ -1364,7 +1447,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             lockedAt: null,
             lastError: describeOperationalError(error),
           },
-        });
+        }));
       }
       reportOpsAlert({
         level: terminal ? "error" : "warning",

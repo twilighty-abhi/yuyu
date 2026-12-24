@@ -8,6 +8,7 @@ import {
   SoloPolicy,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { DEFAULT_MAX_LENGTH, OTHER_MAX_LENGTH, parseFieldSettings, visibleFieldKeys } from "@/lib/registrationFields";
 import {
   isValidAttendeeName,
@@ -54,12 +55,12 @@ function normalizeGuestEmail(email: string) {
 class RsvpTargetClosedError extends Error {}
 
 /** The answer for an event slug that does not exist, is not published, or is closed. */
-const EVENT_NOT_OPEN = "This event is not open for RSVP.";
+export const EVENT_NOT_OPEN = "This event is not open for RSVP.";
 /** The answer for an unknown organisation or series date. */
 const EVENT_NOT_FOUND = "Event not found.";
-const INVITE_ONLY_NOT_INVITED = "This event is invite-only. Use the email you were invited with.";
-const SIGNED_IN_DUPLICATE = "You have already RSVP’d for this event.";
-const EMAIL_DUPLICATE = "This email is already registered for this event.";
+export const INVITE_ONLY_NOT_INVITED = "This event is invite-only. Use the email you were invited with.";
+export const SIGNED_IN_DUPLICATE = "You have already RSVP’d for this event.";
+export const EMAIL_DUPLICATE = "This email is already registered for this event.";
 
 /**
  * Whether a caller who is not on the invite list may be told that an
@@ -232,6 +233,7 @@ async function reserveRsvp(params: {
   const guestInitiated = !params.data.userId && params.enforceOpen !== false;
   const childNames = params.children ?? [];
   const reservation = await prisma.$transaction(async (tx) => {
+    await setRsvpChangeReason(tx, "register");
     let capacity = params.capacity;
     let privacyType = params.privacyType;
     let teamEvent: { registrationMode: RegistrationMode; teamMaxSize: number | null; soloPolicy: SoloPolicy } | null = null;

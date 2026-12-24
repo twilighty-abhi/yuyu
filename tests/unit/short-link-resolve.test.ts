@@ -6,12 +6,13 @@ const mocks = vi.hoisted(() => ({
   groupFindUnique: vi.fn(),
   rateLimited: vi.fn(),
   recordShortLinkVisit: vi.fn(),
+  recordGroupShortLinkVisit: vi.fn(),
   after: vi.fn((task: () => unknown) => task()),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.findUnique }, eventGroup: { findUnique: mocks.groupFindUnique } } }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
-vi.mock("@/lib/pageAnalytics/record", () => ({ recordShortLinkVisit: mocks.recordShortLinkVisit }));
+vi.mock("@/lib/pageAnalytics/record", () => ({ recordShortLinkVisit: mocks.recordShortLinkVisit, recordGroupShortLinkVisit: mocks.recordGroupShortLinkVisit }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": "test" }) }));
 vi.mock("next/server", () => ({ after: mocks.after }));
 
@@ -140,6 +141,24 @@ describe("event group short codes", () => {
   it("returns null when neither an event nor a group has the code", async () => {
     mocks.groupFindUnique.mockResolvedValue(null);
     await expect(resolveShortCode("Gr0up12")).resolves.toBeNull();
+  });
+
+  it("counts a visit through a published group's short link, after the redirect", async () => {
+    mocks.groupFindUnique.mockResolvedValue({ slug: "makerfaire", isPublished: true, organisation: { slug: "maker-faire-kochi" } });
+    mocks.recordShortLinkVisit.mockReset();
+    mocks.recordGroupShortLinkVisit.mockReset();
+    mocks.after.mockClear();
+    await expect(resolveShortLinkSegment("Gr0up77")).resolves.toBe("/maker-faire-kochi/g/makerfaire");
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    expect(mocks.recordGroupShortLinkVisit).toHaveBeenCalledWith({ orgSlug: "maker-faire-kochi", groupSlug: "makerfaire" }, expect.any(Headers));
+    expect(mocks.recordShortLinkVisit).not.toHaveBeenCalled();
+  });
+
+  it("never counts an unpublished group's short link", async () => {
+    mocks.groupFindUnique.mockResolvedValue({ slug: "secret-plans", isPublished: false, organisation: { slug: "maker-faire-kochi" } });
+    mocks.recordGroupShortLinkVisit.mockReset();
+    await expect(resolveShortLinkSegment("Gr0up78")).resolves.toBeNull();
+    expect(mocks.recordGroupShortLinkVisit).not.toHaveBeenCalled();
   });
 
   it("rate limits group lookups like event lookups", async () => {

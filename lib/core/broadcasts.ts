@@ -175,6 +175,10 @@ export async function sendEventBroadcastForUser(
           body: body.body,
           design: parsed.data.design,
           recipientCount: recipients.length,
+          // Counted by the outbox worker as each recipient's message finishes.
+          deliveredCount: 0,
+          failedCount: 0,
+          skippedCount: 0,
           idempotencyKey,
         },
         select: { id: true },

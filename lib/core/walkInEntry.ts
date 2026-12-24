@@ -2,6 +2,7 @@ import "server-only";
 
 import { EventPermission, EventStatus, MembershipRole, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { setRsvpChangeReason } from "@/lib/rsvpStatusHistory";
 import { recordAuditEvent } from "@/lib/audit";
 import { isScanCodeShape } from "@/lib/passPaths";
 import { takesCapacity } from "@/lib/teamUnits";
@@ -174,6 +175,7 @@ export async function admitWalkIn(
   try {
     committed = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
+      await setRsvpChangeReason(tx, "walk-in");
       const event = await tx.event.findUnique({ where: { id: eventId }, select: walkInEventSelect });
       if (!event) return { outcome: { state: "unknown" }, afterCommit: () => {}, webhooks: [] };
       const pass = await findGroupPass(tx, event, code);

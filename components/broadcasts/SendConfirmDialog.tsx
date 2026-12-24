@@ -60,6 +60,9 @@ export function SendConfirmDialog({
               </div>
             </div>
           </dl>
+          <p className="text-caption text-ink-muted">
+            Links to the event page and programme get <code>utm</code> tags for this email, so Analytics can show the visits and sign-ups it brings. Ticket and feedback links are left as they are, and opens are not tracked.
+          </p>
           <CheckboxField
             checked={checked}
             onCheckedChange={(value) => setChecked(value === true)}

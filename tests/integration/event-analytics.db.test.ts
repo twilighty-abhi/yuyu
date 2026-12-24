@@ -2,10 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { AttendanceResponse, EventPrivacyType, EventStatus, RegistrationFieldType, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
+import { arrivalWindows, arrivalWindowsFromQuarters } from "@/components/event-dashboard/analytics/metrics";
 import {
   loadAttendanceOutcome,
+  loadArrivalQuarters,
   loadCheckInSources,
-  loadCheckInTimes,
   loadDayCheckIns,
   loadRegistrationChoiceSummary,
   loadReturningGuests,
@@ -95,8 +96,12 @@ describe("check-in loaders", () => {
     });
     void noHistory;
 
-    const times = await loadCheckInTimes(event.id);
-    expect(times.map((time) => time.getTime()).sort()).toEqual([at(5), at(20), at(50), at(55)].map((time) => time.getTime()));
+    // Counted per quarter hour in the database; the windows match the ones built from the raw times.
+    const quarters = await loadArrivalQuarters(event.id);
+    expect(quarters.reduce((sum, quarter) => sum + quarter.count, 0)).toBe(4);
+    expect(Math.min(...quarters.map((quarter) => quarter.first))).toBe(at(5).getTime());
+    expect(Math.max(...quarters.map((quarter) => quarter.last))).toBe(at(55).getTime());
+    expect(arrivalWindowsFromQuarters(quarters, "Asia/Kolkata")).toEqual(arrivalWindows([at(5), at(20), at(50), at(55)], "Asia/Kolkata"));
     // A guest without history (older data) counts as the desk, like the PDF report.
     expect(await loadCheckInSources(event.id)).toEqual({ organiser: 2, station: 1, offline: 1 });
   });
@@ -188,7 +193,38 @@ describe("loadAttendanceOutcome", () => {
     await ask(null, RsvpStatus.CONFIRMED);
     // Cancelled since being asked: not "no reply".
     await ask(null, RsvpStatus.REJECTED);
-    expect(await loadAttendanceOutcome(event.id)).toEqual({ coming: 2, notComing: 1, noReply: 2, comingCheckedIn: 1, noReplyCheckedIn: 1 });
+    expect(await loadAttendanceOutcome(event.id)).toMatchObject({ coming: 2, notComing: 1, noReply: 2, comingCheckedIn: 1, noReplyCheckedIn: 1, notComingCheckedIn: 0 });
+  });
+
+  it("adds who said no but came, and the median reply time from the latest ask", async () => {
+    const event = await makeEvent();
+    const sent = new Date(Date.now() - 10 * HOUR);
+    const ask = async (response: AttendanceResponse | null, replyAfterMinutes: number | null, door?: Date) => {
+      const rsvp = await addGuest({ eventId: event.id }, RsvpStatus.CONFIRMED, { checkedInAt: door });
+      await prisma.attendanceCheck.create({
+        data: {
+          rsvpId: rsvp.id,
+          eventId: event.id,
+          tokenHash: createHash("sha256").update(randomUUID()).digest("hex"),
+          sentAt: sent,
+          response,
+          respondedAt: replyAfterMinutes == null ? null : new Date(sent.getTime() + replyAfterMinutes * 60_000),
+        },
+      });
+    };
+    await ask(AttendanceResponse.ATTENDING, 30);
+    await ask(AttendanceResponse.ATTENDING, 90);
+    await ask(AttendanceResponse.NOT_ATTENDING, 240, new Date());
+    // Replied before a later reminder moved sentAt: left out of the median.
+    await ask(AttendanceResponse.NOT_ATTENDING, -60);
+    await ask(null, null);
+    const other = await makeEvent();
+    const elsewhere = await addGuest({ eventId: other.id }, RsvpStatus.CONFIRMED, { checkedInAt: new Date() });
+    await prisma.attendanceCheck.create({ data: { rsvpId: elsewhere.id, eventId: other.id, tokenHash: createHash("sha256").update(randomUUID()).digest("hex"), sentAt: sent, response: AttendanceResponse.NOT_ATTENDING, respondedAt: new Date(sent.getTime() + 1_000 * 60_000) } });
+
+    const outcome = (await loadAttendanceOutcome(event.id))!;
+    expect(outcome).toMatchObject({ coming: 2, notComing: 2, noReply: 1, notComingCheckedIn: 1 });
+    expect(outcome.medianReplyMinutes).toBeCloseTo(90, 5);
   });
 });
 

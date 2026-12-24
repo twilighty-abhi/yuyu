@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   revalidate: vi.fn(),
   deliver: vi.fn(),
   tokenDelete: vi.fn(),
-  outboxUpdate: vi.fn(),
+  requeueFailed: vi.fn(),
   getTransport: vi.fn(),
   sendMail: vi.fn(),
   closeTransport: vi.fn(),
@@ -23,8 +23,8 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }
 vi.mock("@/lib/db", () => ({ prisma: {
   instanceSetting: { findUnique: mocks.findSetting, upsert: mocks.upsertSetting },
   verificationToken: { deleteMany: mocks.tokenDelete },
-  outboxMessage: { updateMany: mocks.outboxUpdate },
 } }));
+vi.mock("@/lib/outbox", () => ({ requeueFailedOutboxMessages: mocks.requeueFailed }));
 vi.mock("@/lib/instanceConfigSecrets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/instanceConfigSecrets")>()),
   encryptInstanceConfigSecret: mocks.encrypt, decryptInstanceConfigSecret: mocks.decrypt,
@@ -61,7 +61,7 @@ beforeEach(() => {
   mocks.encrypt.mockImplementation((value: string) => `encrypted:${value}`);
   mocks.deliver.mockResolvedValue({ sent: 1, failed: 0 });
   mocks.tokenDelete.mockResolvedValue({ count: 2 });
-  mocks.outboxUpdate.mockResolvedValue({ count: 3 });
+  mocks.requeueFailed.mockResolvedValue(3);
 });
 
 describe("super-admin instance mutations", () => {
@@ -73,6 +73,15 @@ describe("super-admin instance mutations", () => {
 
     expect(mocks.requireSuperAdminMfa).toHaveBeenCalledTimes(4);
     expect(mocks.rateLimit).toHaveBeenCalledTimes(4);
+  });
+
+  it("requeues failed email from the last 7 days and audits only the count", async () => {
+    const before = Date.now();
+    await expect(retryFailedOutboxMessages()).resolves.toEqual({ ok: true, data: { retried: 3 } });
+    const since = mocks.requeueFailed.mock.calls[0]?.[0] as Date;
+    expect(before - since.getTime()).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000 - 1_000);
+    expect(before - since.getTime()).toBeLessThanOrEqual(7 * 24 * 60 * 60_000 + 1_000);
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: "FAILED_OUTBOX_MESSAGES_REQUEUED", metadata: { retried: 3 } }));
   });
 
   it("never passes plaintext form secrets or unknown secret fields to Prisma", async () => {

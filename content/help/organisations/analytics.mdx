@@ -1,4 +1,4 @@
-**Analytics** in the sidebar shows how all your events are doing together: how many people signed up and turned up, how many gave feedback, and how many come back to more than one event. Use it to see whether turnout is improving, which events filled up, and how loyal your audience is.
+**Analytics** in the sidebar shows how all your events are doing together: how many people signed up and turned up, how many gave feedback, who your audience is, when they sign up, and how many come back to more than one event. Choose any period, compare it with an earlier one, and narrow it to the events and people you care about. Everything is counted inside Yuyu from your own guest lists: nothing is sent to an outside analytics service.
 
 <Callout kind="permission">
 
@@ -8,44 +8,110 @@ Owners and admins of the organisation. Co-organisers and members don't see it; t
 
 ## Choosing a period
 
-Choose **Last 90 days**, **Last 12 months**, **This year** or **All time** above the numbers. An event counts in a period when it started in it. Events that haven't started yet, drafts and cancelled events are left out. Each date of a recurring series counts as its own event.
+Open **Period** above the numbers and choose **Last 30 days**, **Last 90 days**, **Last 12 months**, **This year**, **Last year** or **All time**. To pick your own dates, type or choose a **From** and **To** day under the list and select **Apply dates**. Both days are included. A period can be up to five years long.
 
-## Key numbers
+Each date of a recurring series counts as its own event. Drafts and cancelled events are always left out.
+
+### Events held in, or activity in
+
+The switch next to the period decides what the period means:
+
+| | **Events held in** (the default) | **Activity in** |
+| --- | --- | --- |
+| Which events count | Events that started in the period | Any event where someone registered or was checked in during the period, including events still to come |
+| Registrations | Every registration those events had, whenever it was made | Registrations made during the period |
+| Checked in | People checked in at those events | Check-ins that happened during the period |
+| Turnout and how full | Shown, for events that have ended | Not shown: turnout only makes sense per event |
+| Feedback | Responses to those events | Responses sent during the period |
+
+Use **Events held in** to see how your events did, and **Activity in** to see how busy you were, for example how many people signed up last month for events that are still coming. With **Events held in** you can pick dates up to a year ahead to see the sign-ups so far for coming events; they show **Upcoming** in the table.
+
+### Time zone
+
+Days, weeks and months follow one time zone, shown next to the period ("Dates in Asia/Kolkata"). It starts as the time zone most of your events use, so a link you share shows everyone the same numbers. Select **Change** to use your own time zone or UTC instead. Page visits are always counted in UTC days.
+
+## Comparing with an earlier period
+
+Open **Compare** and choose **Previous period** (the same length, just before) or **Same period last year**. Each key number then shows how it changed: counts as a percentage (+12%) and rates such as turnout in percentage points (+4 pts). When the earlier period had fewer than 5 to compare with, it says so instead. Comparison uses the same filters, and isn't available for All time.
+
+## Filtering events and people
+
+Open **Filters** to narrow what is counted, then select **Apply filters**. Each filter you turn on shows as a chip; select a chip to remove it, or **Clear all** to remove them all (the period stays).
+
+| Filter | What it does |
+| --- | --- |
+| **Tags** | Events with any of up to 3 tags you choose. |
+| **Format** | Online or in-person events. |
+| **Privacy** | Public, link-only, approval-needed or invite-only events. |
+| **Kind** | One-off events, series dates, or events in an event group. |
+| **Event group** | The events of one event group. |
+| **Registration** | Team or individual registration. |
+| **Audience size** | Events by how many people were going, crew left out: 1–50, 51–200, 201–1,000 or more than 1,000. Under **Exact number of people** you can type your own range. |
+| **Who** | Only signed-in accounts, guests without an account, group passes, children or walk-ins at the door. |
+| **Crew** | Crew are left out of every number unless you include them here. |
+| **New or returning** | Only people new to your events, or only people who had a place at one of your earlier events. |
+
+Series dates have no tags, format, team registration or group, so those filters leave them out, and the page says so.
+
+**Views** has ready-made views for common questions, such as "Online events this year" or "Returning people, last 12 months". Every period and filter is part of the page address, so to keep a view of your own, bookmark the page, or use **Copy link** to share exactly what you see with another owner or admin.
+
+## Overview
 
 | Number | What it tells you |
 | --- | --- |
-| **Events** | Events and series dates that started in the period, and how many registrations they had. |
+| **Events** | Events and series dates in the period, and how many registrations they had. |
 | **Going** | People with a confirmed place, and how many of them were checked in. |
 | **Turnout** | The share of people going who were checked in, at events that have ended, and how many people with a place didn't come. |
 | **Feedback** | Feedback responses, and how many of the people checked in at events with a feedback form replied. |
 
-## Guests over time
+With **Activity in**, the numbers are events with activity, registrations made, check-ins and feedback sent during the period.
 
-A bar for each month (or each year, for long periods) by when the events started: the light bar is people going and the dark part is people checked in. Hover over a bar to see the exact numbers. Months follow UTC, because your events can be in different time zones.
+**Guests over time** has a bar for each day, week, month or year (depending on how long the period is): the light bar is people going and the dark part is people checked in. With **Activity in** it shows registrations made instead. Hover over a bar for the exact numbers. **Top events** lists the events with the most people going, the best turnout (at events with at least 10 people going), the fullest and the most feedback.
 
-## People who come back
+## Audience
 
-How many people had a place at two or more of the events in the period, and how many were checked in at two or more. The bars split everyone by how many events they had a place at.
+- **Registrations by status**: confirmed, on the waitlist, waiting for approval and declined.
+- **Who took a place**: signed-in accounts, guests without an account, group passes, children and walk-ins.
+- **New and returning people**: people new to your events in this period, and people who had a confirmed place at one of your earlier events.
+- **People who come back**: how many people had a place at two or more of the events in the period, and how many were checked in at two or more.
+- **Waitlists**: events with a waitlist, people waiting, and how many were still waiting when their event ended.
+- **Approval decisions** (for approval-needed events) and **Attendance confirmation** answers, when you sent them.
 
-<Callout kind="note">
+## Timing
 
-People are told apart by their account or the email they registered with, so someone who registered once with an account and once as a guest with another email counts twice. The numbers are close, not exact. Groups of fewer than 5 people show as "fewer than 5", and crew are left out.
+- **Registrations over time**: when people registered for these events.
+- **When people sign up**: registrations by day of the week and hour, darker for more.
+- **How far ahead people sign up**: from a few hours to more than a month before the start, and the typical time.
+- **Which start days work**: finished events by the weekday they started on, with average people going and turnout.
 
-</Callout>
+## Events
+
+A table of every event in the period with people going, checked in, turnout, how full it was and feedback responses. Choose a column heading to sort by it, and an event's name to open its **Analytics** tab. The table shows up to 100 events. Below it, **By tag**, **Online or in person** and **By privacy** compare groups of events side by side. An event with several tags counts once under each.
 
 ## Page visits
 
-Views and visitors of all the events' public pages in the period, the share of visits that ended in a registration, how many visits were on a phone, a 30-day chart and the sites or campaign links that sent the most visits. See [Event analytics](/help/after/analytics) for how visits are counted.
+Views and visitors of the events' public pages on the days of the period, the share of visits that ended in a registration, how many were on a phone, a chart and the sites or campaign links that sent the most visits. See [Event analytics](/help/after/analytics) for how visits are counted.
 
-## Every event
+When events in the period belong to an [event group](/help/events/event-groups), the group's registration page is included too, and each booking made on it counts as one registration.
 
-A table of every event in the period with people going, checked in, turnout, how full it was and feedback responses. Choose a column heading to sort by it. Choose an event's name to open its **Analytics** tab. The table shows up to 100 events.
+## Small groups are hidden
+
+Numbers about people are hidden when fewer than 5 people are in a group, so a number never points at one or two people. They show as "fewer than 5". When a total would let you work out a hidden number, one more number is hidden too and shows as "hidden". With the **Children** filter, every number is hidden when fewer than 5 children match.
+
+<Callout kind="note">
+
+People are told apart by their account or the email they registered with, so someone who registered once with an account and once as a guest with another email counts twice. New, returning and repeat numbers are close, not exact. Group passes and children can't be told apart across events, so they are left out of new and returning.
+
+</Callout>
 
 ## Download the numbers
 
-**Download CSV** gives you a spreadsheet with one row per event and series date in the period: start time (UTC), name, registrations, going, waitlist, checked in, turnout, capacity, how full it was and feedback responses. It has counts only, never names or emails. Each download is recorded in the organisation's audit log.
+**Download CSV** gives you a spreadsheet of the events the page is counting, with the same period and filters. Each row has the start time (UTC), name, kind, registrations, going, waitlist, checked in, turnout, capacity, how full it was and feedback responses, followed by the start in the event's own time zone, type, tags, format, privacy, people waiting for approval, declined, crew and, with **Activity in**, sign-ups in the period. It has counts only, never names or emails. Each download is recorded in the organisation's audit log with the period and the names of the filters used.
 
 ## Good to know
 
 - Everything except page visits is counted from your guest lists. Page visits are counted without cookies, as daily totals only.
+- Crew are left out of every number unless you include them with the **Crew** filter. Repeat attendance always leaves them out.
+- A very long period with thousands of events counts the most recent 2,000 events and 2,000 series dates, and says so. If a period has too much to count, choose a shorter one.
+- How many people moved from a waitlist to a place, and how many cancelled, isn't shown yet.
 - To see who registered for one event, use its **Guests** tab. See [The guest list](/help/guests/guest-list).

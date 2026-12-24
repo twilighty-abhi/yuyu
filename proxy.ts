@@ -121,6 +121,9 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/account\/submissions\/[^/]+\/?$/.test(pathname)
     // The PIN venue check-in station: once unlocked it lists recent check-ins.
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
+    // Personal feedback links (?t=<ticket token>) and e-mailed certificate
+    // links (?c=<signed claim>) carry a capability that the page renders.
+    || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)
     // Signed-in areas and the remaining capability links: organisation and
     // co-organiser invitations, password reset and email verification.
     || /^\/(?:dashboard|account|super-admin|super-admin-mfa|join|reset-password|verify-email|login)(?:\/|$)/.test(pathname);

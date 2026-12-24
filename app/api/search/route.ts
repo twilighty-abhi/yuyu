@@ -4,11 +4,15 @@ import { prisma } from "@/lib/db";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 
+// Same cap as the /discover search box: every query runs case-insensitive
+// substring scans, so an anonymous caller can't send arbitrarily long patterns.
+const MAX_QUERY_LENGTH = 120;
+
 export const GET = withApiMonitoring("GET /api/search", async (request: Request) => {
   // Results follow publication state, so no browser or intermediary may keep them.
   const headers = { "Cache-Control": "no-store" };
   const { searchParams } = new URL(request.url);
-  const q = searchParams.get("q")?.trim() ?? "";
+  const q = (searchParams.get("q")?.trim() ?? "").slice(0, MAX_QUERY_LENGTH).trim();
   const qLower = q.toLowerCase();
   const tokens = Array.from(
     new Set(

@@ -65,6 +65,13 @@ describe("public search API", () => {
     }));
   });
 
+  it("caps the query at the /discover length before searching", async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await GET(new Request(`https://events.example.test/api/search?q=${"a".repeat(5000)}`));
+    const where = mocks.findMany.mock.calls[0][0].where;
+    expect(where.OR[0]).toEqual({ title: { contains: "a".repeat(120), mode: "insensitive" } });
+  });
+
   it("is never stored, with or without results", async () => {
     mocks.findMany.mockResolvedValue([]);
     const empty = await GET(new Request("https://events.example.test/api/search"));

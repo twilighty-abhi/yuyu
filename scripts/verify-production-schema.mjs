@@ -347,7 +347,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // Calendar feeds (20270202120000_calendar_feeds): the SEQUENCE column and
+  // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.
   const [calendarColumns, calendarFeedTables, calendarFeedConstraints, calendarFeedIndexes, calendarTriggers] = await Promise.all([
     prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Event' AND column_name = 'calendarSequence'`,

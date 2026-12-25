@@ -1104,7 +1104,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
-### `20270202120000_calendar_feeds`
+### `20270204120000_calendar_feeds`
 
 - **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
   `Event.calendarSequence INTEGER NOT NULL DEFAULT 0`, the

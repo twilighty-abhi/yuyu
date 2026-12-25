@@ -290,7 +290,7 @@ describe("production migration safety contracts", () => {
     for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
   });
   it("adds calendar feeds as one Event column, its trigger and one new table, nothing destructive", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270202120000_calendar_feeds/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120000_calendar_feeds/migration.sql"), "utf8");
     expect(sql).not.toMatch(/\bDROP\b/i);
     expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
     expect(sql).not.toMatch(/\bCREATE TYPE\b/);

@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limited }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, canManageMembers: mocks.canManage }));
+vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, canManageApiAccess: mocks.canManage }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const tx = {

@@ -17,6 +17,7 @@ import { generateApiCredential } from "@/lib/api/v1/credentials";
 import { getApiRegistration, listApiRegistrationFields, listApiRegistrations } from "@/lib/api/v1/registrations";
 import { listApiCheckInChanges } from "@/lib/api/v1/checkIns";
 import { decodeCursor, decodeFeedCursor, encodeCursor } from "@/lib/api/v1/pagination";
+import { compareFeedPositions } from "@/lib/api/v1/checkInFeed";
 import { commitCheckInProjection, commitCheckInProjectionTx, commitUndoCheckInProjection } from "@/lib/checkInMutations";
 import { anonymiseRegistrations } from "@/lib/personalData/run";
 import { GET as registrationsRoute } from "@/app/api/v1/events/[eventId]/registrations/route";
@@ -374,6 +375,34 @@ describe.sequential("machine API reads with personal data", () => {
       expect(after?.data.map((change) => change.registrationId)).toEqual([ids.withAccount, ids.pending]);
     } finally {
       settle.seconds = 60;
+    }
+  });
+
+  it("reads door log rows written before recordedAt existed by their scan time, once, from any cursor", async () => {
+    const { changes: recorded } = await readAll(null);
+    expect(recorded.length).toBeGreaterThanOrEqual(2);
+    // An old row (no recordedAt) scanned between the first two settled changes.
+    const scannedAt = new Date(Date.parse(recorded[1]!.recordedAt) - 1);
+    const legacy = await prisma.checkInEvent.create({
+      data: { rsvpId: ids.guest!, action: "CHECKED_IN", source: "online", occurredAt: scannedAt, recordedAt: null },
+      select: { id: true },
+    });
+    try {
+      const { changes } = await readAll(null, 2);
+      expect(changes.filter((change) => change.id === legacy.id)).toEqual([
+        expect.objectContaining({ type: "CHECKED_IN", registrationId: ids.guest, occurredAt: scannedAt.toISOString(), recordedAt: scannedAt.toISOString() }),
+      ]);
+      expect(changes).toHaveLength(recorded.length + 1);
+      // Ordered by position, then id in byte order, across both door log branches and removals.
+      const positions = changes.map((change) => ({ at: new Date(change.recordedAt), id: change.id }));
+      for (let index = 1; index < positions.length; index += 1) expect(compareFeedPositions(positions[index - 1]!, positions[index]!)).toBeLessThan(0);
+      // Resuming from any change's position hands out exactly the changes after it.
+      for (let index = 0; index < positions.length; index += 1) {
+        const resumed = await readAll(positions[index]!, 2);
+        expect(resumed.changes.map((change) => change.id)).toEqual(changes.slice(index + 1).map((change) => change.id));
+      }
+    } finally {
+      await prisma.checkInEvent.delete({ where: { id: legacy.id } });
     }
   });
 

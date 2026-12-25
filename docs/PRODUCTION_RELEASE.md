@@ -307,8 +307,9 @@ older image drops the hidden ones, so re-tick them after rolling forward.
 The machine API reads with personal data (`registrations:read`,
 `participants:contact:read`, `participants:answers:read`, `checkins:read`)
 behave the same way: an older image grants nothing for them and drops them
-when a client's scopes are saved there. Their one schema change,
-`20270204120000_check_in_recorded_at`, is below.
+when a client's scopes are saved there. Their schema changes,
+`20270204120000_check_in_recorded_at` and
+`20270204120100_check_in_recorded_at_index`, are below.
 
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
@@ -1189,3 +1190,19 @@ if they really are invalid. A cleared image simply disappears from its page.
   `/api/v1/events/:eventId/check-ins` route does not exist there. To remove
   the column for good (only together with the release that added it):
   `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
+
+### `20270204120100_check_in_recorded_at_index`
+
+- **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
+  `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each
+  poll by the client's cursor, so a caught-up client reads only the rows
+  recorded since then (and older rows without a `recordedAt` by their
+  `occurredAt`) instead of every registration of the event. Additive only.
+- **Locks.** A plain `CREATE INDEX IF NOT EXISTS` (Prisma runs migrations in
+  a transaction): it takes a SHARE lock on `CheckInEvent`, so check-in writes
+  wait while it builds. Run it outside doors-open hours; on a large instance
+  create it first with
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_recordedAt_occurredAt_idx" ON "CheckInEvent"("recordedAt", "occurredAt");`,
+  which makes the migration a no-op.
+- **Rollback.** The previous release never uses it; image-only rollback is
+  safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.

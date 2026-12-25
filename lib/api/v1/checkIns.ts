@@ -14,7 +14,8 @@ import { FEED_SETTLE_SECONDS, nextFeedPosition } from "@/lib/api/v1/checkInFeed"
  *
  * - the door log (CheckInEvent): every check-in and undo of the event's
  *   registrations, whatever the device, positioned by `recordedAt` (rows
- *   written before that column existed fall back to their `occurredAt`);
+ *   written before that column existed fall back to their `occurredAt`,
+ *   read in a branch of their own so each branch has an indexed range);
  * - removed registrations (RsvpStatusChange rows with no new status), so a
  *   client drops check-ins it holds for a registration that no longer
  *   exists: a removed registration's door log rows lose their link to it.
@@ -47,26 +48,45 @@ export async function listApiCheckInChanges(
   const [{ horizon }] = await prisma.$queryRaw<Array<{ horizon: Date }>>`
     SELECT ((now() AT TIME ZONE 'UTC') - make_interval(secs => ${FEED_SETTLE_SECONDS}))::timestamp(3) AS "horizon"
   `;
+  const horizonAt = sqlUtcTimestamp(horizon);
+  const fromAt = from ? sqlUtcTimestamp(from.at) : null;
   const after = from
-    ? Prisma.sql`AND (c."position", c."id" COLLATE "C") > (${sqlUtcTimestamp(from.at)}, ${from.id} COLLATE "C")`
+    ? Prisma.sql`AND (c."position", c."id" COLLATE "C") > (${fromAt}, ${from.id} COLLATE "C")`
     : Prisma.empty;
+  // Plain range bounds on indexed columns alongside the row comparison above,
+  // so a caught-up client reads only the rows recorded since its cursor
+  // (CheckInEvent_recordedAt_occurredAt_idx, RsvpStatusChange_eventId_occurredAt_idx)
+  // and joins each to its registration by id, instead of reading every
+  // registration of the event. Each bound is exact for its branch's position.
+  const recordedFrom = fromAt ? Prisma.sql`AND ce."recordedAt" >= ${fromAt}` : Prisma.empty;
+  const legacyFrom = fromAt ? Prisma.sql`AND ce."occurredAt" >= ${fromAt}` : Prisma.empty;
+  const removedFrom = fromAt ? Prisma.sql`AND sc."occurredAt" >= ${fromAt}` : Prisma.empty;
 
   const rows = await prisma.$queryRaw<ChangeRow[]>`
     SELECT c."id", c."type", c."registrationId", c."occurredAt", c."day", c."source", c."position"
     FROM (
       SELECT ce."id", ce."action" AS "type", ce."rsvpId" AS "registrationId", ce."occurredAt", ce."day", ce."source",
-             COALESCE(ce."recordedAt", ce."occurredAt") AS "position"
+             ce."recordedAt" AS "position"
       FROM "CheckInEvent" ce
       JOIN "RSVP" r ON r."id" = ce."rsvpId"
-      WHERE r."eventId" = ${event.id} AND ce."action" IN ('CHECKED_IN', 'CHECK_IN_UNDONE')
+      WHERE ce."recordedAt" < ${horizonAt} ${recordedFrom}
+        AND r."eventId" = ${event.id} AND ce."action" IN ('CHECKED_IN', 'CHECK_IN_UNDONE')
+      UNION ALL
+      SELECT ce."id", ce."action", ce."rsvpId", ce."occurredAt", ce."day", ce."source",
+             ce."occurredAt"
+      FROM "CheckInEvent" ce
+      JOIN "RSVP" r ON r."id" = ce."rsvpId"
+      WHERE ce."recordedAt" IS NULL AND ce."occurredAt" < ${horizonAt} ${legacyFrom}
+        AND r."eventId" = ${event.id} AND ce."action" IN ('CHECKED_IN', 'CHECK_IN_UNDONE')
       UNION ALL
       SELECT sc."id", 'REGISTRATION_REMOVED', sc."rsvpId",
              date_trunc('milliseconds', sc."occurredAt")::timestamp(3), NULL::date, NULL::text,
              date_trunc('milliseconds', sc."occurredAt")::timestamp(3)
       FROM "RsvpStatusChange" sc
       WHERE sc."eventId" = ${event.id} AND sc."toStatus" IS NULL
+        AND sc."occurredAt" < ${horizonAt} ${removedFrom}
     ) c
-    WHERE c."position" < ${sqlUtcTimestamp(horizon)} ${after}
+    WHERE TRUE ${after}
     ORDER BY c."position", c."id" COLLATE "C"
     LIMIT ${limit + 1}
   `;

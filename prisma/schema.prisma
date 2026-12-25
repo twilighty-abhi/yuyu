@@ -1821,6 +1821,8 @@ model CheckInEvent {
 
   @@index([rsvpId, occurredAt])
   @@index([actorUserId, occurredAt])
+  /// The machine API check-in feed's position range (recordedAt, or occurredAt where it is null).
+  @@index([recordedAt, occurredAt])
 }
 
 /// One person's entry check-in on one operating day of an event with

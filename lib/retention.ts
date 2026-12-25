@@ -10,21 +10,25 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SOFT_BOUNCE_KEEP_MS = 7 * DAY_MS;
 /** Daily delivery counts back the super-admin Email page's rates (up to 30 days shown). */
 const DELIVERY_DAYS_KEEP = 90;
+/** A repeated report of a bounce or complaint arrives within days (provider retries); receipts are kept for 30. */
+const FEEDBACK_RECEIPT_KEEP_MS = 30 * DAY_MS;
 
 /**
  * Bounce records that no longer do anything (docs/EMAIL_BOUNCES.md): soft
  * bounces older than the seven-day count, soft-bounce suppressions that have
- * ended, and daily delivery counts older than 90 days. Hard-bounce, complaint
+ * ended, daily delivery counts older than 90 days and report receipts older
+ * than 30 days. Hard-bounce, complaint
  * and manual suppressions stay until a super-admin removes them.
  */
 export async function purgeExpiredBounceRecords(now = new Date()) {
   const oldestDay = new Date(`${new Date(now.getTime() - DELIVERY_DAYS_KEEP * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`);
-  const [softBounces, suppressions, deliveryDays] = await prisma.$transaction([
+  const [softBounces, suppressions, deliveryDays, feedbackReceipts] = await prisma.$transaction([
     prisma.emailSoftBounce.deleteMany({ where: { occurredAt: { lt: new Date(now.getTime() - SOFT_BOUNCE_KEEP_MS) } } }),
     prisma.emailSuppression.deleteMany({ where: { reason: EmailSuppressionReason.SOFT_BOUNCE, expiresAt: { lte: now } } }),
     prisma.emailDeliveryDay.deleteMany({ where: { day: { lt: oldestDay } } }),
+    prisma.emailFeedbackReceipt.deleteMany({ where: { receivedAt: { lt: new Date(now.getTime() - FEEDBACK_RECEIPT_KEEP_MS) } } }),
   ]);
-  return softBounces.count + suppressions.count + deliveryDays.count;
+  return softBounces.count + suppressions.count + deliveryDays.count + feedbackReceipts.count;
 }
 
 /** Remove expired operational records without deleting business/audit data. */

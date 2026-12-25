@@ -73,7 +73,7 @@ async function openTab(page: Page, tab: string, label: string, sub?: string) {
 
 async function expectNoOwnerControls(page: Page) {
   const settings = await openTab(page, "settings", "Settings");
-  await expect(settings.getByText(/Only organisation owners and admins can change this event/)).toBeVisible();
+  await expect(settings.getByText(/Your role doesn.t include this event.s settings/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Delete event" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Delete event/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Clone event" })).toHaveCount(0);

@@ -54,7 +54,7 @@ export async function loadMemberships(client: PersonalDataClient, { userId }: Ex
     where: { userId },
     orderBy: { createdAt: "asc" },
     take,
-    select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } } },
+    select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } }, customRole: { select: { name: true, archivedAt: true } } },
   });
 }
 

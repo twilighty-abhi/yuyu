@@ -3,7 +3,7 @@ import { groupPagePath } from "@/lib/passTokens";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { getEventGroupForOrganiser, listGroupCandidates } from "@/lib/core/eventGroups";
 import { formatDayTime } from "@/lib/format/datetime";
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
@@ -32,7 +32,7 @@ const STATUS_LABELS: Record<string, string> = { DRAFT: "Draft", PUBLISHED: "Publ
 /** One event group (docs/EVENT_GROUPS.md). Owners and admins only; another organisation's group is a 404. */
 export default async function EventGroupPage({ params }: Props) {
   const { orgSlug, groupId } = await params;
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "events.manage");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
   const [candidates, personalData, visits, countingOn] = await Promise.all([

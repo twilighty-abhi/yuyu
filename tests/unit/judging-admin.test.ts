@@ -30,6 +30,11 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimit }
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/judgingAccess", () => ({ resolveJudgingOrganiser: mocks.resolveOrganiser }));
+// The organiser context comes from resolveJudgingOrganiser; results emails and CSVs also ask the catalogue.
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: async () => ({ role: "ADMIN", organisationId: "org_1", customRole: null }), hasOrgPermission: catalogue.hasOrgPermission };
+});
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.eventFindUnique } } }));
 vi.mock("@/lib/core/judgingEntrants", () => ({ listUnsubmittedEntrants: mocks.listUnsubmitted, countUnsubmittedEntrants: mocks.countUnsubmitted }));
 vi.mock("@/lib/core/judging", () => ({

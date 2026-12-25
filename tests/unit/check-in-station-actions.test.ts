@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
 }));
 
-vi.mock("@/lib/permissions", () => ({ requireOrgRole: mocks.requireRole }));
+vi.mock("@/lib/permissions", () => ({ requireOrgPermission: mocks.requireRole }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: mocks.recent }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limited }));
 vi.mock("@/lib/checkInStation", async (importOriginal) => ({

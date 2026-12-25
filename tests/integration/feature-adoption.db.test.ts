@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EventPrivacyType, EventStatus, MembershipRole, RegistrationFieldType, RegistrationMode } from "@prisma/client";
+import { EventPermission, EventPrivacyType, EventStatus, MembershipRole, RegistrationFieldType, RegistrationMode } from "@prisma/client";
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
@@ -69,7 +69,22 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "customRoles", "coOrganiserPresets"]));
+  });
+
+  it("counts organisations with active custom roles and with co-organiser presets", async () => {
+    const before = await loadFeatureAdoption();
+    const withRoles = await organisation();
+    await prisma.organisationRole.create({ data: { organisationId: withRoles, name: "Door team", permissions: ["guests.manage"] } });
+    await prisma.organisationRole.create({ data: { organisationId: withRoles, name: "Comms", permissions: ["guests.email"] } });
+    // An organisation whose only role is archived doesn't count as using custom roles.
+    const archivedOnly = await organisation();
+    await prisma.organisationRole.create({ data: { organisationId: archivedOnly, name: "Old", permissions: [], archivedAt: new Date() } });
+    await prisma.collaboratorPreset.create({ data: { organisationId: archivedOnly, name: "Door volunteer", permissions: [EventPermission.CHECK_IN] } });
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "customRoles").organisations - feature(before, "customRoles").organisations).toBe(1);
+    expect(feature(after, "customRoles").recent! - feature(before, "customRoles").recent!).toBe(3);
+    expect(feature(after, "coOrganiserPresets").organisations - feature(before, "coOrganiserPresets").organisations).toBe(1);
   });
 
   it("counts organisations and recent events per feature from counted events only", async () => {

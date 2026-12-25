@@ -184,7 +184,7 @@ function DoorOpsCard({ ops, timeZone, multiDay, isAdmin }: { ops: DoorOps; timeZ
               ) : null}
             </TBody>
           </Table>
-          <p className="text-caption text-ink-muted">Only organisation owners and admins see names here.</p>
+          <p className="text-caption text-ink-muted">Only owners, admins and roles that manage every event see names here.</p>
         </div>
       ) : null}
 

@@ -28,6 +28,7 @@ import { useToast } from "@/components/feedback/ToastProvider";
 import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuard";
 import { useEventTabs } from "@/components/event-dashboard/EventDashboardTabs";
 import { UnsavedChangesBar } from "@/components/event-dashboard/event-page/UnsavedChangesBar";
+import { ShareKitDialog, ShareKitSettings, type ShareKitContext, type ShareKitTarget } from "@/components/event-dashboard/event-page/ShareKits";
 import {
   countPageChanges,
   normalizeSections,
@@ -87,6 +88,8 @@ type Props = {
   preview?: EventPagePreviewData;
   /** Rendered first in the editor column (e.g. the programme card). */
   programme?: ReactNode;
+  /** Share kit settings and facts (docs/FEATURES.md, "Share kits"). */
+  shareKit?: ShareKitContext;
 };
 
 const CONTENT_FOR_SECTION: Partial<Record<string, ContentKind>> = {
@@ -172,6 +175,7 @@ function ContentCollection({
   onDelete,
   onError,
   onDraftChange,
+  onShareKit,
 }: {
   title: string;
   kind: ContentKind;
@@ -185,6 +189,8 @@ function ContentCollection({
   onDelete: (row: ContentRow) => void;
   onError: (message: string) => void;
   onDraftChange: (kind: ContentKind, dirty: boolean) => void;
+  /** Speakers and sponsors only: open the row's share kit. */
+  onShareKit?: (row: ContentRow) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -402,6 +408,11 @@ function ContentCollection({
                   <Chip size="sm" tone={visibilityTones[row.visibility] ?? "neutral"}>{visibilityLabels[row.visibility] ?? row.visibility.toLowerCase()}</Chip>
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  {onShareKit ? (
+                    <Button size="sm" variant="quiet" aria-label={`Share kit for ${row.title}`} aria-haspopup="dialog" onClick={() => onShareKit(row)}>
+                      Share kit
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="quiet"
@@ -468,6 +479,7 @@ export function EventWebsiteManager(props: Props) {
   const [sections, setSections] = useState<readonly PageSection[]>(baseline.sections);
   const [contentDrafts, setContentDrafts] = useState<ReadonlySet<ContentKind>>(() => new Set());
   const [addRequests, setAddRequests] = useState<Record<ContentKind, number>>({ highlight: 0, speaker: 0, sponsor: 0, resource: 0, faq: 0 });
+  const [shareTarget, setShareTarget] = useState<ShareKitTarget | null>(null);
 
   const changeCount = countPageChanges(baseline, { accentColor, sections });
   const pageDirty = changeCount > 0;
@@ -698,6 +710,8 @@ export function EventWebsiteManager(props: Props) {
             {accent.valid ? null : <p className="text-caption text-danger-fg">The saved colour isn&apos;t a valid hex colour. Pick a preset or a custom colour.</p>}
           </section>
 
+          {props.shareKit ? <ShareKitSettings organisationSlug={props.organisationSlug} eventId={props.eventId} context={props.shareKit} /> : null}
+
           <section aria-labelledby="event-page-sections-title" className="flex flex-col gap-3 rounded-2xl border border-line bg-canvas p-5">
             <div>
               <h2 id="event-page-sections-title" className="text-h4 text-ink">Sections</h2>
@@ -763,9 +777,16 @@ export function EventWebsiteManager(props: Props) {
                 showToast(message, "error");
               }}
               onDraftChange={onDraftChange}
+              onShareKit={
+                props.shareKit && (collection.kind === "speaker" || collection.kind === "sponsor")
+                  ? (row) => setShareTarget({ kind: collection.kind as "speaker" | "sponsor", id: row.id, name: row.title, visibility: row.visibility })
+                  : undefined
+              }
             />
           ))}
         </div>
+
+      {props.shareKit ? <ShareKitDialog target={shareTarget} context={props.shareKit} onClose={() => setShareTarget(null)} /> : null}
 
       <UnsavedChangesBar visible={pageDirty} count={changeCount} pending={pending} onDiscard={discard} onSave={savePage} />
 

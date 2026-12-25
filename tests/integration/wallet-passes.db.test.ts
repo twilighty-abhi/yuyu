@@ -338,7 +338,7 @@ describe.sequential("wallet passes", () => {
       const { row, viewToken, manageToken } = await bookedPass();
       // A pass registration's own ticket token is not a ticket wallet: the pass is.
       await expect(ticket(row.rsvps[0]!.checkInToken, "apple")).rejects.toThrow(NOT_FOUND);
-      for (const token of [row.scanCode, row.rsvps[0]!.checkInToken, manageToken, `${viewToken.slice(0, -1)}A`]) {
+      for (const token of [row.scanCode, row.rsvps[0]!.checkInToken, manageToken, `${viewToken.slice(0, -1)}${viewToken.endsWith("A") ? "B" : "A"}`]) {
         await expect(pass(token, "apple")).rejects.toThrow(NOT_FOUND);
       }
       await prisma.rSVP.updateMany({ where: { passId: row.id }, data: { status: RsvpStatus.WAITLISTED } });

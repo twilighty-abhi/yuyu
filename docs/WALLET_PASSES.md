@@ -12,8 +12,12 @@ are planned separately.
   page (`/ticket/:token`), on an event-group pass page (`/pass/:viewToken`),
   and in the confirmation email (also on each confirmed child's ticket listed
   in a parent's email, and in the crew ticket email).
+- Only organisations that turn wallet passes on show them: an owner or admin
+  switches on **Offer wallet passes** in the organisation's settings
+  (`Organisation.walletPassesEnabled`, default off, `org.settings`). An
+  organisation that never turns it on sees no change.
 - Only the wallets a super-admin has set up are shown. With neither set up,
-  nothing changes anywhere.
+  nothing changes anywhere, whatever organisations chose.
 - The pass shows the event title, date and time in the event's time zone, the
   venue (or "Online"), the guest's name, the organisation, the event colour as
   the background, the event cover as the strip image (Apple) or hero image
@@ -31,6 +35,7 @@ are planned separately.
 A ticket gets a pass only while all of these hold (`ticketWalletEligible` in
 `lib/wallet/source.ts`, shared by the ticket page and the routes):
 
+- the event's or series' organisation has turned wallet passes on;
 - the registration is `CONFIRMED` (waitlisted, pending and declined get none);
 - it is an ordinary ticket, not an event-group pass registration (those use
   their pass);
@@ -38,7 +43,8 @@ A ticket gets a pass only while all of these hold (`ticketWalletEligible` in
 - it has not been used at the door, unless the event checks guests in each day
   ([Daily check-in](DAILY_CHECK_IN.md)), whose QR is shown again the next day.
 
-An event-group pass gets one wallet pass when it has at least one confirmed
+An event-group pass of an organisation that turned wallet passes on gets one
+wallet pass when it has at least one confirmed
 place at an event that isn't cancelled. Its QR is the pass's scan code, which
 checks the holder in to each of their events. Every child has their own ticket
 or pass, so every child gets their own wallet pass.
@@ -53,7 +59,8 @@ or pass, so every child gets their own wallet pass.
 | `GET /api/wallet/images/:variant/<key>.png` | None (public) | A PNG rendition of a public event cover or organisation logo, for Google's image fetcher |
 
 - Every refusal (unknown or malformed token, a ticket without a pass, an
-  unknown provider, a provider that isn't set up) is the same plain 404.
+  organisation that hasn't turned passes on, an unknown provider, a provider
+  that isn't set up) is the same plain 404.
 - `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer` and
   `X-Robots-Tag: noindex`; `next.config.ts` also sends `no-referrer` for
   everything under `/api/ticket/:token/` and `/api/pass/:viewToken/`.
@@ -65,6 +72,19 @@ or pass, so every child gets their own wallet pass.
 - The image route only accepts event-cover and organisation-logo derivatives
   (the same files `/api/uploads` already serves publicly), renders them under
   the shared heavy-image slots, and caches the result per process.
+
+## Organisation switch
+
+**Settings → Wallet passes → Offer wallet passes** on the organisation
+dashboard, for owners and admins (`org.settings`). The thin action
+`setOrganisationWalletPassesAction` calls `setOrganisationWalletPasses` in
+`lib/core/organisationWallet.ts`, which validates strictly, rate limits,
+checks the membership and records `ORGANISATION_WALLET_PASSES_UPDATED`
+(`{ enabled }`). The ticket page, the pass page, both wallet routes and the
+confirmation and crew emails (`getOrganisationWalletAvailability`) read the
+flag on every request, so turning it off hides the buttons and refuses new
+passes at once; passes already on guests' phones still scan, because they
+carry the ticket's own QR value.
 
 ## Instance settings
 

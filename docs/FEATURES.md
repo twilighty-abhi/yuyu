@@ -215,7 +215,7 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 
 ## Wallet passes
 
-Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes** ([design](WALLET_PASSES.md)).
+Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
 
 - **Add to Apple Wallet** and **Save to Google Wallet** on confirmed tickets, event-group passes and the confirmation email (each confirmed child's ticket too, and crew tickets). Waitlisted, pending, declined and used tickets (unless the event checks in each day), cancelled events and group passes without a confirmed place get none.
 - The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. Version 1 is static: guests add it again to pick up changes.

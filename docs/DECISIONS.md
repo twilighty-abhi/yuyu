@@ -4,7 +4,7 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
-## 2026-12-25: Wallet passes v1 are static, instance-wide, and built without new dependencies
+## 2026-12-25: Wallet passes v1 are static, opt-in per organisation, and built without new dependencies
 
 Roadmap item 5.3, version 1 ([Wallet passes](WALLET_PASSES.md)). The roadmap
 answers this PR relies on are the plan itself (static first, live updates
@@ -12,13 +12,16 @@ later; credentials write-only and encrypted; confirmed tickets only; one pass
 per child), accepted by the owner on 2026-12-25 with the rest of the roadmap
 ("recommended option accepted by the owner"). Choices made here:
 
-- **The switch is the instance's credentials.** A super-admin who saves Apple
-  or Google Wallet credentials turns that wallet's buttons on for every
-  organisation; there is no per-organisation switch. A wallet button changes
-  nothing an organisation runs, sends no extra email and stores nothing, and
-  an instance that never saves credentials looks exactly as before. Revisit
-  if organisations need to opt out (add an `Organisation` flag checked in
-  `ticketWalletEligible`).
+- **Two switches: the instance's credentials and each organisation's
+  opt-in.** A super-admin's Apple or Google Wallet credentials make that
+  wallet possible on the instance; an organisation shows the buttons only
+  after an owner or admin turns on `Organisation.walletPassesEnabled`
+  (default off, `org.settings`). This follows roadmap rule 1 ("an
+  organisation that never turns it on sees no change"), which the roadmap
+  rules accepted by the owner on 2026-12-25 make binding; it is not a new
+  open question. The flag is checked in `ticketWalletEligible`,
+  `groupPassWalletContent` and the confirmation email
+  (`getOrganisationWalletAvailability`).
 - **No new dependency.** The detached CMS signature (`lib/wallet/cms.ts`) and
   the ZIP writer (`lib/wallet/zip.ts`) are small purpose-built modules on
   Node's `crypto` and `zlib`; the Google JWT uses the existing `jose`. Libraries

@@ -1041,12 +1041,13 @@ if they really are invalid. A cleared image simply disappears from its page.
   `InstanceSetting` columns `appleWalletPassTypeId`, `appleWalletTeamId`,
   `appleWalletKeysEncrypted`, `appleWalletCertExpiresAt`,
   `googleWalletIssuerId`, `googleWalletAccountEmail` and
-  `googleWalletKeyEncrypted`, and nullable `Event.latitude` and
-  `Event.longitude` (double precision) with the CHECK
-  `Event_venue_coordinates` (both or neither, within range). No defaults, no
+  `googleWalletKeyEncrypted`; `Organisation.walletPassesEnabled` (boolean,
+  `NOT NULL DEFAULT false`, a catalogue-only change with no table rewrite);
+  and nullable `Event.latitude` and `Event.longitude` (double precision) with
+  the CHECK `Event_venue_coordinates` (both or neither, within range). No
   enum values, no backfill, no new outbox kind.
-- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting` and on `Event`
-  takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
+- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting`, on
+  `Organisation` and on `Event` takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
   and validated in the same transaction, one scan of `Event` with every new
   value NULL. Event reads and writes, including registration, wait for it:
   quick, but run it outside doors-open hours.
@@ -1054,6 +1055,8 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working; wallet buttons disappear while it runs and come back
   after the roll-forward with the saved settings. To remove the schema:
   `ALTER TABLE "Event" DROP CONSTRAINT "Event_venue_coordinates", DROP COLUMN
-  "latitude", DROP COLUMN "longitude";` and drop the seven `InstanceSetting`
-  columns (this deletes saved wallet credentials and venue coordinates).
+  "latitude", DROP COLUMN "longitude";`, `ALTER TABLE "Organisation" DROP
+  COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
+  columns (this deletes saved wallet credentials, organisations' choices and
+  venue coordinates).
 

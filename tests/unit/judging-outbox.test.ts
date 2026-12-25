@@ -23,6 +23,8 @@ vi.mock("@/lib/db", () => ({
     submission: { findUnique: mocks.submissionFind },
     submissionLink: { findUnique: mocks.linkFind },
     event: { findUnique: mocks.eventFind },
+    // Delivery checks suppressions when email keys can be made (MFA_ENCRYPTION_KEY set, as in CI).
+    emailSuppression: { findFirst: async () => null, findMany: async () => [] },
   },
 }));
 vi.mock("@/lib/email", () => ({

@@ -5,6 +5,7 @@ import {
   deleteEventInvitesToEmail,
   deleteOutboxMessagesToEmail,
   deleteSeriesInvitesToEmail,
+  deleteSpeakerProposalsOfAccount,
   deleteVerificationTokens,
 } from "@/lib/personalData/accountDeletion";
 import {
@@ -24,11 +25,13 @@ import {
 import {
   loadCollaborations,
   loadEmailPreferences,
+  loadEmailSuppressions,
   loadFeedback,
   loadMemberships,
   loadPassBookings,
   loadRegistrations,
   loadSignInProviders,
+  loadSpeakerProposals,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
 import {
@@ -588,6 +591,25 @@ export const personalDataRegistry = {
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Kept until the person resubscribes, or deleted with its organisation or event." },
   },
+  EmailSuppression: {
+    personal: true,
+    about: "Why Yuyu stopped non-essential email to an address (a bounce, a complaint or a super-admin's suppression), keyed by an HMAC of the address (docs/EMAIL_BOUNCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { section: "emailSuppressions", load: loadEmailSuppressions, note: "Suppressions of the account's verified address, found through its email key; the key itself is never exported." },
+    deleteForUser: { action: "none", reason: "A suppression is about the mailbox, not the account: it is keyed by an HMAC of the address, so a dead address or a complaint keeps protecting the instance's sender reputation after the account goes." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Soft-bounce suppressions are deleted once they end (lib/retention.ts); hard-bounce, complaint and manual ones stay until a super-admin removes them, and complaints go with their organisation." },
+  },
+  EmailSoftBounce: {
+    personal: true,
+    about: "One soft bounce of one message, keyed by an HMAC of the address, counted for seven days (docs/EMAIL_BOUNCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { excluded: "A seven-day counter with no content; the suppression it may lead to is in emailSuppressions." },
+    deleteForUser: { action: "none", reason: "Keyed by an HMAC of the address, not the account, and deleted after seven days anyway." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Deleted seven days after the bounce (lib/retention.ts)." },
+  },
+  EmailDeliveryDay: { personal: false, reason: "Daily counts of email sent, bounced and complained about, per organisation; nothing about a recipient is stored." },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],
@@ -646,6 +668,45 @@ export const personalDataRegistry = {
     deleteForUser: { action: "cascade", from: "WalletPass", note: "Deleted with its wallet pass." },
     anonymise: { action: "not-applicable", reason: "Deleted with its wallet pass, which anonymising the registration deletes." },
     retention: { action: "expires", note: "Deleted when the device unregisters, when Apple reports the token gone, or with its wallet pass." },
+  },
+  SpeakerCall: { personal: false, reason: "An event's call for speakers: the organiser's settings and introduction." },
+  SpeakerCallFormat: { personal: false, reason: "A session format a call offers (name and length)." },
+  SpeakerCallField: { personal: false, reason: "A question a call for speakers asks; the answers are ProposalAnswer." },
+  SpeakerProposal: {
+    personal: true,
+    about: "A talk proposal and the speaker who sent it (docs/SPEAKER_CALL.md).",
+    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash"],
+    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers and answers. Never the manage link digest or reviews." },
+    deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in, and ones sent signed out to the account's verified address, are deleted (with co-speakers, answers and reviews), matching the export." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalSpeaker: {
+    personal: true,
+    about: "A co-speaker the submitter named on a proposal.",
+    fields: ["name", "email"],
+    exportForUser: { includedIn: "speakerProposals", note: "The submitter's proposals list the co-speakers they named." },
+    deleteForUser: { action: "cascade", from: "SpeakerProposal", note: "Deleted with its proposal." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalAnswer: {
+    personal: true,
+    about: "Answers to a call for speakers' questions.",
+    fields: ["valueText", "valueBool", "valueNumber", "valueDate"],
+    exportForUser: { includedIn: "speakerProposals", note: "Each proposal's answers with the question." },
+    deleteForUser: { action: "cascade", from: "SpeakerProposal", note: "Deleted with its proposal." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalReview: {
+    personal: true,
+    about: "A reviewer's score, private comment and recommendation on a proposal.",
+    fields: ["reviewerUserId", "score", "comment"],
+    exportForUser: { excluded: "The organisation's review records." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the reviewer's account (as JudgeReview)." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
   },
   RetentionState: { personal: false, reason: "Retention policy progress of an event, group or series date: ids and times only." },
 } satisfies PersonalDataRegistry;

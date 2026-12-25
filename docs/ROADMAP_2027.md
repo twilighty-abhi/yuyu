@@ -141,6 +141,14 @@ address).
 
 ### 1.3 Bounce and complaint handling · L
 
+**Status: part 1 built** (`feat/email-bounces`): send-time SMTP
+classification, `EmailSuppression`, the hard, soft and complaint rules,
+enforcement at delivery, `EventBroadcast.bouncedCount`, the super-admin Email
+page (lookup, removal, rates, alert thresholds) and the organiser's marker
+are described in [Bounce handling](EMAIL_BOUNCES.md). Parts 2
+(`feat/email-bounce-mailbox`) and 3 (`feat/email-provider-events`) add the
+other two sources and record through `lib/core/emailSuppressions.ts`.
+
 **Problem.** Mail to dead addresses keeps being sent, which harms the
 instance's sender reputation, and spam complaints are invisible.
 
@@ -366,6 +374,11 @@ Not in v1: per-session places, offline list check-in.
 and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
+
+**Status: part 1 built** (`feat/speaker-call`: the data model, the reserved
+`REVIEW_PROPOSALS` grant, call settings, formats, questions, the public form,
+the manage link and the receipt; see [Call for speakers](SPEAKER_CALL.md)).
+Review and decisions below are still to do.
 
 **Data.**
 - `SpeakerCall` (one per event): status (draft, open, closed), `opensAt`,

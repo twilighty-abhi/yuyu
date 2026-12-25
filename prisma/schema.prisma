@@ -29,6 +29,11 @@ enum EventPermission {
   /// portal links, profile change approval, deliverables and share kit emails.
   /// One-off events only. Web only: the mobile API never lists it.
   MANAGE_SPONSORS
+  /// Call for speakers review only (docs/SPEAKER_CALL.md): proposals and
+  /// reviews, nothing else. Reserved: not assignable until the review
+  /// workspace ships (roadmap 4.4, part 2). Rollback note in
+  /// docs/PRODUCTION_RELEASE.md.
+  REVIEW_PROPOSALS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -232,6 +237,30 @@ enum GroupQuestionScope {
   PERSON
 }
 
+/// Why mail to an address is suppressed (docs/EMAIL_BOUNCES.md).
+enum EmailSuppressionReason {
+  /// The mailbox does not exist or is disabled: no more non-essential mail on the instance.
+  HARD_BOUNCE
+  /// Three soft bounces in seven days: no non-essential mail until `expiresAt`.
+  SOFT_BOUNCE
+  /// The recipient reported an organisation's email as spam: no more of its non-essential mail.
+  COMPLAINT
+  /// A super-admin suppressed the address by hand.
+  MANUAL
+}
+
+/// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
+enum EmailSuppressionSource {
+  /// The mail server refused the recipient while Yuyu was sending.
+  SMTP
+  /// A delivery status notification or complaint report in the bounce mailbox.
+  BOUNCE_MAILBOX
+  /// An email provider's signed event webhook.
+  PROVIDER_WEBHOOK
+  /// Added by a super-admin on the Email page.
+  SUPER_ADMIN
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String?
@@ -279,6 +308,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  speakerProposals             SpeakerProposal[]
+  proposalReviews              ProposalReview[]
   sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
@@ -402,6 +433,8 @@ model Organisation {
   emailTemplates    OrganisationEmailTemplate[]
   emailPreferences  EmailPreference[]
   walletPasses      WalletPass[]
+  emailSuppressions EmailSuppression[]
+  emailDeliveryDays EmailDeliveryDay[]
   retentionStates   RetentionState[]
   customRoles       OrganisationRole[]
   grantPresets      CollaboratorPreset[]
@@ -704,6 +737,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  speakerCall         SpeakerCall?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
   /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
@@ -914,6 +948,11 @@ model EventBroadcast {
   /// opted out of event messages and carries no unsubscribe link
   /// (docs/EMAIL_PREFERENCES.md). Audited when queued.
   essentialNotice Boolean                   @default(false)
+  /// Recipients whose address bounced (docs/EMAIL_BOUNCES.md): refused by the
+  /// mail server as a hard bounce while sending, counted here instead of in
+  /// failedCount. Added to only while the three counts above are tracked;
+  /// never negative.
+  bouncedCount    Int                       @default(0)
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast
@@ -1180,6 +1219,7 @@ model EventSession {
   track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
   speakers  EventSessionSpeaker[]
   resources EventResource[]
+  proposal  SpeakerProposal?
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1203,6 +1243,7 @@ model EventSpeaker {
 
   event    Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sessions EventSessionSpeaker[]
+  proposal SpeakerProposal?
 
   @@unique([eventId, slug])
   @@index([eventId, sortOrder])
@@ -2331,6 +2372,11 @@ model InstanceSetting {
   /// updates): the PassKit web service, APNs pushes and Google object patches.
   /// Off until a super admin turns it on.
   walletLiveUpdatesEnabled    Boolean   @default(false)
+  /// Daily bounce and complaint rates that raise an operational alert
+  /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
+  /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.
+  bounceAlertBasisPoints      Int?
+  complaintAlertBasisPoints   Int?
   /// Retention (docs/RETENTION.md): the longest any organisation may keep
   /// guests' personal details after an event ends, in months. Null sets no
   /// limit (the default). CHECK keeps it in the offered periods.
@@ -2604,6 +2650,70 @@ model EmailPreference {
   @@index([emailKey])
 }
 
+/// An address Yuyu stops sending non-essential mail to (docs/EMAIL_BOUNCES.md),
+/// keyed by the same HMAC as EmailPreference (lib/email/emailKey.ts), never
+/// the address. Hard bounces, soft-bounce suppressions and manual
+/// suppressions apply to the whole instance (`organisationId` null); a
+/// complaint applies to the organisation whose email was reported. Essential
+/// mail is still attempted. One row per address and reason (and organisation,
+/// for complaints): two partial unique indexes in the migration, because
+/// Prisma cannot model them. CHECKs: the key's shape, an organisation exactly
+/// for complaints, and an expiry exactly for soft bounces.
+model EmailSuppression {
+  id             String                 @id @default(cuid())
+  emailKey       String
+  reason         EmailSuppressionReason
+  source         EmailSuppressionSource
+  organisationId String?
+  /// Soft bounces only: when the suppression ends.
+  expiresAt      DateTime?
+  createdAt      DateTime               @default(now())
+  /// The latest bounce or complaint that confirmed it.
+  updatedAt      DateTime               @default(now())
+
+  organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([emailKey])
+  @@index([organisationId])
+  @@index([expiresAt])
+}
+
+/// One soft bounce of one message (docs/EMAIL_BOUNCES.md), kept for seven
+/// days to count "three soft bounces in seven days". A message's retries
+/// count once (`outboxMessageId` is unique; no foreign key, since delivered
+/// messages are deleted). Keyed by the email HMAC, never the address.
+model EmailSoftBounce {
+  id              String   @id @default(cuid())
+  emailKey        String
+  outboxMessageId String?  @unique
+  occurredAt      DateTime @default(now())
+
+  @@index([emailKey, occurredAt])
+  @@index([occurredAt])
+}
+
+/// Email sent, bounced and complained about per UTC day (docs/EMAIL_BOUNCES.md):
+/// the row with a null `organisationId` is the whole instance, the others one
+/// organisation each. Counts only, for the super-admin Email page's rates and
+/// the operational alert; the alert columns make each alert fire once a day.
+/// One row per day and scope: two partial unique indexes in the migration.
+model EmailDeliveryDay {
+  id                 String    @id @default(cuid())
+  day                DateTime  @db.Date
+  organisationId     String?
+  /// Messages handed to the mail server: accepted, or refused as a hard bounce.
+  sent               Int       @default(0)
+  hardBounces        Int       @default(0)
+  softBounces        Int       @default(0)
+  complaints         Int       @default(0)
+  bounceAlertedAt    DateTime?
+  complaintAlertedAt DateTime?
+
+  organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, day])
+}
+
 /// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one
 /// per event, so every check-in desk and the door station print the same
 /// badge. `design` is the badge designer's settings (the design file's
@@ -2709,7 +2819,7 @@ model EventGroupTrafficSource {
 /// live updates). One row per ticket or event-group pass, created when the
 /// holder first downloads it, so Yuyu can tell their devices and Google when
 /// it changes. Never holds the QR value or an authentication token; database
-/// triggers (20270204153140_wallet_pass_updates) set refreshAt when what the
+/// triggers (20270205153140_wallet_pass_updates) set refreshAt when what the
 /// pass shows may have changed.
 model WalletPass {
   id               String    @id @default(cuid())
@@ -2787,6 +2897,218 @@ model WalletDeviceRegistration {
 
   @@unique([deviceLibraryIdentifier, walletPassId])
   @@index([walletPassId])
+}
+
+/// Call for speakers state (docs/SPEAKER_CALL.md). DRAFT calls are not
+/// public; OPEN calls take proposals inside their optional window; CLOSED
+/// calls show a closed page.
+enum SpeakerCallStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+/// A proposal's life. Part 1 uses SUBMITTED and WITHDRAWN; the decision
+/// values are set by organisers in later parts (roadmap 4.4).
+enum SpeakerProposalStatus {
+  DRAFT
+  SUBMITTED
+  WITHDRAWN
+  ACCEPTED
+  WAITLISTED
+  REJECTED
+  CONFIRMED
+  DECLINED
+}
+
+/// The audience level a speaker gives for a proposal.
+enum ProposalLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  ALL_LEVELS
+}
+
+/// A reviewer's recommendation on a proposal (roadmap 4.4, part 2).
+enum ProposalRecommendation {
+  ACCEPT
+  MAYBE
+  REJECT
+}
+
+/// One call for speakers per event (docs/SPEAKER_CALL.md). Owners and admins
+/// (`events.manage`) run it; the public page is
+/// `/{orgSlug}/{eventSlug}/call-for-speakers` and follows the event page's
+/// visibility.
+model SpeakerCall {
+  id                    String            @id @default(cuid())
+  eventId               String            @unique
+  status                SpeakerCallStatus @default(DRAFT)
+  /// Optional window; proposals are taken only while OPEN and inside it.
+  opensAt               DateTime?
+  closesAt              DateTime?
+  /// Plain text shown above the form, up to 4000 characters.
+  intro                 String            @default("")
+  /// Hides speaker names from reviewers (roadmap 4.4, part 2).
+  anonymousReview       Boolean           @default(false)
+  /// Proposals one person may have in this call (withdrawn ones don't count), 1 to 20.
+  maxProposalsPerPerson Int               @default(3)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  event     Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  formats   SpeakerCallFormat[]
+  fields    SpeakerCallField[]
+  proposals SpeakerProposal[]
+}
+
+/// A session format speakers choose from (talk 30, workshop 90, lightning 5
+/// by default). A format a proposal uses is archived instead of deleted.
+model SpeakerCallFormat {
+  id              String    @id @default(cuid())
+  callId          String
+  /// 1 to 60 characters.
+  name            String
+  /// 1 to 1440 minutes.
+  durationMinutes Int
+  /// Up to 300 characters.
+  description     String    @default("")
+  sortOrder       Int       @default(0)
+  /// Hidden from the public form; kept for the proposals that chose it.
+  archivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  call      SpeakerCall       @relation(fields: [callId], references: [id], onDelete: Cascade)
+  proposals SpeakerProposal[]
+
+  @@index([callId, sortOrder])
+}
+
+/// A question the call asks, built with the registration question builder
+/// (same columns and settings shape as EventRegistrationField).
+model SpeakerCallField {
+  id          String                @id @default(cuid())
+  callId      String
+  key         String
+  label       String
+  type        RegistrationFieldType
+  required    Boolean               @default(false)
+  sortOrder   Int                   @default(0)
+  options     Json?
+  helpText    String                @default("")
+  placeholder String                @default("")
+  /// FieldSettings JSON (lib/registrationFields.ts).
+  settings    Json?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  call    SpeakerCall      @relation(fields: [callId], references: [id], onDelete: Cascade)
+  answers ProposalAnswer[]
+
+  @@unique([callId, key])
+  @@index([callId, sortOrder])
+}
+
+/// A talk proposal (docs/SPEAKER_CALL.md). Sent signed in (`userId`) or by
+/// email; an email proposal is edited through `/proposal/{token}`, whose
+/// token is stored only as a SHA-256 digest. Never log, audit or webhook the
+/// token, the email or the text.
+model SpeakerProposal {
+  id              String                @id @default(cuid())
+  callId          String
+  /// NoAction: formats in use are archived, never deleted (lib/core/speakerCalls.ts).
+  formatId        String?
+  /// 1 to 150 characters.
+  title           String
+  /// Public-facing summary, up to 1500 characters (plain text).
+  abstract        String                @default("")
+  /// Notes for reviewers only, up to 5000 characters (plain text).
+  details         String                @default("")
+  level           ProposalLevel?
+  status          SpeakerProposalStatus @default(SUBMITTED)
+  submitterName   String
+  /// Lower-cased. The receipt and, later, decisions go here.
+  submitterEmail  String
+  userId          String?
+  /// Hex SHA-256 of the `/proposal/{token}` link (email proposals only).
+  manageTokenHash String?               @unique
+  /// What the proposal became once accepted (roadmap 4.4, part 3).
+  eventSpeakerId  String?               @unique
+  eventSessionId  String?               @unique
+  submittedAt     DateTime?
+  withdrawnAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  call         SpeakerCall        @relation(fields: [callId], references: [id], onDelete: Cascade)
+  format       SpeakerCallFormat? @relation(fields: [formatId], references: [id], onDelete: NoAction)
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  eventSpeaker EventSpeaker?      @relation(fields: [eventSpeakerId], references: [id], onDelete: SetNull)
+  eventSession EventSession?      @relation(fields: [eventSessionId], references: [id], onDelete: SetNull)
+  speakers     ProposalSpeaker[]
+  answers      ProposalAnswer[]
+  reviews      ProposalReview[]
+
+  @@index([callId, status, createdAt])
+  @@index([callId, submitterEmail])
+  @@index([submitterEmail])
+  @@index([userId])
+  @@index([formatId])
+}
+
+/// A co-speaker the submitter names on a proposal (up to 4).
+model ProposalSpeaker {
+  id         String   @id @default(cuid())
+  proposalId String
+  /// 1 to 120 characters.
+  name       String
+  /// Optional, lower-cased; never emailed in part 1.
+  email      String?
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  proposal SpeakerProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId, sortOrder])
+}
+
+/// An answer to one of the call's questions.
+model ProposalAnswer {
+  id          String    @id @default(cuid())
+  proposalId  String
+  fieldId     String
+  valueText   String?
+  valueBool   Boolean?
+  valueNumber Float?
+  valueDate   DateTime?
+  createdAt   DateTime  @default(now())
+
+  proposal SpeakerProposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  field    SpeakerCallField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+  @@index([fieldId])
+}
+
+/// A reviewer's score (1 to 5), private comment and recommendation on one
+/// proposal (roadmap 4.4, part 2). One per reviewer and proposal.
+model ProposalReview {
+  id             String                  @id @default(cuid())
+  proposalId     String
+  reviewerUserId String
+  score          Int
+  /// Organiser-only, up to 2000 characters.
+  comment        String                  @default("")
+  recommendation ProposalRecommendation?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  proposal SpeakerProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  reviewer User            @relation(fields: [reviewerUserId], references: [id], onDelete: Cascade)
+
+  @@unique([proposalId, reviewerUserId])
+  @@index([reviewerUserId])
 }
 
 /// Retention policies (docs/RETENTION.md): the progress of one event, event

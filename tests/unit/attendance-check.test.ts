@@ -22,6 +22,8 @@ vi.mock("@/lib/db", () => ({
     // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
     $queryRaw: async () => [],
     attendanceCheck: { findUnique: mocks.checkFind },
+    // Delivery checks suppressions when email keys can be made (MFA_ENCRYPTION_KEY set, as in CI).
+    emailSuppression: { findFirst: async () => null, findMany: async () => [] },
   },
 }));
 vi.mock("@/lib/email", async (importOriginal) => ({

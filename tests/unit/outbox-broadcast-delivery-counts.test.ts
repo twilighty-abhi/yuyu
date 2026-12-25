@@ -30,6 +30,8 @@ vi.mock("@/lib/db", () => {
     rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst },
     eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally },
     event: { findUnique: mocks.eventFind },
+    // Delivery checks suppressions when email keys can be made (MFA_ENCRYPTION_KEY set, as in CI).
+    emailSuppression: { findFirst: async () => null, findMany: async () => [] },
     $queryRaw: mocks.queryRaw,
   };
   const prisma = {

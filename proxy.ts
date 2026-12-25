@@ -110,12 +110,12 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/proposal/{token}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
 function isNoStorePage(pathname: string): boolean {
-  return /^\/(?:ticket|team|submit|attend|crew)\/[^/]+\/?$/.test(pathname)
+  return /^\/(?:ticket|team|submit|attend|crew|proposal)\/[^/]+\/?$/.test(pathname)
     || /^\/[^/]+\/[^/]+\/team\/[^/]+\/?$/.test(pathname)
     || /^\/pass(?:\/|$)/.test(pathname)
     || /^\/account\/submissions\/[^/]+\/?$/.test(pathname)

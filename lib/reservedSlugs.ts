@@ -35,6 +35,7 @@ export const APP_ROUTE_SEGMENTS = [
   "login",
   "pass",
   "privacy",
+  "proposal",
   "reset-password",
   "search",
   "styles",

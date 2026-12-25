@@ -62,6 +62,8 @@ export type Bucket =
   | "webhookManage"
   | "emailTemplateManage"
   | "badgeDesign"
+  | "badgePrintRun"
+  | "badgePrintBatch"
   | "emailTemplatePreview"
   | "emailTemplateTest"
   | "webhookTest"
@@ -76,6 +78,8 @@ export type Bucket =
   | "walletImage"
   | "ogImage"
   | "certificateMail"
+  | "calendarFeed"
+  | "calendarFeedManage"
   | "emailUnsubscribe"
   | "emailPreferences";
 
@@ -215,6 +219,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   emailTemplateTest: { max: 10, windowMs: 60 * 60_000 },
   // Shared badge designs (docs/FEATURES.md, "Badge printing"): "Save for all desks".
   badgeDesign: { max: 30, windowMs: 60_000 },
+  // Bulk badge printing (docs/FEATURES.md, "Bulk badge printing"): starting a
+  // print run writes up to 5,000 rows, and each batch hands out up to 200
+  // badges with their check-in QR values, so both stay well below a scrape.
+  badgePrintRun: { max: 10, windowMs: 60_000 },
+  badgePrintBatch: { max: 120, windowMs: 60_000 },
   // Webhook test sends and manual redeliveries each make an outbound request.
   webhookTest: { max: 20, windowMs: 60 * 60_000 },
   // Attendance confirmation (docs/FEATURES.md): organiser sends and reminders
@@ -241,6 +250,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // Calendar feeds and .ics downloads (lib/calendarPaths.ts), per client
+  // address in the proxy instead of the page bucket. Calendar services fetch
+  // many people's feeds from a few shared addresses, so this is wider.
+  calendarFeed: { max: 600, windowMs: 60_000 },
+  // Making a new personal feed link or turning it off, per signed-in person.
+  calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
   // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.

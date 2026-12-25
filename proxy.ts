@@ -5,6 +5,7 @@ import { checkRateLimit, checkRateLimitById, getClientIp, notePageLimitRefusal, 
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 import { isSessionCookieName } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
+import { calendarFeedRewrite } from "@/lib/calendarPaths";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -236,6 +237,24 @@ export async function proxy(request: NextRequest) {
   // letters "api" (an organisation slug such as `apidays`) is a page and gets
   // the page headers and limits below.
   const isApiRoute = pathname === "/api" || pathname.startsWith("/api/");
+  // Calendar feeds and .ics downloads (lib/calendarPaths.ts): served by route
+  // handlers under /api/calendar/ with their own caching and content headers,
+  // so they skip the page CSP, cache and render limits below. They take GET
+  // and HEAD only, and have their own, wider per-address bucket because
+  // calendar services fetch many feeds from a few shared addresses. The
+  // token in /cal/{token}.ics is case-sensitive, so match the decoded path
+  // with its case kept (routingPath above has already checked it decodes).
+  const calendarTarget = isApiRoute ? null : calendarFeedRewrite(decodeURIComponent(request.nextUrl.pathname));
+  if (calendarTarget) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new NextResponse("Method not allowed.", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
+    }
+    if (!(await checkRateLimit(request, "calendarFeed", PAGE_LIMIT_OPTIONS))) return tooManyText();
+    const rewritten = NextResponse.rewrite(new URL(calendarTarget, request.url));
+    rewritten.headers.set("X-Frame-Options", "DENY");
+    return rewritten;
+  }
+
   // Route handlers answer 405 themselves for methods they do not export.
   // Everything else is a page or a GET-only file: refuse PUT, DELETE, PATCH,
   // PROPFIND and the like before any limiter or render runs.

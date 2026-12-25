@@ -74,6 +74,8 @@ export async function loadRegistrations(client: PersonalDataClient, { userId }: 
       // The reply, its time and note; the check's token hash is never read.
       attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
       dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
+      // Personal agenda: the starred sessions' titles and planned starts only.
+      agendaItems: { select: { createdAt: true, session: { select: { title: true, startDateTime: true } } }, orderBy: { session: { startDateTime: "asc" } }, take: 1000 },
       event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
       eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
       answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },

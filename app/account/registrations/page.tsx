@@ -5,6 +5,8 @@ import { AccountSection, CertificateList, RegistrationList, SectionPager } from 
 import { DataExportCard } from "@/components/account/DataExportCard";
 import { CalendarFeedCard } from "@/components/account/CalendarFeedCard";
 import { loadPersonalCalendarFeedStatus } from "@/lib/core/calendarFeeds";
+import { loadAccountAgendas } from "@/lib/core/agenda";
+import { AgendaPanel } from "@/components/agenda/AgendaPanel";
 
 export const metadata: Metadata = {
   title: "Your registrations",
@@ -28,9 +30,10 @@ export default async function AccountRegistrationsPage({ searchParams }: Props) 
     past: accountPageParam(sp.past),
     certificates: accountPageParam(sp.certificates),
   };
-  const [{ upcoming, past, certificates, pagination }, calendarFeed] = await Promise.all([
+  const [{ upcoming, past, certificates, pagination }, calendarFeed, agendas] = await Promise.all([
     loadAccountRegistrations(session.user.id, new Date(), requested),
     loadPersonalCalendarFeedStatus(session.user.id),
+    loadAccountAgendas(session.user.id),
   ]);
   // Links use the pages actually shown (a page past the end is clamped).
   const pages: AccountPages = {
@@ -50,6 +53,28 @@ export default async function AccountRegistrationsPage({ searchParams }: Props) 
           footer={<SectionPager label="Upcoming pages" pagination={pagination.upcoming} hrefFor={(page) => accountSectionHref(pages, "upcoming", page)} />}
         />
       </AccountSection>
+
+      {agendas.length > 0 ? (
+        // Personal agendas (docs/FEATURES.md, "Personal agenda"): upcoming, live events with starred sessions.
+        <AccountSection id="agenda" title="My agenda" description="Sessions you starred at upcoming events, at their live times, with any clashes.">
+          <div className="flex flex-col gap-4">
+            {agendas.map((agenda) => (
+              <AgendaPanel
+                key={agenda.eventId}
+                holder={{ kind: "account" }}
+                orgSlug={agenda.orgSlug}
+                eventSlug={agenda.eventSlug}
+                eventId={agenda.eventId}
+                eventTitle={agenda.eventTitle}
+                timeZone={agenda.timezone}
+                programme={agenda.programme}
+                initialStarredIds={agenda.starredIds}
+                headingLevel="h3"
+              />
+            ))}
+          </div>
+        </AccountSection>
+      ) : null}
 
       <CalendarFeedCard status={calendarFeed} />
 

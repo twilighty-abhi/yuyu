@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ArrowRightLeft, BadgeCheck, CalendarCheck, Check, ChevronDown, Copy, MoreHorizontal, Pencil, RotateCcw, Trash2, Users, UserX } from "lucide-react";
+import { ArrowRightLeft, BadgeCheck, CalendarCheck, Check, ChevronDown, Copy, MailX, MoreHorizontal, Pencil, RotateCcw, Trash2, Users, UserX } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { Avatar, Chip, type ChipTone } from "@/components/ui/display";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
@@ -58,8 +58,8 @@ export type GuestRowActions = {
   moveToTeam?: (guest: AttendeeRow) => void;
 };
 
-/** `isCrew` and `isWalkIn` come with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit them. */
-type GuestRowGuest = AttendeeRow & { isCrew?: boolean; isWalkIn?: boolean };
+/** `isCrew`, `isWalkIn` and `emailUnsubscribed` come with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit them. */
+type GuestRowGuest = AttendeeRow & { isCrew?: boolean; isWalkIn?: boolean; emailUnsubscribed?: boolean };
 
 export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { guest: GuestRowGuest; timeZone: string; now: string; busy: boolean; disabled: boolean; actions: GuestRowActions }) {
   const [answersOpen, setAnswersOpen] = useState(false);
@@ -120,6 +120,11 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
           </Chip>
         ) : null}
         {guest.isWalkIn ? <Chip size="sm" tone="neutral">Walk-in</Chip> : null}
+        {guest.emailUnsubscribed ? (
+          <Chip size="sm" tone="outline" icon={<MailX />}>
+            Unsubscribed from event emails
+          </Chip>
+        ) : null}
         {guest.team ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[200px]">
             <span className="sr-only">Team: </span>

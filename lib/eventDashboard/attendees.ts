@@ -23,6 +23,8 @@ import {
 import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
 import { encodeTimeCursor } from "@/lib/keysetCursor";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
+import { normaliseEmailAddress } from "@/lib/email/emailKey";
+import { optedOutAddresses } from "@/lib/email/preferences";
 
 /*
  * Guests · People, one bounded page at a time (docs/TEAMS.md). Filters,
@@ -167,7 +169,7 @@ async function passFamilyChildren(records: readonly AttendeeRecord[]): Promise<M
 }
 
 /** One registration as GuestRow and EditRsvpDialog receive it. */
-export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null; passFamilies?: ReadonlyMap<string, FamilyChild[]> } = {}) {
+export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { attendanceAsked?: boolean; checkInDays?: ReadonlyArray<{ date: string; number: number }> | null; passFamilies?: ReadonlyMap<string, FamilyChild[]>; unsubscribed?: ReadonlySet<string> } = {}) {
   const dayNumbers = new Map((options.checkInDays ?? []).map((day) => [day.date, day.number]));
   const isChild = isChildRegistration(rsvp);
   const singleChildren: FamilyChild[] = (rsvp.childRsvps ?? []).map((child) => ({ id: child.id, name: child.guestName ?? "Child", status: child.status }));
@@ -185,6 +187,13 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
       const date = checkInDayFromDbDate(row.day);
       return { date, number: dayNumbers.get(date) ?? null, checkedInAt: row.checkedInAt.toISOString() };
     }),
+    /**
+     * The guest's address unsubscribed from this event's emails (or all of the
+     * organisation's): broadcasts and other event messages skip them
+     * (docs/EMAIL_PREFERENCES.md). Organisers see this marker only, never a
+     * token, and cannot subscribe anyone again.
+     */
+    emailUnsubscribed: options.unsubscribed?.has(normaliseEmailAddress(rsvp.user?.email ?? rsvp.guestEmail ?? "")) ?? false,
     /** An event crew ticket: managed in Guests → Crew, never edited or removed here. */
     isCrew: rsvp.isCrew,
     /** Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry"). */
@@ -344,9 +353,9 @@ export async function listAttendeesPage(scope: AttendeeScope, input: unknown, op
   ]);
   const page = records.slice(0, ATTENDEES_PAGE_SIZE);
   const last = page[page.length - 1];
-  const passFamilies = await passFamilyChildren(page);
+  const [passFamilies, unsubscribed] = await Promise.all([passFamilyChildren(page), unsubscribedOnPage(scope, page)]);
   return {
-    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked, checkInDays, passFamilies })),
+    rows: page.map((record) => toAttendeeRow(record, options.origin, { attendanceAsked, checkInDays, passFamilies, unsubscribed })),
     nextCursor: records.length > ATTENDEES_PAGE_SIZE && last ? encodeTimeCursor({ at: last.createdAt, id: last.id }) : null,
     counts,
     total: counts?.all ?? null,
@@ -355,6 +364,21 @@ export async function listAttendeesPage(scope: AttendeeScope, input: unknown, op
     checkInDays,
     day,
   };
+}
+
+/**
+ * The addresses on a page that unsubscribed from the event's emails, for the
+ * "Unsubscribed from event emails" marker. One-off events only: series
+ * occurrences have no event messages to stop.
+ */
+async function unsubscribedOnPage(scope: AttendeeScope, records: readonly AttendeeRecord[]): Promise<Set<string>> {
+  if (scope.kind !== "event" || records.length === 0) return new Set();
+  return optedOutAddresses(prisma, {
+    organisationId: scope.organisationId,
+    eventId: scope.eventId,
+    category: "event_messages",
+    addresses: records.map((record) => record.user?.email ?? record.guestEmail ?? "").filter(Boolean),
+  });
 }
 
 /** The first, unfiltered page for the event dashboard (registration managers only). */

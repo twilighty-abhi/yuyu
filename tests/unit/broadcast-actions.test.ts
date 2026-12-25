@@ -174,7 +174,7 @@ describe("event broadcast actions", () => {
       { id: "rsvp_1", guestEmail: "same@example.test", user: null },
       { id: "rsvp_2", guestEmail: null, user: { email: "SAME@example.test" } },
     ]);
-    await expect(countBroadcastRecipients(baseInput)).resolves.toEqual({ ok: true, data: { count: 1 } });
+    await expect(countBroadcastRecipients(baseInput)).resolves.toEqual({ ok: true, data: { count: 1, unsubscribed: 0 } });
   });
 
   it("sends a test only to the organiser's own verified address", async () => {

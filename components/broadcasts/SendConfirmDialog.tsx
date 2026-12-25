@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Send, TriangleAlert, Users } from "lucide-react";
+import { MailX, Send, TriangleAlert, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/choice";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from "@/components/ui/dialog";
@@ -15,10 +15,21 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader } from "@
  * cancelled, or its date, time or venue changed): it then also reaches guests
  * who unsubscribed from event emails, without an unsubscribe link
  * (docs/EMAIL_PREFERENCES.md). The mark is off every time the step opens.
+ *
+ * `unsubscribedCount` is how many of the recipients unsubscribed from this
+ * event's emails: the step says they will be skipped (or, for an essential
+ * notice, that they get it too).
  */
+/** "2 of them unsubscribed from this event's emails and will be skipped." */
+export function unsubscribedText(count: number, essentialNotice: boolean): string {
+  const who = `${count} ${count === 1 ? "of them has" : "of them have"} unsubscribed from this event's emails`;
+  return essentialNotice ? `${who}. As an essential notice, it reaches them too.` : `${who} and will be skipped.`;
+}
+
 export function SendConfirmDialog({
   open,
   recipientCount,
+  unsubscribedCount = 0,
   audienceText,
   subject,
   onCancel,
@@ -26,6 +37,7 @@ export function SendConfirmDialog({
 }: {
   open: boolean;
   recipientCount: number;
+  unsubscribedCount?: number;
   audienceText: string;
   subject: string;
   onCancel: () => void;
@@ -69,6 +81,15 @@ export function SendConfirmDialog({
                 <dd className="text-ink wrap-anywhere">{subject || "(no subject)"}</dd>
               </div>
             </div>
+            {unsubscribedCount > 0 ? (
+              <div className="flex items-start gap-3 px-4 py-3" data-testid="broadcast-unsubscribed">
+                <MailX aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+                <div className="min-w-0">
+                  <dt className="text-caption text-ink-muted">Unsubscribed</dt>
+                  <dd className="text-ink">{unsubscribedText(unsubscribedCount, essentialNotice)}</dd>
+                </div>
+              </div>
+            ) : null}
             {essentialNotice ? (
               <div className="flex items-start gap-3 px-4 py-3">
                 <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-muted" />

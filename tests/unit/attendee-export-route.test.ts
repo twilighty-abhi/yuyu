@@ -125,8 +125,8 @@ describe("full attendee CSV export route", () => {
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const [header, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
 
-    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Company,Check-in: Swag,Check-in: Lunch,Check-in: =Old (archived),Attendance confirmation,Attendance note");
-    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,2030-01-03T12:00:00.000Z,,Not asked,");
+    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Company,Check-in: Swag,Check-in: Lunch,Check-in: =Old (archived),Attendance confirmation,Attendance note,Unsubscribed from event emails");
+    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,2030-01-03T12:00:00.000Z,,Not asked,,");
   });
 
   it("narrows the export to the People list's filters with the same columns, auditing filter names only", async () => {
@@ -164,12 +164,12 @@ describe("full attendee CSV export route", () => {
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const lines = (await response.text()).replace(/^\uFEFF/, "").split("\n");
 
-    expect(lines[0]!.endsWith(",Attendance confirmation,Attendance note")).toBe(true);
-    expect(lines[1]!.endsWith(",Coming,")).toBe(true);
-    expect(lines[2]!.endsWith(`,Not coming,"'=HYPERLINK(""http://x"")"`)).toBe(true);
-    expect(lines[3]!.endsWith(",No reply,")).toBe(true);
-    expect(lines[4]!.endsWith(",Not asked,")).toBe(true);
-    expect(lines[5]!.endsWith(",,")).toBe(true);
+    expect(lines[0]!.endsWith(",Attendance confirmation,Attendance note,Unsubscribed from event emails")).toBe(true);
+    expect(lines[1]!.endsWith(",Coming,,")).toBe(true);
+    expect(lines[2]!.endsWith(`,Not coming,"'=HYPERLINK(""http://x"")",`)).toBe(true);
+    expect(lines[3]!.endsWith(",No reply,,")).toBe(true);
+    expect(lines[4]!.endsWith(",Not asked,,")).toBe(true);
+    expect(lines[5]!.endsWith(",,,")).toBe(true);
     const include = mocks.rsvps.mock.calls[0]![0].include;
     expect(include.attendanceCheck).toEqual({ select: { response: true, note: true } });
   });
@@ -178,7 +178,7 @@ describe("full attendee CSV export route", () => {
     mocks.attendanceAsked.mockResolvedValue(null);
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const [, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
-    expect(row!.endsWith(",Analytical Engines,,")).toBe(true);
+    expect(row!.endsWith(",Analytical Engines,,,")).toBe(true);
     expect(mocks.attendanceAsked).toHaveBeenCalledWith({ where: { eventId: "event_1" }, select: { id: true } });
   });
 

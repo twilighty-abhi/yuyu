@@ -344,7 +344,9 @@ export async function removeGuestDetails(rawToken: unknown, input: unknown, now:
       where: { OR: [...(candidateRsvps.length > 0 ? [{ id: { in: candidateRsvps.map((row) => row.id) } }] : []), ...(candidateBookings.length > 0 ? [{ pass: { bookingId: { in: candidateBookings.map((row) => row.id) } } }] : [])] },
       select: { eventId: true, eventInstanceId: true },
     });
-    const eventIds = [...new Set(touched.flatMap((row) => (row.eventId ? [row.eventId] : [])))].sort();
+    // Every event of the groups too, so a group's end (its last event) cannot move under us.
+    const groupEvents = groupIds.length > 0 ? await tx.event.findMany({ where: { eventGroupId: { in: groupIds } }, select: { id: true } }) : [];
+    const eventIds = [...new Set([...touched.flatMap((row) => (row.eventId ? [row.eventId] : [])), ...groupEvents.map((event) => event.id)])].sort();
     if (eventIds.length > 0) await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ANY(${eventIds}::text[]) ORDER BY "id" FOR UPDATE`;
     const instanceIds = [...new Set(touched.flatMap((row) => (row.eventInstanceId ? [row.eventInstanceId] : [])))].sort();
     if (instanceIds.length > 0) await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ANY(${instanceIds}::text[]) ORDER BY "id" FOR UPDATE`;

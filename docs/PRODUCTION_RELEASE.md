@@ -1574,7 +1574,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   non-essential mail to suppressed addresses and does not count sent mail;
   recorded suppressions are kept and apply again after the roll-forward.
 
-### `20270204160000_account_deletion`
+### `20270205030000_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change
   ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,

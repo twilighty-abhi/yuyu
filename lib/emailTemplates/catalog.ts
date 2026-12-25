@@ -1,4 +1,4 @@
-import { childTicketsBlock, eventDetailsBlock, passesBlock } from "./blocks";
+import { childTicketsBlock, eventDetailsBlock, passesBlock, walletButtonsBlock } from "./blocks";
 import { DEFAULT_TEMPLATE_ACCENT, type TemplateValue, type TemplateValueType } from "./engine";
 
 /*
@@ -129,6 +129,13 @@ const childTickets: TemplateVariableDef = {
     { name: "Ravi", status: "Confirmed", url: `${SAMPLE_BASE}/ticket/sample-child-2` },
   ]),
 };
+const walletButtons: TemplateVariableDef = {
+  name: "walletButtons",
+  label: "Wallet buttons",
+  description: "Add to Apple Wallet and Save to Google Wallet buttons for the ticket; empty when this site hasn't set up wallet passes",
+  type: "html",
+  sample: walletButtonsBlock({ appleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/apple`, googleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/google` }),
+};
 const childrenNotAdded: TemplateVariableDef = {
   name: "childrenNotAdded",
   label: "Children not added note",
@@ -165,7 +172,7 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     description: "Sent to an attendee whose place is confirmed: on registering, on approval, and when promoted from the waitlist. Carries the ticket.",
     required: ["ticketUrl"],
     defaultSubject: "RSVP Confirmed: {{event}}",
-    variables: [event, teamName, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, childTickets, childrenNotAdded],
+    variables: [event, teamName, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, walletButtons, childTickets, childrenNotAdded],
   },
   {
     id: "registration-waitlisted",
@@ -201,7 +208,7 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     description: "Sent to a crew member added to the event's organising crew. Carries their crew ticket.",
     required: ["ticketUrl"],
     defaultSubject: "You're on the crew for {{event}}",
-    variables: [event, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl],
+    variables: [event, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, walletButtons],
   },
   {
     id: "registration-sign-in",

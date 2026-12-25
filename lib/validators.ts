@@ -517,6 +517,29 @@ export const updateRsvpRegistrationSchema = z
     { message: "Event or instance is required.", path: ["eventId"] },
   );
 
+/**
+ * One venue coordinate in decimal degrees (docs/WALLET_PASSES.md). Omitted
+ * (older forms, the mobile app) leaves the stored value untouched; an empty
+ * value clears it.
+ */
+function coordinateInput(min: number, max: number, label: string) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const text = String(v).trim();
+      if (!text) return null;
+      return /^[+-]?\d{1,3}(?:\.\d{1,10})?$/.test(text) ? Number(text) : Number.NaN;
+    },
+    z
+      .number({ error: `Enter the ${label} in decimal degrees, for example ${label === "latitude" ? "51.5072" : "-0.1276"}.` })
+      .min(min, `The ${label} must be between ${min} and ${max}.`)
+      .max(max, `The ${label} must be between ${min} and ${max}.`)
+      .nullable()
+      .optional(),
+  );
+}
+
 export const updateEventSchema = withZonedDateTimes(
   ["startDateTime", "endDateTime", "registrationClosesAt"],
   z
@@ -550,6 +573,8 @@ export const updateEventSchema = withZonedDateTimes(
       timezone: timeZoneSchema,
       location: z.string().trim().max(500).optional().default(""),
       mapLinkUrl: optionalHttpUrlSchema,
+      latitude: coordinateInput(-90, 90, "latitude"),
+      longitude: coordinateInput(-180, 180, "longitude"),
       isOnline: z.preprocess(
         (v) => v === true || v === "true" || v === "on",
         z.boolean(),
@@ -586,6 +611,13 @@ export const updateEventSchema = withZonedDateTimes(
       // Live and past events stay editable; updateEvent refuses a start moved into the past.
       validateEventScheduleAndLocation(data, ctx, { requireFutureStart: false });
       validateTeamSettings(data, ctx);
+      // Venue coordinates are a pair (CHECK Event_venue_coordinates).
+      if ((data.latitude == null) !== (data.longitude == null))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [data.latitude == null ? "latitude" : "longitude"],
+          message: "Enter both the latitude and the longitude, or leave both empty.",
+        });
       if (data.registrationClosesAt && data.registrationLeadMinutes != null)
         ctx.addIssue({
           code: z.ZodIssueCode.custom,

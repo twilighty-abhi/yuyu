@@ -25,6 +25,8 @@ const tx = {
   outboxMessage: { createMany: mocks.outboxCreateMany, create: mocks.outboxCreate },
 };
 
+// Opt-outs are looked up for real only when MFA_ENCRYPTION_KEY is set (as in CI); none here.
+vi.mock("@/lib/email/preferences", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/email/preferences")>()), optedOutAddresses: async () => new Set<string>() }));
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited }));
 vi.mock("@/lib/permissions", () => ({

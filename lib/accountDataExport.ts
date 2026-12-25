@@ -53,6 +53,8 @@ export type AccountExportSource = {
     attendanceCheck?: { sentAt: Date; response: AttendanceResponse | null; respondedAt: Date | null; note: string | null } | null;
     /** Per-day check-in events (docs/DAILY_CHECK_IN.md): each day the user was checked in. */
     dayCheckIns?: Array<{ day: Date; checkedInAt: Date }>;
+    /** Personal agenda (docs/FEATURES.md, "Personal agenda"): the sessions starred for this registration. Optional for older callers. */
+    agendaItems?: Array<{ createdAt: Date; session: { title: string; startDateTime: Date } }>;
   }>;
   feedback: Array<{
     submittedAt: Date;
@@ -211,6 +213,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         registeredAt: rsvp.createdAt.toISOString(),
         checkedInAt: iso(rsvp.checkedInAt),
         ...(rsvp.dayCheckIns?.length ? { dayCheckIns: rsvp.dayCheckIns.map((row) => ({ day: row.day.toISOString().slice(0, 10), checkedInAt: row.checkedInAt.toISOString() })) } : {}),
+        ...(rsvp.agendaItems?.length ? { starredSessions: rsvp.agendaItems.map((item) => ({ session: item.session.title, startsAt: item.session.startDateTime.toISOString(), starredAt: item.createdAt.toISOString() })) } : {}),
         team: rsvp.team?.name ?? null,
         teamRole: rsvp.team ? (rsvp.id != null && rsvp.team.leaderRsvpId === rsvp.id ? "leader" : "member") : null,
         answers: rsvp.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
+import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, deliverSponsorPortalMessage, isSponsorPortalOutboxKind } from "@/lib/sponsorPortalOutbox";
 import { hashTeamManageToken, isTeamTokenShape, teamJoinPath, teamManagePath } from "@/lib/teamToken";
 import { hashPassManageToken, isPassTokenShape, passManagePath, passPrintPath, passViewPath } from "@/lib/passTokens";
 import { formatDayTime } from "@/lib/format/datetime";
@@ -420,7 +421,7 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
-  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking"].includes(kind)) return true;
+  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND].includes(kind)) return true;
   return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
 }
 
@@ -913,7 +914,7 @@ async function dueMessages(take: number) {
  * it), and this requeue does not take a failure back out of a broadcast's
  * failed count the way requeueFailedOutboxMessages does.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test", ...SPONSOR_PORTAL_OUTBOX_KINDS];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1407,6 +1408,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const payload = asEmailTemplateTestPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
         await sendEmailTemplateTest({ ...payload, messageId: stableMessageId });
+      } else if (isSponsorPortalOutboxKind(message.kind)) {
+        // Sponsor portal link and share kit (lib/sponsorPortalOutbox.ts).
+        const delivery = await deliverSponsorPortalMessage(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (delivery === "invalid") throw new PermanentOutboxError();
+        if (delivery === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else {
         throw new PermanentOutboxError();
       }

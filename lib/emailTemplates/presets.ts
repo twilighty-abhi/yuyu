@@ -748,6 +748,49 @@ export const CONTENT_PRESETS: KindPresets = {
       html: lines(p("{{greeting}} your certificate for {{event}} is ready."), button("certificateUrl", "Get certificate")),
     },
   ],
+  // Sponsor portal (docs/SPONSOR_PORTAL.md). The built-in senders are in lib/email/sponsorPortal.ts.
+  "sponsor-portal-invite": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the private portal link.",
+      subject: "Your sponsor portal for {{event}}",
+      html: lines(
+        h2("Your sponsor portal"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> invited you to the sponsor portal for <strong>{{sponsor}}</strong>. Use it to update your logo, description and website, and to send the items the organisers asked for."),
+        p("Keep this link to yourself: anyone with it can make changes for {{sponsor}}. It works until {{portalClosesOn}}, and a new invitation replaces it."),
+        button("portalUrl", "Open the sponsor portal"),
+        small("{{portalUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link and a privacy reminder.",
+      subject: "Sponsor portal: {{event}}",
+      html: lines(
+        p("{{greeting}} here is your private link to the sponsor portal for {{sponsor}} at {{event}}."),
+        button("portalUrl", "Open the portal"),
+        small("Please don't forward it: anyone with the link can make changes for {{sponsor}}."),
+      ),
+    },
+  ],
+  "sponsor-share-kit": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording with the images, post and tracked link.",
+      subject: "Your share kit for {{event}}",
+      html: lines(
+        h2("Your share kit"),
+        p("{{greeting}}<br><br>Thank you for supporting <strong>{{event}}</strong>. Here is a ready-made image and post for {{sponsor}} to share."),
+        p("<strong>Suggested post</strong><br>{{postText}}"),
+        button("squareImageUrl", "Download the square image"),
+        p(`Other sizes: <a href="{{storyImageUrl}}" style="color: #18181B;">story</a> · <a href="{{landscapeImageUrl}}" style="color: #18181B;">landscape</a>`),
+        small(`Share this link so the organisers can see the sign-ups you bring: <a href="{{kitLink}}" style="color: #18181B;">{{kitLink}}</a>`),
+      ),
+    },
+  ],
 };
 
 export function contentPresets(kind: EmailTemplateKindId): EmailTemplatePreset[] {

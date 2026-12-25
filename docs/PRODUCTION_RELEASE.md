@@ -1260,7 +1260,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
-### `20270206180500_google_sheets_sync`
+### `20270207170000_google_sheets_sync`
 
 - **What it adds.** Google Sheets sync ([Integrations](INTEGRATIONS.md#google-sheets);
   roadmap 7.2, second PR): the column

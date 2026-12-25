@@ -102,6 +102,11 @@ page (lookup, removal, rates, alert thresholds) and the organiser's marker
 are described in [Bounce handling](EMAIL_BOUNCES.md). Parts 2
 (`feat/email-bounce-mailbox`) and 3 (`feat/email-provider-events`) add the
 other two sources and record through `lib/core/emailSuppressions.ts`.
+**Part 3 built** (`feat/email-provider-events`): the provider webhooks and
+the signed `X-Yuyu-Ref` message reference that matches a late report to its
+organisation and broadcast ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
+Whichever of parts 2 and 3 merges last moves this item to
+[Features](FEATURES.md) and deletes it here.
 
 **Problem.** Mail to dead addresses keeps being sent, which harms the
 instance's sender reputation, and spam complaints are invisible.

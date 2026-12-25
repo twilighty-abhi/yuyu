@@ -4,52 +4,82 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
-## 2026-12-25: Email preferences, part 2: "all emails" means every category, account changes need a registration
+## 2026-12-25: Provider bounce webhooks: a signed reference header, each provider checked its own way
 
-Roadmap item 1.2, part 2 ([Email preferences](EMAIL_PREFERENCES.md)). It relies
-on the owner's 2026-12-25 answers only where noted (recommended options
-accepted by the owner); the rest are choices made while building it, where
-the roadmap left them open:
+Roadmap item 1.3, part 3 ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
+Decisions it relies on:
 
-- **"Stop all emails from the organisation" writes an organisation-wide row
-  for every opt-out category** (`event_messages` and `org_announcements`), in
-  one statement, and "Subscribe again" removes those rows only. Event rows
-  stay, so restarting an organisation does not silently restart an event the
-  person stopped on its own. A partial state (for example only
-  announcements, after a later one-click unsubscribe from a follower email)
-  is shown as "Partly unsubscribed" with both buttons. Revisit when 3.3 adds
-  follower emails if people want per-category switches.
-- **"Unsubscribe from all" also ends following the organisation**, in the
-  same transaction, because it includes the `org_announcements` opt-out and
-  the followers decision below ends a follow on that opt-out. Both screens
-  say so; "Subscribe again" does not restore the follow.
-- **The preferences page changes nothing when opened.** Mail scanners open
-  links; only a button press records a choice, as for one-click `GET`.
-- **Account → Email preferences needs a link to stop.** A signed-in person may
-  stop an organisation or event only if they registered there (by
-  `RSVP.userId`) or already opted out there; otherwise a stranger's account
-  could probe organisation and event ids. Starting again only ever removes
-  the address's own rows. Unverified addresses see nothing (as in the
-  personal export).
-- **No audit rows for preference changes**, from the page or the account:
-  the page's actor is anonymous (as for one-click), and an account row would
-  tie a named person to an organisation's opt-out in a log organisation
-  admins can read, telling them no more than the guest-row marker does.
-- **Rate limits count in memory when Redis is down** (`emailPreferences`, 30 a
-  minute per client address and per link or account), as one-click does: an
-  unsubscribe must not be lost to an outage.
-- **The CSV column is last** ("Unsubscribed from event emails", "Yes" or
-  empty) so existing columns keep their positions, as earlier columns were
-  added. It appears in every attendee export, filtered or not.
-- **The mobile API's broadcast count is unchanged** (`{ count }` only, strict
-  DTO). Adding `unsubscribed` there means an OpenAPI and app change, left for
-  the mobile app's next release.
-- **`email` becomes a reserved organisation slug**, because the page lives at
-  `/email/preferences/:token`. An existing organisation with that slug keeps
-  its pages (as for every reserved slug).
-- **The attendance card's "not asked" count leaves unsubscribed guests out**
-  (the part 1 contract), and says how many there are. The lookup runs only when
-  the organisation has an opt-out that could apply.
+- **All three bounce sources are built; which one production uses is the
+  owner's configuration choice later** (open question 9, owner decision
+  2026-12-25). Every provider webhook is off until a super-admin turns it on.
+- The roadmap's rules for hard bounces, soft bounces and complaints are taken
+  as written (recommended options accepted by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap or the code left them
+open:
+
+- **A late report is matched through a signed header, not a stored list of
+  sent messages.** Delivered outbox rows are deleted, so nothing else knows
+  which organisation and broadcast a bounced message belonged to. Every
+  outbox message carries `X-Yuyu-Ref: <outbox id>.<organisation id>.<broadcast
+  id>.<mac>`, the MAC bound to the recipient's email key under its own
+  subkey. Storing one row per sent message (with the recipient's key) would
+  have kept a mailing list in all but name and grown with every broadcast;
+  the header stores nothing. Binding to the recipient means a reference
+  copied into a report about another address does not verify.
+- **Each provider also gets the reference in its own echo field** (SES
+  tags, Postmark metadata, SendGrid unique args, Mailgun variables, Brevo's
+  custom header), only for providers turned on, read once per outbox batch.
+  Postmark's 80-character metadata limit splits it over two fields. SES tag
+  values allow only letters, digits, `_` and `-`, so SES gets one tag per
+  part (`-` for an empty part) and the parser joins them again; a dotted
+  value would be dropped or make SES refuse the message.
+- **Postmark and Brevo are checked with a password or token, not a
+  signature**: neither signs its webhooks; HTTP Basic (Postmark) and a
+  bearer token or Basic password (Brevo) are what they offer. The secret is
+  chosen by the super-admin (24 to 256 URL-safe characters) and compared in
+  constant time.
+- **The same enhanced-code table as send time decides when a provider gives
+  a code**; the provider's own verdict decides only without one. Providers
+  label some policy blocks as permanent; a false hard bounce silently stops
+  someone's mail.
+- **Repeated reports count once per message** through `EmailFeedbackReceipt`
+  (message id and reason, 30 days), claimed in the transaction that counts.
+  The send-time hard bounce claims it too, so a provider's later report of a
+  refusal the server already gave counts nothing. Soft bounces already count
+  once per message.
+- **Without a verified reference, a hard bounce still suppresses the address**
+  (that needs no organisation) but moves no count; a soft bounce or complaint
+  is not recorded, because it could not be counted once or attributed to an
+  organisation.
+- **A late hard bounce moves a broadcast recipient from delivered to bounced
+  only on a broadcast of the organisation the reference names**, never below
+  zero.
+- **Signed timestamps may be a day old** (SNS, SendGrid, Mailgun), which
+  covers providers' retries; replaying a signed request is harmless because
+  every report is idempotent.
+- **Mailgun's token is claimed once per event.** Its HMAC covers only the
+  timestamp and token, not the event, so a seen signature could otherwise
+  carry a forged event for a day. A keyed digest of the token is stored as
+  a `VerificationToken` (unique across replicas, deleted by retention when
+  the day is up) together with a digest of the event: a retry of the same
+  event passes, any other event with that token is refused.
+- **Only SNS certificates that have verified a signature are cached for a
+  day.** The certificate URL is known before the signature can be checked,
+  so unverified and failed fetches wait in a separate short cache; unknown
+  URLs cannot push out the genuine certificate or force a fetch per
+  request. No separate per-address limit is added for the SES path: SNS
+  delivers from shared AWS addresses in bursts after a large send, and a
+  refused notification would only be retried later.
+- **Unknown and turned-off providers are one plain 404** checked before any
+  other work, so the endpoint does not say which providers are on.
+- **The receipt's `reason` is plain text with a CHECK**, not the suppression
+  enum: the table records which counted report a message had, not why an
+  address is suppressed, and a later source can add a reason without an
+  enum change.
+
+Revisit if a provider starts signing its webhooks (switch Postmark or Brevo
+to the signature), or if a provider stops echoing the fields above.
 
 ## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
 
@@ -183,6 +213,53 @@ here:
   answer "not found" within the caller's own organisation.
 - **One-off events only in v1.** Series dates, event-group booking answers
   and per-day columns are left out until there is a need.
+
+## 2026-12-25: Email preferences, part 2: "all emails" means every category, account changes need a registration
+
+Roadmap item 1.2, part 2 ([Email preferences](EMAIL_PREFERENCES.md)). It relies
+on the owner's 2026-12-25 answers only where noted (recommended options
+accepted by the owner); the rest are choices made while building it, where
+the roadmap left them open:
+
+- **"Stop all emails from the organisation" writes an organisation-wide row
+  for every opt-out category** (`event_messages` and `org_announcements`), in
+  one statement, and "Subscribe again" removes those rows only. Event rows
+  stay, so restarting an organisation does not silently restart an event the
+  person stopped on its own. A partial state (for example only
+  announcements, after a later one-click unsubscribe from a follower email)
+  is shown as "Partly unsubscribed" with both buttons. Revisit when 3.3 adds
+  follower emails if people want per-category switches.
+- **"Unsubscribe from all" also ends following the organisation**, in the
+  same transaction, because it includes the `org_announcements` opt-out and
+  the followers decision below ends a follow on that opt-out. Both screens
+  say so; "Subscribe again" does not restore the follow.
+- **The preferences page changes nothing when opened.** Mail scanners open
+  links; only a button press records a choice, as for one-click `GET`.
+- **Account → Email preferences needs a link to stop.** A signed-in person may
+  stop an organisation or event only if they registered there (by
+  `RSVP.userId`) or already opted out there; otherwise a stranger's account
+  could probe organisation and event ids. Starting again only ever removes
+  the address's own rows. Unverified addresses see nothing (as in the
+  personal export).
+- **No audit rows for preference changes**, from the page or the account:
+  the page's actor is anonymous (as for one-click), and an account row would
+  tie a named person to an organisation's opt-out in a log organisation
+  admins can read, telling them no more than the guest-row marker does.
+- **Rate limits count in memory when Redis is down** (`emailPreferences`, 30 a
+  minute per client address and per link or account), as one-click does: an
+  unsubscribe must not be lost to an outage.
+- **The CSV column is last** ("Unsubscribed from event emails", "Yes" or
+  empty) so existing columns keep their positions, as earlier columns were
+  added. It appears in every attendee export, filtered or not.
+- **The mobile API's broadcast count is unchanged** (`{ count }` only, strict
+  DTO). Adding `unsubscribed` there means an OpenAPI and app change, left for
+  the mobile app's next release.
+- **`email` becomes a reserved organisation slug**, because the page lives at
+  `/email/preferences/:token`. An existing organisation with that slug keeps
+  its pages (as for every reserved slug).
+- **The attendance card's "not asked" count leaves unsubscribed guests out**
+  (the part 1 contract), and says how many there are. The lookup runs only when
+  the organisation has an opt-out that could apply.
 
 ## 2026-12-25: Wallet pass live updates are an instance switch, noticed by triggers, with digest tokens per download
 

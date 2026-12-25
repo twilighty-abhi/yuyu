@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   tallySent: vi.fn(),
   tallyFlush: vi.fn(),
   alert: vi.fn(),
+  claimReceipt: vi.fn(),
   log: [] as string[],
 }));
 
@@ -61,6 +62,8 @@ vi.mock("@/lib/db", () => {
 vi.mock("@/lib/email", () => ({ sendEventBroadcast: mocks.send, sendCollaboratorInvitation: mocks.sendCollaborator }));
 vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: mocks.preference }));
 vi.mock("@/lib/core/emailSuppressions", () => ({ recordHardBounce: mocks.hardBounce, recordSoftBounce: mocks.softBounce }));
+vi.mock("@/lib/core/emailProviderEvents", () => ({ claimFeedbackReceipt: mocks.claimReceipt }));
+vi.mock("@/lib/email/providerWebhookSettings", () => ({ enabledEmailEventProviders: vi.fn(async () => []) }));
 vi.mock("@/lib/email/deliveryStats", () => ({
   addDeliveryCounts: mocks.addCounts,
   checkEmailRateAlerts: mocks.checkAlerts,
@@ -122,6 +125,7 @@ beforeEach(() => {
   mocks.softBounce.mockResolvedValue({ counted: true, suppressed: false });
   mocks.tallyFlush.mockResolvedValue(undefined);
   mocks.checkAlerts.mockResolvedValue(0);
+  mocks.claimReceipt.mockResolvedValue(true);
   mocks.broadcastFind.mockResolvedValue({
     subject: "Update",
     body: "<p>Hello</p>",
@@ -164,6 +168,27 @@ describe("hard bounces at send time", () => {
     mocks.findMany.mockResolvedValue([broadcastMessage()]);
     mocks.send.mockRejectedValue(refusal("550 5.1.1 unknown"));
     mocks.updateMany.mockImplementation(async (args: { where: { lockedAt?: unknown } }) => ({ count: args.where.lockedAt instanceof Date ? 0 : 1 }));
+
+    await deliverOutboxBatchWithCount(20);
+
+    expect(mocks.hardBounce).toHaveBeenCalledTimes(1);
+    expect(mocks.broadcastTally).not.toHaveBeenCalled();
+    expect(mocks.addCounts).not.toHaveBeenCalled();
+  });
+
+  it("claims the message's receipt in the same transaction, so a later provider report of the same bounce counts nothing", async () => {
+    mocks.findMany.mockResolvedValue([broadcastMessage()]);
+    mocks.send.mockRejectedValue(refusal("550 5.1.1 unknown"));
+
+    await deliverOutboxBatchWithCount(20);
+
+    expect(mocks.claimReceipt).toHaveBeenCalledWith(expect.objectContaining({ marker: "tx" }), "msg_1", "HARD_BOUNCE");
+  });
+
+  it("counts nothing when the bounce was already reported for this message", async () => {
+    mocks.findMany.mockResolvedValue([broadcastMessage()]);
+    mocks.send.mockRejectedValue(refusal("550 5.1.1 unknown"));
+    mocks.claimReceipt.mockResolvedValue(false);
 
     await deliverOutboxBatchWithCount(20);
 

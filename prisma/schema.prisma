@@ -249,6 +249,15 @@ enum EmailSuppressionReason {
   MANUAL
 }
 
+/// Email providers whose signed event webhooks Yuyu reads (docs/EMAIL_BOUNCES.md).
+enum EmailEventProvider {
+  SES
+  POSTMARK
+  SENDGRID
+  MAILGUN
+  BREVO
+}
+
 /// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
 enum EmailSuppressionSource {
   /// The mail server refused the recipient while Yuyu was sending.
@@ -287,13 +296,13 @@ model User {
   sessions                     Session[]
   memberships                  Membership[]
   rsvps                        RSVP[]
-  orgInvitesCreated            OrganisationInvite[]        @relation("OrgInviteCreatedBy")
-  orgInvitesUsed               OrganisationInvite[]        @relation("OrgInviteUsedBy")
+  orgInvitesCreated            OrganisationInvite[]                @relation("OrgInviteCreatedBy")
+  orgInvitesUsed               OrganisationInvite[]                @relation("OrgInviteUsedBy")
   auditEvents                  AuditEvent[]
   checkInEvents                CheckInEvent[]
   rsvpDeletionUndos            RsvpDeletionUndo[]
   eventCollaborations          EventCollaborator[]
-  eventCollaboratorInvitesUsed EventCollaboratorInvite[]   @relation("EventCollaboratorInviteUsedBy")
+  eventCollaboratorInvitesUsed EventCollaboratorInvite[]           @relation("EventCollaboratorInviteUsedBy")
   eventBroadcasts              EventBroadcast[]
   broadcastDrafts              EventBroadcastDraft[]
   checkInListRecords           CheckInListRecord[]
@@ -302,20 +311,20 @@ model User {
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
-  webhookEndpointsCreated      WebhookEndpoint[]           @relation("WebhookEndpointCreatedBy")
+  webhookEndpointsCreated      WebhookEndpoint[]                   @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
   dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
-  emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
-  badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
-  integrationsConnected        IntegrationConnection[]     @relation("IntegrationConnectionConnectedBy")
-  integrationSyncsCreated      IntegrationSync[]           @relation("IntegrationSyncCreatedBy")
+  emailTemplatesUpdated        OrganisationEmailTemplate[]         @relation("OrganisationEmailTemplateUpdatedBy")
+  badgeDesignsUpdated          EventBadgeDesign[]                  @relation("EventBadgeDesignUpdatedBy")
+  integrationsConnected        IntegrationConnection[]             @relation("IntegrationConnectionConnectedBy")
+  integrationSyncsCreated      IntegrationSync[]                   @relation("IntegrationSyncCreatedBy")
   speakerProposals             SpeakerProposal[]
   proposalReviews              ProposalReview[]
   organisationsFollowed        OrganisationFollower[]
-  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]              @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
-  badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
+  badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
 
@@ -422,28 +431,28 @@ model Organisation {
   /// owner or admin turns it on; the instance must also hold wallet credentials.
   walletPassesEnabled         Boolean  @default(false)
 
-  memberships       Membership[]
-  invites           OrganisationInvite[]
-  events            Event[]
-  eventSeries       EventSeries[]
-  assets            Asset[]
-  auditEvents       AuditEvent[]
-  rsvpDeletionUndos RsvpDeletionUndo[]
-  apiClients        ApiClient[]
-  webhookEndpoints  WebhookEndpoint[]
-  savedViews        SavedView[]
-  eventGroups       EventGroup[]
-  emailTemplates    OrganisationEmailTemplate[]
+  memberships            Membership[]
+  invites                OrganisationInvite[]
+  events                 Event[]
+  eventSeries            EventSeries[]
+  assets                 Asset[]
+  auditEvents            AuditEvent[]
+  rsvpDeletionUndos      RsvpDeletionUndo[]
+  apiClients             ApiClient[]
+  webhookEndpoints       WebhookEndpoint[]
+  savedViews             SavedView[]
+  eventGroups            EventGroup[]
+  emailTemplates         OrganisationEmailTemplate[]
   integrationConnections IntegrationConnection[]
-  integrationSyncs  IntegrationSync[]
-  emailPreferences  EmailPreference[]
-  walletPasses      WalletPass[]
-  emailSuppressions EmailSuppression[]
-  emailDeliveryDays EmailDeliveryDay[]
-  followers         OrganisationFollower[]
-  retentionStates   RetentionState[]
-  customRoles       OrganisationRole[]
-  grantPresets      CollaboratorPreset[]
+  integrationSyncs       IntegrationSync[]
+  emailPreferences       EmailPreference[]
+  walletPasses           WalletPass[]
+  emailSuppressions      EmailSuppression[]
+  emailDeliveryDays      EmailDeliveryDay[]
+  followers              OrganisationFollower[]
+  retentionStates        RetentionState[]
+  customRoles            OrganisationRole[]
+  grantPresets           CollaboratorPreset[]
 }
 
 /// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
@@ -2746,6 +2755,37 @@ model EmailSoftBounce {
 
   @@index([emailKey, occurredAt])
   @@index([occurredAt])
+}
+
+/// One bounce or complaint already counted for one sent message
+/// (docs/EMAIL_BOUNCES.md, "Provider webhooks"). Providers and mailboxes
+/// repeat reports, so a hard bounce or complaint moves the daily counts and a
+/// broadcast's delivered count once per message, whichever source reports it
+/// first. `reason` is "HARD_BOUNCE" or "COMPLAINT" (a CHECK; plain text so the
+/// table does not depend on the suppression enum). No address or key, and no
+/// foreign key: delivered outbox rows are deleted. Kept for 30 days.
+model EmailFeedbackReceipt {
+  outboxMessageId String
+  reason          String
+  receivedAt      DateTime @default(now())
+
+  @@id([outboxMessageId, reason])
+  @@index([receivedAt])
+}
+
+/// A signed email-event webhook a super-admin turned on
+/// (`POST /api/email-events/:provider`, docs/EMAIL_BOUNCES.md). One row per
+/// provider; a provider without a row answers 404. Each provider is checked
+/// with one value: a secret (Postmark and Brevo: the webhook's password or
+/// token; Mailgun: the signing key), kept only as AES-GCM ciphertext
+/// (lib/instanceConfigSecrets.ts) and never sent to the browser, or a public
+/// value (SES: the SNS topic ARN; SendGrid: the verification public key). A
+/// CHECK keeps exactly the right one per provider.
+model EmailProviderWebhook {
+  provider        EmailEventProvider @id
+  secretEncrypted String?
+  publicValue     String?
+  updatedAt       DateTime           @default(now()) @updatedAt
 }
 
 /// Email sent, bounced and complained about per UTC day (docs/EMAIL_BOUNCES.md):

@@ -80,3 +80,25 @@ export const HARD_BOUNCE_LAST_ERROR_PREFIX = "Hard bounce";
 export function hardBounceLastError(status: string): string {
   return `${HARD_BOUNCE_LAST_ERROR_PREFIX} (${status})`;
 }
+
+/** An enhanced status code on its own (class.subject.detail, RFC 3463 sizes). */
+const ENHANCED_STATUS = /^([245])\.(\d{1,3})\.(\d{1,3})$/;
+
+/**
+ * Classifies an RFC 3463 enhanced status code reported on its own, as email
+ * providers report bounces (docs/EMAIL_BOUNCES.md, "Provider webhooks"), by
+ * the same table as a refusal at send time: hard for the mailbox-specific
+ * permanent codes, soft for mailbox full or temporarily not taking mail,
+ * null for everything else (policy, spam, or a malformed value).
+ */
+export function classifyEnhancedStatusCode(value: unknown): SmtpBounce | null {
+  if (typeof value !== "string") return null;
+  const match = ENHANCED_STATUS.exec(value.trim());
+  if (!match) return null;
+  const [, statusClass, subject, detail] = match;
+  const detailKey = `${Number(subject)}.${Number(detail)}`;
+  const status = `${statusClass}.${detailKey}`;
+  if (SOFT_STATUSES.has(status)) return { kind: "soft", status };
+  if (statusClass === "5" && HARD_DETAILS.has(detailKey)) return { kind: "hard", status };
+  return null;
+}

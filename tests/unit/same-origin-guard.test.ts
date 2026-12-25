@@ -192,7 +192,7 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "wallet-service"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token" | "provider-signature" | "wallet-service"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
     // Door registration (docs/FEATURES.md, "On-the-spot registration"): signed-out, but registrations only from Yuyu's own form.
@@ -221,6 +221,10 @@ describe("inventory of state-changing route handlers", () => {
     // servers without an Origin; the signed token in the URL is the only
     // authorisation, and no cookie is read (docs/EMAIL_PREFERENCES.md).
     "app/api/email/unsubscribe/route.ts": "unsubscribe-token",
+    // Email-provider bounce webhooks: the provider's servers POST without an
+    // Origin; each request is checked with the provider's signature or saved
+    // secret, and no cookie is read (docs/EMAIL_BOUNCES.md#provider-webhooks).
+    "app/api/email-events/[provider]/route.ts": "provider-signature",
     // PassKit web service (docs/WALLET_PASSES.md): Apple Wallet sends the
     // pass's own "ApplePass" token, never a cookie, and no Origin; the log
     // endpoint takes no credential and changes nothing.
@@ -255,6 +259,10 @@ describe("inventory of state-changing route handlers", () => {
       if (decision === "unsubscribe-token") {
         expect(source, file).toContain("unsubscribeWithToken(token)");
         expect(source, file).not.toMatch(/cookies\(|auth\(\)/);
+      }
+      if (decision === "provider-signature") {
+        expect(source, file).toContain("handleProviderRequest(config,");
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)|@\/lib\/auth"|next\/headers/);
       }
       if (decision === "bearer-secret") {
         expect(source, file).toContain("bearerSecretMatches(request.headers.get(\"authorization\")");

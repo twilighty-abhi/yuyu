@@ -508,6 +508,12 @@ export const personalDataRegistry = {
     "The template stays; the last editor is cleared.",
     { retention: ORGANISATION_LIFETIME },
   ),
+  EventBadgeDesign: actorLink(
+    "The member who last saved an event's shared badge design.",
+    ["updatedByUserId"],
+    "Event settings: badge layout and organiser text, never guest data.",
+    "The design stays; the last editor is cleared.",
+  ),
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
 } satisfies PersonalDataRegistry;

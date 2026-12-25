@@ -60,6 +60,7 @@ export type Bucket =
   | "clientError"
   | "webhookManage"
   | "emailTemplateManage"
+  | "badgeDesign"
   | "emailTemplatePreview"
   | "emailTemplateTest"
   | "webhookTest"
@@ -204,6 +205,8 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   emailTemplateManage: { max: 30, windowMs: 60_000 },
   emailTemplatePreview: { max: 120, windowMs: 60_000 },
   emailTemplateTest: { max: 10, windowMs: 60 * 60_000 },
+  // Shared badge designs (docs/FEATURES.md, "Badge printing"): "Save for all desks".
+  badgeDesign: { max: 30, windowMs: 60_000 },
   // Webhook test sends and manual redeliveries each make an outbound request.
   webhookTest: { max: 20, windowMs: 60 * 60_000 },
   // Attendance confirmation (docs/FEATURES.md): organiser sends and reminders

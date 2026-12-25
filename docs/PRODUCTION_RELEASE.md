@@ -1113,6 +1113,24 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270205160100_agenda_switch`
+
+- **What it adds.** The organiser's personal agenda switch
+  ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
+  NOT NULL DEFAULT false`. Agendas are off on every existing event until an
+  organiser turns them on. No enum values, no backfill, no existing row
+  change.
+- **Locks.** `ADD COLUMN` with a constant default is catalogue-only (no
+  rewrite, no scan) but takes ACCESS EXCLUSIVE on `EventPage` until the file
+  commits; the wait is sub-second.
+- **Mixed releases.** The previous release never reads the column. While both
+  run, the old release shows no agenda at all (it predates it) and the new one
+  shows agendas only where turned on. An image-only rollback is safe.
+- **Rollback.** To remove it: `ALTER TABLE "EventPage" DROP COLUMN
+  "agendaEnabled";` (organisers' choices are lost; guests' stars stay in
+  `AgendaItem`).
+- **Check.** `npm run db:verify` reports the column.
+
 ### `20270205160000_personal_agenda`
 
 - **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):

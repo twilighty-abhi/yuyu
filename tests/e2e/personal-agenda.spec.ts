@@ -4,7 +4,8 @@ import { ContentVisibility, EventPrivacyType, EventStatus, MembershipRole, Prism
 import { expect, test, type Page } from "@playwright/test";
 
 /*
- * Personal agenda (docs/FEATURES.md, "Personal agenda"): a visitor stars
+ * Personal agenda (docs/FEATURES.md, "Personal agenda"): off until the
+ * organiser turns it on on the schedule page; then a visitor stars
  * sessions in the browser and keeps them from their ticket after registering;
  * the ticket's agenda shows live times, delays and clashes; a signed-in guest's
  * stars are saved with their registration and listed in Account →
@@ -35,6 +36,7 @@ test.beforeAll(async () => {
   const at = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
   eventId = (await prisma.event.create({
     data: { organisationId, title: `Maker Day ${suffix.slice(0, 6)}`, slug: eventSlug, startDateTime: start, endDateTime: at(8 * 60), timezone: "UTC", location: "Hall 1", status: EventStatus.PUBLISHED, privacyType: EventPrivacyType.PUBLIC, page: { create: { isPublished: true } } },
+    // Personal agendas start off (EventPage.agendaEnabled defaults to false); the first test turns them on.
   })).id;
   const [main, side] = await Promise.all([
     prisma.eventScheduleTrack.create({ data: { eventId, name: "Main hall", sortOrder: 0 } }),
@@ -76,6 +78,26 @@ async function signIn(page: Page, email: string, callbackUrl: string) {
   await expect(page).toHaveURL(new RegExp(`${callbackUrl.replace(/\//g, "\\/")}$`));
 }
 
+test("agendas stay hidden until the organiser turns them on", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.context().setExtraHTTPHeaders(clientAddress());
+  await page.goto(`/${orgSlug}/${eventSlug}/schedule`);
+  await expect(page.getByText("Opening keynote").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Star Opening keynote" })).toHaveCount(0);
+  await expect(page.getByTestId("agenda-note")).toHaveCount(0);
+  await page.goto(`/ticket/${anonymousTicket}`);
+  await expect(page.getByTestId("agenda-panel")).toHaveCount(0);
+
+  await signIn(page, ownerEmail, `/dashboard/${orgSlug}/event/${eventId}/schedule`);
+  const settings = page.getByTestId("agenda-settings");
+  const toggle = settings.getByRole("switch", { name: /Offer personal agendas/ });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(page.getByText("Personal agendas turned on")).toBeVisible();
+  await expect.poll(async () => (await prisma.eventPage.findUniqueOrThrow({ where: { eventId }, select: { agendaEnabled: true } })).agendaEnabled).toBe(true);
+  await page.context().clearCookies();
+});
+
 test("a visitor stars in the browser, keeps the stars from their ticket, and sees delays and clashes", async ({ page }) => {
   test.setTimeout(90_000);
   await page.context().setExtraHTTPHeaders(clientAddress());
@@ -105,6 +127,7 @@ test("a visitor stars in the browser, keeps the stars from their ticket, and see
   // The workshop (10:30–11:30) overlaps the keynote (10:00–11:00).
   await expect(starred.getByText("Clashes with Soldering workshop")).toBeVisible();
   await expect(starred.getByText("Clashes with Opening keynote")).toBeVisible();
+  await expect(starred.getByText("Running 10 min over")).toBeVisible();
 
   // Star the talk from the programme list: it runs 10 minutes late, into the workshop.
   await panel.getByText("Star more sessions").click();

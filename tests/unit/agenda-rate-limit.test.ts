@@ -10,6 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 const network = vi.hoisted(() => ({ ip: "203.0.113.10" }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-real-ip": network.ip }) }));
 vi.mock("@/lib/db", () => ({ prisma: {} }));
+vi.mock("@/lib/audit", () => ({ recordAuditEvent: vi.fn() }));
+vi.mock("@/lib/core/eventProgramme", () => ({ eventWebsiteContextForUser: vi.fn(), revalidateEventWebsitePaths: vi.fn() }));
 
 import { rateLimited } from "@/lib/core/agenda";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";

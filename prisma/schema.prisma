@@ -1106,6 +1106,10 @@ model EventPage {
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
   shareKitBackground String   @default("ink")
+  /// Personal agendas (docs/FEATURES.md, "Personal agenda"): stars on the
+  /// programme and session pages and My agenda on tickets and in the
+  /// account. Off by default; an organiser turns them on for the event.
+  agendaEnabled      Boolean  @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 

@@ -17,6 +17,7 @@ vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 import { prisma } from "@/lib/db";
 import { keepLocalAgendaStars, loadSavedTicketAgenda, toggleAgendaStar } from "@/app/actions/agenda";
 import { addAgendaStars, loadAccountAgendas, loadAgendaView, loadSessionStarCounts, resolveAgendaHolder, setAgendaStar } from "@/lib/core/agenda";
+import { saveAgendaSettings } from "@/app/actions/agenda";
 import { createPersonalCalendarFeedForUser } from "@/lib/core/calendarFeeds";
 import { loadFeatureAdoption } from "@/lib/featureAdoption";
 import { buildAccountDataExport, loadAccountExportSource } from "@/lib/accountDataExport";
@@ -57,7 +58,8 @@ async function makeUser(label: string, withPassword = false) {
   return user.id;
 }
 
-type EventOptions = { organisationId?: string; status?: EventStatus; released?: boolean; startInDays?: number; privacyType?: EventPrivacyType };
+/** `agendaEnabled`: the organiser's personal agenda switch, on unless a test turns it off. */
+type EventOptions = { organisationId?: string; status?: EventStatus; released?: boolean; startInDays?: number; privacyType?: EventPrivacyType; agendaEnabled?: boolean };
 
 /** An event with two tracks: main (keynote 10:00–11:00, talk 11:00–12:00, draft 12:00–13:00) and side (workshop 10:30–11:30). */
 async function makeProgramme(options: EventOptions = {}) {
@@ -77,7 +79,7 @@ async function makeProgramme(options: EventOptions = {}) {
       status,
       privacyType: options.privacyType ?? EventPrivacyType.PUBLIC,
       location: "Hall 1",
-      page: { create: { isPublished: options.released ?? status === EventStatus.PUBLISHED } },
+      page: { create: { isPublished: options.released ?? status === EventStatus.PUBLISHED, agendaEnabled: options.agendaEnabled ?? true } },
     },
   });
   const [main, side] = await Promise.all([
@@ -222,8 +224,8 @@ describe.sequential("personal agenda", () => {
       expect(await prisma.agendaItem.count({ where: { rsvpId: { in: [guest.id, declined.id] } } })).toBe(0);
     });
 
-    it("stars only on live events, and always allows unstarring", async () => {
-      for (const options of [{ status: EventStatus.DRAFT }, { status: EventStatus.HIDDEN }, { status: EventStatus.CANCELLED }, { released: false }] satisfies EventOptions[]) {
+    it("stars only on live events with agendas turned on, and always allows unstarring", async () => {
+      for (const options of [{ status: EventStatus.DRAFT }, { status: EventStatus.HIDDEN }, { status: EventStatus.CANCELLED }, { released: false }, { agendaEnabled: false }] satisfies EventOptions[]) {
         const { event, keynote } = await makeProgramme(options);
         const rsvp = await register(event.id, ids.ada);
         as(ids.ada);
@@ -261,6 +263,66 @@ describe.sequential("personal agenda", () => {
       await expect(resolveAgendaHolder({ kind: "user", userId: ids.ada }, { eventId: event.id })).resolves.toEqual({ rsvpId: parent.id, eventId: event.id });
       await setAgendaStar({ kind: "user", userId: ids.ada }, { eventId: event.id, sessionId: keynote.id, starred: true });
       expect(await starsOf(parent.id)).toEqual([keynote.id]);
+    });
+  });
+
+  describe("the organiser's switch", () => {
+    it("is off by default for a new event page", async () => {
+      const event = await prisma.event.create({
+        data: { organisationId: ids.orgA, title: "Plain event", slug: `agenda-plain-${suffix}`, startDateTime: new Date(Date.now() + DAY), endDateTime: new Date(Date.now() + 2 * DAY), timezone: "UTC", location: "Hall 2", status: EventStatus.PUBLISHED, page: { create: { isPublished: true } } },
+        select: { page: { select: { agendaEnabled: true } } },
+      });
+      expect(event.page?.agendaEnabled).toBe(false);
+    });
+
+    it("lets programme managers turn agendas on and off, audited, and refuses everyone else", async () => {
+      const { event, keynote } = await makeProgramme({ agendaEnabled: false });
+      const rsvp = await register(event.id, ids.ada);
+      const target = { organisationSlug: `agenda-a-${suffix}`, eventId: event.id };
+      const refused = { ok: false, error: "You do not have permission to manage the programme." };
+
+      as("");
+      await expect(saveAgendaSettings({ ...target, enabled: true })).resolves.toEqual(refused);
+      as(ids.ada);
+      await expect(saveAgendaSettings({ ...target, enabled: true })).resolves.toEqual(refused);
+      // An owner of another organisation, naming this event under either slug.
+      const otherOwner = await makeUser("other-owner");
+      await prisma.membership.create({ data: { userId: otherOwner, organisationId: ids.orgB, role: MembershipRole.OWNER } });
+      as(otherOwner);
+      await expect(saveAgendaSettings({ ...target, enabled: true })).resolves.toEqual(refused);
+      await expect(saveAgendaSettings({ organisationSlug: `agenda-b-${suffix}`, eventId: event.id, enabled: true })).resolves.toEqual(refused);
+      as(ids.owner);
+      await expect(saveAgendaSettings({ ...target, enabled: "yes" })).resolves.toEqual({ ok: false, error: "Invalid agenda settings." });
+      expect((await prisma.eventPage.findUniqueOrThrow({ where: { eventId: event.id } })).agendaEnabled).toBe(false);
+
+      // Off: no stars, a closed agenda.
+      as(ids.ada);
+      await expect(toggleAgendaStar({ eventId: event.id, sessionId: keynote.id, starred: true })).resolves.toEqual({ ok: false, error: "This event's programme isn't open for agendas right now." });
+
+      as(ids.owner);
+      await expect(saveAgendaSettings({ ...target, enabled: true })).resolves.toEqual({ ok: true });
+      as(ids.ada);
+      await expect(toggleAgendaStar({ eventId: event.id, sessionId: keynote.id, starred: true })).resolves.toMatchObject({ ok: true });
+      expect((await loadAgendaView({ rsvpId: rsvp.id, eventId: event.id })).starredIds).toEqual([keynote.id]);
+
+      // Turning it off keeps the stars but hides them; turning it on again brings them back.
+      as(ids.owner);
+      await expect(saveAgendaSettings({ ...target, enabled: false })).resolves.toEqual({ ok: true });
+      await expect(loadAgendaView({ rsvpId: rsvp.id, eventId: event.id })).resolves.toEqual({ open: false, programme: [], starredIds: [] });
+      expect(await starsOf(rsvp.id)).toEqual([keynote.id]);
+      await expect(saveAgendaSettings({ ...target, enabled: true })).resolves.toEqual({ ok: true });
+      expect((await loadAgendaView({ rsvpId: rsvp.id, eventId: event.id })).starredIds).toEqual([keynote.id]);
+
+      const audits = await prisma.auditEvent.findMany({ where: { targetType: "Event", targetId: event.id, action: "EVENT_AGENDA_UPDATED" }, orderBy: { createdAt: "asc" } });
+      expect(audits.map((audit) => (audit.metadata as { enabled: boolean }).enabled)).toEqual([true, false, true]);
+      expect(audits.every((audit) => audit.actorUserId === ids.owner && audit.organisationId === ids.orgA)).toBe(true);
+    });
+
+    it("hides a ticket holder's saved stars on the programme pages while agendas are off", async () => {
+      const { event, keynote } = await makeProgramme({ agendaEnabled: false });
+      const rsvp = await register(event.id, null);
+      await prisma.agendaItem.create({ data: { rsvpId: rsvp.id, sessionId: keynote.id } });
+      await expect(loadSavedTicketAgenda({ ticketToken: rsvp.checkInToken, eventId: event.id })).resolves.toEqual({ ok: true, data: { starredIds: [] } });
     });
   });
 
@@ -328,7 +390,8 @@ describe.sequential("personal agenda", () => {
       const past = await makeProgramme({ startInDays: -10 });
       const draftEvent = await makeProgramme({ status: EventStatus.DRAFT });
       const unstarred = await makeProgramme();
-      for (const programme of [upcoming, later, past, draftEvent]) {
+      const switchedOff = await makeProgramme({ agendaEnabled: false });
+      for (const programme of [upcoming, later, past, draftEvent, switchedOff]) {
         const rsvp = await register(programme.event.id, userId);
         await prisma.agendaItem.create({ data: { rsvpId: rsvp.id, sessionId: programme.keynote.id } });
       }
@@ -338,13 +401,12 @@ describe.sequential("personal agenda", () => {
       expect(agendas[0]).toMatchObject({ starredIds: [upcoming.keynote.id], orgSlug: `agenda-a-${suffix}`, eventSlug: upcoming.event.slug });
     });
 
-    it("counts events with starred sessions on the Adoption page", async () => {
+    it("counts events with personal agendas turned on on the Adoption page", async () => {
       // "Recent" counts events that started in the last 90 days.
-      const { event, keynote } = await makeProgramme({ startInDays: -1 });
+      const { event } = await makeProgramme({ startInDays: -1, agendaEnabled: false });
       const before = (await loadFeatureAdoption()).features.find((row) => row.key === "personalAgenda");
       expect(before).toBeDefined();
-      const rsvp = await register(event.id, null);
-      await prisma.agendaItem.create({ data: { rsvpId: rsvp.id, sessionId: keynote.id } });
+      await prisma.eventPage.update({ where: { eventId: event.id }, data: { agendaEnabled: true } });
       const after = (await loadFeatureAdoption()).features.find((row) => row.key === "personalAgenda")!;
       expect(after.recent).toBe((before!.recent ?? 0) + 1);
     });
@@ -384,7 +446,9 @@ describe.sequential("personal agenda", () => {
       const waitlistedEvent = await makeProgramme();
       const cancelledEvent = await makeProgramme({ status: EventStatus.CANCELLED });
       const someoneElse = await makeProgramme();
+      const switchedOff = await makeProgramme({ agendaEnabled: false });
       const confirmed = await register(event.id, userId);
+      const switchedOffRsvp = await register(switchedOff.event.id, userId);
       const waitlisted = await register(waitlistedEvent.event.id, userId, RsvpStatus.WAITLISTED);
       const cancelled = await register(cancelledEvent.event.id, userId);
       const bobs = await register(someoneElse.event.id, ids.bob);
@@ -396,6 +460,7 @@ describe.sequential("personal agenda", () => {
           { rsvpId: waitlisted.id, sessionId: waitlistedEvent.keynote.id },
           { rsvpId: cancelled.id, sessionId: cancelledEvent.keynote.id },
           { rsvpId: bobs.id, sessionId: someoneElse.keynote.id },
+          { rsvpId: switchedOffRsvp.id, sessionId: switchedOff.keynote.id },
         ],
       });
       const created = await createPersonalCalendarFeedForUser(userId, BASE);
@@ -405,7 +470,7 @@ describe.sequential("personal agenda", () => {
       const body = (await response.text()).replace(/\r\n /g, "");
       const uids = body.split("\r\n").filter((line) => line.startsWith("UID:")).map((line) => line.slice(4));
       expect(uids).toEqual(expect.arrayContaining([`yuyu-event-${event.id}`, `yuyu-session-${keynote.id}`, `yuyu-session-${talk.id}`]));
-      for (const hidden of [draft.id, waitlistedEvent.keynote.id, cancelledEvent.keynote.id, someoneElse.keynote.id]) expect(uids).not.toContain(`yuyu-session-${hidden}`);
+      for (const hidden of [draft.id, waitlistedEvent.keynote.id, cancelledEvent.keynote.id, someoneElse.keynote.id, switchedOff.keynote.id]) expect(uids).not.toContain(`yuyu-session-${hidden}`);
       expect(uids.filter((uid) => uid === `yuyu-session-${keynote.id}`)).toHaveLength(1);
       expect(body).toContain(`URL:${BASE}/agenda-a-${suffix}/${event.slug}/sessions/keynote`);
       // The keynote overran by 15 minutes, so the talk after it starts 15 minutes late.
@@ -462,7 +527,7 @@ describe.sequential("personal agenda", () => {
       // The keynote (main hall, one hour) overran by 30 minutes; a workshop-room session starts at its planned end.
       await prisma.eventSession.update({ where: { id: keynote.id }, data: { delayMinutes: 30 } });
       const afternoon = await prisma.eventSession.create({
-        data: { eventId: event.id, trackId: (await prisma.eventScheduleTrack.findFirstOrThrow({ where: { eventId: event.id, name: "Workshop room" } })).id, slug: "afternoon", title: "Afternoon demo", startDateTime: keynote.endDateTime, endDateTime: new Date(keynote.endDateTime.getTime() + 30 * 60_000), type: "Talk" },
+        data: { eventId: event.id, trackId: (await prisma.eventScheduleTrack.findFirstOrThrow({ where: { eventId: event.id, name: "Workshop room" } })).id, slug: "afternoon", title: "Afternoon demo", startDateTime: keynote.endDateTime, endDateTime: new Date(keynote.endDateTime.getTime() + 30 * 60_000), visibility: ContentVisibility.PUBLISHED, type: "Talk" },
       });
       const rsvp = await register(event.id, ids.ada);
       await prisma.agendaItem.createMany({ data: [keynote.id, talk.id, afternoon.id].map((sessionId) => ({ rsvpId: rsvp.id, sessionId })) });

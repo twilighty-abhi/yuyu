@@ -1,10 +1,12 @@
 import "server-only";
 
-import { ContentVisibility, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { ContentVisibility, EventPermission, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import type { ActionResult } from "@/app/actions/org";
 import { isTokenActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import { AGENDA_IMPORT_LIMIT, type AgendaSession } from "@/lib/agenda";
+import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
+import { eventWebsiteContextForUser, revalidateEventWebsitePaths } from "@/lib/core/eventProgramme";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { z } from "@/lib/zod";
 
@@ -23,7 +25,9 @@ import { z } from "@/lib/zod";
  *
  * Only registrations for a one-off event that are not declined have an
  * agenda, and only while the event is live (published with its website
- * released). Only that event's published sessions can be starred. Starring
+ * released) and its organisers turned personal agendas on
+ * (`EventPage.agendaEnabled`, off by default: roadmap rule 1). Only that
+ * event's published sessions can be starred. Starring
  * is not audited (it is a personal preference, like a bookmark) and nothing
  * here logs, audits or returns the ticket token.
  */
@@ -79,9 +83,12 @@ export async function resolveAgendaHolder(actor: AgendaActor, target: Target = {
   return rsvp ? { rsvpId: rsvp.id, eventId: target.eventId } : null;
 }
 
-/** Live events only: published with the website released (the programme page's public rule). */
+/** Events whose agendas are open: live (published, website released) with personal agendas turned on. */
+export const agendaOpenEventWhere = { status: EventStatus.PUBLISHED, page: { is: { isPublished: true, agendaEnabled: true } } } satisfies Prisma.EventWhereInput;
+
+/** Live events with agendas turned on only (the programme page's public rule plus the organiser's switch). */
 export async function agendaOpenForEvent(eventId: string) {
-  const event = await prisma.event.findFirst({ where: { id: eventId, status: EventStatus.PUBLISHED, page: { is: { isPublished: true } } }, select: { id: true } });
+  const event = await prisma.event.findFirst({ where: { id: eventId, ...agendaOpenEventWhere }, select: { id: true } });
   return Boolean(event);
 }
 
@@ -235,6 +242,7 @@ export async function loadTicketAgendaStars(input: unknown): Promise<ActionResul
   if (await rateLimited(actor)) return { ok: false, error: LIMITED };
   const holder = await resolveAgendaHolder(actor, { eventId: parsed.data.eventId });
   if (!holder) return { ok: false, error: NOT_FOUND };
+  if (!(await agendaOpenForEvent(holder.eventId))) return { ok: true, data: { starredIds: [] } };
   return { ok: true, data: { starredIds: await loadAgendaStarIds(holder.rsvpId) } };
 }
 
@@ -261,7 +269,7 @@ export async function loadAccountAgendas(userId: string, now: Date = new Date())
       guardianRsvpId: null,
       status: { not: RsvpStatus.REJECTED },
       agendaItems: { some: { session: { visibility: ContentVisibility.PUBLISHED } } },
-      event: { is: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, endDateTime: { gte: now } } },
+      event: { is: { ...agendaOpenEventWhere, endDateTime: { gte: now } } },
     },
     select: {
       id: true,
@@ -304,4 +312,50 @@ export async function loadSessionStarCounts(eventId: string): Promise<Map<string
     _count: { _all: true },
   });
   return new Map(rows.map((row) => [row.sessionId, row._count._all]));
+}
+
+/* ---------- Organiser switch ---------- */
+
+export const agendaSettingsSchema = z
+  .object({
+    organisationSlug: z.string().trim().min(1).max(128),
+    eventId: id,
+    enabled: z.boolean(),
+  })
+  .strict();
+
+/**
+ * Turn personal agendas on or off for one event (roadmap rule 1: off by
+ * default). Needs "Publish and schedule" on the event inside the
+ * organisation named by the slug, like the rest of the schedule page; an
+ * organiser of another organisation gets the same refusal as no access.
+ * Turning agendas off keeps guests' stars (they come back when it is turned
+ * on again) but hides them everywhere and stops new ones.
+ */
+export async function updateAgendaSettingsForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
+  const parsed = agendaSettingsSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid agenda settings." };
+  const c = await eventWebsiteContextForUser(actorUserId, parsed.data, EventPermission.PUBLISH_AND_SCHEDULE);
+  if (!c) return { ok: false, error: "You do not have permission to manage the programme." };
+  const { enabled } = parsed.data;
+  await prisma.$transaction(async (tx) => {
+    await tx.eventPage.upsert({
+      where: { eventId: c.event.id },
+      // A page row created here follows the event's published status, like
+      // every other page setting: publishing and the page release stay one switch.
+      create: { eventId: c.event.id, isPublished: c.event.status === EventStatus.PUBLISHED, agendaEnabled: enabled },
+      update: { agendaEnabled: enabled },
+    });
+    await recordAuditEvent({
+      action: "EVENT_AGENDA_UPDATED",
+      actorUserId: c.session.user.id,
+      organisationId: c.org.id,
+      targetType: "Event",
+      targetId: c.event.id,
+      metadata: { enabled },
+      client: tx,
+    });
+  });
+  revalidateEventWebsitePaths(c.org.slug, c.event);
+  return { ok: true };
 }

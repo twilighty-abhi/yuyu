@@ -23,7 +23,7 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
   const { orgSlug, eventSlug } = await params;
   const org = await prisma.organisation.findUnique({ where: { slug: orgSlug } });
   if (!org) notFound();
-  const event = await prisma.event.findUnique({ where: { organisationId_slug: { organisationId: org.id, slug: eventSlug } }, include: { page: { select: { isPublished: true, accentColor: true } }, scheduleTracks: { orderBy: { sortOrder: "asc" }, include: { sessions: { where: { visibility: ContentVisibility.PUBLISHED }, orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }], include: { speakers: { where: { speaker: { visibility: ContentVisibility.PUBLISHED } }, include: { speaker: { select: { name: true } } }, orderBy: { sortOrder: "asc" } } } } } } } });
+  const event = await prisma.event.findUnique({ where: { organisationId_slug: { organisationId: org.id, slug: eventSlug } }, include: { page: { select: { isPublished: true, accentColor: true, agendaEnabled: true } }, scheduleTracks: { orderBy: { sortOrder: "asc" }, include: { sessions: { where: { visibility: ContentVisibility.PUBLISHED }, orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }], include: { speakers: { where: { speaker: { visibility: ContentVisibility.PUBLISHED } }, include: { speaker: { select: { name: true } } }, orderBy: { sortOrder: "asc" } } } } } } } });
   if (!event) notFound();
   const access = await resolvePublicEventAccess({ organisationId: org.id, eventId: event.id, status: event.status, privacyType: event.privacyType, websiteReleased: event.page?.isPublished ?? false });
   if (!access.allowed) notFound();
@@ -34,8 +34,8 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
     event.status === "PUBLISHED" && event.page?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && tracks.length > 0
       ? `${await getRequestOrigin()}${programmeFeedPath(org.slug, event.slug)}`
       : null;
-  // Personal agenda stars (docs/FEATURES.md, "Personal agenda"): live events only.
-  const agenda = tracks.length > 0 ? await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true }) : { enabled: false as const };
+  // Personal agenda stars (docs/FEATURES.md, "Personal agenda"): live events with agendas turned on only.
+  const agenda = tracks.length > 0 ? await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true, agendaEnabled: event.page?.agendaEnabled === true }) : { enabled: false as const };
 
   const page = (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope flex flex-col gap-6">

@@ -2,7 +2,7 @@
 
 import type { ActionResult } from "./org";
 import { auth } from "@/lib/auth";
-import { addAgendaStars, loadTicketAgendaStars, setAgendaStar, type AgendaActor } from "@/lib/core/agenda";
+import { addAgendaStars, loadTicketAgendaStars, setAgendaStar, updateAgendaSettingsForUser, type AgendaActor } from "@/lib/core/agenda";
 import { z } from "@/lib/zod";
 
 /*
@@ -40,4 +40,10 @@ export async function keepLocalAgendaStars(input: unknown): Promise<ActionResult
 /** The programme pages, for a ticket saved in this browser: which sessions that ticket starred. */
 export async function loadSavedTicketAgenda(input: unknown): Promise<ActionResult<{ starredIds: string[] }>> {
   return loadTicketAgendaStars(input);
+}
+
+/** Organisers: turn personal agendas on or off for an event (`{ organisationSlug, eventId, enabled }`). */
+export async function saveAgendaSettings(input: unknown): Promise<ActionResult> {
+  const session = await auth();
+  return updateAgendaSettingsForUser(session?.user?.id ?? null, input);
 }

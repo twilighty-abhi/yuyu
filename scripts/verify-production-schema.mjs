@@ -168,6 +168,8 @@ try {
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
     // Share kits (20270201120500_share_kits).
     ...["shareKitsEnabled", "shareKitBackground"].filter((column) => !eventPageColumnNames.has(column)).map((column) => `EventPage.${column}`),
+    // Personal agenda switch (20270205160100_agenda_switch).
+    ...(eventPageColumnNames.has("agendaEnabled") ? [] : ["EventPage.agendaEnabled"]),
     ...["delayMinutes"].filter((column) => !eventSessionColumnNames.has(column)),
     ...["smtpPasswordEncrypted", "googleClientSecretEncrypted", "opsWebhookUrlEncrypted", "opsWebhookEnabled", "opsWebhookIncludeWarnings", "hostingCreditEnabled", "hostingCreditName", "hostingCreditUrl", "hostingCreditDescription", "hostingCreditShowLogo", "emailSendRatePerMinute"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Wallet passes (20270201140000_wallet_passes).

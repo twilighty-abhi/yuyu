@@ -373,7 +373,7 @@ const personalEventWhere = {
 
 /**
  * The feed owner's starred sessions (docs/FEATURES.md, "Personal agenda"):
- * published sessions of live events the owner is confirmed for, from their
+ * published sessions of live events with personal agendas turned on that the owner is confirmed for, from their
  * own registrations (`RSVP.userId`), at their live times. Live times come
  * from each event's whole published programme, as on the programme page.
  */
@@ -384,7 +384,8 @@ async function loadStarredSessionEntries(userId: string, since: Date, origin: st
       session: {
         is: {
           visibility: ContentVisibility.PUBLISHED,
-          event: { is: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, endDateTime: { gte: since } } },
+          // Live events with personal agendas turned on (lib/core/agenda.ts `agendaOpenEventWhere`).
+          event: { is: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true, agendaEnabled: true } }, endDateTime: { gte: since } } },
         },
       },
     },

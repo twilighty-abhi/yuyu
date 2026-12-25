@@ -26,7 +26,7 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
   const { orgSlug, eventSlug, sessionSlug } = await params;
   const org = await prisma.organisation.findUnique({ where: { slug: orgSlug } });
   if (!org) notFound();
-  const event = await prisma.event.findUnique({ where: { organisationId_slug: { organisationId: org.id, slug: eventSlug } }, include: { page: { select: { isPublished: true, accentColor: true } } } });
+  const event = await prisma.event.findUnique({ where: { organisationId_slug: { organisationId: org.id, slug: eventSlug } }, include: { page: { select: { isPublished: true, accentColor: true, agendaEnabled: true } } } });
   if (!event) notFound();
   const access = await resolvePublicEventAccess({ organisationId: org.id, eventId: event.id, status: event.status, privacyType: event.privacyType, websiteReleased: event.page?.isPublished ?? false });
   if (!access.allowed) notFound();
@@ -75,8 +75,8 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
       )
     : null;
 
-  // Personal agenda star (docs/FEATURES.md, "Personal agenda"): live events only.
-  const agenda = await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true });
+  // Personal agenda star (docs/FEATURES.md, "Personal agenda"): live events with agendas turned on only.
+  const agenda = await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true, agendaEnabled: event.page?.agendaEnabled === true });
 
   const page = (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_300px] md:gap-14">

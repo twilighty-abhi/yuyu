@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 // Unsubscribe links need an email key and an absolute public address.
 process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 21).toString("base64");
 process.env.NEXT_PUBLIC_BASE_URL ||= "https://events.example.test";
+const publicBase = process.env.NEXT_PUBLIC_BASE_URL.replace(/\/+$/, "");
 
 const session = vi.hoisted(() => ({ userId: null as string | null }));
 const mail = vi.hoisted(() => ({ sendMail: vi.fn() }));
@@ -298,10 +299,10 @@ describe.sequential("volunteer shifts", () => {
     const sent = mail.sendMail.mock.calls[0]![0] as { to: string; html: string; text: string; subject: string; headers?: Record<string, string> };
     expect(sent.to).toBe(on.email);
     // An event message: one-click unsubscribe headers and a footer link.
-    expect(sent.headers?.["List-Unsubscribe"]).toMatch(/^<https:\/\/events\.example\.test\/api\/email\/unsubscribe\?token=/);
+    expect(sent.headers?.["List-Unsubscribe"]?.startsWith(`<${publicBase}/api/email/unsubscribe?token=`)).toBe(true);
     expect(sent.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
-    expect(sent.html).toContain("https://events.example.test/email/preferences/");
-    expect(sent.text).toContain("https://events.example.test/email/preferences/");
+    expect(sent.html).toContain(`${publicBase}/email/preferences/`);
+    expect(sent.text).toContain(`${publicBase}/email/preferences/`);
     expect(sent.subject).toContain("Registration desk");
     expect(sent.html).toContain("Hall C");
     expect(sent.html).toContain(`/ticket/${on.rsvp.checkInToken}`);
@@ -338,7 +339,7 @@ describe.sequential("volunteer shifts", () => {
     expect(sent.html).toContain("First");
     expect(sent.html).toContain("Second");
     expect(sent.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
-    expect(sent.html).toContain("https://events.example.test/email/preferences/");
+    expect(sent.html).toContain(`${publicBase}/email/preferences/`);
     // Pressing again while that schedule still waits in the outbox skips the person.
     expect(await sendShiftSchedules(ctx, at(-48))).toMatchObject({ ok: true, data: { queued: 0, skipped: 1 } });
     // Two coordinators pressing at once queue one more between them, not two.

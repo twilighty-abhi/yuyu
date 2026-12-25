@@ -39,6 +39,8 @@ function GoogleMark(props: { size?: number }) {
 
 type Mode = "signin" | "signup";
 
+const DELETION_PENDING_MESSAGE = "This account is scheduled for deletion, so you can't sign in. To keep it, use the Keep my account link in the email we sent you.";
+
 export function LoginForm({ accountCreationEnabled, googleSsoConfigured }: { accountCreationEnabled: boolean; googleSsoConfigured: boolean }) {
   const router = useRouter();
   const sp = useSearchParams();
@@ -54,13 +56,18 @@ export function LoginForm({ accountCreationEnabled, googleSsoConfigured }: { acc
   const [totp, setTotp] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
   const [name, setName] = useState("");
-  const [message, setMessage] = useState<string | null>(() =>
-    sp.get("verified") === "1" ? "Email verified. You can now sign in." : null,
-  );
+  const [message, setMessage] = useState<string | null>(() => {
+    if (sp.get("verified") === "1") return "Email verified. You can now sign in.";
+    if (sp.get("notice") === "deletion-scheduled") return "Your account is scheduled for deletion and you have been signed out. We've emailed you a Keep my account link in case you change your mind.";
+    if (sp.get("notice") === "account-kept") return "Your account will not be deleted. Sign in as usual.";
+    if (sp.get("notice") === "email-changed") return "Your email address was changed. Sign in with the new address.";
+    return null;
+  });
   const [error, setError] = useState<string | null>(() => {
     const errorCode = sp.get("error");
     if (errorCode === "google_account_required") return "Create an account with your email and password before continuing with Google.";
     if (errorCode === "account_creation_disabled") return "New account creation is currently unavailable. Ask an administrator for access or sign in with an existing account.";
+    if (errorCode === "account_deletion_pending") return DELETION_PENDING_MESSAGE;
     return errorCode ? "Sign-in could not be completed. Try again, or use your password and verify your email first." : null;
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -139,6 +146,11 @@ export function LoginForm({ accountCreationEnabled, googleSsoConfigured }: { acc
       if (r.code === "email_verification_required") {
         setNeedsEmailVerification(true);
         setMessage("Verify your email before signing in. You can request a new link below.");
+        return;
+      }
+      if (r.code === "account_deletion_pending") {
+        resetMfaChallenge();
+        setError(DELETION_PENDING_MESSAGE);
         return;
       }
       if (r.code === "rate_limited") {

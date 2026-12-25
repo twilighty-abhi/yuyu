@@ -26,11 +26,15 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND } from "@/lib/accountLifecycleMail";
 import { hashProposalManageToken, isProposalTokenShape, proposalManagePath } from "@/lib/speakerCallTokens";
 import { speakerCallPath } from "@/lib/speakerCall";
 import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
 import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { claimFeedbackReceipt } from "@/lib/core/emailProviderEvents";
+import { outboxMessageIdHeader, setCurrentMessageReference, setReferenceProviders, withMessageReferences } from "@/lib/email/messageReference";
+import { enabledEmailEventProviders } from "@/lib/email/providerWebhookSettings";
 import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
 import { announcementStillDeliverable, followConfirmPath, hashFollowToken, isFollowTokenShape } from "@/lib/followers/rules";
 import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
@@ -500,6 +504,7 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
+  if (ACCOUNT_LIFECYCLE_CAPABILITY_KINDS.includes(kind)) return true;
   if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND, "follower-confirm"].includes(kind)) return true;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const fields = payload as Record<string, unknown>;
@@ -510,7 +515,7 @@ function containsCapability(kind: string, payload: Prisma.JsonValue) {
 }
 
 function messageId(id: string) {
-  return `<yuyu-${id}@outbox.invalid>`;
+  return outboxMessageIdHeader(id);
 }
 
 function retryDelayMs(kind: string, attempts: number) {
@@ -518,7 +523,7 @@ function retryDelayMs(kind: string, attempts: number) {
   // Verification and reset capabilities expire after one hour. Retrying them
   // on the normal 32/60-minute cadence can leave most of the configured
   // attempts unusable, so keep their retries within the capability lifetime.
-  const maximumDelay = kind === "password-reset" || kind === "email-verification"
+  const maximumDelay = kind === "password-reset" || kind === "email-verification" || kind === EMAIL_CHANGE_VERIFICATION_KIND
     ? 8 * 60_000
     : 60 * 60_000;
   return Math.min(maximumDelay, exponentialDelay);
@@ -971,12 +976,14 @@ export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attenda
 
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
- * email verification and collaborator invitations. They go before every other
+ * email verification, collaborator invitations, a new address's confirmation
+ * link and the Keep my account link of a pending deletion (lib/accountLifecycleMail.ts).
+ * They go before every other
  * kind, so a burst of sign-up confirmations (a full venue registering at once)
  * can never hold back someone trying to sign in. Reset and verification links
  * also expire within the hour.
  */
-export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite"];
+export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND];
 
 /**
  * Due messages. Account access kinds go first, oldest first. Everything else
@@ -1047,7 +1054,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1106,6 +1113,8 @@ async function finishHardBounce(message: { id: string; kind: string; payload: Pr
       : await tx.outboxMessage.updateMany({ where, data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: hardBounceLastError(status) } });
     if (key) await recordHardBounce(tx, { emailKey: key, source: "SMTP" });
     if (done.count !== 1) return;
+    // A provider or bounce mailbox may report this bounce again later: it is counted once.
+    if (!(await claimFeedbackReceipt(tx, message.id, "HARD_BOUNCE"))) return;
     if (broadcastId) await tx.eventBroadcast.updateMany(BROADCAST_TALLY.bounced(broadcastId));
     await addDeliveryCounts(tx, { organisationId: message.organisationId, counts: { hardBounces: 1 } });
   });
@@ -1137,6 +1146,11 @@ async function finishDeliveryCounts(tally: ReturnType<typeof createDeliveryTally
 }
 
 export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
+  // Each message carries its signed reference header (lib/email/messageReference.ts).
+  return withMessageReferences(() => deliverBatch(limit, options));
+}
+
+async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
   await prisma.outboxMessage.updateMany({
@@ -1152,6 +1166,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   // Email templates read the instance name and logo synchronously; load them
   // (cached for a minute, never throws) before rendering this batch.
   if (messages.length > 0) await getInstanceBranding();
+  // Where the turned-on providers echo the reference back; none if this cannot be read.
+  if (messages.length > 0) setReferenceProviders(await enabledEmailEventProviders().catch(() => []));
 
   let sent = 0;
   let failed = 0;
@@ -1188,6 +1204,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
       const stableMessageId = messageId(message.id);
+      setCurrentMessageReference({ outboxMessageId: message.id, organisationId: message.organisationId, broadcastId: broadcastIdOf(message) });
       if (message.kind === "rsvp-confirmation") {
         const payload = asRsvpConfirmationPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1421,6 +1438,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
+      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice") {
+        // Account deletion and email change (lib/accountLifecycleMail.ts).
+        const outcome = await deliverAccountLifecycleMessage(message.kind, message.payload, stableMessageId);
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "drop") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND) {
         const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId, message.organisationId);
         if (outcome === "invalid") throw new PermanentOutboxError();

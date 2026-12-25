@@ -279,6 +279,61 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
   }
 }`,
     },
+    {
+      title: "List registrations",
+      scope: "registrations:read",
+      description: "Lists registrations in every status (or one status), newest first. Add include=contact, include=answers or include=attendance, comma-separated, for email addresses, answers by question key or check-in times; each needs its own scope. GET /events/{eventId}/registrations/{registrationId} reads one.",
+      request: `curl --request GET --url "${apiBaseUrl}/events/${eventId}/registrations?status=CONFIRMED&include=contact,answers" --header "Authorization: Bearer ${token}"`,
+      response: `{
+  "data": [
+    {
+      "id": "registration-id",
+      "status": "CONFIRMED",
+      "displayName": "Alex Example",
+      "registeredAt": "2030-01-01T10:00:00.000Z",
+      "teamId": null,
+      "isCrew": false,
+      "isWalkIn": false,
+      "isChild": false,
+      "guardianRegistrationId": null,
+      "contact": { "email": "alex@example.test", "guardianName": null, "guardianEmail": null },
+      "answers": { "tshirt_size": "L", "dietary_needs": ["Vegan"] }
+    }
+  ],
+  "pagination": { "nextCursor": "opaque-cursor-or-null" }
+}`,
+    },
+    {
+      title: "List registration questions",
+      scope: "participants:answers:read",
+      description: "Lists the event’s registration questions in form order, with the key each answer is filed under.",
+      request: `curl --request GET --url "${apiBaseUrl}/events/${eventId}/registration-fields" --header "Authorization: Bearer ${token}"`,
+      response: `{
+  "data": [
+    { "key": "tshirt_size", "label": "T-shirt size", "type": "SELECT", "required": true, "options": ["S", "M", "L"], "allowOther": false, "helpText": "" }
+  ]
+}`,
+    },
+    {
+      title: "Check-in changes",
+      scope: "checkins:read",
+      description: "Check-ins, undos and removed registrations in the order they were recorded, about a minute after they happen. Store pagination.nextCursor and send it back as cursor on the next call, even after an empty page; without a cursor the feed starts at the beginning, or at since.",
+      request: `curl --request GET --url "${apiBaseUrl}/events/${eventId}/check-ins?cursor=<stored-cursor>" --header "Authorization: Bearer ${token}"`,
+      response: `{
+  "data": [
+    {
+      "id": "change-id",
+      "type": "CHECKED_IN",
+      "registrationId": "registration-id",
+      "occurredAt": "2030-01-01T10:15:00.000Z",
+      "recordedAt": "2030-01-01T10:15:00.120Z",
+      "day": null,
+      "source": "mobile-scan"
+    }
+  ],
+  "pagination": { "nextCursor": "opaque-cursor", "hasMore": false }
+}`,
+    },
   ];
   const scopes: ScopeReference[] = [
     {
@@ -291,12 +346,12 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
       scope: "participants:read",
       capability: "Read the minimal confirmed-participant roster for an event owned by this organisation.",
       includes: "RSVP ID, display name, and registration timestamp for confirmed attendees only.",
-      excludes: "Email addresses, user IDs, answers, invitations, feedback linkage, attendance state/timestamps, and ticket, check-in, or certificate tokens.",
+      excludes: "Email addresses, user IDs, answers, invitations, feedback linkage, attendance state/timestamps, and ticket, check-in, or certificate tokens. Use registrations:read for other statuses.",
     },
     {
       scope: "participants:attendance:read",
-      capability: "Filter by attendance state and opt in to check-in timestamps for the minimal participant roster.",
-      includes: "checked_in/not_checked_in filtering and the nullable checkedInAt timestamp when include=attendance is sent. It also requires participants:read.",
+      capability: "Filter by attendance state and opt in to check-in timestamps for the participant roster or the registrations list.",
+      includes: "checked_in/not_checked_in filtering and the nullable checkedInAt timestamp when include=attendance is sent. It also requires participants:read or registrations:read.",
       excludes: "Email addresses, user IDs, answers, invitations, check-in tokens, and all write operations.",
     },
     {
@@ -322,6 +377,30 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
       capability: "Read feedback totals for an event.",
       includes: "Response count, open state, and per question the number of answers, counts per option and number averages.",
       excludes: "Written answers, email or phone answers, who responded, certificates, and all write operations.",
+    },
+    {
+      scope: "registrations:read",
+      capability: "Read an event’s registrations in every status.",
+      includes: "Registration ID, status, display name, registration time, team ID, crew, walk-in and child flags, and a child’s parent registration ID.",
+      excludes: "Email addresses, answers and check-in times unless asked for with their scopes; user IDs, ticket, check-in or certificate links, guardian consent, and all write operations.",
+    },
+    {
+      scope: "participants:contact:read",
+      capability: "With registrations:read, add contact details with include=contact.",
+      includes: "The email address each registration was made with, and for a child the parent’s name and email.",
+      excludes: "User IDs, addresses of deleted people, guardian consent, and all write operations.",
+    },
+    {
+      scope: "participants:answers:read",
+      capability: "Read the registration questions, and with registrations:read add answers with include=answers.",
+      includes: "Each question’s key, label, type and options, and every answer by question key, including email and phone questions.",
+      excludes: "Event group question answers, and all write operations.",
+    },
+    {
+      scope: "checkins:read",
+      capability: "Follow check-in changes for an event since a cursor.",
+      includes: "Each check-in, undo and removed registration, with its registration ID, the day for per-day check-in, the source and times.",
+      excludes: "Who scanned, names, contact details, ticket links, and all write operations.",
     },
   ];
 
@@ -388,7 +467,7 @@ export function ApiDeveloperReference({ apiBaseUrl }: { apiBaseUrl: string }) {
     "message": "The API client does not have the required scope."
   }
 }`} />
-              <p className="text-body-ui text-ink-secondary">Error codes: `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. A rate-limited response includes `Retry-After`. Reads count against a limit of 600 requests a minute per client.</p>
+              <p className="text-body-ui text-ink-secondary">Error codes: `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. A rate-limited response includes `Retry-After`. Reads count against a limit of 600 requests a minute per client. The check-in feed is the exception to null cursors: its nextCursor is always set.</p>
             </div>
           </AccordionItem>
         </Accordion>

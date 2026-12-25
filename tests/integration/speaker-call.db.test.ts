@@ -8,6 +8,7 @@ vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: id
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
+vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: async () => "https://events.example.test" }));
 vi.mock("@/lib/email", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/email")>()),
   sendProposalReceivedEmail: mocks.sendProposalReceivedEmail,
@@ -195,14 +196,19 @@ describe.sequential("call for speakers", () => {
       expect(await setSpeakerCallStatusAction({ ...target(event), status: "OPEN" })).toMatchObject({ ok: true, data: { status: "OPEN" } });
     });
 
-    it("never assigns the reserved REVIEW_PROPOSALS grant to a co-organiser yet", async () => {
+    it("assigns the REVIEW_PROPOSALS grant on one-off events, never on a series", async () => {
       const event = await makeEvent(orgAId);
       identity.id = ownerId;
-      expect(await createEventCollaboratorInvite({ ...target(event), email: `reviewer-${suffix}@example.test`, permissions: [EventPermission.REVIEW_PROPOSALS] })).toMatchObject({ ok: false });
-      expect(await prisma.eventCollaboratorInvite.count({ where: { eventId: event.id } })).toBe(0);
+      expect(await createEventCollaboratorInvite({ ...target(event), email: `reviewer-${suffix}@example.test`, permissions: [EventPermission.REVIEW_PROPOSALS] })).toMatchObject({ ok: true });
+      expect(await prisma.eventCollaboratorInvite.count({ where: { eventId: event.id } })).toBe(1);
       const collaborator = await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: editorId, permissions: [EventPermission.CHECK_IN] } });
-      expect(await updateEventCollaboratorPermissions({ ...target(event), collaboratorId: collaborator.id, permissions: [EventPermission.CHECK_IN, EventPermission.REVIEW_PROPOSALS] })).toMatchObject({ ok: false });
-      expect((await prisma.eventCollaborator.findUniqueOrThrow({ where: { id: collaborator.id } })).permissions).toEqual([EventPermission.CHECK_IN]);
+      expect(await updateEventCollaboratorPermissions({ ...target(event), collaboratorId: collaborator.id, permissions: [EventPermission.CHECK_IN, EventPermission.REVIEW_PROPOSALS] })).toMatchObject({ ok: true });
+      expect((await prisma.eventCollaborator.findUniqueOrThrow({ where: { id: collaborator.id } })).permissions).toEqual([EventPermission.CHECK_IN, EventPermission.REVIEW_PROPOSALS]);
+      // A series has no call for speakers.
+      const series = await prisma.eventSeries.create({ data: { organisationId: orgAId, title: "Reviewed series", slug: `reviewed-series-${suffix}`, timezone: "UTC", recurrenceRule: "FREQ=WEEKLY" } });
+      expect(await createEventCollaboratorInvite({ organisationSlug: orgASlug, eventSeriesId: series.id, email: `series-reviewer-${suffix}@example.test`, permissions: [EventPermission.REVIEW_PROPOSALS] })).toMatchObject({ ok: false });
+      expect(await prisma.eventCollaboratorInvite.count({ where: { eventSeriesId: series.id } })).toBe(0);
+      await prisma.outboxMessage.deleteMany({ where: { kind: "collaborator-invite", payload: { path: ["to"], equals: `reviewer-${suffix}@example.test` } } });
     });
 
     it("validates settings and keeps the window in order", async () => {

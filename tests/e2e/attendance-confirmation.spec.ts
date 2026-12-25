@@ -268,7 +268,8 @@ test("the organiser sees the replies in the Emails card, the People filter and t
   expect(csv.status()).toBe(200);
   const lines = (await csv.text()).replace(/^﻿/, "").trim().split("\n");
   const header = lines[0]!.split(",");
-  expect(header.slice(-2)).toEqual(["Attendance confirmation", "Attendance note"]);
+  // "Unsubscribed from event emails" (docs/EMAIL_PREFERENCES.md) is newer, so it comes last.
+  expect(header.slice(-3)).toEqual(["Attendance confirmation", "Attendance note", "Unsubscribed from event emails"]);
   expect(lines).toHaveLength(2);
   expect(lines[1]).toContain(declinerEmail);
   expect(lines[1]).toContain("Not coming");

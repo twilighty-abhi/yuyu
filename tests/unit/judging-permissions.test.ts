@@ -31,8 +31,9 @@ describe("JUDGE permission isolation", () => {
     expect(hasNonJudgePermission([EventPermission.REVIEW_PROPOSALS])).toBe(false);
     expect(judgingPermissionsFor(false, false, [EventPermission.JUDGE, EventPermission.REVIEW_PROPOSALS]).isJudgeOnly).toBe(true);
     expect(Object.values(eventPermissionsFor(false, [EventPermission.REVIEW_PROPOSALS])).every((value) => value === false)).toBe(true);
-    // Not offered in the co-organiser form while it is reserved.
-    expect(PERMISSION_OPTIONS.map((option) => option.value)).not.toContain("REVIEW_PROPOSALS");
+    // Offered in the co-organiser form since proposal review shipped.
+    expect(PERMISSION_OPTIONS.map((option) => option.value)).toContain("REVIEW_PROPOSALS");
+    expect(permissionChipLabels(["REVIEW_PROPOSALS"])).toEqual(["Review proposals"]);
   });
 
   it("is not judge-only with another grant or an organisation membership", () => {

@@ -249,6 +249,15 @@ enum EmailSuppressionReason {
   MANUAL
 }
 
+/// Email providers whose signed event webhooks Yuyu reads (docs/EMAIL_BOUNCES.md).
+enum EmailEventProvider {
+  SES
+  POSTMARK
+  SENDGRID
+  MAILGUN
+  BREVO
+}
+
 /// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
 enum EmailSuppressionSource {
   /// The mail server refused the recipient while Yuyu was sending.
@@ -281,6 +290,16 @@ model User {
   mfaFailedAttempts  Int       @default(0)
   /// Time of the latest counted attempt; the delay before the next one runs from here.
   mfaLastFailedAt    DateTime?
+  /// Self-service account deletion (docs/ACCOUNT_DELETION.md): when it was asked for and when the
+  /// scheduler deletes the account, after the grace period. Both null unless a deletion is pending.
+  deleteRequestedAt  DateTime?
+  deleteScheduledAt  DateTime?
+  /// When the scheduler last tried to delete the account (it retries after a back-off, so a stuck
+  /// account never holds up the others). Null until the first attempt.
+  deleteAttemptedAt  DateTime?
+  /// A new address waiting to be confirmed from the emailed link (lowercase); not the sign-in
+  /// address until then.
+  pendingEmail       String?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]
@@ -317,6 +336,8 @@ model User {
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
+
+  @@index([deleteScheduledAt])
 }
 
 model Account {
@@ -2187,12 +2208,20 @@ model CheckInEvent {
   occurredAt  DateTime  @default(now())
   /// The operating day of a per-day check-in or its undo; null for a whole-event one.
   day         DateTime? @db.Date
+  /// When the row was written: the database's UTC time at the start of the
+  /// writing transaction, set by the column default (never by the app), so an
+  /// offline check-in synced late is recorded late even though occurredAt is
+  /// the scan time. The machine API check-in feed (lib/api/v1/checkIns.ts)
+  /// orders by it. Null on rows written before the column existed.
+  recordedAt  DateTime? @default(dbgenerated("timezone('UTC'::text, now())"))
 
   rsvp  RSVP? @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([rsvpId, occurredAt])
   @@index([actorUserId, occurredAt])
+  /// The machine API check-in feed's position range (recordedAt, or occurredAt where it is null).
+  @@index([recordedAt, occurredAt])
 }
 
 /// One person's entry check-in on one operating day of an event with
@@ -2742,6 +2771,37 @@ model EmailSoftBounce {
 
   @@index([emailKey, occurredAt])
   @@index([occurredAt])
+}
+
+/// One bounce or complaint already counted for one sent message
+/// (docs/EMAIL_BOUNCES.md, "Provider webhooks"). Providers and mailboxes
+/// repeat reports, so a hard bounce or complaint moves the daily counts and a
+/// broadcast's delivered count once per message, whichever source reports it
+/// first. `reason` is "HARD_BOUNCE" or "COMPLAINT" (a CHECK; plain text so the
+/// table does not depend on the suppression enum). No address or key, and no
+/// foreign key: delivered outbox rows are deleted. Kept for 30 days.
+model EmailFeedbackReceipt {
+  outboxMessageId String
+  reason          String
+  receivedAt      DateTime @default(now())
+
+  @@id([outboxMessageId, reason])
+  @@index([receivedAt])
+}
+
+/// A signed email-event webhook a super-admin turned on
+/// (`POST /api/email-events/:provider`, docs/EMAIL_BOUNCES.md). One row per
+/// provider; a provider without a row answers 404. Each provider is checked
+/// with one value: a secret (Postmark and Brevo: the webhook's password or
+/// token; Mailgun: the signing key), kept only as AES-GCM ciphertext
+/// (lib/instanceConfigSecrets.ts) and never sent to the browser, or a public
+/// value (SES: the SNS topic ARN; SendGrid: the verification public key). A
+/// CHECK keeps exactly the right one per provider.
+model EmailProviderWebhook {
+  provider        EmailEventProvider @id
+  secretEncrypted String?
+  publicValue     String?
+  updatedAt       DateTime           @default(now()) @updatedAt
 }
 
 /// Email sent, bounced and complained about per UTC day (docs/EMAIL_BOUNCES.md):

@@ -1,5 +1,5 @@
 import { EventPermission, type MembershipRole } from "@prisma/client";
-import { judgingPermissionsFor } from "@/lib/judgingPermissions";
+import { hasNonJudgePermission, judgingPermissionsFor } from "@/lib/judgingPermissions";
 import { orgPermissionsCoverGrant, orgPermissionsForRole, type OrgPermission } from "@/lib/permissionCatalogue";
 
 /*
@@ -74,6 +74,14 @@ export type EventCapabilities = {
    * emails, check-in, feedback, analytics, or settings.
    */
   isJudgeOnly: boolean;
+  /** Proposal review pages: `events.manage` or the event's `REVIEW_PROPOSALS` grant (docs/SPEAKER_CALL.md). */
+  canReviewProposals: boolean;
+  /**
+   * A non-member collaborator whose grants are only isolated ones
+   * (`REVIEW_PROPOSALS`, perhaps with `JUDGE`) and include `REVIEW_PROPOSALS`.
+   * Like `isJudgeOnly`, the page shows only the isolated workspaces.
+   */
+  isReviewerOnly: boolean;
 };
 
 export type SeriesCapabilities = {
@@ -156,6 +164,8 @@ export function eventCapabilities(
     canManageSponsors: has(EventPermission.MANAGE_SPONSORS),
     canManageJudging: judging.canManageJudging,
     isJudgeOnly: judging.isJudgeOnly,
+    canReviewProposals: has(EventPermission.REVIEW_PROPOSALS),
+    isReviewerOnly: !isAdmin && !isMember && Boolean(grant?.includes(EventPermission.REVIEW_PROPOSALS)) && !hasNonJudgePermission(grant ?? []),
   };
 }
 

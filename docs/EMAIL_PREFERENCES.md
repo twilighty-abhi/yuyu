@@ -24,8 +24,8 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test` | Never; no unsubscribe link or header |
-| `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published` | Per event, or for the whole organisation |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice` | Never; no unsubscribe link or header |
+| `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule`, `crew-shift-change` | Per event, or for the whole organisation |
 | `org_announcements` | none yet (new events from an organisation you follow, roadmap 3.3) | Per organisation only |
 
 Every kind in `BULK_OUTBOX_KINDS` (an organiser's send to an audience) must be
@@ -155,6 +155,9 @@ while a large broadcast drains stops the rest of it:
   is found by its organisation and event slugs. An invitation whose event
   cannot be found is dropped, never sent with an organisation-wide
   unsubscribe.
+- `crew-shift-schedule`, `crew-shift-change` (volunteer shifts,
+  docs/VOLUNTEER_SHIFTS.md): an opted-out crew member's message is dropped
+  (neither sent nor failed), scoped to the shift's event.
 - Essential kinds never look at preferences.
 
 "Are you still coming?" questions and their reminders also leave opted-out

@@ -1312,6 +1312,10 @@ components:
     Collaboration:
       type: object
       additionalProperties: false
+      description: >-
+        A standalone-event co-organiser grant. Web-only grants (JUDGE, listed
+        under `judging` instead, and MANAGE_VOLUNTEERS for volunteer shifts)
+        are left out, and a grant made only of them is not listed.
       required: [organisation, eventId, eventTitle, permissions]
       properties:
         organisation: { type: object, additionalProperties: false, required: [slug, name], properties: { slug: { type: string }, name: { type: string } } }

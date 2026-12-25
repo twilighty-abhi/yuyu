@@ -550,7 +550,7 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
     issues.push({
       severity: "warning",
       message: id === EMAIL_LAYOUT_KIND
-        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?” and results) will get Yuyu's own unsubscribe line added at the bottom."
+        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?”, results and volunteer shift emails) will get Yuyu's own unsubscribe line added at the bottom."
         : "This complete HTML email has no {{unsubscribeUrl}} link, so Yuyu will add its own unsubscribe line at the bottom.",
     });
   }

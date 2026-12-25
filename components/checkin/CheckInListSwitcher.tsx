@@ -3,13 +3,16 @@ import { ManageCheckInListsDialog, type ManagedCheckInList } from "@/components/
 
 /*
  * "Entry" (the venue door, unchanged) plus the event's open custom check-in
- * lists, as link tabs so each list has its own address (`?list=<id>`).
+ * lists, as link tabs so each list has its own address (`?list=<id>`). Events
+ * with volunteer shifts add "Crew shifts" (`?mode=shifts`, docs/VOLUNTEER_SHIFTS.md).
  */
-export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
+export function CheckInListSwitcher({ deskPath, lists, selectedId, manage, shifts }: {
   deskPath: string;
   lists: Array<{ id: string; name: string; collected: number; eligible: number }>;
   selectedId: string | null;
   manage: { organisationSlug: string; eventId: string; lists: ManagedCheckInList[]; perDayAvailable?: boolean } | null;
+  /** The Crew shifts tab, when the event has shifts; `active` while it is open. */
+  shifts?: { active: boolean } | null;
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -17,7 +20,7 @@ export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
         <NavTabs
           label="Check-in list"
           items={[
-            { href: deskPath, label: "Entry", active: selectedId === null },
+            { href: deskPath, label: "Entry", active: selectedId === null && !shifts?.active },
             ...lists.map((list) => ({
               href: `${deskPath}?list=${encodeURIComponent(list.id)}`,
               label: (
@@ -30,6 +33,7 @@ export function CheckInListSwitcher({ deskPath, lists, selectedId, manage }: {
               ),
               active: selectedId === list.id,
             })),
+            ...(shifts ? [{ href: `${deskPath}?mode=shifts`, label: "Crew shifts", active: shifts.active }] : []),
           ]}
         />
       </div>

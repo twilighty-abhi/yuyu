@@ -593,6 +593,16 @@ Ticket links are not returned (open question 8).
 
 ### 7.2 Google Sheets and Notion sync · XL
 
+**Framework shipped** (`feat/integrations-framework`): see
+[Integrations](INTEGRATIONS.md) and [Features](FEATURES.md). Settings →
+Integrations, the four tables, encrypted credentials, dirty marking, the
+worker with turn-taking and quotas, Resync, disconnect and the audit and
+outside-retention warnings are in place; the Google Sheets and Notion adapters
+plug into `lib/integrations/adapters.ts` through the interface in
+`lib/integrations/adapter.ts` and save connections with
+`saveIntegrationConnection`. The bullets below remain the plan for those two
+PRs.
+
 - Settings → **Integrations** (owners and admins).
 - `IntegrationConnection`: organisation, provider, account label, encrypted
   tokens, scopes, who connected it, status.

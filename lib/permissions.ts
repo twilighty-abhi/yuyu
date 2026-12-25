@@ -83,6 +83,14 @@ export function canManageEmailTemplates(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "emailTemplates.manage");
 }
 
+/**
+ * Integrations (docs/INTEGRATIONS.md): connections, syncs, Resync, disconnect —
+ * `integrations.manage` (OWNER or ADMIN; never part of a custom role).
+ */
+export function canManageIntegrations(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "integrations.manage");
+}
+
 /** Change member roles, assign custom roles and remove admins — `members.roles` (OWNER only). */
 export function canManageMembers(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "members.roles");

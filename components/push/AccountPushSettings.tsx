@@ -51,14 +51,18 @@ export function AccountPushSettings({ publicKey, devices }: { publicKey: string;
     let current = true;
     void (async () => {
       const subscription = await currentBrowserSubscription().catch(() => null);
-      if (!subscription || !current) return;
+      // Only a browser that still allows notifications can be turned back on.
+      if (!subscription || !current || Notification.permission !== "granted") return;
       const result = await findPushDevice({ endpoint: subscription.endpoint }).catch(() => null);
-      if (current && result?.ok) setThisDeviceId(result.data?.device?.id ?? null);
+      if (!current || !result?.ok) return;
+      setThisDeviceId(result.data?.device?.id ?? null);
+      // A device that went off with a password or sign-in change is on again: show it in the list.
+      if (result.data?.refreshed) router.refresh();
     })();
     return () => {
       current = false;
     };
-  }, [detected]);
+  }, [detected, router]);
 
   const turnOn = () =>
     startTransition(async () => {

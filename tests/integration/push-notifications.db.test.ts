@@ -44,6 +44,7 @@ import { effectiveStarts, loadProgrammeSessions, queueEventChangedPush, queueFol
 import { deliverPushMessages, purgePushData, queueApprovalDigests, PUSH_SUBSCRIPTION_MAX_FAILURES } from "@/lib/push/worker";
 import type { WebPushOutcome, WebPushRequest } from "@/lib/push/send";
 import { enqueueRsvpStatusNotification } from "@/lib/outbox";
+import { revokeAllSessionsForUser } from "@/lib/core/accountSecurity";
 import { updateEvent } from "@/app/actions/event";
 import { setEventSessionDelay } from "@/app/actions/event-website";
 import { announceEventToFollowers } from "@/app/actions/followers";
@@ -207,7 +208,7 @@ describe("account devices", () => {
     const deviceId = own.ok ? own.data!.device.id : "";
     expect(await removeAccountPushDevice(ids.member, { deviceId })).toEqual({ ok: true, data: { removed: 0 } });
     expect(await setAccountPushCategories(ids.member, { deviceId, mutedCategories: ["essential"] })).toEqual({ ok: false, error: "Device not found." });
-    expect(await findAccountPushDevice(ids.member, { endpoint: subscription.endpoint })).toEqual({ ok: true, data: { device: null } });
+    expect(await findAccountPushDevice(ids.member, { endpoint: subscription.endpoint })).toEqual({ ok: true, data: { device: null, refreshed: false } });
     expect(await prisma.pushSubscription.findUniqueOrThrow({ where: { id: deviceId }, select: { mutedCategories: true } })).toEqual({ mutedCategories: [] });
     expect(await removeAccountPushDevice(ids.owner, { endpoint: subscription.endpoint })).toEqual({ ok: true, data: { removed: 1 } });
   });
@@ -327,21 +328,67 @@ describe("automatic notifications", () => {
     expect(await prisma.pushMessage.count()).toBe(0);
   });
 
-  it("tells guests about a moved or cancelled event once per new date and place", async () => {
+  it("shows a device as off after a session change, and the browser turns it back on", async () => {
+    const owned = await register(ids.event, ids.guestUser);
+    const subscription = browserSubscription();
+    const subscribed = await subscribeAccountPushDevice(ids.guestUser, { subscription });
+    const deviceId = subscribed.ok ? subscribed.data!.device.id : "";
+    expect((await listAccountPushDevices(ids.guestUser)).map((device) => device.id)).toEqual([deviceId]);
+    // A password change, MFA change or "sign out everywhere" bumps sessionVersion.
+    await revokeAllSessionsForUser(ids.guestUser);
+    // Nothing is sent to it, and the page no longer says it is on.
+    await prisma.$transaction((tx) => enqueueRsvpStatusNotification(tx, { to: address("guest-user"), eventTitle: "Meetup main", approved: true, checkInToken: owned.checkInToken }));
+    expect(await prisma.pushMessage.count()).toBe(0);
+    expect(await listAccountPushDevices(ids.guestUser)).toEqual([]);
+    // Another account signed in on a browser it never subscribed gets nothing back.
+    expect(await findAccountPushDevice(ids.member, { endpoint: subscription.endpoint })).toEqual({ ok: true, data: { device: null, refreshed: false } });
+    // Signed in again in that browser, Account -> Notifications turns it back on.
+    const found = await findAccountPushDevice(ids.guestUser, { endpoint: subscription.endpoint });
+    expect(found).toMatchObject({ ok: true, data: { device: { id: deviceId }, refreshed: true } });
+    expect(await findAccountPushDevice(ids.guestUser, { endpoint: subscription.endpoint })).toMatchObject({ ok: true, data: { device: { id: deviceId }, refreshed: false } });
+    expect((await listAccountPushDevices(ids.guestUser)).map((device) => device.id)).toEqual([deviceId]);
+    await prisma.pushMessage.deleteMany({});
+    await prisma.$transaction((tx) => enqueueRsvpStatusNotification(tx, { to: address("guest-user"), eventTitle: "Meetup main", approved: true, checkInToken: owned.checkInToken }));
+    expect(await messagesFor(deviceId)).toHaveLength(1);
+  });
+
+  it("removes account devices left stale for 30 days", async () => {
+    const stale = await subscribeAccountPushDevice(ids.follower, { subscription: browserSubscription() });
+    const staleId = stale.ok ? stale.data!.device.id : "";
+    await prisma.user.update({ where: { id: ids.follower }, data: { sessionVersion: { increment: 1 } } });
+    const current = await subscribeAccountPushDevice(ids.follower, { subscription: browserSubscription() });
+    const currentId = current.ok ? current.data!.device.id : "";
+    // Stale but recent: kept, so the browser can still turn it back on.
+    expect((await purgePushData()).stalePushDevices).toBe(0);
+    expect((await purgePushData(new Date(Date.now() + 31 * 86_400_000))).stalePushDevices).toBe(1);
+    expect((await prisma.pushSubscription.findMany({ where: { userId: ids.follower }, select: { id: true } })).map((row) => row.id)).toEqual([currentId]);
+    expect(staleId).not.toBe(currentId);
+  });
+
+  it("tells guests about a moved or cancelled event once per save", async () => {
     const eventId = await createEvent(ids.orgA, `moved-${randomUUID().slice(0, 6)}`);
     const confirmed = await register(eventId, null);
     const declined = await register(eventId, null, RsvpStatus.REJECTED);
     await subscribeTicketPushDevice(confirmed.checkInToken, { subscription: browserSubscription() });
     await prisma.pushSubscription.create({ data: { rsvpId: declined.id, platform: "web", endpointHash: "a".repeat(64), endpointEncrypted: "v1.x.y.z" } });
     await prisma.event.update({ where: { id: eventId }, data: { startDateTime: new Date(Date.now() + 8 * 86_400_000), endDateTime: new Date(Date.now() + 8 * 86_400_000 + 3_600_000) } });
-    expect(await queueEventChangedPush(prisma, eventId, "moved")).toBe(1);
-    expect(await queueEventChangedPush(prisma, eventId, "moved")).toBe(0);
+    const firstSave = new Date();
+    expect(await queueEventChangedPush(prisma, eventId, "moved", firstSave)).toBe(1);
+    // The same save queued twice sends once.
+    expect(await queueEventChangedPush(prisma, eventId, "moved", firstSave)).toBe(0);
     await prisma.event.update({ where: { id: eventId }, data: { location: "Hall B" } });
-    expect(await queueEventChangedPush(prisma, eventId, "moved")).toBe(1);
-    expect(await queueEventChangedPush(prisma, eventId, "cancelled")).toBe(1);
+    expect(await queueEventChangedPush(prisma, eventId, "moved", new Date(firstSave.getTime() + 60_000))).toBe(1);
+    // Moving back to a place announced earlier is announced again: guests last heard "Hall B".
+    await prisma.event.update({ where: { id: eventId }, data: { location: "Hall A" } });
+    expect(await queueEventChangedPush(prisma, eventId, "moved", new Date(firstSave.getTime() + 120_000))).toBe(1);
+    await prisma.event.update({ where: { id: eventId }, data: { location: "Hall B" } });
+    expect(await queueEventChangedPush(prisma, eventId, "moved", new Date(firstSave.getTime() + 180_000))).toBe(1);
+    expect(await queueEventChangedPush(prisma, eventId, "cancelled", new Date(firstSave.getTime() + 240_000))).toBe(1);
     const rows = await prisma.pushMessage.findMany({ where: { subscription: { rsvpId: confirmed.id } }, orderBy: { createdAt: "asc" } });
-    expect(rows.map((row) => row.kind)).toEqual(["event-moved", "event-moved", "event-cancelled"]);
+    expect(rows.map((row) => row.kind)).toEqual(["event-moved", "event-moved", "event-moved", "event-moved", "event-cancelled"]);
     expect(rows[1]!.body).toContain("Hall B");
+    expect(rows[2]!.body).toContain("Hall A");
+    expect(rows[3]!.body).toContain("Hall B");
   });
 
   it("tells people who starred a session when a delay moves it", async () => {
@@ -361,6 +408,13 @@ describe("automatic notifications", () => {
     const [row] = await prisma.pushMessage.findMany({ where: { kind: "session-moved" } });
     expect(row?.title).toBe("Running late: Keynote");
     expect(row?.url).toBe(`/${slugs.a}/${(await prisma.event.findUniqueOrThrow({ where: { id: eventId } })).slug}/sessions/keynote`);
+    // A delay going 15 -> 0 -> 15 is announced each time.
+    for (const [delayMinutes, offset] of [[0, 60_000], [15, 120_000]] as const) {
+      const starts = effectiveStarts(await loadProgrammeSessions(prisma, eventId));
+      await prisma.eventSession.update({ where: { id: first.id }, data: { delayMinutes } });
+      expect(await queueStarredSessionsMovedPush(prisma, eventId, starts, await loadProgrammeSessions(prisma, eventId), new Date(Date.now() + offset))).toBe(1);
+    }
+    expect((await prisma.pushMessage.findMany({ where: { kind: "session-moved" }, orderBy: { createdAt: "asc" }, select: { title: true } })).map((item) => item.title)).toEqual(["Running late: Keynote", "Moved: Keynote", "Running late: Keynote"]);
   });
 
   it("sends followers' devices the organiser's announcement", async () => {
@@ -553,7 +607,7 @@ describe("personal data", () => {
     await prisma.pushMessage.create({ data: { subscriptionId: device.id, kind: "event-message", category: "event_messages", title: "t", body: "b", url: "/", status: OutboxStatus.SENT, createdAt: longAgo, expiresAt: longAgo } });
     await prisma.pushMessage.create({ data: { subscriptionId: device.id, kind: "event-message", category: "event_messages", title: "t", body: "b", url: "/", expiresAt: new Date(Date.now() - 1000) } });
     await prisma.pushMessage.create({ data: { subscriptionId: device.id, kind: "event-message", category: "event_messages", title: "t", body: "b", url: "/", expiresAt: new Date(Date.now() + 60_000) } });
-    expect(await purgePushData()).toEqual({ pushMessages: 2, ticketPushDevices: 1 });
+    expect(await purgePushData()).toEqual({ pushMessages: 2, ticketPushDevices: 1, stalePushDevices: 0 });
     expect(await prisma.pushMessage.count({ where: { subscriptionId: device.id } })).toBe(1);
   });
 

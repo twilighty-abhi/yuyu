@@ -21,7 +21,8 @@ import { clipPushText, isSitePath, PUSH_KINDS } from "@/lib/push/kinds";
 import { isPushCategory, normaliseMutedCategories, PUSH_CATEGORIES, TICKET_PUSH_CATEGORIES } from "@/lib/push/categories";
 import { EMAIL_CATEGORIES } from "@/lib/email/categories";
 import { classifyPushResponse } from "@/lib/push/send";
-import { isVapidSubject } from "@/lib/push/settings";
+import { isVapidSubject, resolveVapidSubject } from "@/lib/push/settings";
+import { queuePush, type PushClient } from "@/lib/push/queue";
 import { effectiveStarts, eventChangeFor } from "@/lib/push/notify";
 import { pushRetryDelayMs, PUSH_RETRY_DELAYS_MS } from "@/lib/push/worker";
 
@@ -115,6 +116,23 @@ describe("VAPID (RFC 8292)", () => {
     expect(isVapidSubject("mailto:nobody")).toBe(false);
     expect(isVapidSubject("javascript:alert(1)")).toBe(false);
   });
+
+  it("falls back to the public address only when it is https:", () => {
+    try {
+      vi.stubEnv("AUTH_URL", "");
+      vi.stubEnv("NEXT_PUBLIC_BASE_URL", "https://events.example.org/path");
+      expect(resolveVapidSubject(null)).toBe("https://events.example.org");
+      expect(resolveVapidSubject("mailto:ops@example.org")).toBe("mailto:ops@example.org");
+      // Push services such as Apple's refuse an http: subject: no subject, so nothing is sent.
+      vi.stubEnv("NEXT_PUBLIC_BASE_URL", "http://events.example.org");
+      expect(resolveVapidSubject(null)).toBeNull();
+      expect(resolveVapidSubject("http://events.example.org")).toBeNull();
+      vi.stubEnv("NEXT_PUBLIC_BASE_URL", "");
+      expect(resolveVapidSubject(null)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("push endpoints", () => {
@@ -163,7 +181,10 @@ describe("push endpoints", () => {
     expect(classifyPushResponse(201)).toEqual({ result: "sent" });
     expect(classifyPushResponse(410)).toMatchObject({ result: "gone" });
     expect(classifyPushResponse(404)).toMatchObject({ result: "gone" });
-    expect(classifyPushResponse(403)).toMatchObject({ result: "gone" });
+    // A 401/403 is a signing problem on our side (a replaced key pair already
+    // deletes every device): it fails the message and never deletes the device.
+    expect(classifyPushResponse(403)).toEqual({ result: "failed", reason: "HTTP 403" });
+    expect(classifyPushResponse(401)).toEqual({ result: "failed", reason: "HTTP 401" });
     expect(classifyPushResponse(429, "120")).toEqual({ result: "retry", reason: "HTTP 429", retryAfterMs: 120_000 });
     expect(classifyPushResponse(503)).toMatchObject({ result: "retry" });
     expect(classifyPushResponse(413)).toEqual({ result: "failed", reason: "HTTP 413" });
@@ -263,5 +284,20 @@ describe("what is pushed", () => {
     expect(pushRetryDelayMs(1)).toBe(PUSH_RETRY_DELAYS_MS[0]);
     expect(pushRetryDelayMs(9)).toBe(PUSH_RETRY_DELAYS_MS.at(-1));
     expect(pushRetryDelayMs(1, 10 * 60_000)).toBe(10 * 60_000);
+  });
+});
+
+describe("queueing inside a caller's transaction", () => {
+  it("reads the push setting through the caller's client, not a second connection", async () => {
+    const findUnique = vi.fn(async () => ({ webPushEnabled: true, webPushPublicKey: "public", webPushPrivateKeyEncrypted: "sealed", webPushSubject: null }));
+    const executeRaw = vi.fn(async () => 2);
+    const client = { instanceSetting: { findUnique }, $executeRaw: executeRaw } as unknown as PushClient;
+    // The global client is mocked as an empty object: touching it would throw.
+    await expect(queuePush(client, { userIds: ["user-1"] }, { kind: "event-message", organisationId: "org-1", title: "Meetup", body: "Doors open", url: "/org/meetup" })).resolves.toBe(2);
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    findUnique.mockResolvedValueOnce({ webPushEnabled: false, webPushPublicKey: "public", webPushPrivateKeyEncrypted: "sealed", webPushSubject: null });
+    await expect(queuePush(client, { userIds: ["user-1"] }, { kind: "event-message", organisationId: "org-1", title: "Meetup", body: "Doors open", url: "/org/meetup" })).resolves.toBe(0);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
   });
 });

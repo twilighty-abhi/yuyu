@@ -74,7 +74,8 @@ export async function queuePush(client: PushClient, audience: PushAudience, noti
   const { category, ttlMs } = PUSH_KINDS[notice.kind];
   const where = audienceWhere(audience, category);
   if (!where) return 0;
-  if (!(await isWebPushEnabled())) return 0;
+  // Read through the caller's client: inside its transaction, not a second pool connection.
+  if (!(await isWebPushEnabled(client))) return 0;
 
   const title = clipPushText(notice.title, PUSH_TITLE_MAX);
   const body = clipPushText(notice.body, PUSH_BODY_MAX);

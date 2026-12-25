@@ -58,6 +58,9 @@ export function WebPushSettingsForm({ initial }: { initial: WebPushSettingsIniti
         {initial.keyUnreadable ? (
           <Callout tone="warning">The saved key can&apos;t be read with this instance&apos;s MFA_ENCRYPTION_KEY, so nothing is sent. Restore the key, or generate a new key pair (browsers then turn notifications on again).</Callout>
         ) : null}
+        {initial.enabled && !initial.subject && !initial.defaultSubject ? (
+          <Callout tone="warning">Nothing is sent until push services have a contact: this instance&apos;s public address isn&apos;t an https:// address, so save a mailto: address or an https:// link below.</Callout>
+        ) : null}
         {hasKeys ? (
           <Field label="Public key" helperText="Browsers subscribe with this key. It is not a secret.">
             <Input readOnly value={initial.publicKey ?? ""} className="font-mono text-caption" />
@@ -92,7 +95,7 @@ export function WebPushSettingsForm({ initial }: { initial: WebPushSettingsIniti
           <Field
             label="Contact for push services"
             optional
-            helperText={`A mailto: address or an https:// link push services can use to reach you about problems. ${initial.defaultSubject ? `Blank uses ${initial.defaultSubject}.` : "Blank uses the instance's public address, which isn't set, so set one here."}`}
+            helperText={`A mailto: address or an https:// link push services can use to reach you about problems. ${initial.defaultSubject ? `Blank uses ${initial.defaultSubject}.` : "Blank uses the instance's public address when it is an https:// address, which it isn't here, so set one."}`}
           >
             <Input value={subject} maxLength={254} onChange={(event) => setSubject(event.target.value)} placeholder="mailto:ops@example.org" />
           </Field>

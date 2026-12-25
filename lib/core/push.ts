@@ -76,8 +76,26 @@ const deviceSelect = { id: true, label: true, platform: true, createdAt: true, l
 
 /* ---------- Signed-in accounts ---------- */
 
+/**
+ * A device subscribed before the account's last session change (password
+ * change or reset, MFA on or off, email change, "sign out everywhere") is
+ * off: the queue and the worker skip it, so it is not listed either. The
+ * browser itself can turn it back on (findAccountPushDevice) once someone
+ * signs in there again.
+ */
+function currentDevices(sessionVersion: number): Prisma.PushSubscriptionWhereInput {
+  return { OR: [{ sessionVersion: null }, { sessionVersion }] };
+}
+
 export async function listAccountPushDevices(userId: string): Promise<PushDeviceDto[]> {
-  const rows = await prisma.pushSubscription.findMany({ where: { userId }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], select: deviceSelect, take: MAX_ACCOUNT_DEVICES });
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true, deleteScheduledAt: true } });
+  if (!user || user.deleteScheduledAt) return [];
+  const rows = await prisma.pushSubscription.findMany({
+    where: { userId, ...currentDevices(user.sessionVersion) },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    select: deviceSelect,
+    take: MAX_ACCOUNT_DEVICES,
+  });
   return rows.map(toDto);
 }
 
@@ -112,12 +130,30 @@ export async function subscribeAccountPushDevice(userId: string, input: unknown,
   return { ok: true, data: { device: toDto(device) } };
 }
 
-/** This browser's device for the account, found by the endpoint only the browser holds. */
-export async function findAccountPushDevice(userId: string, input: unknown): Promise<ActionResult<{ device: PushDeviceDto | null }>> {
+/**
+ * This browser's device for the account, found by the endpoint only the
+ * browser holds. A device that went off with the account's last session
+ * change is turned back on here: the browser is signed in to the account
+ * again with the current session and still holds its subscription, which is
+ * what subscribing again would prove (`refreshed` tells the page to reload
+ * its device list).
+ */
+export async function findAccountPushDevice(userId: string, input: unknown): Promise<ActionResult<{ device: PushDeviceDto | null; refreshed: boolean }>> {
   const parsed = endpointInputSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid request." };
-  const row = await prisma.pushSubscription.findUnique({ where: { endpointHash_userId: { endpointHash: pushEndpointHash(parsed.data.endpoint), userId } }, select: deviceSelect });
-  return { ok: true, data: { device: row ? toDto(row) : null } };
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true, deleteScheduledAt: true } });
+  if (!user || user.deleteScheduledAt) return { ok: true, data: { device: null, refreshed: false } };
+  const row = await prisma.pushSubscription.findUnique({
+    where: { endpointHash_userId: { endpointHash: pushEndpointHash(parsed.data.endpoint), userId } },
+    select: { ...deviceSelect, sessionVersion: true },
+  });
+  if (!row) return { ok: true, data: { device: null, refreshed: false } };
+  if (row.sessionVersion === null || row.sessionVersion === user.sessionVersion) return { ok: true, data: { device: toDto(row), refreshed: false } };
+  const updated = await prisma.pushSubscription.updateMany({
+    where: { id: row.id, userId, sessionVersion: row.sessionVersion },
+    data: { sessionVersion: user.sessionVersion, failureCount: 0 },
+  });
+  return { ok: true, data: { device: updated.count ? toDto(row) : null, refreshed: updated.count > 0 } };
 }
 
 export async function removeAccountPushDevice(userId: string, input: unknown): Promise<ActionResult<{ removed: number }>> {

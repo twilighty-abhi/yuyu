@@ -6,7 +6,7 @@ Push notifications let people get notifications in their browser or the installe
 
 1. Open **Super admin** → **Settings** → **Push notifications**.
 2. Choose **Generate key pair**. Yuyu creates the key pair browsers subscribe with. Only the public key is shown; the private key is stored encrypted and never displayed.
-3. Optionally enter a **Contact for push services**, a `mailto:` address or an `https://` link the browsers' push services can use to reach you about problems, and choose **Save contact**. Blank uses the site's public address.
+3. Optionally enter a **Contact for push services**, a `mailto:` address or an `https://` link the browsers' push services can use to reach you about problems, and choose **Save contact**. Blank uses the site's public address if it starts with `https://`. If it doesn't, nothing is sent until you save a contact, and the page shows a warning.
 4. Turn on **Push notifications are on**.
 
 </Steps>

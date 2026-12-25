@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
@@ -20,11 +21,16 @@ export function vapidPrivateKeyPlaintext(privateKey: string): string {
   return `${PRIVATE_KEY_PURPOSE}${privateKey}`;
 }
 
-/** The VAPID subject: the saved contact, else the instance's public address. */
+/**
+ * The VAPID subject: the saved contact, else the instance's public address
+ * when it is https: (push services such as Apple's refuse an http: subject).
+ * Null means none: the worker sends nothing and the super-admin form asks for
+ * a contact.
+ */
 export function resolveVapidSubject(saved: string | null | undefined): string | null {
-  if (saved) return saved;
+  if (saved) return isVapidSubject(saved) ? saved : null;
   const origin = configuredPublicOrigin();
-  return origin ?? null;
+  return origin && isVapidSubject(origin) ? origin : null;
 }
 
 /** `mailto:` with an address, or an `https:` URL (RFC 8292 section 2.1). */
@@ -50,8 +56,11 @@ export type WebPushStatus = {
   defaultSubject: string | null;
 };
 
-async function readSettings() {
-  return prisma.instanceSetting.findUnique({
+/** A client that can read instance settings: the global one or a transaction. */
+type SettingsClient = Pick<Prisma.TransactionClient, "instanceSetting">;
+
+async function readSettings(client: SettingsClient = prisma) {
+  return client.instanceSetting.findUnique({
     where: { id: INSTANCE_SETTINGS_ID },
     select: { webPushEnabled: true, webPushPublicKey: true, webPushPrivateKeyEncrypted: true, webPushSubject: true },
   });
@@ -86,14 +95,19 @@ export async function getWebPushStatus(): Promise<WebPushStatus> {
  * The public key pages subscribe with, or null when web push is off or not
  * set up. Pages offer notifications only when this is set.
  */
-export async function getWebPushPublicKey(): Promise<string | null> {
-  const row = await readSettings();
+export async function getWebPushPublicKey(client: SettingsClient = prisma): Promise<string | null> {
+  const row = await readSettings(client);
   if (!row?.webPushEnabled || !row.webPushPublicKey || !row.webPushPrivateKeyEncrypted) return null;
   return row.webPushPublicKey;
 }
 
-export async function isWebPushEnabled(): Promise<boolean> {
-  return (await getWebPushPublicKey()) !== null;
+/**
+ * Pass the caller's transaction client when inside one (lib/push/queue.ts):
+ * reading through the global client there would take a second pool
+ * connection while the transaction holds its own (and often an Event row lock).
+ */
+export async function isWebPushEnabled(client: SettingsClient = prisma): Promise<boolean> {
+  return (await getWebPushPublicKey(client)) !== null;
 }
 
 export type WebPushSender = { keys: VapidKeys; subject: string };

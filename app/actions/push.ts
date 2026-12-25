@@ -49,7 +49,7 @@ export async function subscribePushDevice(input: unknown): Promise<ActionResult<
   return subscribeAccountPushDevice(userId, input, { userAgent: await userAgent() });
 }
 
-export async function findPushDevice(input: unknown): Promise<ActionResult<{ device: PushDeviceDto | null }>> {
+export async function findPushDevice(input: unknown): Promise<ActionResult<{ device: PushDeviceDto | null; refreshed: boolean }>> {
   const userId = await signedInUserId();
   if (!userId) return { ok: false, error: SIGNED_OUT };
   if (await isUserRateLimited("pushDevice", userId)) return { ok: false, error: LIMITED };

@@ -20,9 +20,9 @@ import { queuePush } from "@/lib/push/queue";
  * "you're in". At delivery a message is dropped when its device has since
  * turned the category off, the account signed out everywhere or asked to be
  * deleted, and failed when it expired. The push service decides the rest:
- * gone (404/410, or 401/403 after the keys were replaced) deletes the
- * device; 429 and 5xx retry with backoff; five messages in a row that
- * finally fail delete the device too. Nothing here logs an endpoint, key or
+ * gone (404/410) deletes the device; 429 and 5xx retry with backoff;
+ * anything else (401/403 included, a problem with our signing) fails the
+ * message; five messages in a row that finally fail delete the device too. Nothing here logs an endpoint, key or
  * response body; `lastError` holds a status code or a short reason.
  */
 
@@ -307,16 +307,31 @@ const PUSH_LOG_DAYS = 7;
 /** Ticket-page devices stay this long after their event ends. */
 const TICKET_DEVICE_DAYS_AFTER_EVENT = 7;
 
-/** Hourly clean-up (lib/retention.ts): old sent and failed rows, rows that expired unsent, and ticket devices of past events. */
+/**
+ * An account's browser that went off with a session change (password, MFA,
+ * email, "sign out everywhere") stays this long, so signing in there again
+ * and opening Account -> Notifications can turn it back on.
+ */
+const STALE_DEVICE_DAYS = 30;
+
+/** Hourly clean-up (lib/retention.ts): old sent and failed rows, rows that expired unsent, ticket devices of past events and long-stale account devices. */
 export async function purgePushData(now = new Date()) {
   const logBefore = new Date(now.getTime() - PUSH_LOG_DAYS * 24 * 60 * 60_000);
   const ticketBefore = new Date(now.getTime() - TICKET_DEVICE_DAYS_AFTER_EVENT * 24 * 60 * 60_000);
-  const [finished, expired, ticketDevices] = await prisma.$transaction([
+  const staleBefore = new Date(now.getTime() - STALE_DEVICE_DAYS * 24 * 60 * 60_000);
+  const [finished, expired, ticketDevices, staleDevices] = await prisma.$transaction([
     prisma.pushMessage.deleteMany({ where: { status: { in: [OutboxStatus.SENT, OutboxStatus.FAILED] }, createdAt: { lt: logBefore } } }),
     prisma.pushMessage.deleteMany({ where: { status: OutboxStatus.PENDING, expiresAt: { lt: now } } }),
     prisma.pushSubscription.deleteMany({
       where: { rsvpId: { not: null }, rsvp: { OR: [{ event: { endDateTime: { lt: ticketBefore } } }, { eventInstance: { endDateTime: { lt: ticketBefore } } }] } },
     }),
+    prisma.$executeRaw`
+      DELETE FROM "PushSubscription" AS s
+      USING "User" AS u
+      WHERE u."id" = s."userId"
+        AND s."sessionVersion" IS NOT NULL
+        AND s."sessionVersion" <> u."sessionVersion"
+        AND s."updatedAt" < ${sqlUtcTimestamp(staleBefore)}`,
   ]);
-  return { pushMessages: finished.count + expired.count, ticketPushDevices: ticketDevices.count };
+  return { pushMessages: finished.count + expired.count, ticketPushDevices: ticketDevices.count, stalePushDevices: staleDevices };
 }

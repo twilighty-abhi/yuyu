@@ -29,7 +29,10 @@ notifications** a super admin:
    notifications, nothing is queued and the worker sends nothing. Turning it
    off again keeps the devices, so turning it on resumes.
 3. Optionally sets a **contact for push services** (`mailto:` or `https:`,
-   the VAPID subject). Blank uses the instance's public address.
+   the VAPID subject). Blank uses the instance's public address when it is
+   `https:` (push services such as Apple's refuse an `http:` subject);
+   otherwise there is no subject, the worker sends nothing and the settings
+   form shows a warning until a contact is saved.
 
 A browser's subscription works only with the key it was made with, so
 **Replace key pair** and **Remove key pair** delete every browser device at
@@ -53,7 +56,7 @@ One browser or app with exactly one owner (CHECK `PushSubscription_one_owner`):
 | `platform` | `web`, `android` or `ios` (CHECK). Only `web` can be registered in part 1. |
 | `endpointEncrypted` | The endpoint URL with its `p256dh` and `auth` keys (web) or the device token (apps), as AES-GCM ciphertext with a purpose prefix. A bearer value: whoever holds it can send that browser notifications. |
 | `endpointHash` | Hex SHA-256 of the endpoint or token (CHECK on the shape). Finds a re-subscription of the same browser; unique per owner (`endpointHash, userId` and `endpointHash, rsvpId`). |
-| `sessionVersion` | The account's `sessionVersion` when a browser subscribed. After **Sign out everywhere**, a password reset or anything else that bumps it, nothing more is sent to that browser. |
+| `sessionVersion` | The account's `sessionVersion` when a browser subscribed. After **Sign out everywhere**, a password change or reset, MFA turned on or off, an email change or anything else that bumps it, the device is off: nothing more is sent to it and Account → Notifications does not list it. When someone signs in to the account in that browser again and opens Account → Notifications, the browser (which still holds the subscription) turns it back on. Stale account devices are deleted after 30 days. |
 | `mutedCategories` | Categories this device turned off (CHECK: known categories only). |
 | `label` | "Firefox on Android": browser family and system from the user agent, never the version string. |
 | `lastSuccessAt`, `failureCount` | Last delivery, and messages in a row that finally failed. |
@@ -110,7 +113,7 @@ ticket's gets one copy.
 | --- | --- | --- | --- |
 | `registration-approved` | A registration is approved or comes off the waitlist: wherever the registration status email is queued (`enqueueRsvpStatusNotification`), so team approvals and waitlist promotions are covered | The registration's account, and its ticket-page devices | Account → Registrations (account), the event page (ticket device) |
 | `event-cancelled` | A live event is set to Cancelled (`updateEvent`) | Everyone confirmed, waitlisted or waiting for approval | The event page |
-| `event-moved` | A live, not-ended event's start, end, place or online switch changes (`updateEvent`). Once per new date and place: saving the same values again sends nothing | The same | The event page |
+| `event-moved` | A live, not-ended event's start, end, place or online switch changes (`updateEvent`). Once per save that changes them: saving without a change sends nothing, and changing back to an earlier value is announced again | The same | The event page |
 | `session-moved` | A starred, published session of a live event moves or runs late before it starts: an edit of the session (`upsertSession`) or a live delay (`setEventSessionDelayForUser`, web and mobile). A delay carries to later sessions of the track, so every session whose live start changes is checked | Registrations that starred it ([Personal agenda](FEATURES.md#personal-agenda)) | The session page |
 | `event-message` | An organiser presses **Send push** ([below](#send-push)) | The chosen guests | The event page |
 | `follower-new-event` | An organiser announces an event to followers (the same press and once-per-event rule as the email, [Followers](FOLLOWERS.md)) | Confirmed followers who follow with their account | The event page |
@@ -157,17 +160,19 @@ on (`components/push/SendPushCard.tsx`, `lib/core/push.ts`):
   12-hour tokens), on Node's crypto only (`lib/push/webPushCrypto.ts`,
   checked against RFC 8291's published example). `TTL` is the time left
   before it expires; `essential` messages go with `Urgency: high`.
-- The push service decides the rest: `404`/`410` (gone) and `401`/`403` (made
-  with a replaced key) delete the device and its queued messages; `429` and
-  `5xx` retry after 30 s, 2 m, 10 m and 30 m (or the service's `Retry-After`),
-  up to five attempts; other answers fail the message. Five messages in a row
+- The push service decides the rest: `404`/`410` (gone) delete the device
+  and its queued messages; `429` and `5xx` retry after 30 s, 2 m, 10 m and
+  30 m (or the service's `Retry-After`), up to five attempts; other answers,
+  `401`/`403` included, fail the message. A `401`/`403` is a problem with our
+  signing (subject, clock), never a replaced key (replacing the key pair
+  already deletes every web device), so it must not wipe devices. Five messages in a row
   that finally fail delete the device. A batch whose every message had to be
   retried ends the pass.
 - Ten sends at a time, 100 per batch, at most 30 seconds per pass.
 
 Clean-up (hourly, `lib/retention.ts`): sent and failed rows after 7 days,
-pending rows past their expiry, and ticket-page devices 7 days after their
-event ends.
+pending rows past their expiry, ticket-page devices 7 days after their
+event ends, and account devices left stale by a session change for 30 days.
 
 ## Where people turn it on
 

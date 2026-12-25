@@ -89,10 +89,11 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     return 0;
   });
   // Push notifications (docs/PUSH_NOTIFICATIONS.md): the 7-day log, rows that
-  // expired unsent, and ticket-page devices a week after their event (never fails the pass).
+  // expired unsent, ticket-page devices a week after their event and account
+  // devices stale for 30 days after a session change (never fails the pass).
   const push = await purgePushData(now).catch(() => {
     console.error("[retention] push notification clean-up failed");
-    return { pushMessages: 0, ticketPushDevices: 0 };
+    return { pushMessages: 0, ticketPushDevices: 0, stalePushDevices: 0 };
   });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {

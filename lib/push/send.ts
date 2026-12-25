@@ -18,7 +18,7 @@ export type WebPushPayload = { title: string; body: string; url: string; tag: st
 export type WebPushOutcome =
   /** Accepted by the push service. */
   | { result: "sent" }
-  /** The subscription is gone or was made with another key: delete it. */
+  /** The subscription is gone (unsubscribed or expired): delete it. */
   | { result: "gone"; status: number }
   /** Try again later (rate limited, the service is down, no answer). */
   | { result: "retry"; reason: string; retryAfterMs?: number }
@@ -46,9 +46,13 @@ function retryAfterMs(header: string | null): number | undefined {
 /** What a push service's status code means for the message and the subscription. */
 export function classifyPushResponse(status: number, retryAfter: string | null = null): WebPushOutcome {
   if (status >= 200 && status < 300) return { result: "sent" };
-  // 404/410: unsubscribed or expired. 401/403: the subscription was made with
-  // another VAPID key (the keys were replaced), so it can never work again.
-  if (status === 404 || status === 410 || status === 401 || status === 403) return { result: "gone", status };
+  // 404/410: unsubscribed or expired. Only these delete the device.
+  if (status === 404 || status === 410) return { result: "gone", status };
+  // 401/403 is a problem on our side (the subject, the clock, the signing):
+  // replacing the key pair already deletes every web subscription, so these
+  // fail the message and count toward the device's failures instead of
+  // wiping every device on the instance in one pass.
+  if (status === 401 || status === 403) return { result: "failed", reason: `HTTP ${status}` };
   if (status === 429 || status >= 500) return { result: "retry", reason: `HTTP ${status}`, retryAfterMs: retryAfterMs(retryAfter) };
   return { result: "failed", reason: `HTTP ${status}` };
 }

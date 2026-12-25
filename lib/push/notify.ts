@@ -113,8 +113,10 @@ export async function queueEventChangedPush(client: PushClient, eventId: string,
       : {
           title: `Changed: ${event.title}`,
           body: `Now ${when}${where ? `, ${where}` : ""}. Check the event page for details.`,
-          // One notification per new date and place: saving the same values again sends nothing new.
-          dedupeKey: `event-moved:${eventId}:${shortHash(event.startDateTime.toISOString(), event.endDateTime.toISOString(), where)}`,
+          // One notification per save that moves it (eventChangeFor skips saves
+          // that change nothing). Keyed by the save's time, not only the new
+          // values, so moving back to a time announced earlier is announced again.
+          dedupeKey: `event-moved:${eventId}:${now.getTime()}:${shortHash(event.startDateTime.toISOString(), event.endDateTime.toISOString(), where)}`,
         };
   return queuePush(
     client,
@@ -182,7 +184,8 @@ export async function queueStarredSessionsMovedPush(
         title: next > previous ? `Running late: ${session.title}` : `Moved: ${session.title}`,
         body: `Now starts at ${formatTime(new Date(next), timeZone)}, ${formatDayShort(new Date(next), timeZone, now)}.`,
         url: `${eventPagePath(event.organisation.slug, event.slug)}/sessions/${encodeURIComponent(session.slug)}`,
-        dedupeKey: `session-moved:${session.id}:${next}`,
+        // Per save, so a delay going 15 -> 0 -> 15 is announced each time.
+        dedupeKey: `session-moved:${session.id}:${next}:${now.getTime()}`,
       },
       now,
     );

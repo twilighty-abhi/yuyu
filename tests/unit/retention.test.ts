@@ -57,7 +57,7 @@ describe("operational retention", () => {
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
     mocks.sweep.mockResolvedValue(2);
-    mocks.pushPurge.mockResolvedValue({ pushMessages: 3, ticketPushDevices: 1 });
+    mocks.pushPurge.mockResolvedValue({ pushMessages: 3, ticketPushDevices: 1, stalePushDevices: 2 });
   });
 
   afterEach(() => {
@@ -83,6 +83,7 @@ describe("operational retention", () => {
       unconfirmedFollows: 1,
       pushMessages: 3,
       ticketPushDevices: 1,
+      stalePushDevices: 2,
       orphanUploads: 2,
     });
     // Push notifications (docs/PUSH_NOTIFICATIONS.md) are purged in the same pass.
@@ -113,7 +114,7 @@ describe("operational retention", () => {
 
   it("never fails the retention pass when the push clean-up fails", async () => {
     mocks.pushPurge.mockRejectedValue(new Error("database busy"));
-    await expect(purgeExpiredOperationalData(new Date("2030-03-01T00:00:00.000Z"))).resolves.toMatchObject({ pushMessages: 0, ticketPushDevices: 0 });
+    await expect(purgeExpiredOperationalData(new Date("2030-03-01T00:00:00.000Z"))).resolves.toMatchObject({ pushMessages: 0, ticketPushDevices: 0, stalePushDevices: 0 });
   });
 
   it("never fails the retention pass when the upload sweep fails", async () => {

@@ -22,8 +22,9 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
  *   reported (no more of its non-essential mail), counted against it.
  *
  * Each recorder adds to the day's counts in the same transaction. The send
- * time source (SMTP) is wired in lib/outbox.ts; the bounce mailbox and
- * provider webhooks (roadmap 1.3 parts 2 and 3) call the same functions.
+ * time source (SMTP) is wired in lib/outbox.ts, the bounce mailbox in
+ * lib/core/bounceMailboxReports.ts; provider webhooks (roadmap 1.3 part 3)
+ * call the same functions.
  * Nothing here logs or audits a key.
  */
 
@@ -98,6 +99,30 @@ export async function recordSoftBounce(input: { emailKey: string; source: EmailS
 }
 
 /**
+ * Records a complaint inside the caller's transaction: a COMPLAINT
+ * suppression for the organisation and one complaint on its daily count.
+ * An organisation that no longer exists records nothing (`recorded: false`).
+ */
+export async function recordComplaintWith(tx: Prisma.TransactionClient, input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }): Promise<{ recorded: boolean }> {
+  assertKey(input.emailKey);
+  const at = input.at ?? new Date();
+  const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
+  if (!organisation) return { recorded: false };
+  await tx.$executeRaw`
+    INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
+    VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
+    ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
+    DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
+  await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
+  return { recorded: true };
+}
+
+/** True for the foreign key error of an organisation deleted between a check and an insert. */
+export function isDeletedOrganisationError(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003";
+}
+
+/**
  * Records a complaint (the recipient reported the email as spam): no more
  * non-essential mail from that organisation to the address, and one
  * complaint on the organisation's daily count. An organisation deleted
@@ -105,22 +130,11 @@ export async function recordSoftBounce(input: { emailKey: string; source: EmailS
  */
 export async function recordComplaint(input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }, client: typeof prisma = prisma): Promise<{ recorded: boolean }> {
   assertKey(input.emailKey);
-  const at = input.at ?? new Date();
   try {
-    return await client.$transaction(async (tx) => {
-      const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
-      if (!organisation) return { recorded: false };
-      await tx.$executeRaw`
-        INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
-        VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
-        ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
-        DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
-      await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
-      return { recorded: true };
-    });
+    return await client.$transaction((tx) => recordComplaintWith(tx, input));
   } catch (error) {
     // The organisation was deleted between the check and the insert.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return { recorded: false };
+    if (isDeletedOrganisationError(error)) return { recorded: false };
     throw error;
   }
 }

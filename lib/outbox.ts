@@ -29,6 +29,9 @@ import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
 import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { recordSentForBounceMailbox } from "@/lib/core/bounceMailboxReports";
+import { getBounceEnvelopeAddress } from "@/lib/email/bounceMailboxSettings";
+import { isVerpOutboxId } from "@/lib/email/verp";
 import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
 import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
 import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
@@ -1050,6 +1053,23 @@ async function countSoftBounce(message: { id: string; organisationId: string | n
   }
 }
 
+/**
+ * While the bounce mailbox is on (docs/EMAIL_BOUNCES.md, source 2), the
+ * message just went out with a VERP envelope sender (lib/email/transporter.ts):
+ * remember its recipient key, organisation and broadcast for 30 days, so a
+ * report that arrives after the outbox row is gone still finds them. Best
+ * effort: a failure only means a report about this message is not matched.
+ */
+async function rememberSendForBounceMailbox(message: { id: string; kind: string; payload: Prisma.JsonValue; organisationId: string | null }) {
+  const to = recipientOf(message.payload);
+  if (typeof to !== "string" || !isVerpOutboxId(message.id)) return;
+  try {
+    await recordSentForBounceMailbox({ outboxMessageId: message.id, to, organisationId: message.organisationId, broadcastId: broadcastIdOf(message) });
+  } catch {
+    console.warn("[outbox] a sent message could not be recorded for the bounce mailbox");
+  }
+}
+
 /** Writes the batch's sent count and raises any bounce or complaint alert now due. Never throws. */
 async function finishDeliveryCounts(tally: ReturnType<typeof createDeliveryTally>, bouncesRecorded: boolean) {
   if (tally.total === 0 && !bouncesRecorded) return;
@@ -1077,6 +1097,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   // Email templates read the instance name and logo synchronously; load them
   // (cached for a minute, never throws) before rendering this batch.
   if (messages.length > 0) await getInstanceBranding();
+  // Read once per batch, like the transport's own copy of the setting.
+  const bounceMailboxOn = messages.length > 0 && (await getBounceEnvelopeAddress().catch(() => null)) !== null;
 
   let sent = 0;
   let failed = 0;
@@ -1616,6 +1638,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       }
       sent += 1;
       tally.sent(message.organisationId);
+      if (bounceMailboxOn) await rememberSendForBounceMailbox(message);
     } catch (error) {
       if (isSmtpConnectionError(error) && isSmtpErrorBeforeMessage(error)) {
         // A login, or a connection that never got as far as this message, says

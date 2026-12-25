@@ -59,6 +59,35 @@ function recipientReply(error: Record<string, unknown>): { response: unknown; co
   return { response: error.response, command: error.command };
 }
 
+/** An RFC 3463 enhanced status code on its own ("5.1.1"), as a DSN's Status field carries it. */
+const ENHANCED_STATUS = /^([245])\.(\d{1,3})\.(\d{1,3})$/;
+
+/**
+ * Classifies an enhanced status code by the same rules as an SMTP refusal:
+ * hard for a missing or disabled mailbox (class 5 only), soft for a full or
+ * temporarily unavailable one, null for everything else (policy, spam,
+ * routing, success). Used for the Status field of a delivery status
+ * notification (RFC 3464), lib/email/bounceReports.ts.
+ */
+export function classifyEnhancedStatus(value: string): BounceKind | null {
+  const match = ENHANCED_STATUS.exec(value.trim());
+  if (!match) return null;
+  const [, statusClass, subject, detail] = match;
+  const subjectNumber = String(Number(subject));
+  const detailNumber = String(Number(detail));
+  const status = `${statusClass}.${subjectNumber}.${detailNumber}`;
+  if (SOFT_STATUSES.has(status)) return "soft";
+  if (statusClass === "5" && HARD_DETAILS.has(`${subjectNumber}.${detailNumber}`)) return "hard";
+  return null;
+}
+
+/** The canonical form of an enhanced status code ("5.01.001" becomes "5.1.1"), or null when it is not one. */
+export function canonicalEnhancedStatus(value: string): string | null {
+  const match = ENHANCED_STATUS.exec(value.trim());
+  if (!match) return null;
+  return `${match[1]}.${Number(match[2])}.${Number(match[3])}`;
+}
+
 /**
  * Whether an error thrown while sending one message is a bounce for its
  * recipient, and which kind. Null for everything else.

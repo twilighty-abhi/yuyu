@@ -1,8 +1,10 @@
 import "server-only";
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import nodemailer from "nodemailer";
+import nodemailer, { type SendMailOptions } from "nodemailer";
 import { getEmailSettings } from "@/lib/instanceSettings";
+import { getBounceEnvelopeAddress } from "@/lib/email/bounceMailboxSettings";
+import { outboxIdFromMessageId, verpAddress, type BounceAddress } from "@/lib/email/verp";
 import { plaintextAllowedFor } from "../../scripts/transport-relaxations.mjs";
 
 const SMTP_CONNECTION_TIMEOUT_MS = 30_000;
@@ -104,11 +106,34 @@ async function buildEmailTransport(options: { timeoutMs?: number; pool?: boolean
   // A pass's pooled transport keeps one connection (one login) open and reuses it.
   const pooling = options.pool ? { pool: true as const, maxConnections: 1 } : {};
   const common = { auth, disableFileAccess: true, disableUrlAccess: true, requireTLS, tls, ...timeouts, ...pooling };
-  return {
-    from: settings.from,
-    source: settings.source,
-    transporter: settings.service
-      ? nodemailer.createTransport({ service: settings.service, ...common })
-      : nodemailer.createTransport({ host: settings.host, port: settings.port, secure: settings.secure, ...common }),
+  const transporter = settings.service
+    ? nodemailer.createTransport({ service: settings.service, ...common })
+    : nodemailer.createTransport({ host: settings.host, port: settings.port, secure: settings.secure, ...common });
+  // A settings read that fails must not stop email: the plain envelope sender is used.
+  const bounceAddress = await getBounceEnvelopeAddress().catch(() => null);
+  if (bounceAddress) transporter.use("compile", verpEnvelopePlugin(bounceAddress));
+  return { from: settings.from, source: settings.source, transporter };
+}
+
+/**
+ * While the bounce mailbox is on (docs/EMAIL_BOUNCES.md, source 2), gives
+ * every outbox message (recognised by its `<yuyu-<id>@outbox.invalid>`
+ * Message-ID) a VERP envelope sender, so a bounce or complaint names the
+ * message. The From header and the recipients do not change. Other mail,
+ * such as the super-admin's test email, keeps the plain envelope sender.
+ */
+export function verpEnvelopePlugin(bounceAddress: BounceAddress) {
+  return (mail: { data: Pick<SendMailOptions, "messageId" | "to" | "cc" | "bcc" | "envelope"> }, done: (error?: Error | null) => void) => {
+    try {
+      const outboxId = outboxIdFromMessageId(mail.data.messageId);
+      const from = outboxId ? verpAddress(bounceAddress, outboxId) : null;
+      if (from && !mail.data.envelope) {
+        mail.data.envelope = { from, to: mail.data.to, cc: mail.data.cc, bcc: mail.data.bcc };
+      }
+      done();
+    } catch {
+      // Never fail a send over its envelope: the plain sender still works.
+      done();
+    }
   };
 }

@@ -29,7 +29,8 @@ export function EmailPreferencesForm({ token, initial }: { token: string; initia
     });
   };
 
-  const organisationStopped = view.organisation === "stopped";
+  // Delivery is stopped by an organisation-wide opt-out of the event's category alone, so that decides "covered".
+  const eventCovered = Boolean(view.event?.coveredByOrganisation);
   return (
     <div className="flex flex-col gap-4">
       <section aria-label="Your choices" className="flex flex-col divide-y divide-line rounded-xl border border-line bg-canvas">
@@ -38,11 +39,13 @@ export function EmailPreferencesForm({ token, initial }: { token: string; initia
             <PreferenceRow
               title={<>Emails about {view.event.title}</>}
               description={
-                organisationStopped
-                  ? `Stopped while you're unsubscribed from all emails from ${organisationName}.`
+                eventCovered
+                  ? view.organisation === "stopped"
+                    ? `Stopped while you're unsubscribed from all emails from ${organisationName}.`
+                    : `Stopped while you're unsubscribed from every event's emails from ${organisationName}.`
                   : "Messages from the organisers, invitations, \"Are you still coming?\" questions and results."
               }
-              state={organisationStopped ? "covered" : view.event.optedOut ? "stopped" : "subscribed"}
+              state={eventCovered ? "covered" : view.event.optedOut ? "stopped" : "subscribed"}
               pending={pending}
               stopName={`Unsubscribe from ${view.event.title} emails`}
               startName={`Subscribe again to ${view.event.title} emails`}

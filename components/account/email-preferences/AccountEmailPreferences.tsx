@@ -23,7 +23,7 @@ export type AccountEmailPreferencesData =
         name: string;
         logoUrl: string | null;
         state: OrganisationState;
-        events: Array<{ id: string; title: string; dateLabel: string; optedOut: boolean }>;
+        events: Array<{ id: string; title: string; dateLabel: string; optedOut: boolean; coveredByOrganisation: boolean }>;
       }>;
     };
 
@@ -87,7 +87,6 @@ function OrganisationPreferences({ organisation }: { organisation: Extract<Accou
       router.refresh();
     });
   };
-  const organisationStopped = organisation.state === "stopped";
   return (
     <li className="rounded-xl border border-line">
       <div className="flex items-start gap-3 p-4">
@@ -111,8 +110,12 @@ function OrganisationPreferences({ organisation }: { organisation: Extract<Accou
             <li key={event.id} className="px-4 py-3 sm:pl-[68px]">
               <PreferenceRow
                 title={event.title}
-                description={organisationStopped ? `${event.dateLabel} · stopped with all emails from ${organisation.name}` : event.dateLabel}
-                state={organisationStopped ? "covered" : event.optedOut ? "stopped" : "subscribed"}
+                description={
+                  event.coveredByOrganisation
+                    ? `${event.dateLabel} · stopped with ${organisation.state === "stopped" ? "all emails" : "every event's emails"} from ${organisation.name}`
+                    : event.dateLabel
+                }
+                state={event.coveredByOrganisation ? "covered" : event.optedOut ? "stopped" : "subscribed"}
                 pending={pending}
                 stopName={`Unsubscribe from ${event.title} emails`}
                 startName={`Subscribe again to ${event.title} emails`}

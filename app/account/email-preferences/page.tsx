@@ -32,6 +32,7 @@ export default async function AccountEmailPreferencesPage() {
               title: event.title,
               dateLabel: formatDate(event.startDateTime, safeTimeZone(event.timezone)),
               optedOut: event.optedOut,
+              coveredByOrganisation: event.coveredByOrganisation,
             })),
           })),
         }

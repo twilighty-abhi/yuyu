@@ -44,7 +44,7 @@ describe("/email/preferences/:token", () => {
   });
 
   it("shows the organisation and event names and both switches, and changes nothing by opening", async () => {
-    mocks.load.mockResolvedValue({ organisationName: "Fictional Makers", event: { title: "Spring Build Night", optedOut: false }, organisation: "subscribed" });
+    mocks.load.mockResolvedValue({ organisationName: "Fictional Makers", event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: false }, organisation: "subscribed" });
     const html = await renderPage(TOKEN);
     expect(mocks.load).toHaveBeenCalledWith(TOKEN);
     expect(html).toContain("Fictional Makers");
@@ -56,12 +56,20 @@ describe("/email/preferences/:token", () => {
   });
 
   it("shows an event stopped by the organisation-wide choice as covered, with no button of its own", async () => {
-    mocks.load.mockResolvedValue({ organisationName: "Fictional Makers", event: { title: "Spring Build Night", optedOut: false }, organisation: "stopped" });
+    mocks.load.mockResolvedValue({ organisationName: "Fictional Makers", event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: true }, organisation: "stopped" });
     const html = await renderPage(TOKEN);
     expect(html).toContain("Stopped while you&#x27;re unsubscribed from all emails from Fictional Makers.");
     expect(html).toContain("Subscribe again");
     expect(html.match(/aria-label="Subscribe again to/g)).toHaveLength(1);
     expect(html).toContain("aria-label=\"Subscribe again to all Fictional Makers emails\"");
+  });
+
+  it("shows an event as covered when only the organisation-wide event emails are stopped", async () => {
+    mocks.load.mockResolvedValue({ organisationName: "Fictional Makers", event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: true }, organisation: "partial" });
+    const html = await renderPage(TOKEN);
+    expect(html).toContain("Stopped while you&#x27;re unsubscribed from every event&#x27;s emails from Fictional Makers.");
+    expect(html).not.toContain("aria-label=\"Unsubscribe from Spring Build Night emails\"");
+    expect(html).not.toContain("aria-label=\"Subscribe again to Spring Build Night emails\"");
   });
 
   it("offers only the organisation switch when the email was not about one event", async () => {
@@ -94,7 +102,7 @@ describe("Account → Email preferences", () => {
       email: "ada@example.test",
       truncated: false,
       organisations: [
-        { id: "org_1", name: "Fictional Makers", logoUrl: null, state: "subscribed", events: [{ id: "evt_1", title: "Spring Build Night", dateLabel: "3 Mar 2027", optedOut: true }, { id: "evt_2", title: "Autumn Fair", dateLabel: "1 Oct 2026", optedOut: false }] },
+        { id: "org_1", name: "Fictional Makers", logoUrl: null, state: "subscribed", events: [{ id: "evt_1", title: "Spring Build Night", dateLabel: "3 Mar 2027", optedOut: true, coveredByOrganisation: false }, { id: "evt_2", title: "Autumn Fair", dateLabel: "1 Oct 2026", optedOut: false, coveredByOrganisation: false }] },
       ],
     });
     expect(html).toContain("ada@example.test");
@@ -103,6 +111,19 @@ describe("Account → Email preferences", () => {
     expect(html).toContain("Unsubscribed");
     expect(html).toContain("Subscribed");
     expect(html).not.toContain("evt_1\"");
+  });
+
+  it("marks events covered by an organisation-wide event emails opt-out, even when the organisation is only partly unsubscribed", () => {
+    const html = render({
+      state: "ready",
+      email: "ada@example.test",
+      truncated: false,
+      organisations: [
+        { id: "org_1", name: "Fictional Makers", logoUrl: null, state: "partial", events: [{ id: "evt_1", title: "Spring Build Night", dateLabel: "3 Mar 2027", optedOut: false, coveredByOrganisation: true }] },
+      ],
+    });
+    expect(html).toContain("stopped with every event&#x27;s emails from Fictional Makers");
+    expect(html).not.toContain("aria-label=\"Unsubscribe from Spring Build Night emails\"");
   });
 
   it("explains an empty list", () => {

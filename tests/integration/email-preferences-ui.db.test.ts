@@ -31,6 +31,7 @@ import { loadAttendanceCheckStatus } from "@/lib/core/attendanceCheck";
 import { listAttendeesPage } from "@/lib/eventDashboard/attendees";
 import { emailKey } from "@/lib/email/emailKey";
 import { createUnsubscribeToken } from "@/lib/email/unsubscribeToken";
+import { isOptedOut } from "@/lib/email/preferences";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
 const address = (label: string) => `${label}-${suffix}@example.test`;
@@ -107,7 +108,7 @@ describe("the preferences page behind a token", () => {
   it("shows names and states only, and opening it records nothing", async () => {
     const email = address("page");
     const view = await loadPreferencesForToken(tokenFor(email, orgA, eventA1));
-    expect(view).toEqual({ organisationName: `Fictional Makers ${suffix}`, event: { title: "Spring Build Night", optedOut: false }, organisation: "subscribed" });
+    expect(view).toEqual({ organisationName: `Fictional Makers ${suffix}`, event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: false }, organisation: "subscribed" });
     expect(JSON.stringify(view)).not.toContain(emailKey(email));
     expect(await rowsFor(email)).toEqual([]);
   });
@@ -128,10 +129,10 @@ describe("the preferences page behind a token", () => {
     const email = address("page-event");
     const token = tokenFor(email, orgA, eventA1);
     const stopped = await changePreferenceWithToken(token, { scope: "event", subscribed: false });
-    expect(stopped).toEqual({ ok: true, view: expect.objectContaining({ event: { title: "Spring Build Night", optedOut: true }, organisation: "subscribed" }) });
+    expect(stopped).toEqual({ ok: true, view: expect.objectContaining({ event: { title: "Spring Build Night", optedOut: true, coveredByOrganisation: false }, organisation: "subscribed" }) });
     expect(await rowsFor(email)).toEqual([{ organisationId: orgA, eventId: eventA1, category: "event_messages" }]);
     const restarted = await changePreferenceWithToken(token, { scope: "event", subscribed: true });
-    expect(restarted).toEqual({ ok: true, view: expect.objectContaining({ event: { title: "Spring Build Night", optedOut: false } }) });
+    expect(restarted).toEqual({ ok: true, view: expect.objectContaining({ event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: false } }) });
     expect(await rowsFor(email)).toEqual([]);
   });
 
@@ -149,6 +150,18 @@ describe("the preferences page behind a token", () => {
     expect(await loadPreferencesForToken(token)).toMatchObject({ organisation: "stopped" });
     await changePreferenceWithToken(token, { scope: "organisation", subscribed: true });
     expect(await rowsFor(email)).toEqual([{ organisationId: orgA, eventId: eventA1, category: "event_messages" }]);
+  });
+
+  it("shows the event as covered by an organisation-wide event_messages row alone, as delivery treats it", async () => {
+    const email = address("page-covered");
+    await optOutOfEmail({ emailKey: emailKey(email), organisationId: orgA, eventId: null, category: "event_messages" });
+    const token = tokenFor(email, orgA, eventA1);
+    expect(await loadPreferencesForToken(token)).toMatchObject({ event: { title: "Spring Build Night", optedOut: false, coveredByOrganisation: true }, organisation: "partial" });
+    expect(await isOptedOut(prisma, { emailKey: emailKey(email), organisationId: orgA, eventId: eventA1, category: "event_messages" })).toBe(true);
+    // An organisation-wide announcements row alone does not cover the event.
+    await prisma.emailPreference.deleteMany({ where: { emailKey: emailKey(email) } });
+    await optOutOfEmail({ emailKey: emailKey(email), organisationId: orgA, eventId: null, category: "org_announcements" });
+    expect(await loadPreferencesForToken(token)).toMatchObject({ event: { coveredByOrganisation: false }, organisation: "partial" });
   });
 
   it("reports a partial organisation opt-out and never touches another organisation or address", async () => {
@@ -178,6 +191,16 @@ describe("Account → Email preferences", () => {
     expect(a.events.map((event) => [event.title, event.optedOut])).toEqual([["Spring Build Night", true]]);
     expect(preferences.organisations.find((organisation) => organisation.id === orgB)?.events.map((event) => event.title)).toEqual(["Guild Meetup"]);
     expect(JSON.stringify(preferences)).not.toContain(emailKey(address("attendee")));
+  });
+
+  it("marks an organisation's events covered by its organisation-wide event_messages row, without org_announcements", async () => {
+    await optOutOfEmail({ emailKey: emailKey(address("attendee")), organisationId: orgA, eventId: null, category: "event_messages" });
+    const preferences = await loadAccountEmailPreferences(attendeeId);
+    if (preferences.state !== "ready") throw new Error("expected ready");
+    const a = preferences.organisations.find((organisation) => organisation.id === orgA)!;
+    expect(a.state).toBe("partial");
+    expect(a.events.map((event) => [event.title, event.coveredByOrganisation])).toEqual([["Spring Build Night", true]]);
+    expect(preferences.organisations.find((organisation) => organisation.id === orgB)?.events.map((event) => event.coveredByOrganisation)).toEqual([false]);
   });
 
   it("shows and changes nothing for an unverified address", async () => {

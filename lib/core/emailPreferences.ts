@@ -127,8 +127,13 @@ export async function resubscribeToOrganisation(input: { emailKey: string; organ
 /** What `/email/preferences/:token` shows: names and switches only, never the address, key or ids. */
 export type TokenPreferencesView = {
   organisationName: string;
-  /** The event the email was about, or null for organisation-wide mail or an event deleted since. */
-  event: { title: string; optedOut: boolean } | null;
+  /**
+   * The event the email was about, or null for organisation-wide mail or an
+   * event deleted since. `coveredByOrganisation` is true when an
+   * organisation-wide opt-out of the token's category already stops the
+   * event's emails (whatever the other categories), as delivery does.
+   */
+  event: { title: string; optedOut: boolean; coveredByOrganisation: boolean } | null;
   organisation: OrganisationOptOutState;
 };
 
@@ -149,7 +154,13 @@ async function viewForScope(content: TokenScopeContent, client: Client = prisma)
   const organisationCategories = new Set(rows.filter((row) => row.eventId === null).map((row) => row.category));
   return {
     organisationName: organisation.name,
-    event: event ? { title: event.title, optedOut: rows.some((row) => row.eventId === event.id && row.category === content.category) } : null,
+    event: event
+      ? {
+          title: event.title,
+          optedOut: rows.some((row) => row.eventId === event.id && row.category === content.category),
+          coveredByOrganisation: organisationCategories.has(content.category),
+        }
+      : null,
     organisation: organisationState(organisationCategories),
   };
 }
@@ -215,7 +226,12 @@ export async function changePreferenceWithToken(token: unknown, input: unknown):
  * nothing.
  */
 
-export type AccountEventPreference = { id: string; title: string; startDateTime: Date; timezone: string; optedOut: boolean };
+/**
+ * `coveredByOrganisation`: an organisation-wide `event_messages` opt-out
+ * already stops this event's emails, whatever the organisation's other
+ * categories (delivery checks the category alone).
+ */
+export type AccountEventPreference = { id: string; title: string; startDateTime: Date; timezone: string; optedOut: boolean; coveredByOrganisation: boolean };
 
 export type AccountOrganisationPreference = {
   id: string;
@@ -283,8 +299,16 @@ export async function loadAccountEmailPreferences(userId: string): Promise<Accou
     organisations.set(organisation.id, { id: organisation.id, name: organisation.name, logoUrl: organisation.logoUrl, state: organisationState(categories), events: [] });
   }
   const eventOptOuts = new Set(kept.filter((row) => row.eventId && row.category === "event_messages").map((row) => row.eventId));
+  const eventMessagesStopped = new Set(kept.filter((row) => row.eventId === null && row.category === "event_messages").map((row) => row.organisationId));
   for (const event of events) {
-    organisations.get(event.organisation.id)?.events.push({ id: event.id, title: event.title, startDateTime: event.startDateTime, timezone: event.timezone, optedOut: eventOptOuts.has(event.id) });
+    organisations.get(event.organisation.id)?.events.push({
+      id: event.id,
+      title: event.title,
+      startDateTime: event.startDateTime,
+      timezone: event.timezone,
+      optedOut: eventOptOuts.has(event.id),
+      coveredByOrganisation: eventMessagesStopped.has(event.organisation.id),
+    });
   }
   const list = [...organisations.values()];
   for (const organisation of list) organisation.events.sort((a, b) => b.startDateTime.getTime() - a.startDateTime.getTime() || a.title.localeCompare(b.title));

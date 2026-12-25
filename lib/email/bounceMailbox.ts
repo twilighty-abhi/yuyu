@@ -79,9 +79,9 @@ export const connectImap: BounceMailboxConnector = async (config) => {
     logger: false,
     emitLogs: false,
     disableAutoIdle: true,
-    connectionTimeout: 15_000,
-    greetingTimeout: 15_000,
-    socketTimeout: 30_000,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
     // Bounds what a broken or hostile server can make this process hold.
     maxLiteralSize: 2 * MAX_MESSAGE_BYTES,
     maxResponseSize: 4 * MAX_MESSAGE_BYTES,

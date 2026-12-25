@@ -122,7 +122,9 @@ sending, so later reports are ignored.
 ### Polling
 
 The scheduler calls `pollBounceMailbox` (`lib/email/bounceMailbox.ts`) beside
-every email drain (never after it, so a slow IMAP server never delays email):
+every email drain (never after it, so a slow IMAP server never delays email,
+and a pass waits for it at most 45 seconds from its start; a longer poll
+finishes on its own under its lease):
 
 - One replica at a time, about once a minute: a two-minute lease on the
   one-row `EmailBounceMailboxState`, claimed only when the last poll is at

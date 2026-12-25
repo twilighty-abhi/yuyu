@@ -121,6 +121,20 @@ export function runWebhookPass(): Promise<WebhookPassResult> {
   return pass;
 }
 
+/** How long a scheduler pass waits for the bounce mailbox poll, counted from the start of the pass. */
+export const BOUNCE_MAILBOX_WAIT_MS = 45_000;
+
+/** The promise's value if it settles within `ms`, otherwise null (the promise carries on). */
+function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  if (ms <= 0) return Promise.race([promise, Promise.resolve(null)]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Runs one complete delivery/retention pass and records its operational
  * state. `POST /api/internal/outbox` runs webhooks in the same call (beside
@@ -132,13 +146,16 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
   await recordOutboxSchedulerStarted().catch(() => undefined);
   const webhookPass = options.webhooks === false ? null : runWebhookPass();
   // The bounce mailbox (docs/EMAIL_BOUNCES.md, source 2) is read beside the
-  // email drain, at most once a minute by one replica; it never throws.
+  // email drain, at most once a minute by one replica; it never throws. A
+  // slow IMAP server never holds the pass past BOUNCE_MAILBOX_WAIT_MS: the
+  // poll then finishes on its own (its lease keeps the next one out).
+  const passStarted = Date.now();
   const bounceMailboxPoll = pollBounceMailbox().catch(() => null);
   try {
     const result = await drainOutbox();
     // Organisation webhooks never fail the email pass.
     const webhooks = webhookPass ? await webhookPass : undefined;
-    const bounceMailbox = await bounceMailboxPoll;
+    const bounceMailbox = await settleWithin(bounceMailboxPoll, BOUNCE_MAILBOX_WAIT_MS - (Date.now() - passStarted));
     const purged = await purgeExpiredOperationalData();
     // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
     const pageVisits = await flushPageAnalytics();

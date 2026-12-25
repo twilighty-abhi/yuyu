@@ -12,6 +12,7 @@ import {
   removeGoogleWalletSettings,
   saveAppleWalletSettings,
   saveGoogleWalletSettings,
+  setWalletLiveUpdates,
 } from "@/lib/core/walletSettings";
 import type { ActionResult } from "./org";
 
@@ -36,6 +37,7 @@ const googleSchema = z.object({
   serviceAccountJson: z.string().max(SERVICE_ACCOUNT_MAX_LENGTH + 100).optional(),
 }).strict();
 const removeSchema = z.object({ provider: z.enum(["apple", "google"]) }).strict();
+const liveSchema = z.object({ enabled: z.boolean() }).strict();
 
 const TOO_MANY = "Too many requests. Try again shortly.";
 
@@ -79,6 +81,21 @@ export async function removeWalletSettingsAction(input: unknown): Promise<Action
   await recordAuditEvent({
     action: "WALLET_SETTINGS_REMOVED", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
     metadata: { provider: parsed.data.provider },
+  });
+  revalidatePath("/super-admin/settings");
+  return { ok: true };
+}
+
+/** The live-updates switch (docs/WALLET_PASSES.md, "Live updates"). */
+export async function setWalletLiveUpdatesAction(input: unknown): Promise<ActionResult> {
+  const session = await requireSuperAdminMfa();
+  if (await isActionRateLimited("action", session.user.id)) return { ok: false, error: TOO_MANY };
+  const parsed = liveSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request." };
+  await setWalletLiveUpdates(parsed.data.enabled);
+  await recordAuditEvent({
+    action: "WALLET_LIVE_UPDATES_UPDATED", actorUserId: session.user.id, targetType: "InstanceSetting", targetId: INSTANCE_SETTINGS_ID,
+    metadata: { enabled: parsed.data.enabled },
   });
   revalidatePath("/super-admin/settings");
   return { ok: true };

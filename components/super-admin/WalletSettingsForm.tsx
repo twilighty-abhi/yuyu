@@ -2,12 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { SwitchRow } from "@/components/ui/choice";
 import { Callout, Card, SettingsRow } from "@/components/ui/display";
 import { Field, Input, PasswordInput, Textarea } from "@/components/ui/field";
-import { removeWalletSettingsAction, saveAppleWalletSettingsAction, saveGoogleWalletSettingsAction } from "@/app/actions/wallet-settings";
+import { removeWalletSettingsAction, saveAppleWalletSettingsAction, saveGoogleWalletSettingsAction, setWalletLiveUpdatesAction } from "@/app/actions/wallet-settings";
 
 /** Secret-free status from lib/wallet/settings.ts; dates as ISO strings. */
 export type WalletSettingsInitial = {
+  liveUpdates: boolean;
+  /** Whether the instance has a public https address, which Apple's live updates need. */
+  appleWebServiceReady: boolean;
   apple: { configured: boolean; passTypeId: string | null; teamId: string | null; expiresAt: string | null; expired: boolean; unreadable: boolean };
   google: { configured: boolean; issuerId: string | null; serviceAccountEmail: string | null; unreadable: boolean };
 };
@@ -26,12 +30,14 @@ export function WalletSettingsForm({ initial }: { initial: WalletSettingsInitial
   const [pending, startTransition] = useTransition();
   const [apple, setApple] = useState({ passTypeId: initial.apple.passTypeId ?? "", teamId: initial.apple.teamId ?? "", certificatePem: "", keyPem: "", keyPassphrase: "", wwdrPem: "" });
   const [google, setGoogle] = useState({ issuerId: initial.google.issuerId ?? "", serviceAccountJson: "" });
+  const [live, setLive] = useState(initial.liveUpdates);
 
-  function run(action: () => Promise<{ ok: boolean; error?: string }>, success: string, after?: () => void) {
+  function run(action: () => Promise<{ ok: boolean; error?: string }>, success: string, after?: () => void, failed?: () => void) {
     startTransition(async () => {
       setStatus(null);
       const result = await action();
       if (result.ok) after?.();
+      else failed?.();
       setStatus(result.ok ? { tone: "success", text: success } : { tone: "danger", text: result.error ?? "Could not save the wallet settings." });
     });
   }
@@ -119,6 +125,26 @@ export function WalletSettingsForm({ initial }: { initial: WalletSettingsInitial
               ) : null}
             </div>
           </form>
+        </SettingsRow>
+        <SettingsRow
+          title="Live updates"
+          description="Keeps passes already on guests' phones up to date: when an event's time or place changes, or a ticket is cancelled or used at check-in, Apple Wallet is told through Apple's push service and Google Wallet passes are updated through the Google Wallet API. Passes saved before this was turned on stay as they are."
+        >
+          <div className="flex flex-col gap-3">
+            <SwitchRow
+              label="Keep wallet passes up to date"
+              description="The server connects to api.push.apple.com and the Google Wallet API, so outbound HTTPS to them must be allowed. The Google service account needs access to the issuer's passes."
+              checked={live}
+              disabled={pending}
+              onCheckedChange={(next) => {
+                setLive(next);
+                run(() => setWalletLiveUpdatesAction({ enabled: next }), next ? "Live updates are on. Passes handed out from now on stay up to date." : "Live updates are off. Passes stop updating.", undefined, () => setLive(!next));
+              }}
+            />
+            {live && !initial.appleWebServiceReady ? (
+              <Callout tone="warning">Apple Wallet passes can only update themselves when this instance has a public https address (NEXT_PUBLIC_BASE_URL). Until then they stay static; Google Wallet passes still update.</Callout>
+            ) : null}
+          </div>
         </SettingsRow>
       </Card>
     </div>

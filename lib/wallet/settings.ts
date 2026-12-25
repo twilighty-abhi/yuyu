@@ -26,6 +26,7 @@ const SELECT = {
   googleWalletIssuerId: true,
   googleWalletAccountEmail: true,
   googleWalletKeyEncrypted: true,
+  walletLiveUpdatesEnabled: true,
 } as const;
 
 type WalletRow = {
@@ -36,6 +37,7 @@ type WalletRow = {
   googleWalletIssuerId: string | null;
   googleWalletAccountEmail: string | null;
   googleWalletKeyEncrypted: string | null;
+  walletLiveUpdatesEnabled: boolean;
 };
 
 async function loadRow(): Promise<WalletRow | null> {
@@ -80,7 +82,18 @@ export class WalletUnavailableError extends Error {
   }
 }
 
-export async function loadAppleWallet(): Promise<{ identity: AppleWalletIdentity; signer: CmsSigner }> {
+/**
+ * Whether issued passes are kept up to date (docs/WALLET_PASSES.md, "Live
+ * updates"): the super admin's switch, off by default.
+ */
+export async function isWalletLiveUpdatesEnabled(): Promise<boolean> {
+  return (await loadRow())?.walletLiveUpdatesEnabled === true;
+}
+
+/** The pass certificate as a TLS client identity for APNs (lib/wallet/apns.ts). */
+export type ApplePushIdentity = { topic: string; certificatePem: string; keyPem: string };
+
+export async function loadAppleWallet(): Promise<{ identity: AppleWalletIdentity; signer: CmsSigner; push: ApplePushIdentity }> {
   const row = await loadRow();
   if (!availabilityOf(row).apple) throw new WalletUnavailableError("not-configured");
   let bundle: ReturnType<typeof readAppleKeyBundle>;
@@ -98,6 +111,9 @@ export async function loadAppleWallet(): Promise<{ identity: AppleWalletIdentity
         chain: [Buffer.from(new crypto.X509Certificate(bundle.wwdrPem).raw)],
         privateKey: crypto.createPrivateKey(bundle.keyPem),
       },
+      // Apple's pass type certificate is also the APNs client certificate for
+      // the pass type's topic; the WWDR intermediate completes the chain.
+      push: { topic: row!.appleWalletPassTypeId!, certificatePem: `${bundle.certificatePem.trim()}\n${bundle.wwdrPem.trim()}\n`, keyPem: bundle.keyPem },
     };
   } catch {
     throw new WalletUnavailableError("unreadable");
@@ -119,6 +135,7 @@ export async function loadGoogleWallet(): Promise<GoogleWalletIdentity> {
 
 /** Secret-free status for the super-admin settings page. */
 export type WalletSettingsStatus = {
+  liveUpdates: boolean;
   apple: { configured: boolean; passTypeId: string | null; teamId: string | null; expiresAt: Date | null; expired: boolean; unreadable: boolean };
   google: { configured: boolean; issuerId: string | null; serviceAccountEmail: string | null; unreadable: boolean };
 };
@@ -138,6 +155,7 @@ export async function getWalletSettingsStatus(now = new Date()): Promise<WalletS
   const appleSaved = Boolean(row?.appleWalletKeysEncrypted);
   const googleSaved = Boolean(row?.googleWalletKeyEncrypted);
   return {
+    liveUpdates: row?.walletLiveUpdatesEnabled === true,
     apple: {
       configured: appleSaved,
       passTypeId: row?.appleWalletPassTypeId ?? null,

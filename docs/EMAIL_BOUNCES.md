@@ -269,7 +269,7 @@ the Analytics card adds them up.
 
 ### `EmailFeedbackReceipt` (part 3)
 
-Migration `20270205041000_email_provider_events`. One row per message and
+Migration `20270205161000_email_provider_events`. One row per message and
 reason (`outboxMessageId`, `reason` `HARD_BOUNCE` or `COMPLAINT`, primary key
 on both; `receivedAt`): the message's hard bounce or complaint has been
 counted. Plain text with a CHECK rather than the suppression enum. No address, key or organisation,

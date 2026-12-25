@@ -26,6 +26,7 @@ import {
 } from "@/lib/core/eventProgramme";
 import { isOrganisationUploadUrl, isUploadedImageUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
+import { syncSessionCheckInListsAfterProgrammeChange } from "@/lib/core/sessionCheckIn";
 
 const http = z
   .string()
@@ -769,6 +770,9 @@ export async function saveSession(
     },
     select: { id: true, title: true },
   });
+  // Session check-in (docs/SESSION_CHECK_IN.md): a new, renamed, published
+  // or hidden session updates its check-in list when tracking is on.
+  await syncSessionCheckInListsAfterProgrammeChange(c.event.id);
   await recordAuditEvent({
     action: parsed.data.id ? "EVENT_SESSION_UPDATED" : "EVENT_SESSION_CREATED",
     actorUserId: c.session.user.id,

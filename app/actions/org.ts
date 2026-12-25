@@ -54,7 +54,9 @@ export type ActionErrorCode =
   | "NOT_VISIBLE"
   | "NOT_REGISTERED"
   /** Add walk-in: the email already holds a registration for the event (docs/FEATURES.md, "On-the-spot registration"). */
-  | "ALREADY_REGISTERED";
+  | "ALREADY_REGISTERED"
+  /** Room mode: nothing is open for check-in in the room right now (docs/SESSION_CHECK_IN.md). */
+  | "NO_SESSION";
 
 export async function createOrganisation(
   input: unknown,

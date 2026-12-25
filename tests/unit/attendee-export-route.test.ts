@@ -129,6 +129,42 @@ describe("full attendee CSV export route", () => {
     expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,2030-01-03T12:00:00.000Z,,Not asked,");
   });
 
+  it("puts session lists after custom lists in programme order, with distinct headers for repeated titles", async () => {
+    mocks.event.mockResolvedValue({
+      id: "event_1",
+      title: "Test Event",
+      organisationId: "org_1",
+      registrationForm: { fields: [] },
+      checkInLists: [
+        { id: "list_late", name: "Lunch", archived: false, sessionId: "s_late", session: { startDateTime: new Date("2030-01-04T12:00:00.000Z") } },
+        { id: "list_swag", name: "Swag", archived: false, sessionId: null, session: null },
+        { id: "list_early", name: "Lunch", archived: false, sessionId: "s_early", session: { startDateTime: new Date("2030-01-03T12:00:00.000Z") } },
+        { id: "list_hidden", name: "Keynote", archived: true, sessionId: "s_hidden", session: { startDateTime: new Date("2030-01-03T09:00:00.000Z") } },
+      ],
+    });
+    mocks.rsvps.mockReset();
+    mocks.rsvps
+      .mockResolvedValueOnce([{
+        id: "rsvp_1",
+        status: "CONFIRMED",
+        guestName: "Ada Lovelace",
+        guestEmail: "ada@example.test",
+        createdAt: new Date("2030-01-02T03:04:05.000Z"),
+        checkedInAt: null,
+        checkInToken: "secret-token",
+        user: null,
+        answers: [],
+        checkInListRecords: [{ listId: "list_late", checkedInAt: new Date("2030-01-04T12:05:00.000Z") }],
+      }])
+      .mockResolvedValueOnce([]);
+
+    const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
+    const [header, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
+
+    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Check-in: Swag,Session: Keynote (not tracked),Session: Lunch,Session: Lunch (2),Attendance confirmation,Attendance note");
+    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,,2030-01-04T12:05:00.000Z,Not asked,");
+  });
+
   it("narrows the export to the People list's filters with the same columns, auditing filter names only", async () => {
     const unfiltered = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const unfilteredHeader = (await unfiltered.text()).replace(/^\uFEFF/, "").split("\n")[0];

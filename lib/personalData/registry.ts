@@ -519,7 +519,7 @@ export const personalDataRegistry = {
     anonymise: ATTENDANCE_STAYS,
     retention: EVENT_LIFETIME,
   },
-  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops)." },
+  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops), or a programme session's list (docs/SESSION_CHECK_IN.md)." },
   CheckInListRecord: actorLink(
     "A registration checked into a custom list, and who checked them in.",
     ["rsvpId", "actorUserId"],

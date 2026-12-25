@@ -199,6 +199,8 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/door-registration/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
     "app/api/check-in/station/route.ts": "guarded",
+    // Station lists and room mode (docs/SESSION_CHECK_IN.md): the same station proof cookie.
+    "app/api/check-in/station/lists/route.ts": "guarded",
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).
     "app/api/feedback/route.ts": "guarded",
     "app/api/feedback/certificate/claim/route.ts": "guarded",

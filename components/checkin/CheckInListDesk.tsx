@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Info, RotateCcw, Search, X } from "lucide-react";
-import { checkInToList, loadListRosterPage, lookupListAttendees, undoListCheckIn, type ListLookupRow } from "@/app/actions/checkin-lists";
+import { checkInToList, loadListRosterPage, lookupListAttendees, undoListCheckIn, updateCheckInList, type ListLookupRow } from "@/app/actions/checkin-lists";
 import { Button, IconButton } from "@/components/ui/button";
 import { FilterChip, Switch } from "@/components/ui/choice";
 import { Callout, Chip, ProgressBar, type ChipTone } from "@/components/ui/display";
@@ -13,7 +13,7 @@ import { useToast } from "@/components/feedback/ToastProvider";
 import { CheckInQrScanner } from "@/components/checkin/CheckInQrScanner";
 import { playRefusedFeedback, playSuccessFeedback } from "@/components/checkin/checkInFeedback";
 import { cn } from "@/lib/cn";
-import { formatTime } from "@/lib/format/datetime";
+import { formatTime, formatTimeRange } from "@/lib/format/datetime";
 import { showingLabel } from "@/lib/keysetCursor";
 import type { ListRosterPage } from "@/lib/eventDashboard/checkInLists";
 import { useDebouncedValue, useServerPages, type ServerPageResult } from "@/components/event-dashboard/guests/useServerPages";
@@ -57,8 +57,12 @@ export function CheckInListDesk(props: {
   list: { id: string; name: string; requiresEntryCheckIn: boolean; collected: number; eligible: number };
   /** The first page of "Guests for <list>" with its chip counts; further pages, filters and search are fetched. */
   initialRoster: ListRosterPage;
+  /** A session list (docs/SESSION_CHECK_IN.md): the session's room and live times, for the header. */
+  session?: { title: string; trackName: string; start: string; end: string } | null;
+  /** May change "Only after entry check-in" on a session list here (session lists are not in Manage lists). */
+  canManage?: boolean;
 }) {
-  const { organisationSlug, eventId, timeZone, list, initialRoster } = props;
+  const { organisationSlug, eventId, timeZone, list, initialRoster, session = null, canManage = false } = props;
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -160,18 +164,39 @@ export function CheckInListDesk(props: {
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-ink-muted">Check-in list</p>
-          <h2 className="break-words text-h4 text-ink">{list.name}</h2>
+          <p className="text-sm font-semibold text-ink-muted">{session ? `Session · ${session.trackName}` : "Check-in list"}</p>
+          <h2 className="break-words text-h4 text-ink">{session?.title ?? list.name}</h2>
+          {session ? <p className="text-caption text-ink-muted">{formatTimeRange(session.start, session.end, timeZone)}</p> : null}
         </div>
         <div className="min-w-[160px]">
           <p className="font-display text-ink" data-testid="list-count">
             <span className="text-[28px] font-extrabold">{list.collected}</span>
-            <span className="text-base font-semibold text-ink-muted"> / {list.eligible} collected</span>
+            <span className="text-base font-semibold text-ink-muted"> / {list.eligible} {session ? "attended" : "collected"}</span>
           </p>
           <p className="text-caption text-ink-muted">{list.eligible > 0 ? `${rate}% of eligible guests` : "No eligible guests yet"}</p>
           {list.eligible > 0 ? <ProgressBar value={Math.min(list.collected, list.eligible)} max={list.eligible} tone="success" label={`Collected for ${list.name}`} className="mt-1.5" /> : null}
         </div>
       </header>
+
+      {session && canManage ? (
+        <div className="flex items-center gap-2.5 rounded-lg border border-line bg-canvas p-4">
+          <Switch
+            id="session-list-entry"
+            checked={list.requiresEntryCheckIn}
+            disabled={pending}
+            onCheckedChange={(checked) => startTransition(async () => {
+              const res = await updateCheckInList({ ...target, requiresEntryCheckIn: checked });
+              if (!res.ok) {
+                showToast(res.error, "error");
+                return;
+              }
+              showToast(checked ? "Guests now need entry check-in first." : "Guests no longer need entry check-in first.", "success");
+              router.refresh();
+            })}
+          />
+          <label htmlFor="session-list-entry" className="text-label text-ink">Only after entry check-in</label>
+        </div>
+      ) : null}
 
       {list.requiresEntryCheckIn ? (
         <Callout tone="info">Guests must be checked in at entry before they can be marked for {list.name}.</Callout>

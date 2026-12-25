@@ -15,8 +15,11 @@ import { formatTime } from "@/lib/format/datetime";
 export const MAX_CHECK_IN_LISTS = 30;
 export const CHECK_IN_LIST_NAME_MAX = 60;
 
-/** Sources a list check-in can record; must match `CheckInListRecord_known_source`. */
-export const CHECK_IN_LIST_SOURCES = ["online", "mobile-scan", "mobile-manual"] as const;
+/**
+ * Sources a list check-in can record; must match `CheckInListRecord_known_source`.
+ * `venue-station` is the PIN door station (docs/SESSION_CHECK_IN.md).
+ */
+export const CHECK_IN_LIST_SOURCES = ["online", "mobile-scan", "mobile-manual", "venue-station"] as const;
 export type CheckInListSource = (typeof CHECK_IN_LIST_SOURCES)[number];
 
 const id = z.string().trim().min(1).max(128);

@@ -2,14 +2,14 @@
 
 [Documentation index](README.md) · [Features](FEATURES.md) · [Roadmap 2027](ROADMAP_2027.md#44-call-for-speakers--xl)
 
-Roadmap item 4.4. An event's organisers collect talk proposals on a public
-page; speakers send them signed in or with just an email address, get a
-receipt, and edit or withdraw their proposal while the call is open. Part 1
-covers the call, the public form and the receipt; part 2 adds review
-(scores, comments, filters, CSV; see [Reviewing proposals](#reviewing-proposals)).
-Decisions (accepted, waitlisted and rejected emails, speaker confirmation,
-the schedule's **Unscheduled** tray) follow in part 3; their tables already
-exist.
+Roadmap item 4.4, complete. An event's organisers collect talk proposals on
+a public page; speakers send them signed in or with just an email address,
+get a receipt, and edit or withdraw their proposal while the call is open.
+Part 1 covers the call, the public form and the receipt; part 2 adds review
+(scores, comments, filters, CSV; see [Reviewing proposals](#reviewing-proposals));
+part 3 adds decisions (accepted, waitlisted and not selected emails sent
+with **Send decisions**), the speaker's confirmation and the schedule's
+**Unscheduled** tray (see [Decisions](#decisions)).
 
 The feature is opt-in per event. An event without a call shows nothing new
 anywhere.
@@ -25,6 +25,9 @@ anywhere.
 | Review proposals (score, recommendation, private comment) | Owners, admins and `events.manage` roles, and co-organisers with the `REVIEW_PROPOSALS` grant (`resolveProposalReviewer` in `lib/core/proposalReviews.ts`); nobody reviews a proposal they are a speaker on |
 | See every review, the averages and withdrawn proposals | Owners, admins and `events.manage` roles |
 | Download the proposals CSV | Owners, admins and `events.manage` roles who also hold `exports.attendees` |
+| Set a decision, press **Send decisions** | Owners, admins and `events.manage` roles (`lib/core/proposalDecisions.ts`); never on a proposal they are a speaker on |
+| Confirm or decline an acceptance | Whoever holds the proposal's manage link or acceptance link, or the signed-in speaker (as for edits) |
+| Place an accepted proposal in the schedule (**Unscheduled** tray) | Owners, admins and `events.manage` roles |
 
 ## Data
 
@@ -44,15 +47,25 @@ All in `prisma/schema.prisma`, migration `20270205020000_speaker_call`.
 - `SpeakerProposal`: title, abstract (public-facing, up to 1500), details
   (for reviewers, up to 5000), format, level, status, submitter name and
   lower-cased email, `userId` for a signed-in speaker, `manageTokenHash` for
-  one sent by email, and `eventSpeakerId`/`eventSessionId` for part 3.
+  one sent by email, and `eventSpeakerId`/`eventSessionId`: the programme
+  speaker and session it became. Part 3 (migration
+  `20270209060000_proposal_decisions`) adds `decision` (the organisers'
+  unsent decision: `ProposalDecision` `ACCEPTED`, `WAITLISTED` or
+  `REJECTED`), `decisionSentAt`, `respondedAt` and `responseTokenHash` (the
+  acceptance link's SHA-256 digest; CHECK
+  `SpeakerProposal_response_token_hash_shape`). CHECK
+  `SpeakerProposal_decision_pending_only` allows a `decision` only while the
+  status is `SUBMITTED` or `WAITLISTED`.
 - `ProposalSpeaker` (up to four co-speakers: name, optional email, never
   emailed in part 1), `ProposalAnswer`, and `ProposalReview` (one per
   reviewer and proposal: score 1 to 5, optional recommendation, private
   comment up to 2000 characters; part 2 needs no schema change).
 
 CHECK constraints hold every limit the Zod schemas in `lib/speakerCall.ts`
-apply first. Statuses: part 1 sets `SUBMITTED` and `WITHDRAWN`; `DRAFT` and
-the decision values are for later parts.
+apply first. `status` is what the speaker has been told: `SUBMITTED` and
+`WITHDRAWN` (the speaker), `ACCEPTED`, `WAITLISTED` and `REJECTED` (**Send
+decisions**), `CONFIRMED` and `DECLINED` (the speaker's answer). `DRAFT` is
+unused.
 
 ## When the call takes proposals
 
@@ -123,14 +136,17 @@ Registered in `lib/personalData/registry.ts` (see
 [Personal data](PERSONAL_DATA.md)):
 
 - The personal export has a `speakerProposals` section: proposals sent
-  signed in or to the verified address, with co-speakers and answers. Never
-  the link digest or reviews.
+  signed in or to the verified address, with co-speakers, answers, the
+  status the speaker was told, `decisionSentAt` and `respondedAt`. Never the
+  link digests, an unsent `decision` (the organisers' working note, like a
+  review) or reviews.
 - Account deletion deletes the same proposals the export includes: those
   sent signed in and those sent signed out to the account's verified
   address (with their co-speakers, answers and reviews). While the address
   is unverified only proposals sent signed in are matched. A programme
-  speaker or session an organiser later creates from a proposal is
-  organiser content and stays.
+  speaker or session created from a proposal (a confirmation, a placement
+  in the schedule, or by hand) is organiser content and stays; the
+  proposal's links to it are removed with the proposal.
 - Reviews are deleted with the reviewer's account. They are the
   organisation's review records, so neither the reviewer's nor the speaker's
   personal export includes them (`ProposalReview` in the registry). A
@@ -140,8 +156,9 @@ Registered in `lib/personalData/registry.ts` (see
   policies add their scope later).
 
 Audit rows (`SPEAKER_CALL_*`, `SPEAKER_PROPOSAL_SUBMITTED`/`UPDATED`/
-`WITHDRAWN`) carry ids, counts and "account" or "email"/"link" only: never
-the token, the address or the text.
+`WITHDRAWN`, and part 3's `SPEAKER_PROPOSAL_DECISION_SET`, `_DECISIONS_SENT`,
+`_CONFIRMED`, `_DECLINED` and `_SCHEDULED`) carry ids, decisions, counts and
+"account" or "email"/"link" only: never a token, an address or the text.
 
 ## Reviewing proposals
 
@@ -207,8 +224,8 @@ proposal belongs to this event's call, the speaker-on rule and the status,
 then creates or updates the one review per reviewer
 (`(proposalId, reviewerUserId)` is unique). Reviews are written and changed
 only while the proposal is `SUBMITTED`; a withdrawal updates the same row, so
-a review and a withdrawal never pass each other, and decisions (part 3)
-freeze the reviews. `deleteProposalReview` removes the viewer's own review
+a review and a withdrawal never pass each other, and a sent decision
+freezes the reviews (an unsent one doesn't: see [Decisions](#decisions)). `deleteProposalReview` removes the viewer's own review
 under the same lock. The Server Actions (`app/actions/proposal-reviews.ts`)
 add the per-user `action` rate limit. Audit rows
 (`PROPOSAL_REVIEW_SAVED` with `created`, `PROPOSAL_REVIEW_DELETED`) carry the
@@ -251,3 +268,123 @@ other check, it is never an organiser grant, and the mobile API drops it
 from its grants. `events.manage` covers it. `RESERVED_EVENT_GRANTS` in
 `lib/permissionCatalogue.ts` is now empty. Rollback note in
 [Production release](PRODUCTION_RELEASE.md).
+
+## Decisions
+
+Part 3. Organisers decide in two steps, so nothing reaches a speaker by
+accident and a whole round of decisions goes out together (roadmap rule 6:
+mail to an audience only when an organiser presses a button).
+
+### Setting a decision
+
+On a proposal's page, call organisers choose **Accept**, **Waitlist**,
+**Reject** or **No decision** under **Decision** and save
+(`setProposalDecision`). That sets the private `decision` column only:
+the speaker's page, their personal export, the reviewers' list and the
+review form still show **Submitted**, and reviews stay open. The list shows
+"Accepted, not sent" next to the status for organisers only.
+
+Which decisions are possible depends on what the speaker has been told
+(`canSetDecision` in `lib/proposalDecisions.ts`, held again by the
+`SpeakerProposal_decision_pending_only` CHECK):
+
+| Status | Decisions |
+| --- | --- |
+| `SUBMITTED` | Accept, waitlist, reject, or none |
+| `WAITLISTED` (sent) | Accept or reject, or keep waitlisted |
+| `ACCEPTED`, `REJECTED` (sent), `CONFIRMED`, `DECLINED`, `WITHDRAWN` | None: a sent acceptance or rejection is final |
+
+Nobody decides on a proposal they are a speaker on (the review rule:
+account, submitter address or co-speaker address); another organiser does.
+A speaker who withdraws a proposal with an unsent decision withdraws it as
+usual; the decision is cleared in the same update.
+
+The decision locks the `SpeakerCall` row, then the proposal row, like
+submissions and withdrawals, so it never crosses a withdrawal or a send.
+
+### Send decisions
+
+The proposal list shows organisers a **Decisions** panel: what is ready to
+send (accepted, waitlisted, not selected), how many submitted proposals have
+no decision, what was sent so far, and a link to the email templates.
+**Send decisions** asks for confirmation, then `sendProposalDecisions`, in
+one transaction under the call lock:
+
+1. reads every proposal with a pending decision, and refuses when their
+   number differs from what the organiser saw on the page (another
+   organiser decided meanwhile), so nobody sends a decision they didn't see;
+2. sets each status to its decision, clears `decision` and stamps
+   `decisionSentAt`;
+3. for an acceptance of a proposal sent without signing in, creates a fresh
+   256-bit response token, stores only its SHA-256 digest in
+   `responseTokenHash`, and puts the raw value in the queued email only;
+4. queues one email per proposal (`proposal-accepted`,
+   `proposal-waitlisted`, `proposal-rejected`).
+
+Two organisers pressing at once send once: the second finds nothing left to
+send. Audited as `SPEAKER_PROPOSAL_DECISIONS_SENT` with the counts.
+
+### The emails
+
+All three are `essential` mail (they answer the person's own proposal; no
+unsubscribe), listed in `OUTBOX_KINDS_ADDED_AFTER_1_1`, and not bulk kinds
+(bulk kinds are opt-out-able by rule). Each is an organisation email
+template under **Settings → Email templates → Call for speakers**
+(**Proposal accepted**, **Proposal waitlisted**, **Proposal not selected**)
+with Standard, Friendly and Short presets; the Standard preset keeps
+Yuyu's wording. Values: `event`, `proposalTitle`, `formatName`,
+`eventUrl`, and for the acceptance `respondUrl` (required, a private link
+value) and `privateLink`.
+
+The acceptance's button goes to `/proposal/{token}` with the response
+token when the proposal was sent without signing in, and to the call page
+(where **Your proposals** shows the answer buttons) when it was sent signed
+in. At delivery (`lib/proposalDecisionMail.ts`) the worker drops a message
+that is no longer true: the proposal is gone, its status is no longer the
+decision the email announces (a waitlisted speaker accepted before the
+waitlist email went, an accepted speaker who already answered), or the
+response digest no longer matches. An acceptance carrying a link is removed
+from the outbox once delivered or failed for good, like the receipt.
+
+## The speaker's answer
+
+An accepted speaker sees "The organisers accepted this proposal" with
+**Confirm I'll speak** and **I can't speak** on their proposal: through the
+acceptance link, their original manage link (both open `/proposal/{token}`;
+`loadProposalByManageToken` matches either digest) or, signed in, under
+**Your proposals** on the call page. The answer is open while the status is
+`ACCEPTED` and the event hasn't ended (`canRespondToProposal`), and is rate
+limited per link or account (`proposalManage`).
+
+`respondToProposal` locks the call and the proposal, then:
+
+- **Confirm**: creates a draft `EventSpeaker` for the event (the
+  submitter's name, a unique slug, hidden until an organiser completes and
+  publishes it), links it as `eventSpeakerId`, adds it to the proposal's
+  session if it was already placed, and sets `CONFIRMED` and `respondedAt`.
+- **Decline**: sets `DECLINED` and `respondedAt`. Nothing else changes; a
+  session already placed stays for the organisers to remove.
+
+A second answer is refused ("You already answered"), so two clicks or two
+links create one speaker. Co-speakers are not turned into programme
+speakers; organisers add them by hand. The speaker portal (roadmap 4.5) will
+take over from the confirmation page when it ships.
+
+## Placing accepted talks
+
+The schedule editor (`/dashboard/{org}/event/{id}/schedule`) shows call
+organisers an **Unscheduled** tray above the tracks when the event has a
+call: accepted and confirmed proposals without a session, with the speaker
+names, format and whether the speaker confirmed. **Place in schedule**
+asks for a track, a start and an end (prefilled with the event's start and
+the format's length, 30 minutes without one). `scheduleProposal` locks the
+call and the proposal, checks the proposal is still unplaced and accepted
+or confirmed and the track is this event's, then creates a **draft**
+session: the proposal's title, its abstract as escaped paragraphs (never
+the notes for reviewers or the answers), the format name as the type, and
+the confirmed speaker attached. Overlaps in the track are allowed and
+reported, as in the session editor. Deleting the session puts the proposal
+back in the tray. Placing is audited as `SPEAKER_PROPOSAL_SCHEDULED`.
+
+A co-organiser with only **Publish & schedule** edits the schedule as before
+but doesn't see the tray: proposals belong to the call's organisers.

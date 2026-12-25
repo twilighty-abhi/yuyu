@@ -207,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-22 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+25 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -224,6 +224,9 @@ The check is not enough here; read your draft for it
 | `group-booking` | Event group passes | Event groups | `{{manageUrl}}` | no | `{{#if isNewBooking}}You're registered: {{group}}{{/if}}{{#if isRepeatBooking}}Your registration for {{group}}{{/if}}{{#if isLostPasses}}Your passes for {{group}}{{/if}}` |
 | `submission-received` | Project submitted | Hackathons and certificates | none | no | `Submission received · {{event}}` |
 | `proposal-received` | Proposal received | Call for speakers | `{{manageUrl}}` | no | `Proposal received · {{event}}` |
+| `proposal-accepted` | Proposal accepted | Call for speakers | `{{respondUrl}}` | no | `Your proposal was accepted · {{event}}` |
+| `proposal-waitlisted` | Proposal waitlisted | Call for speakers | none | no | `Your proposal is on the waiting list · {{event}}` |
+| `proposal-rejected` | Proposal not selected | Call for speakers | none | no | `About your proposal · {{event}}` |
 | `submission-link` | Submission link | Hackathons and certificates | `{{submitUrl}}` | no | `Your submission link · {{event}}` |
 | `results-published` | Results published | Hackathons and certificates | `{{resultsUrl}}` | yes | `Results are out · {{event}}` |
 | `feedback-certificate` | Certificate link | Hackathons and certificates | `{{certificateUrl}}` | no | `Your certificate · {{event}}` |
@@ -638,6 +641,56 @@ Sent to the speaker when they send a proposal to the event's call for speakers.
 | `{{formatName}}` | text | The format the speaker chose (for example Talk); empty when the call has none | `Talk` |
 | `{{manageUrl}}` | secretUrl (private) | Where the speaker edits or withdraws the proposal while the call is open: their private link, or the call page when they sent it signed in | `https://events.example.org/proposal/sample` |
 | `{{privateLink}}` | flag | On when the proposal link is private (the speaker sent it without signing in) | `true` |
+
+#### `proposal-accepted`: Proposal accepted
+
+Sent to the speaker when an organiser sends the decisions and their proposal was accepted. The speaker confirms or declines from it.
+
+- Required: `{{respondUrl}}`
+- Default subject: `Your proposal was accepted · {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{proposalTitle}}` | text | The title of the proposal | `Repairing everyday electronics` |
+| `{{formatName}}` | text | The format the speaker chose (for example Talk); empty when the call has none | `Talk` |
+| `{{respondUrl}}` | secretUrl (private) | Where the speaker confirms or declines: their private link, or the call page when they sent the proposal signed in | `https://events.example.org/proposal/sample` |
+| `{{privateLink}}` | flag | On when the confirm link is private (the speaker sent the proposal without signing in) | `true` |
+| `{{eventUrl}}` | url | The public event page | `https://events.example.org/riverside-makers/community-tech-meetup` |
+
+#### `proposal-waitlisted`: Proposal waitlisted
+
+Sent to the speaker when an organiser sends the decisions and their proposal is on the waiting list.
+
+- Required: none
+- Default subject: `Your proposal is on the waiting list · {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{proposalTitle}}` | text | The title of the proposal | `Repairing everyday electronics` |
+| `{{formatName}}` | text | The format the speaker chose (for example Talk); empty when the call has none | `Talk` |
+| `{{eventUrl}}` | url | The public event page | `https://events.example.org/riverside-makers/community-tech-meetup` |
+
+#### `proposal-rejected`: Proposal not selected
+
+Sent to the speaker when an organiser sends the decisions and their proposal was not selected.
+
+- Required: none
+- Default subject: `About your proposal · {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{proposalTitle}}` | text | The title of the proposal | `Repairing everyday electronics` |
+| `{{formatName}}` | text | The format the speaker chose (for example Talk); empty when the call has none | `Talk` |
+| `{{eventUrl}}` | url | The public event page | `https://events.example.org/riverside-makers/community-tech-meetup` |
 
 ### Followers
 

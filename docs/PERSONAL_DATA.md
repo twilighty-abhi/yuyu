@@ -206,7 +206,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
-| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address, with when the decision was sent and when the speaker answered; never the link digests, an unsent decision or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |

@@ -306,49 +306,6 @@ Not in v1: per-session places, offline list check-in.
 **Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
 and [Decisions](DECISIONS.md) (2026-12-25).
 
-### 4.4 Call for speakers · XL
-
-**Status: parts 1 and 2 built** (`feat/speaker-call`: the data model, call
-settings, formats, questions, the public form, the manage link and the
-receipt; `feat/proposal-review`: the review list with filters, scores,
-comments and CSV, the assignable `REVIEW_PROPOSALS` grant, the speaker-on
-rule and anonymous review; see [Call for speakers](SPEAKER_CALL.md)).
-Decisions (flow steps 4 to 6) are still to do.
-
-**Data.**
-- `SpeakerCall` (one per event): status (draft, open, closed), `opensAt`,
-  `closesAt`, intro text, **anonymous review** switch, proposals per person.
-- `SpeakerCallFormat`: name, length in minutes (talk 30, workshop 90,
-  lightning 5).
-- Questions reuse the registration question builder (a form owned by the call).
-- `SpeakerProposal`: title, abstract, details, format, level, status (draft,
-  submitted, withdrawn, accepted, waitlisted, rejected, confirmed, declined by
-  speaker), submitter name, email, `userId`, `manageTokenHash`, the
-  `EventSpeaker` and `EventSession` it became.
-- `ProposalSpeaker` for co-speakers; `ProposalAnswer`.
-- `ProposalReview`: reviewer, score 1–5, private comment, recommendation.
-
-**People.**
-- New event grant `REVIEW_PROPOSALS` (enum value, rollback note): sees
-  proposals and reviews only, nothing else. Owners and admins run the call.
-- A reviewer never sees a proposal they are a speaker on (as in judging).
-- Anonymous review hides speaker names from reviewers.
-
-**Flow.**
-1. Public page `/:orgSlug/:eventSlug/call-for-speakers` with the form. Signed
-   in, or by email with a link to keep editing (`/proposal/:token`).
-2. `proposal-received` receipt (automatic: the person just submitted).
-3. Review: list with filters, average score, number of reviews, comments, CSV.
-4. Organisers set decisions, then press **Send decisions** (never automatic):
-   accepted, waitlisted and rejected emails from editable templates.
-5. An accepted speaker confirms from the email, which creates a draft
-   `EventSpeaker` and opens the speaker portal (4.5).
-6. Accepted proposals wait in an **Unscheduled** tray in the schedule editor;
-   placing one creates its `EventSession` (sessions need a time and track).
-
-**PRs.** `feat/speaker-call` (call and public form), `feat/proposal-review`,
-`feat/proposal-decisions` (decisions, confirmation, schedule tray).
-
 ### 4.5 Speaker portal · L
 
 - `EventSpeaker.email` (nullable, private, never public) and a portal token

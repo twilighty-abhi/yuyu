@@ -68,7 +68,7 @@ check-in staff print badges, as the plan says). Choices this relies on:
   keeps the window responsive; one run takes at most 5,000 (25 batches) and
   the rest are next under **Not printed yet**, which continues the same sort.
 - **QR values only per batch, only for the run's starter, only for 24
-  hours.** The page lists names and states only. Each batch fetches its
+  hours.** The page lists names and states, never a QR value. Each batch fetches its
   badges with their QR values at the moment it prints; another person, even
   an owner, starts their own audited run (**Print again**) instead of reusing
   someone else's. Losing check-in access closes the run at once.

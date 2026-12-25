@@ -29,8 +29,8 @@ import {
  *
  * A badge carries the person's check-in QR, which is their ticket: a bearer
  * value. So:
- * - the Print badges page lists names, teams and states only, never a QR
- *   value or an email;
+ * - the Print badges page lists names, teams and states, never a QR value
+ *   (a guest who gave no name is listed by email, as at the desk);
  * - starting a print run (`createBadgePrintRunForUser`) records who printed
  *   whose badges in `BadgePrint`/`BadgePrintItem` and audits it with counts
  *   and filter names only (`BADGES_PRINTED`);
@@ -71,7 +71,7 @@ async function resolveDeskAccess(actorUserId: string, organisationSlug: string, 
 
 /* ---------- Who matches ---------- */
 
-/** One row of the Print badges page: no QR value, email or answer. */
+/** One row of the Print badges page: no QR value or answer (the name falls back to the email, as at the desk). */
 export type BadgeCandidate = {
   rsvpId: string;
   displayName: string;

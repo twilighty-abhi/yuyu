@@ -113,7 +113,7 @@ test("a check-in co-organiser prints a filtered run of badges on A4 sheets", asy
   await expect(page.getByText("3 people match.")).toBeVisible();
   const table = page.getByRole("table", { name: "Badges in print order" });
   await expect(table.getByRole("row")).toHaveCount(4);
-  // The page lists names only: no QR value or email reaches it.
+  // The page lists names: no guest's email reaches it when they gave a name.
   await expect(page.locator("body")).not.toContainText(`guest-0-${suffix}`);
 
   const crew = page.getByLabel("Crew", { exact: true });

@@ -23,7 +23,7 @@ const TEAM_OPTIONS = 500;
 /**
  * Bulk badge printing (docs/FEATURES.md, "Bulk badge printing"). The check-in
  * layout already requires OWNER/ADMIN or the event's CHECK_IN grant; the page
- * checks again, as the desk does. It lists names, teams and states only: the
+ * checks again, as the desk does. It lists names, teams and states, never a QR value: the
  * badges' QR values reach the browser only through a print run's batches
  * (lib/core/badgePrints.ts).
  */

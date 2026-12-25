@@ -23,7 +23,7 @@ import { getPublicUrl, uploadFile } from "@/lib/storage";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { recordAuditEvent } from "@/lib/audit";
-import { createEventForUser, publishEventForUser, revalidateEventPaths, updateEventForUser } from "@/lib/core/events";
+import { createEventForUser, publishEventForUser, revalidateEventPaths, updateEventForUser, type PublishEventResult } from "@/lib/core/events";
 
 const MAX_COVER_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -31,6 +31,8 @@ async function currentUserId() {
   const session = await auth();
   return session?.user?.id ?? null;
 }
+
+export type { PublishEventResult };
 
 export async function uploadEventCoverImage(
   formData: FormData,
@@ -335,6 +337,6 @@ export async function cloneEvent(
   }
 }
 
-export async function publishEvent(input: unknown): Promise<ActionResult> {
+export async function publishEvent(input: unknown): Promise<ActionResult<PublishEventResult>> {
   return publishEventForUser(await currentUserId(), input);
 }

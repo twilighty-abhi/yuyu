@@ -788,6 +788,64 @@ export const CONTENT_PRESETS: KindPresets = {
       html: lines(p("{{greeting}} your certificate for {{event}} is ready."), button("certificateUrl", "Get certificate")),
     },
   ],
+  "follower-confirm": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's confirmation wording.",
+      subject: "Confirm you want news from {{organisation}}",
+      html: lines(
+        h2("Confirm you want to follow {{organisation}}"),
+        p("Hello,<br><br>Someone asked to hear about future events from <strong>{{organisation}}</strong> at this email address. Confirm it was you and we'll email you when they announce a new event."),
+        button("confirmUrl", "Yes, follow"),
+        small("{{confirmUrl}}"),
+        small("The link works for 7 days. If it wasn't you, ignore this email: nothing happens unless you confirm."),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The link.",
+      subject: "Follow {{organisation}}?",
+      html: lines(p("Confirm you want to hear about new events from {{organisation}}."), button("confirmUrl", "Confirm"), small("Didn't ask? Ignore this email.")),
+    },
+  ],
+  "follower-new-event": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's announcement wording with the event details.",
+      subject: "New event from {{organisation}}: {{event}}",
+      html: lines(
+        h2("{{event}}"),
+        p("Hello,<br><br><strong>{{organisation}}</strong> has announced a new event."),
+        "{{eventDetails}}",
+        button("eventUrl", "See the event"),
+        small("{{eventUrl}}"),
+        small("You're getting this because you follow {{organisation}}."),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "A warmer invitation to come along.",
+      subject: "You're invited: {{event}}",
+      html: lines(
+        h2("Something new from {{organisation}} ✨"),
+        p("Hi there,"),
+        p("We've just announced <strong>{{event}}</strong>{{#if startsAt}}, starting {{startsAt}}{{/if}}{{#if location}} at {{location}}{{/if}}. We'd love to see you there."),
+        button("eventUrl", "Take a look"),
+        p("See you soon,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The event and the link.",
+      subject: "{{event}}",
+      html: lines(p("{{organisation}} announced <strong>{{event}}</strong>: {{startsAt}}."), button("eventUrl", "See the event")),
+    },
+  ],
   "crew-shift-schedule": [
     {
       id: STANDARD_PRESET_ID,

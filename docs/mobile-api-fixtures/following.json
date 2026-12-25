@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "data": {
+    "organisations": [
+      {
+        "slug": "riverside-makers",
+        "name": "Riverside Makers",
+        "logoUrl": "https://events.example.org/api/uploads/riverside-logo.webp",
+        "followingSince": "2026-11-02T09:30:00.000Z"
+      },
+      {
+        "slug": "harbour-coders",
+        "name": "Harbour Coders",
+        "logoUrl": null,
+        "followingSince": "2026-12-01T18:05:00.000Z"
+      }
+    ]
+  }
+}

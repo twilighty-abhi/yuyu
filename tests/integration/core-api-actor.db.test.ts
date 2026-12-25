@@ -448,6 +448,13 @@ describe.sequential("core mutations with an API client actor", () => {
       expect((await prisma.event.findUniqueOrThrow({ where: { id: draft.id } })).status).toBe(EventStatus.DRAFT);
     });
 
+    it("refuses a client's follower announcement before publishing", async () => {
+      const draft = await makeEvent(ids.orgA, { status: EventStatus.DRAFT });
+      const refused = await publishEventForActor(client(ALL_WRITE), { organisationSlug: slugs.a, eventSlug: draft.slug, notifyFollowers: true });
+      expect(refused).toMatchObject({ ok: false });
+      expect((await prisma.event.findUniqueOrThrow({ where: { id: draft.id } })).status).toBe(EventStatus.DRAFT);
+    });
+
     it("keeps the user publish rules: a member is refused, a missing user must sign in", async () => {
       const draft = await makeEvent(ids.orgA, { status: EventStatus.DRAFT });
       expect(await publishEventForUser(null, { organisationSlug: slugs.a, eventSlug: draft.slug })).toEqual({ ok: false, error: "You must be signed in." });

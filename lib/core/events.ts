@@ -18,6 +18,8 @@ import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { announceEventToFollowersForUser } from "@/lib/core/followers";
+import { startOutboxWorker } from "@/lib/outboxWorker";
 import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, missingScope, resolveActorOrganisation, type CoreActor } from "@/lib/core/actor";
 
 /*
@@ -29,13 +31,22 @@ import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, mis
 
 const API_DRAFT_ONLY_CREATE = "An API client creates events as drafts. Publish them with the publish call.";
 const API_DRAFT_ONLY_EDIT = "An API client can edit draft events only, and they stay drafts.";
+const API_NO_FOLLOWER_EMAIL = "An API client cannot email followers. An organiser announces the event from the dashboard.";
 
 const publishEventSchema = z
   .object({
     organisationSlug: z.string().trim().min(1).max(120),
     eventSlug: z.string().trim().min(1).max(64),
+    /**
+     * The organiser ticked "Email N followers about this event" in the
+     * publish dialog (docs/FOLLOWERS.md). Never on by default; the
+     * announcement has its own permission and once-per-event check.
+     */
+    notifyFollowers: z.boolean().optional(),
   })
   .strict();
+
+export type PublishEventResult = { followersQueued?: number; followersError?: string };
 
 export function revalidateEventPaths(
   orgSlug: string,
@@ -468,22 +479,25 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
   }
 }
 
-export async function publishEventForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
+export async function publishEventForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<PublishEventResult>> {
   return forSignedInUser(actorUserId, (actor) => publishEventForActor(actor, input));
 }
 
 /**
  * Publish an event: `Event.status` and `EventPage.isPublished` together in
  * one transaction (docs/SECURITY.md). A user needs `events.publish`; a
- * machine API client needs the events:publish scope.
+ * machine API client needs the events:publish scope. Emailing followers
+ * (`notifyFollowers`) is a person's choice under `followers.email`, so an API
+ * client asking for it is refused before anything changes.
  */
-export async function publishEventForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+export async function publishEventForActor(actor: CoreActor, input: unknown): Promise<ActionResult<PublishEventResult>> {
   const scopeRefusal = missingScope(actor, "events:publish");
   if (scopeRefusal) return scopeRefusal;
   if (await isActorRateLimited(actor, "action"))
     return { ok: false, error: "Too many updates. Please try again later." };
   const parsed = publishEventSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid publish request." };
+  if (parsed.data.notifyFollowers && actor.kind !== "user") return { ok: false, error: API_NO_FOLLOWER_EMAIL };
 
   const org = await resolveActorOrganisation(actor, parsed.data.organisationSlug);
   if (!org) return { ok: false, error: "Organisation not found." };
@@ -535,5 +549,13 @@ export async function publishEventForActor(actor: CoreActor, input: unknown): Pr
   }
 
   revalidateEventPaths(org.slug, event.slug, event.id);
+
+  // The event is live now; telling followers is a separate step that may be
+  // refused (no followers, not listed, no permission) without undoing it.
+  if (parsed.data.notifyFollowers && actor.kind === "user") {
+    const announced = await announceEventToFollowersForUser(actor.userId, { organisationSlug: org.slug, eventId: event.id });
+    if (announced.ok) startOutboxWorker();
+    return { ok: true, data: announced.ok ? { followersQueued: announced.data?.queued ?? 0 } : { followersError: announced.error } };
+  }
   return { ok: true };
 }

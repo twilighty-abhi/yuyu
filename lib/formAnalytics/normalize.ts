@@ -137,6 +137,7 @@ export function builtinCode(wrapperKey: string): FormBuiltin | null {
     case "__seekerSkills":
       return "seeker";
     case "__childConsent":
+    case "__consent":
       return "consent";
     default:
       return null;

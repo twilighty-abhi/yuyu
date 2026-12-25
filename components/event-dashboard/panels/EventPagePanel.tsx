@@ -15,7 +15,7 @@ import { SubTabs } from "../SubTabs";
 import { NoPermission } from "./shared";
 import { shareDateLine, shareKitAvailability } from "@/lib/shareKitData";
 import { shareKitBackground } from "@/lib/shareKits";
-import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { takesOnlineRegistration, takesStandaloneWalkIns } from "@/lib/walkInRules";
 import type { ShareKitContext } from "../event-page/ShareKits";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -110,7 +110,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
               )}
             </Callout>
           ) : permissions.canEditRegistrationForm ? (
-            <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} />
+            <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} walkIns={takesStandaloneWalkIns(event)} />
           ) : (
             <NoPermission>Only owners, admins and roles that manage every event can change the registration form.</NoPermission>
           ),

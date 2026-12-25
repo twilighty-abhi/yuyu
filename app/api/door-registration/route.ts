@@ -1,0 +1,55 @@
+import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { readBoundedJson } from "@/lib/boundedBody";
+import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
+import { withApiMonitoring } from "@/lib/apiMonitor";
+import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
+import { DOOR_EMAIL_UNAVAILABLE, DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorRegistrationInputSchema, registerAtDoor } from "@/lib/core/standaloneWalkIns";
+
+/**
+ * Registration through an event's door registration link (docs/FEATURES.md,
+ * "On-the-spot registration"). Public and signed-out: the door key in the
+ * body is the capability. Same-origin JSON only, capped at 64 KiB, and
+ * limited like every public sign-up (`rsvpIp`, `rsvpEmail`, `rsvpIpDaily`)
+ * before the key is looked up. An unknown, malformed, replaced or turned-off
+ * key, another event's key and an event that isn't live share one 404. The
+ * key is never logged or echoed; the answer carries only the new ticket
+ * token, which is the guest's own ticket.
+ */
+const MAX_BODY_BYTES = 64 * 1024;
+const noStore = { "Cache-Control": "no-store" };
+
+export const POST = withApiMonitoring("POST /api/door-registration", async (request: Request) => {
+  const refused = refuseCrossSiteJsonMutation(request);
+  if (refused) return refused;
+  const read = await readBoundedJson(request, MAX_BODY_BYTES);
+  if ("tooLarge" in read) return NextResponse.json({ ok: false, error: "Registration request is too large." }, { status: 413, headers: noStore });
+  if (!("value" in read)) return NextResponse.json({ ok: false, error: "Invalid JSON." }, { status: 400, headers: noStore });
+  const body = read.value;
+  const email = typeof body === "object" && body !== null && typeof (body as { email?: unknown }).email === "string" ? (body as { email: string }).email.trim().toLowerCase() : null;
+  const limit = await registrationRateLimit(getClientIpFromHeaders(request.headers), email || null);
+  if (!limit.ok) return NextResponse.json({ ok: false, error: limit.message }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), ...noStore } });
+  const parsed = doorRegistrationInputSchema.safeParse(body);
+  if (!parsed.success) {
+    const message = parsed.error.issues.find((issue) => typeof issue.message === "string" && /^(Enter|Keep)/.test(issue.message))?.message;
+    return NextResponse.json({ ok: false, error: message ?? "Check your details and try again." }, { status: 400, headers: noStore });
+  }
+  const outcome = await registerAtDoor(parsed.data);
+  switch (outcome.state) {
+    case "registered":
+      revalidatePath(`/${parsed.data.orgSlug}/${parsed.data.eventSlug}`);
+      return NextResponse.json({ ok: true, data: { ticketToken: outcome.ticketToken, emailed: outcome.emailed } }, { headers: noStore });
+    case "unknown":
+      return NextResponse.json({ ok: false, error: DOOR_LINK_UNKNOWN }, { status: 404, headers: noStore });
+    case "not-yet":
+      return NextResponse.json({ ok: false, error: "Door registration hasn't opened yet.", opensAt: outcome.opensAt.toISOString() }, { status: 409, headers: noStore });
+    case "ended":
+      return NextResponse.json({ ok: false, error: DOOR_ENDED }, { status: 409, headers: noStore });
+    case "full":
+      return NextResponse.json({ ok: false, error: DOOR_FULL }, { status: 409, headers: noStore });
+    case "email-unavailable":
+      return NextResponse.json({ ok: false, error: DOOR_EMAIL_UNAVAILABLE }, { status: 409, headers: noStore });
+    case "invalid":
+      return NextResponse.json({ ok: false, error: outcome.error }, { status: 400, headers: noStore });
+  }
+});

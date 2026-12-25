@@ -121,6 +121,12 @@ const nextConfig: NextConfig = {
         source: "/:orgSlug/:eventSlug/feedback/certificate",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Door registration links (docs/FEATURES.md, "On-the-spot
+      // registration") carry their key in the query string (?k=).
+      {
+        source: "/:orgSlug/:eventSlug/door",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Solo submission links (docs/HACKATHON.md) are bearer capabilities.
       {
         source: "/submit/:token",

@@ -1312,6 +1312,17 @@ if they really are invalid. A cleared image simply disappears from its page.
   ```
 
   PostgreSQL cannot drop an enum value; the value and tables can stay.
+- **Proposal review (call for speakers, part 2; no migration).** The
+  release with proposal review makes `REVIEW_PROPOSALS` assignable (the
+  **Review proposals** co-organiser grant, invites and presets) and starts
+  writing `ProposalReview` rows. It adds no schema change. Rolling back to
+  the part 1 release keeps working: that release reads the value, treats it
+  as an isolated grant that opens nothing (reviewers lose access until the
+  roll-forward) and ignores the reviews, which come back unchanged. While it
+  runs, an owner who edits such a co-organiser's grants must leave out
+  **Review proposals** (the older release refuses it). Rolling back further,
+  to a release without the enum value, needs the counts above to be 0 first:
+  run the removal block, which now finds rows.
 - **Before deploying.** The new `/proposal/{token}` route takes over the
   path `/proposal/…`: an organisation whose slug is exactly `proposal` loses
   its event pages there (they show "This link is no longer valid"); its

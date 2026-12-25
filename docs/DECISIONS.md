@@ -4,6 +4,63 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
+
+Roadmap item 4.4, second pull request (`feat/proposal-review`; [Call for
+speakers](SPEAKER_CALL.md#reviewing-proposals)). It relies on no open
+question directly; the owner accepted the recommended options for the others
+(recommended option accepted by the owner, 2026-12-25). Choices made where
+the plan left room:
+
+- **`REVIEW_PROPOSALS` becomes assignable, on one-off events only.** The
+  review pages exist, so `RESERVED_EVENT_GRANTS` is now empty (kept for the
+  next grant that ships ahead of its screen). A call belongs to one event, so
+  the grant is refused on a series like `JUDGE`, `MANAGE_VOLUNTEERS` and
+  `MANAGE_SPONSORS`. It stays isolated: a non-member whose grants are only
+  isolated ones gets the review card (and the judging workspace if they also
+  judge) and nothing else of the event, as the plan says ("sees proposals and
+  reviews only, nothing else").
+- **Two views, not one.** Call organisers (`events.manage`) see every
+  proposal but drafts, names, emails, every review with its comment, the
+  averages and the CSV, because they make the decisions. Reviewers see only
+  their own review: other reviewers' scores, comments and averages would
+  anchor their judgement, and the schema already calls the comment
+  "organiser-only". The plan's "average score, number of reviews, comments,
+  CSV" therefore describe the organiser view.
+- **"Speaker on a proposal" means account, submitter address or co-speaker
+  address**, compared without letter case and whether or not the account's
+  address is verified: the rule only ever hides a proposal, so matching more
+  is the safe side (judging's conflict rule matches account emails the same
+  way). Reviewers never see such a proposal, and it answers like a missing
+  one. Organisers see their own with a note but can't review it; hiding it
+  from the people who decide would make the call unmanageable when an owner
+  also submits. A speaker could name a reviewer as a co-speaker to hide the
+  proposal from them; that loses the proposal a review and grants nothing.
+- **Reviewers never see contact details**: no email addresses and no answers
+  to EMAIL or PHONE questions, anonymous or not. Anonymous review also hides
+  names and restricts search to titles, so a search can't confirm who wrote
+  a proposal. Organisers keep names under anonymous review: they contact
+  speakers and send the decisions.
+- **Withdrawn proposals are hidden from reviewers** and listed for
+  organisers only through the status filter (and the CSV's).
+- **Reviews are written only while the proposal is `SUBMITTED`**, under the
+  proposal's row lock, which a withdrawal also takes, so no review lands on a
+  withdrawn proposal; part 3's decisions freeze the reviews. Part 3 can widen
+  this (for example to waitlisted proposals) if the owner wants re-review.
+- **The CSV needs `exports.attendees` as well as `events.manage`**, like the
+  judging CSV: it carries speakers' email addresses. It is one row per
+  proposal, with review comments joined in one column, rather than one row
+  per review, so it opens as a shortlist.
+- **The list sorts in memory, up to 5,000 proposals.** Sorting by average
+  score needs every matching proposal's reviews; a call is far smaller than
+  that in practice, and past the cap the page says so and the CSV (streamed,
+  uncapped) has them all.
+- **No migration.** Part 1 created `ProposalReview` with its unique
+  `(proposalId, reviewerUserId)` and CHECKs, which is all part 2 needs, so the
+  reserved migration prefix `20270203040000` is unused (a migration with it
+  would also sort before `20270205020000_speaker_call`, which creates the
+  table).
+
 ## 2026-12-25: Call for speakers, part 1: owners run it, proposals are locked per call, `REVIEW_PROPOSALS` is reserved
 
 Roadmap item 4.4, first pull request (`feat/speaker-call`; [Call for

@@ -79,6 +79,8 @@ export type McpRequestContext = {
   toolGroups: readonly McpToolGroup[];
   /** Called once for every tool call and resource read, for the usage counts. */
   onUse?: (key: string) => void;
+  /** Called when a tool call or resource read fails with an internal error, for the API monitor. */
+  onFailure?: (key: string) => void;
 };
 
 export function toolSuccess(data: Record<string, unknown>): CallToolResult {
@@ -111,6 +113,18 @@ function cursorFrom(value: string | undefined) {
   return decodeCursor(value) ?? refuse("INVALID_REQUEST");
 }
 
+/**
+ * A log-safe label for an unexpected error: its class name and, for a
+ * database error, Prisma's code (for example "PrismaClientKnownRequestError
+ * P2024"). Never the message, which may carry query text or data.
+ */
+export function describeMcpError(error: unknown): string {
+  if (!(error instanceof Error)) return "non-error value";
+  const name = /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(error.name) ? error.name : "Error";
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^P\d{4}$/.test(code) ? `${name} ${code}` : name;
+}
+
 async function run(name: string, context: McpRequestContext, operation: () => Promise<Record<string, unknown>>): Promise<CallToolResult> {
   context.onUse?.(name);
   try {
@@ -118,7 +132,8 @@ async function run(name: string, context: McpRequestContext, operation: () => Pr
   } catch (error) {
     if (error instanceof ToolRefusal) return toolError(error.code);
     // Never the error itself: it may carry query text or data.
-    console.error(`[mcp] tool ${name} failed`);
+    console.error(`[mcp] tool ${name} failed: ${describeMcpError(error)}`);
+    context.onFailure?.(name);
     return toolError("INTERNAL_ERROR");
   }
 }
@@ -297,11 +312,12 @@ export const MCP_EVENTS_URI = "yuyu://events";
 export const MCP_EVENTS_RESOURCE_LIMIT = 100;
 
 /** A resource read whose failure is answered with a fixed message, never the error's own. */
-async function safely<T>(name: string, read: () => Promise<T>): Promise<T> {
+async function safely<T>(name: string, context: McpRequestContext, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
-  } catch {
-    console.error(`[mcp] resource ${name} failed`);
+  } catch (error) {
+    console.error(`[mcp] resource ${name} failed: ${describeMcpError(error)}`);
+    context.onFailure?.(MCP_RESOURCE_USAGE_KEY);
     throw new McpError(ErrorCode.InternalError, TOOL_MESSAGES.INTERNAL_ERROR);
   }
 }
@@ -313,7 +329,7 @@ function registerResources(server: McpServer, context: McpRequestContext, tools:
     mimeType: "text/markdown",
   }, async (uri) => {
     context.onUse?.(MCP_RESOURCE_USAGE_KEY);
-    const text = await safely("email-template-guide", readAgentEmailGuide);
+    const text = await safely("email-template-guide", context, readAgentEmailGuide);
     return { contents: [{ uri: uri.href, mimeType: "text/markdown", text }] };
   });
 
@@ -325,7 +341,7 @@ function registerResources(server: McpServer, context: McpRequestContext, tools:
       mimeType: "application/json",
     }, async (uri) => {
       context.onUse?.(MCP_RESOURCE_USAGE_KEY);
-      const events = await safely("events", () => listApiEvents(context.organisationId, MCP_EVENTS_RESOURCE_LIMIT, null));
+      const events = await safely("events", context, () => listApiEvents(context.organisationId, MCP_EVENTS_RESOURCE_LIMIT, null));
       return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(events) }] };
     });
   }

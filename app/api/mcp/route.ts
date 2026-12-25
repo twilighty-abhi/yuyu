@@ -1,5 +1,5 @@
 import { withApiMonitoring } from "@/lib/apiMonitor";
-import { handleMcpRequest, mcpMethodNotAllowed } from "@/lib/mcp/handler";
+import { MCP_ROUTE_ID, handleMcpRequest, mcpMethodNotAllowed } from "@/lib/mcp/handler";
 
 /*
  * The organisation MCP server for AI assistants (docs/MCP.md): stateless
@@ -7,7 +7,7 @@ import { handleMcpRequest, mcpMethodNotAllowed } from "@/lib/mcp/handler";
  * are no sessions to resume or close and no server-sent stream to open.
  */
 
-export const POST = withApiMonitoring("POST /api/mcp", (request: Request) => handleMcpRequest(request));
+export const POST = withApiMonitoring(MCP_ROUTE_ID, (request: Request) => handleMcpRequest(request));
 
 export function GET() {
   return mcpMethodNotAllowed();

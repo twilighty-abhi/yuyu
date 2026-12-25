@@ -103,6 +103,10 @@ test("an owner turns AI assistants on, and an MCP client reads events only then"
     const events = await client.callTool({ name: "list_events", arguments: {} });
     expect(JSON.stringify(events)).toContain("MCP browser event");
     expect(JSON.stringify(events)).not.toContain(guestEmail);
+    // The guide is a file read at run time: this fails if the standalone build stops tracing it.
+    const guide = await client.readResource({ uri: "yuyu://guides/email-templates" });
+    expect(guide.contents[0]?.mimeType).toBe("text/markdown");
+    expect(String((guide.contents[0] as { text?: string }).text ?? "")).toContain("# Email templates: reference for AI agents");
   } finally {
     await client.close();
   }

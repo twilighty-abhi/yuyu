@@ -2,12 +2,13 @@ import "server-only";
 
 import { after } from "next/server";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { recordApiRouteFailure } from "@/lib/apiMonitor";
 import { checkRateLimitById } from "@/lib/rateLimit";
 import { authenticateApiCredential, touchApiCredential } from "@/lib/api/v1/credentials";
 import { machineApiClientRateLimitKey } from "@/lib/api/v1/handler";
-import { loadMcpSettings } from "@/lib/mcp/settings";
+import { loadMcpSettings, type McpSettings } from "@/lib/mcp/settings";
 import { recordMcpUsage } from "@/lib/mcp/usage";
-import { buildMcpServer } from "@/lib/mcp/server";
+import { buildMcpServer, describeMcpError } from "@/lib/mcp/server";
 
 /*
  * POST /api/mcp (docs/MCP.md): the Model Context Protocol over Streamable
@@ -27,6 +28,9 @@ import { buildMcpServer } from "@/lib/mcp/server";
  * A server holding only the tools this credential may call in this
  * organisation then answers the message.
  */
+
+/** The API monitor's name for the endpoint (app/api/mcp/route.ts). */
+export const MCP_ROUTE_ID = "POST /api/mcp";
 
 /** The largest request body accepted. Read tools take a few short arguments. */
 export const MCP_MAX_BODY_BYTES = 1024 * 1024;
@@ -124,7 +128,15 @@ export async function readMcpBody(request: Request, limit = MCP_MAX_BODY_BYTES):
   }
 }
 
-export async function handleMcpRequest(request: Request): Promise<Response> {
+type PreparedRequest = {
+  organisationId: string;
+  scopes: ReadonlySet<string>;
+  toolGroups: McpSettings["toolGroups"];
+  body: unknown;
+};
+
+/** Steps 1 to 5 above: a refusal, or what the server needs to answer. */
+async function prepareMcpRequest(request: Request): Promise<Response | PreparedRequest> {
   if (!isAllowedMcpOrigin(request.headers.get("origin"), request.url)) return mcpHttpError("FORBIDDEN_ORIGIN", 403);
 
   const credential = await authenticateApiCredential(request.headers.get("authorization"));
@@ -152,26 +164,46 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   // JSON-RPC batches left the protocol in 2025-06-18; refusing them keeps one request to one call.
   if (Array.isArray(body.value)) return mcpHttpError("INVALID_REQUEST", 400);
 
+  return { organisationId: credential.organisationId, scopes: credential.scopes, toolGroups: settings.toolGroups, body: body.value };
+}
+
+export async function handleMcpRequest(request: Request): Promise<Response> {
+  let prepared: Response | PreparedRequest;
+  try {
+    prepared = await prepareMcpRequest(request);
+  } catch (error) {
+    // For example the database or Redis is down: still a JSON-RPC answer.
+    console.error(`[mcp] request could not be authorised: ${describeMcpError(error)}`);
+    return mcpHttpError("INTERNAL_ERROR", 500);
+  }
+  if (prepared instanceof Response) return prepared;
+
   const uses = new Map<string, number>();
+  let failures = 0;
   const server = buildMcpServer({
-    organisationId: credential.organisationId,
-    scopes: credential.scopes,
-    toolGroups: settings.toolGroups,
+    organisationId: prepared.organisationId,
+    scopes: prepared.scopes,
+    toolGroups: prepared.toolGroups,
     onUse: (key) => uses.set(key, (uses.get(key) ?? 0) + 1),
+    onFailure: () => {
+      failures += 1;
+    },
   });
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   try {
     await server.connect(transport);
-    const response = await transport.handleRequest(request, { parsedBody: body.value });
+    const response = await transport.handleRequest(request, { parsedBody: prepared.body });
+    // Tool errors are answered with HTTP 200, so the monitor is told here.
+    if (failures > 0) recordApiRouteFailure(MCP_ROUTE_ID, "MCP tool error");
     return withNoStore(response);
-  } catch {
-    console.error("[mcp] request failed");
+  } catch (error) {
+    console.error(`[mcp] request failed: ${describeMcpError(error)}`);
     return mcpHttpError("INTERNAL_ERROR", 500);
   } finally {
     // JSON responses are complete once handleRequest resolves.
     await server.close().catch(() => undefined);
     if (uses.size > 0) {
-      const organisationId = credential.organisationId;
+      const organisationId = prepared.organisationId;
       after(async () => {
         try {
           await recordMcpUsage(organisationId, uses);

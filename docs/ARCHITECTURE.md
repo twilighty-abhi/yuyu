@@ -95,7 +95,7 @@ On a `TEAM` event `Event.capacity` counts units: each team and each solo RSVP is
 
 ### Event crew
 
-`lib/core/crew.ts` owns the crew ([Event crew](CREW.md)); `app/actions/crew.ts` authenticates, rate limits, audits, and revalidates around it. Each crew member owns one `CONFIRMED` RSVP with `isCrew` (database CHECK `RSVP_crew_shape`: event-bound, no team, confirmed). Adding a member takes the same `Event` row lock as capacity changes, so converting a solo registration cannot interleave with a registration. Every capacity count spreads `takesCapacity` (`lib/teamUnits.ts`) into its query, so crew are confirmed but never use a place.
+`lib/core/crew.ts` owns the crew ([Event crew](CREW.md)); `app/actions/crew.ts` authenticates, rate limits, audits, and revalidates around it. Each crew member owns one `CONFIRMED` RSVP with `isCrew` (database CHECK `RSVP_crew_shape`: event-bound, no team, confirmed). Adding a member takes the same `Event` row lock as capacity changes, so converting a solo registration cannot interleave with a registration. Every capacity count spreads `takesCapacity` (`lib/registrationKinds.ts`, re-exported by `lib/teamUnits.ts`) into its query, so crew and sponsor staff passes (`RSVP.sponsorId`, [Sponsor portal](SPONSOR_PORTAL.md#staff-passes)) are confirmed but never use a place.
 
 ### Event groups
 

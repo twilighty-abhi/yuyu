@@ -825,8 +825,19 @@ export async function deleteWebsiteContent(
   }
   if (parsed.data.kind === "sponsor") {
     // The sponsor portal's pending logos and deliverable files go with it (docs/SPONSOR_PORTAL.md).
-    const removed = await prisma.eventSponsor.findFirst({ where, select: { logoUrl: true, revisions: { select: { logoUrl: true } }, submissions: { select: { fileKey: true } } } });
-    await prisma.eventSponsor.deleteMany({ where });
+    const removed = await prisma.eventSponsor.findFirst({ where, select: { id: true, logoUrl: true, revisions: { select: { logoUrl: true } }, submissions: { select: { fileKey: true } } } });
+    // Staff passes are tickets: they are removed in Event page → Sponsors
+    // (MANAGE_SPONSORS), never as a side effect of deleting page content.
+    // Checked under the sponsor row lock the portal's add takes.
+    const staffPasses = removed
+      ? await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "EventSponsor" WHERE "id" = ${removed.id} FOR UPDATE`;
+          const count = await tx.rSVP.count({ where: { sponsorId: removed.id } });
+          if (count === 0) await tx.eventSponsor.deleteMany({ where });
+          return count;
+        })
+      : 0;
+    if (staffPasses > 0) return fail(`This sponsor has ${staffPasses} staff ${staffPasses === 1 ? "pass" : "passes"}. Remove them in Event page → Sponsors first.`);
     await releaseUploads([removed?.logoUrl, ...(removed?.revisions.map((revision) => revision.logoUrl) ?? []), ...(removed?.submissions.map((submission) => submission.fileKey) ?? [])]);
   }
   if (parsed.data.kind === "resource")

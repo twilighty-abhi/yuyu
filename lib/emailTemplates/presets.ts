@@ -933,6 +933,30 @@ export const CONTENT_PRESETS: KindPresets = {
       ),
     },
   ],
+  "sponsor-staff-pass": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's staff pass wording with details and the ticket.",
+      subject: "Your staff pass for {{event}}",
+      html: lines(
+        h2("Your staff pass"),
+        p(`{{greeting}}<br><br><strong>{{sponsor}}</strong> named you as their staff for <strong>{{event}}</strong>. This is your staff pass — show it at check-in.`),
+        "{{eventDetails}}",
+        `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
+        `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
+        `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The pass, nothing else.",
+      subject: "Staff pass: {{event}}",
+      html: lines(p("{{greeting}} {{sponsor}} named you as their staff for <strong>{{event}}</strong>."), button("ticketUrl", "Staff pass"), linkLine("ticketUrl"), "{{walletButtons}}"),
+    },
+  ],
 };
 
 export function contentPresets(kind: EmailTemplateKindId): EmailTemplatePreset[] {

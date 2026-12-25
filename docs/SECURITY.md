@@ -104,6 +104,24 @@ This page documents implemented controls and security boundaries. It is not a su
 - They must not appear in logs, audit metadata, monitoring tags, or analytics.
 - Readiness and scheduler secrets are compared in constant time and unauthorized calls return generic responses.
 
+### Follow confirmation links
+
+Following an organisation without a verified account needs a confirmation
+email (double opt-in, [Followers](FOLLOWERS.md)), so nobody can make another
+address follow. The link's token is 256 random bits, stored only as a SHA-256
+digest, works once and for 7 days, and is never logged, audited or shown in
+errors; the confirmation page is `no-store`, `no-referrer` and `noindex`, and
+opening it changes nothing (only its button's POST does). `POST /api/follow`
+answers every valid address the same way (whether it already follows, was
+just sent a link, or is new), is same-origin JSON only and is rate limited
+per client address and per mailbox, and a repeat within 10 minutes sends no
+new email. An unverified account's follow is not tied to the account, and an
+account sees or removes only follows tied to it or made with its verified
+address. Organisers see follower counts only: no screen, export, API or
+webhook returns follower addresses. The announcement is owner/admin only
+(`followers.email`), at most once per event under the `Event` row lock, and
+only for live events with a listed audience.
+
 ## Abuse protection
 
 - Password login is limited inside the credential verifier (web and mobile share it), in addition to proxy limits: per client address (`auth`, 10 a minute), per client address and account (`signInAccountClient`, 10 per 10 minutes; IPv6 grouped per /48) and per account across all addresses (`signInAccount`, 600 an hour). A request refused by an earlier limit is not counted against a later one, so a single address cannot close an account to its owner. A browser that has completed a sign-in to the account before carries a signed, HttpOnly known-device cookie (`lib/knownDevice.ts`: account fingerprint and user id, 180 days, `__Host-` on HTTPS) and skips only the account-wide key, so many addresses together cannot close the account to it either; the user id must still own the email. The mobile apps get the same proof as a token (mobile contract 1.6.0): every mobile `Session` carries a signed `deviceToken` (`ykd_…`, account fingerprint, user id and `sessionVersion`, 180 days, its own HMAC domain), and an app that sends it back in the `X-Yuyu-Device-Token` header on password sign-in skips only the account-wide key. The user id must still own the email and the `sessionVersion` must still be current, so a password change, password reset, turning two-step verification on or off, or "sign out everywhere" retires every device token issued before it; otherwise a token stays valid until it expires (180 days). Signing out one device or revoking one mobile session (for example after refresh-token reuse) does not retire that device's token; "sign out everywhere" does. Neither proof grants access on its own; both are never logged. App releases that do not send the token are limited by all three keys, as before; signed-in apps keep working through their refresh tokens either way. Reaching the account-wide limit is audited once per window as `SIGN_IN_ACCOUNT_LIMIT_REACHED` (account id only) and listed on the super-admin Security page. Missing and OAuth-only identities perform dummy bcrypt work; signup returns the same response for existing and newly created accounts. Auth.js errors are logged without exception payloads.

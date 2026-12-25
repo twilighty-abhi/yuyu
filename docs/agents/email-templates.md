@@ -102,8 +102,8 @@ More placement rules:
 ## 4. Private links (`secretUrl`)
 
 A `secretUrl` value opens one person's ticket, registration, team page,
-booking, answer page, submission page, certificate, sponsor portal or email
-preferences.
+booking, answer page, submission page, certificate, sponsor portal, follow
+confirmation or email preferences.
 Anyone holding it can act as that person. That is why:
 
 - It may only be a **whole link destination** or **visible text**. It can
@@ -126,7 +126,7 @@ Anyone holding it can act as that person. That is why:
 
 <!-- BEGIN:generated:opt-out-kinds -->
 
-Recipients can unsubscribe from 5 kinds: `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule` and `crew-shift-change` (`optOut: true` in the catalogue, "Opt-out" in the [kinds table](#7-the-kinds)).
+Recipients can unsubscribe from 6 kinds: `event-invite`, `attendance-check`, `results-published`, `follower-new-event`, `crew-shift-schedule` and `crew-shift-change` (`optOut: true` in the catalogue, "Opt-out" in the [kinds table](#7-the-kinds)).
 
 <!-- END:generated:opt-out-kinds -->
 
@@ -207,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-21 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+23 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -230,6 +230,8 @@ The check is not enough here; read your draft for it
 | `sponsor-portal-invite` | Sponsor portal link | Sponsors | `{{portalUrl}}` | no | `Your sponsor portal for {{event}}` |
 | `sponsor-share-kit` | Sponsor share kit | Sponsors | `{{kitLink}}` | no | `Your share kit for {{event}}` |
 | `sponsor-staff-pass` | Sponsor staff pass | Sponsors | `{{ticketUrl}}` | no | `Your staff pass for {{event}}` |
+| `follower-confirm` | Confirm following | Followers | `{{confirmUrl}}` | no | `Confirm you want news from {{organisation}}` |
+| `follower-new-event` | New event for followers | Followers | `{{eventUrl}}` | yes | `New event from {{organisation}}: {{event}}` |
 | `crew-shift-schedule` | Shift schedule | Crew | `{{shifts}}` | yes | `Your shifts for {{event}}` |
 | `crew-shift-change` | Shift changed | Crew | `{{shift}}` | yes | `Shift changed: {{shiftTitle}} · {{event}}` |
 
@@ -659,6 +661,40 @@ Sent to the speaker when they send a proposal to the event's call for speakers.
 | `{{manageUrl}}` | secretUrl (private) | Where the speaker edits or withdraws the proposal while the call is open: their private link, or the call page when they sent it signed in | `https://events.example.org/proposal/sample` |
 | `{{privateLink}}` | flag | On when the proposal link is private (the speaker sent it without signing in) | `true` |
 
+### Followers
+
+#### `follower-confirm`: Confirm following
+
+Sent when someone who isn't signed in (or hasn't verified their address) asks to follow your organisation, with the link that confirms it.
+
+- Required: `{{confirmUrl}}`
+- Default subject: `Confirm you want news from {{organisation}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{confirmUrl}}` | secretUrl (private) | The private link that confirms the follow; it works for 7 days | `https://events.example.org/follow/confirm/sample` |
+
+#### `follower-new-event`: New event for followers
+
+Sent to your followers when you choose to tell them about a new live event that is listed publicly.
+
+- Required: `{{eventUrl}}`
+- Default subject: `New event from {{organisation}}: {{event}}`
+- Opt-out: yes, offers `{{unsubscribeUrl}}`
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{eventUrl}}` | url | The public event page | `https://events.example.org/riverside-makers/community-tech-meetup` |
+| `{{startsAt}}` | text | Start date and time in the event's time zone | `Sat, Mar 14, 2026, 10:00 AM GMT` |
+| `{{endsAt}}` | text | End date and time in the event's time zone | `Sat, Mar 14, 2026, 4:00 PM GMT` |
+| `{{location}}` | text | The venue, or “Online”; empty when not set | `Riverside Library, Hall B` |
+| `{{eventDetails}}` | html (block) | A ready-made box with start, end and location | a block built by Yuyu |
+| `{{unsubscribeUrl}}` | secretUrl (private) | Where the recipient stops these emails or changes their email preferences. Private. Empty for emails people can't unsubscribe from (tickets, account emails); if you leave it out, Yuyu adds its own unsubscribe line | `https://events.example.org/email/preferences/sample-unsubscribe-link` |
+
 <!-- END:generated:kind-values -->
 
 ## 8. What the sanitiser keeps and removes
@@ -965,6 +1001,27 @@ forward it and an optional closing date.
 <p style="margin: 0 0 16px;">The link is private: anyone with it can make changes for {{sponsor}}, so don't forward this email.{{#if portalClosesOn}} It works until {{portalClosesOn}}.{{/if}}</p>
 <p style="margin: 0 0 16px; font-size: 13px; color: #6b6a70; overflow-wrap: anywhere;">Or copy this link: <a href="{{portalUrl}}" style="color: #18181B;">{{portalUrl}}</a></p>
 <p style="margin: 16px 0 0;">Thanks,<br>{{organisation}}</p>
+```
+
+### Followers: `follower-new-event`
+
+A public event link (`url`) as a button, with the ready-made event box on its
+own line. The layout carries the unsubscribe link, which also ends the follow.
+
+**Check:** kind `follower-new-event` · subject `New event from {{organisation}}: {{event}}` · expect `ok`
+
+```html
+<p style="margin: 0 0 16px;">{{greeting}}</p>
+<p style="margin: 0 0 16px;">You follow <strong>{{organisation}}</strong>, so here is our newest event: <strong>{{event}}</strong>.</p>
+{{eventDetails}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td bgcolor="{{accentColor}}" style="border-radius: 999px; background-color: {{accentColor}};">
+      <a href="{{eventUrl}}" style="display: inline-block; padding: 14px 26px; font-size: 16px; font-weight: 600; color: {{accentTextColor}}; text-decoration: none;">See the event</a>
+    </td>
+  </tr>
+</table>
+<p style="margin: 16px 0 0;">Hope to see you there,<br>{{organisation}}</p>
 ```
 
 ### Call for speakers: `proposal-received`

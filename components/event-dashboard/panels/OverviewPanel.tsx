@@ -11,6 +11,7 @@ import { WaitingForYou } from "../overview/WaitingForYou";
 import { ShortLinkControl } from "../overview/ShortLinkControl";
 import { eventPhase, readinessHeading, readinessItems, signupTrend } from "../overview/readiness";
 import { isDailyCheckInEligible } from "@/lib/checkInDays";
+import { loadPublishFollowerOffer } from "@/lib/core/followers";
 
 /**
  * Overview tab. Guest data (sign-ups, approvals, counts) needs
@@ -34,6 +35,8 @@ export async function OverviewPanel({ ctx }: { ctx: EventDashboardContext }) {
     // Same access as the Emails tab card (organisation owners and admins).
     permissions.canSendEmails ? loadAttendanceReplyCounts(event.id) : null,
   ]);
+  // The publish dialog's "Email N followers" option (docs/FOLLOWERS.md); only before the event is live.
+  const followerOffer = event.status !== "PUBLISHED" ? await loadPublishFollowerOffer(ctx.userId, organisation.id, event, now) : null;
   const pendingTotal = pendingUnits?.total ?? counts?.pendingApproval ?? 0;
 
   const phase = eventPhase(event.startDateTime, event.endDateTime, now);
@@ -106,7 +109,7 @@ export async function OverviewPanel({ ctx }: { ctx: EventDashboardContext }) {
           Thank you for hosting.
         </Callout>
       ) : items.length ? (
-        <ReadinessCard {...heading} items={items} organisationSlug={organisation.slug} eventSlug={event.slug} />
+        <ReadinessCard {...heading} items={items} organisationSlug={organisation.slug} eventSlug={event.slug} followerOffer={followerOffer} />
       ) : null}
 
       {hasMain ? (

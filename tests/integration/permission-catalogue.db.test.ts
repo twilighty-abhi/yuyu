@@ -38,6 +38,7 @@ import { BUILT_IN_ROLE_PERMISSIONS, GRANTABLE_ORG_PERMISSIONS, ORG_PERMISSIONS, 
 import { getMembership, requireOrgMembership } from "@/lib/permissions";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { countBroadcastRecipientsForUser } from "@/lib/core/broadcasts";
+import { announceEventToFollowersForUser } from "@/lib/core/followers";
 import { updateOrganisation } from "@/app/actions/org";
 import { deleteOrganisation, removeMember, updateMemberRole } from "@/app/actions/membership";
 import { revokeOrgInvite } from "@/app/actions/org-invites";
@@ -130,6 +131,13 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
       await countBroadcastRecipientsForUser(userId, { organisationSlug: orgSlug, eventId, statuses: [RsvpStatus.CONFIRMED] }),
       "You do not have permission to email attendees.",
       "ok",
+    ),
+  // The event is a draft, so an allowed call stops at the live check and queues nothing.
+  "followers.email": async (userId) =>
+    decide(
+      await announceEventToFollowersForUser(userId, { organisationSlug: orgSlug, eventId }),
+      "You do not have permission to email followers.",
+      "Followers can only be told about a live event.",
     ),
   // Both guest downloads (the full CSV and the email list) must give the same answer.
   "exports.attendees": async () => {

@@ -354,7 +354,8 @@ export default async function TicketPage({ params }: Props) {
   }
 
   // "My agenda" (docs/FEATURES.md, "Personal agenda"): any registration that
-  // isn't declined, for a live event with a published programme. The ticket
+  // isn't declined, for a live event with personal agendas turned on and a
+  // published programme (loadAgendaView answers closed otherwise). The ticket
   // token is the holder's proof here, as it is for the ticket itself.
   const agenda = rsvp.eventId && rsvp.event && eventSlug && rsvp.status !== "REJECTED" ? await loadAgendaView({ rsvpId: rsvp.id, eventId: rsvp.eventId }) : null;
   const agendaSection =

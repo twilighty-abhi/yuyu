@@ -38,6 +38,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
   // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
   { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
+  // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
+  { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },

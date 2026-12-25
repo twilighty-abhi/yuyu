@@ -1035,7 +1035,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
-### `20270201100000_event_now_screen`
+### `20270201120000_event_badge_designs`
+
+- **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
+  printing"; roadmap 5.2, step 1): the table `EventBadgeDesign` (unique
+  `eventId`, CHECKs `EventBadgeDesign_design_object`, `_design_size` and
+  `_version_positive`), with an `ON DELETE CASCADE` foreign key to `Event` and
+  an `ON DELETE SET NULL` key to `User`. No enum values and no existing row
+  changes. `npm run db:verify` checks the table, its CHECKs, index and keys.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Event` and `User` for the catalogue change
+  only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: desks print with the design kept in their own
+  browser, exactly as before, and the shared design is used again after the
+  roll-forward. Nothing needs to be removed.
+
+### `20270201120500_share_kits`
+
+- **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT false` and
+  `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
+  `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
+  No enum values, no new tables, no existing value changes. Kits start off
+  for every event, existing ones included, so nothing changes until an
+  organiser turns them on.
+- **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
+  catalogue only (no table rewrite). Prisma applies the file as one
+  transaction, so the ACCESS EXCLUSIVE lock on `EventPage` from `ADD COLUMN`
+  is held until it commits, including while the CHECK (added `NOT VALID`) is
+  validated. The lock is brief: the column is new and holds the constant
+  default on every row, so the validation scan is trivial.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working; share kit routes simply do not exist
+  there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT
+  "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
+  DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).
+
+### `20270201121300_event_now_screen`
 
 - **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
   the table `EventNowScreen` (primary key `eventId`, unique
@@ -1064,20 +1101,3 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
-
-### `20270201120000_event_badge_designs`
-
-- **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
-  printing"; roadmap 5.2, step 1): the table `EventBadgeDesign` (unique
-  `eventId`, CHECKs `EventBadgeDesign_design_object`, `_design_size` and
-  `_version_positive`), with an `ON DELETE CASCADE` foreign key to `Event` and
-  an `ON DELETE SET NULL` key to `User`. No enum values and no existing row
-  changes. `npm run db:verify` checks the table, its CHECKs, index and keys.
-- **Locks.** The table is empty; adding the two foreign keys takes a brief
-  SHARE ROW EXCLUSIVE lock on `Event` and `User` for the catalogue change
-  only, which does not block reads or writes of those rows.
-- **Rollback.** The previous release ignores the table, so an image-only
-  rollback keeps working: desks print with the design kept in their own
-  browser, exactly as before, and the shared design is used again after the
-  roll-forward. Nothing needs to be removed.
-

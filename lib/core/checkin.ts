@@ -19,6 +19,8 @@ import {
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { chargeUserRateLimit, isUserRateLimited } from "@/lib/actionRateLimit";
+import { recordAuditEvent } from "@/lib/audit";
+import { forSignedInUser, isActorRateLimited, missingScope, resolveActorOrganisation, type CoreActor } from "@/lib/core/actor";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED, type WalkInPreview } from "@/lib/core/walkInEntry";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
@@ -192,6 +194,34 @@ async function requireOrgMemberForEvent(
   };
 }
 
+/**
+ * The desk context for any actor (lib/core/actor.ts). A user goes through
+ * `requireOrgMemberForEvent` unchanged (CHECK_IN access, per-operator
+ * limit). A machine API client needs the checkins:write scope and its own
+ * organisation, and counts against its per-client limit; its check-ins are
+ * recorded with source "api" and `actorApiClientId`.
+ */
+async function requireCheckInActorForEvent(actor: CoreActor, organisationSlug: string, eventId: string) {
+  if (actor.kind === "user") {
+    const ctx = await requireOrgMemberForEvent(actor.userId, organisationSlug, eventId);
+    return ctx.ok ? { ...ctx, actorApiClientId: null } : ctx;
+  }
+  const scopeRefusal = missingScope(actor, "checkins:write");
+  if (scopeRefusal) return { ok: false as const, error: scopeRefusal.error, code: scopeRefusal.code };
+  if (await isActorRateLimited(actor, "checkinUser", "user")) {
+    return { ok: false as const, error: "Too many check-in requests. Please try again shortly." };
+  }
+  const org = await resolveActorOrganisation(actor, organisationSlug);
+  if (!org) return { ok: false as const, error: "Organisation not found." };
+  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id } });
+  if (!event) return { ok: false as const, error: "Event not found." };
+  return { ok: true as const, event, orgSlug: org.slug, actorUserId: null, actorApiClientId: actor.apiClientId };
+}
+
+function actorFailure(ctx: { error: string; code?: "INSUFFICIENT_SCOPE" }): { ok: false; error: string; code?: "INSUFFICIENT_SCOPE" } {
+  return ctx.code ? { ok: false, error: ctx.error, code: ctx.code } : { ok: false, error: ctx.error };
+}
+
 export function attendeeLabel(r: {
   user: { name: string | null; email: string | null } | null;
   guestName?: string | null;
@@ -347,11 +377,11 @@ type DeskRsvp = {
  * whole-event check-in exactly as before.
  */
 async function commitDeskCheckIn(
-  ctx: { event: { id: string }; orgSlug: string; actorUserId: string | null },
+  ctx: { event: { id: string }; orgSlug: string; actorUserId: string | null; actorApiClientId?: string | null },
   rsvp: DeskRsvp,
   day: CheckInDay | null,
   force: boolean,
-  source: NonNullable<CheckInCoreOptions["source"]> | "venue-station",
+  source: NonNullable<CheckInCoreOptions["source"]> | "venue-station" | "api",
 ): Promise<ActionResult<CheckInResultData>> {
   const result = (alreadyCheckedIn: boolean, checkedInAt: Date, firstCheckedInAt: Date | null): ActionResult<CheckInResultData> => ({
     ok: true,
@@ -362,7 +392,8 @@ async function commitDeskCheckIn(
       status: rsvp.status,
       alreadyCheckedIn,
       checkedInAt: checkedInAt.toISOString(),
-      checkInQrToken: badgeQrValue(rsvp),
+      // A machine API client never receives a ticket or pass code (docs/DECISIONS.md).
+      checkInQrToken: ctx.actorApiClientId ? null : badgeQrValue(rsvp),
       checkInDetails: getCheckInDetails(rsvp.answers, rsvp.crewMember),
       registrationDetails: getRegistrationDetails(rsvp.answers),
       teamName: rsvp.team?.name ?? null,
@@ -376,7 +407,7 @@ async function commitDeskCheckIn(
   if (existing) return result(true, existing, rsvp.checkedInAt);
 
   const now = new Date();
-  const committed = await commitCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source, checkedInAt: now, force, day: day?.date ?? null });
+  const committed = await commitCheckInProjection({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, ...(ctx.actorApiClientId ? { actorApiClientId: ctx.actorApiClientId } : {}), source, checkedInAt: now, force, day: day?.date ?? null });
   if (committed.state === "missing") return { ok: false, error: "RSVP not found." };
   if (committed.state === "ineligible") {
     const currentGate = gateCheckInForStatus(committed.status, force);
@@ -432,6 +463,11 @@ export async function checkInByTokenForUser(
 }
 
 export async function undoCheckInForUser(actorUserId: string | null, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult<{ walkInRemoved: boolean }>> {
+  return forSignedInUser(actorUserId, (actor) => undoCheckInForActor(actor, input, options));
+}
+
+/** `undoCheckInForUser` for any actor; an API client needs checkins:write, and `options.source` is "api" for it whatever is passed. */
+export async function undoCheckInForActor(actor: CoreActor, input: unknown, options: CheckInCoreOptions = {}): Promise<ActionResult<{ walkInRemoved: boolean }>> {
   const parsed = undoCheckInSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -442,8 +478,8 @@ export async function undoCheckInForUser(actorUserId: string | null, input: unkn
   }
 
   const { organisationSlug, eventId, rsvpId } = parsed.data;
-  const ctx = await requireOrgMemberForEvent(actorUserId, organisationSlug, eventId);
-  if (!ctx.ok) return { ok: false, error: ctx.error };
+  const ctx = await requireCheckInActorForEvent(actor, organisationSlug, eventId);
+  if (!ctx.ok) return actorFailure(ctx);
 
   const rsvp = await prisma.rSVP.findFirst({
     where: { id: rsvpId },
@@ -473,12 +509,22 @@ export async function undoCheckInForUser(actorUserId: string | null, input: unkn
   let outcome: { undone: boolean; walkInRemoved: boolean };
   try {
     // Undoing a walk-in's only check-in also removes its registration (docs/EVENT_GROUPS.md).
-    outcome = await commitUndoCheckInProjectionDetailed({ rsvpId: rsvp.id, actorUserId: ctx.actorUserId, source: options.source ?? "online", day: day?.date ?? null });
+    outcome = await commitUndoCheckInProjectionDetailed({
+      rsvpId: rsvp.id,
+      actorUserId: ctx.actorUserId,
+      ...(ctx.actorApiClientId ? { actorApiClientId: ctx.actorApiClientId } : {}),
+      source: ctx.actorApiClientId ? "api" : (options.source ?? "online"),
+      day: day?.date ?? null,
+    });
   } catch (error) {
     if (error instanceof CheckInSettingsChangedError) return { ok: false, error: CHECK_IN_SETTINGS_CHANGED };
     throw error;
   }
   if (!outcome.undone) return { ok: false, error: day ? `This attendee is not checked in on ${day.label}.` : "This attendee is not currently checked in." };
+  // A user's undo is in the door log (CheckInEvent) as before; an API client's is also in the organisation audit log.
+  if (ctx.actorApiClientId) {
+    await recordAuditEvent({ action: "CHECK_IN_UNDONE", actorApiClientId: ctx.actorApiClientId, organisationId: ctx.event.organisationId, targetType: "RSVP", targetId: rsvp.id, metadata: { eventId: ctx.event.id, ...(day ? { day: day.date } : {}), walkInRemoved: outcome.walkInRemoved } });
+  }
 
   revalidateAfterCheckIn(ctx.orgSlug, {
     eventId: rsvp.eventId,
@@ -1048,6 +1094,19 @@ export async function checkInByRsvpIdForUser(
   input: unknown,
   options: CheckInCoreOptions = {},
 ): Promise<ActionResult<CheckInResultData>> {
+  return forSignedInUser(actorUserId, (actor) => checkInByRsvpIdForActor(actor, input, options));
+}
+
+/**
+ * `checkInByRsvpIdForUser` for any actor. An API client needs checkins:write;
+ * its check-in is recorded with source "api", and its result never carries
+ * the ticket or pass code (`checkInQrToken` is null).
+ */
+export async function checkInByRsvpIdForActor(
+  actor: CoreActor,
+  input: unknown,
+  options: CheckInCoreOptions = {},
+): Promise<ActionResult<CheckInResultData>> {
   const parsed = checkInByRsvpIdSchema.safeParse(input);
 
   if (!parsed.success) {
@@ -1059,8 +1118,8 @@ export async function checkInByRsvpIdForUser(
   }
 
   const { organisationSlug, eventId, rsvpId, force } = parsed.data;
-  const ctx = await requireOrgMemberForEvent(actorUserId, organisationSlug, eventId);
-  if (!ctx.ok) return { ok: false, error: ctx.error };
+  const ctx = await requireCheckInActorForEvent(actor, organisationSlug, eventId);
+  if (!ctx.ok) return actorFailure(ctx);
 
   const rsvp = await prisma.rSVP.findFirst({
     where: { id: rsvpId, eventId: ctx.event.id },
@@ -1092,7 +1151,12 @@ export async function checkInByRsvpIdForUser(
   const resolvedDay = deskCheckInDay(ctx.event, parsed.data.day);
   if (!resolvedDay.ok) return { ok: false, error: resolvedDay.error };
   if (resolvedDay.day && isFutureCheckInDay(ctx.event, resolvedDay.day.date)) return { ok: false, error: FUTURE_CHECK_IN_DAY };
-  return withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), options.source ?? "online"), ctx.event, rsvp.passId);
+  const committed = await withMainEntryNote(await commitDeskCheckIn(ctx, rsvp, resolvedDay.day, Boolean(force), ctx.actorApiClientId ? "api" : (options.source ?? "online")), ctx.event, rsvp.passId);
+  // A user's check-in is in the door log (CheckInEvent) as before; an API client's is also in the organisation audit log.
+  if (ctx.actorApiClientId && committed.ok && committed.data && !committed.data.alreadyCheckedIn) {
+    await recordAuditEvent({ action: "CHECK_IN_RECORDED", actorApiClientId: ctx.actorApiClientId, organisationId: ctx.event.organisationId, targetType: "RSVP", targetId: rsvp.id, metadata: { eventId: ctx.event.id, ...(resolvedDay.day ? { day: resolvedDay.day.date } : {}), forced: Boolean(force) } });
+  }
+  return committed;
 }
 
 const checkInBookingSchema = z

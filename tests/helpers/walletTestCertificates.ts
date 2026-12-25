@@ -24,8 +24,12 @@ function utcTime(date: Date): Buffer {
   return derTlv(0x17, Buffer.from(`${pad(date.getUTCFullYear() % 100)}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`, "ascii"));
 }
 
+/** A minimal DER INTEGER: OpenSSL refuses leading zero bytes (a random serial starts with one 1 time in 256). */
 function positiveInteger(bytes: Buffer): Buffer {
-  return derTlv(0x02, bytes[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+  let start = 0;
+  while (start < bytes.length - 1 && bytes[start] === 0) start += 1;
+  const minimal = bytes.subarray(start);
+  return derTlv(0x02, minimal[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), minimal]) : minimal);
 }
 
 function certificate(input: {

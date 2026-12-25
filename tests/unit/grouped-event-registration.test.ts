@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+// Follow buttons call Server Actions (docs/FOLLOWERS.md); rendering never runs them.
+vi.mock("@/app/actions/followers", () => ({ followOrganisation: vi.fn(), unfollowOrganisation: vi.fn(), announceEventToFollowers: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// The registration confirmation's agenda offer (components/agenda/AgendaKeepOffer.tsx) imports Server Actions.
+vi.mock("@/app/actions/agenda", () => ({ keepLocalAgendaStars: vi.fn() }));
 
 import { RegistrationCard, type GroupEntry } from "@/components/event/RegistrationCard";
 

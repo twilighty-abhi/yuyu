@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.7.0"
+  version: "1.8.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -59,6 +59,13 @@ info:
     the questions marked "Ask at the door" and the places taken; the `POST`
     registers, confirms and checks someone in. Nothing else changes, so
     earlier clients keep working unchanged.
+
+    1.8.0 adds the personal agenda (docs/FEATURES.md, "Personal agenda"):
+    `GET /api/mobile/v1/me/registrations/{rsvpId}/agenda` reads the
+    sessions the caller starred for one of their own registrations, and `PUT`
+    and `DELETE` on `.../agenda/{sessionId}` star and unstar a published
+    session of that registration's event (`PublicEvent.schedule` session
+    ids). New paths only, so earlier clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -266,6 +273,97 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MyTeamResponse" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/registrations/{rsvpId}/agenda:
+    get:
+      tags: [Me]
+      summary: The personal agenda of one of the caller's own registrations
+      description: |
+        The published sessions the caller starred for this registration, at
+        live times (planned times moved by `delayMinutes`), soonest first,
+        each with the other starred sessions it overlaps (`clashesWith`).
+        `open` is false, with no sessions, while the event isn't live
+        (draft, offline, cancelled or website not released) or its
+        organisers haven't turned personal agendas on, for a series date
+        and for a declined registration. Anyone else's RSVP is
+        `NOT_FOUND`.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/registrations/{rsvpId}/agenda/{sessionId}:
+    put:
+      tags: [Me]
+      summary: Star a session in the caller's agenda
+      description: |
+        Adds a published session of the registration's event (a session id
+        from `PublicEvent.schedule`). Idempotent; answers the updated agenda.
+        An unknown or unpublished session, another event's session and
+        anyone else's RSVP are `NOT_FOUND`; an event that isn't live, or
+        whose organisers haven't turned personal agendas on, is `CONFLICT`.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }, { $ref: "#/components/parameters/sessionId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Unstar a session in the caller's agenda
+      description: Idempotent (unstarring a session that isn't starred is fine); answers the updated agenda.
+      parameters: [{ $ref: "#/components/parameters/rsvpId" }, { $ref: "#/components/parameters/sessionId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AgendaResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/following:
+    get:
+      tags: [Me]
+      summary: Organisations the caller follows
+      description: |
+        Confirmed follows of the account (docs/FOLLOWERS.md): its own, and
+        any made with its verified email address. Names and logos only.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowingResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/following/{orgSlug}:
+    put:
+      tags: [Me]
+      summary: Follow an organisation
+      description: |
+        Idempotent. An account with a verified email address follows at
+        once (`following`); otherwise a confirmation link is emailed to the
+        account's address and nothing changes until it is opened
+        (`confirmation_sent`). Following removes an earlier unsubscribe from
+        the organisation's announcements. Rate limited per user.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowResultResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Stop following an organisation
+      description: Idempotent; succeeds when the caller did not follow it.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/public/discover:
@@ -1202,6 +1300,7 @@ components:
     rsvpId: { name: rsvpId, in: path, required: true, schema: { type: string } }
     teamId: { name: teamId, in: path, required: true, schema: { type: string } }
     submissionId: { name: submissionId, in: path, required: true, schema: { type: string } }
+    sessionId: { name: sessionId, in: path, required: true, schema: { type: string } }
 
   responses:
     Error:
@@ -1432,6 +1531,31 @@ components:
           oneOf:
             - { $ref: "#/components/schemas/MyTeam" }
             - { type: "null" }
+
+    AgendaSession:
+      type: object
+      additionalProperties: false
+      description: One starred, published session. Times are live times (delays included).
+      required: [id, slug, title, type, trackName, startDateTime, endDateTime, delayMinutes, speakers, clashesWith]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        title: { type: string }
+        type: { type: string }
+        trackName: { type: string }
+        startDateTime: { type: string, format: date-time }
+        endDateTime: { type: string, format: date-time }
+        delayMinutes: { type: integer, description: Minutes the session runs late; already included in the two times. }
+        speakers: { type: array, items: { type: string } }
+        clashesWith: { type: array, items: { type: string }, description: Ids of the other starred sessions that overlap this one at live times, counting this session's own overrun. }
+
+    Agenda:
+      type: object
+      additionalProperties: false
+      required: [open, sessions]
+      properties:
+        open: { type: boolean, description: False while the event isn't live or its organisers haven't turned personal agendas on; sessions is then empty and nothing can be starred. }
+        sessions: { type: array, items: { $ref: "#/components/schemas/AgendaSession" } }
 
     Registrations:
       type: object
@@ -2201,7 +2325,32 @@ components:
         registrationClosedReason: { type: [string, "null"], description: UI-safe reason when registration is closed. }
         registrationManuallyClosed: { type: boolean }
     RegistrationStateResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/RegistrationState" } } }
+    Following:
+      type: object
+      additionalProperties: false
+      required: [organisations]
+      properties:
+        organisations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [slug, name, logoUrl, followingSince]
+            properties:
+              slug: { type: string }
+              name: { type: string }
+              logoUrl: { type: [string, "null"], format: uri }
+              followingSince: { type: string, format: date-time }
+    FollowResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [following, confirmation_sent] }
+    FollowingResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Following" } } }
+    FollowResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/FollowResult" } } }
     MyTeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/MyTeamResult" } } }
+    AgendaResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Agenda" } } }
     TeamListResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/TeamList" } } }
     TeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/OrganiserTeam" } } }
     JudgeSubmissionListResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/JudgeSubmissionList" } } }

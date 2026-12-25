@@ -284,6 +284,10 @@ batches, including event groups and series dates.
 
 ### 3.3 Follow an organisation · M
 
+**Built** on `feat/org-followers`: see [Followers](FOLLOWERS.md),
+[Features](FEATURES.md#following-organisations) and
+[Decisions](DECISIONS.md) (2026-12-25). The plan below is kept for reference.
+
 **Data.** `OrganisationFollower`: `organisationId`, `userId` (nullable),
 normalised `email`, `confirmedAt`, `source` (org page, event page,
 confirmation), `createdAt`; unique on `(organisationId, email)`.
@@ -335,20 +339,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 4.1 Personal agenda · M
 
-- **Data.** `AgendaItem`: `rsvpId`, `sessionId`, `createdAt`; unique pair,
-  cascades with either.
-- A star on the schedule and session pages. Guests with a registration save to
-  the server (from their ticket page or signed in); other visitors star in
-  `localStorage` and are offered to keep it when they register.
-- **My agenda** on the ticket page and in Account → Registrations, with clash
-  warnings that include live delays, and the sessions in the personal calendar
-  feed (3.2).
-- Organisers see "142 starred" per session in the schedule editor, to pick room
-  sizes.
-- Mobile API: read and change the agenda.
-- Push for changes to starred sessions comes with 5.4.
-
-**Branch** `feat/personal-agenda`.
+**Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions comes with 5.4 (hook: `AgendaItem` rows per session, `loadSessionStarCounts`/`agendaItem.findMany` by `sessionId` in `lib/core/agenda.ts`).
 
 ### 4.2 Session check-in · L
 

@@ -176,6 +176,8 @@ try {
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
     // Share kits (20270201120500_share_kits).
     ...["shareKitsEnabled", "shareKitBackground"].filter((column) => !eventPageColumnNames.has(column)).map((column) => `EventPage.${column}`),
+    // Personal agenda switch (20270207160100_agenda_switch).
+    ...(eventPageColumnNames.has("agendaEnabled") ? [] : ["EventPage.agendaEnabled"]),
     ...["delayMinutes"].filter((column) => !eventSessionColumnNames.has(column)),
     ...["smtpPasswordEncrypted", "googleClientSecretEncrypted", "opsWebhookUrlEncrypted", "opsWebhookEnabled", "opsWebhookIncludeWarnings", "hostingCreditEnabled", "hostingCreditName", "hostingCreditUrl", "hostingCreditDescription", "hostingCreditShowLogo", "emailSendRatePerMinute"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Wallet passes (20270201140000_wallet_passes).
@@ -335,7 +337,7 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
-  // Machine API check-in feed (20270206190500_check_in_recorded_at): the column and its database-side default.
+  // Machine API check-in feed (20270207180500_check_in_recorded_at): the column and its database-side default.
   const checkInRecordedAt = await prisma.$queryRaw`
     SELECT column_default FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'recordedAt'
@@ -360,6 +362,33 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventBadgeDesign_eventId_fkey:ON DELETE CASCADE"]),
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
+  );
+  // Follow an organisation (20270206180100_organisation_followers).
+  const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,
+    prisma.$queryRaw`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'Event' AND column_name IN ('followersNotifiedAt', 'followersNotifiedCount')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('OrganisationFollower_known_source', 'OrganisationFollower_email_key_shape', 'OrganisationFollower_token_hash_shape', 'OrganisationFollower_email_trimmed', 'OrganisationFollower_organisationId_fkey', 'OrganisationFollower_userId_fkey')
+    `,
+    prisma.$queryRaw`
+      SELECT indexname FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname IN ('OrganisationFollower_organisationId_email_key', 'OrganisationFollower_confirmTokenHash_key', 'OrganisationFollower_organisationId_confirmedAt_idx', 'OrganisationFollower_organisationId_emailKey_idx')
+    `,
+  ]);
+  const followerColumnNames = new Set(followerEventColumns.map((row) => row.column_name));
+  const followerConstraintNames = new Set(followerConstraints.map((row) => row.conname));
+  const followerIndexNames = new Set(followerIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(followerTables.length > 0 ? [] : ["OrganisationFollower"]),
+    ...["followersNotifiedAt", "followersNotifiedCount"].filter((column) => !followerColumnNames.has(column)).map((column) => `Event.${column}`),
+    ...["OrganisationFollower_known_source", "OrganisationFollower_email_key_shape", "OrganisationFollower_token_hash_shape", "OrganisationFollower_email_trimmed"].filter((name) => !followerConstraintNames.has(name)),
+    ...(followerConstraints.some((row) => row.conname === "OrganisationFollower_organisationId_fkey" && row.confdeltype === "c") ? [] : ["OrganisationFollower_organisationId_fkey:ON DELETE CASCADE"]),
+    ...(followerConstraints.some((row) => row.conname === "OrganisationFollower_userId_fkey" && row.confdeltype === "c") ? [] : ["OrganisationFollower_userId_fkey:ON DELETE CASCADE"]),
+    ...["OrganisationFollower_organisationId_email_key", "OrganisationFollower_confirmTokenHash_key", "OrganisationFollower_organisationId_confirmedAt_idx", "OrganisationFollower_organisationId_emailKey_idx"].filter((name) => !followerIndexNames.has(name)),
   );
   // Integrations framework (20270206180000_integrations_framework).
   const integrationTableNames = ["IntegrationConnection", "IntegrationSync", "IntegrationSyncRow", "IntegrationQuotaWindow"];
@@ -462,6 +491,22 @@ try {
       .filter(([name, action]) => !badgePrintConstraints.some((row) => row.conname === name && row.confdeltype === action))
       .map(([name, action]) => `${name}:ON DELETE ${action === "c" ? "CASCADE" : "SET NULL"}`),
     ...badgePrintIndexNames.filter((name) => !badgePrintIndexSet.has(name)),
+  );
+  // Personal agenda (20270207160000_personal_agenda): the starred-sessions
+  // table, its session index and both cascading foreign keys.
+  const [agendaTables, agendaConstraints, agendaIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'AgendaItem'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('AgendaItem_pkey', 'AgendaItem_rsvpId_fkey', 'AgendaItem_sessionId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'AgendaItem_sessionId_idx'`,
+  ]);
+  missing.push(
+    ...(agendaTables.length > 0 ? [] : ["AgendaItem"]),
+    ...(agendaConstraints.some((row) => row.conname === "AgendaItem_pkey") ? [] : ["AgendaItem_pkey"]),
+    ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
   );
   // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.

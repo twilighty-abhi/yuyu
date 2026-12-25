@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   emailSoftBounce: vi.fn(),
   emailSuppression: vi.fn(),
   emailDeliveryDay: vi.fn(),
+  follower: vi.fn(),
   sweep: vi.fn(),
 }));
 
@@ -36,6 +37,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   emailSoftBounce: { deleteMany: mocks.emailSoftBounce },
   emailSuppression: { deleteMany: mocks.emailSuppression },
   emailDeliveryDay: { deleteMany: mocks.emailDeliveryDay },
+  organisationFollower: { deleteMany: mocks.follower },
 } }));
 
 import { purgeExpiredOperationalData } from "@/lib/retention";
@@ -46,7 +48,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.walletPass, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.follower]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -73,6 +75,7 @@ describe("operational retention", () => {
       webhookDeliveries: 1,
       walletPasses: 1,
       bounceRecords: 3,
+      unconfirmedFollows: 1,
       orphanUploads: 2,
     });
     // Bounce records (docs/EMAIL_BOUNCES.md): soft bounces after seven days, ended soft-bounce suppressions, daily counts after 90 days.
@@ -94,6 +97,8 @@ describe("operational retention", () => {
     expect(mocks.webhookDelivery).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") }, status: { not: "PROCESSING" } } });
     // Live wallet passes go 30 days after their event ends.
     expect(mocks.walletPass).toHaveBeenCalledWith({ where: { endsAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
+    // Follow requests nobody confirmed go once their link expires; confirmed follows are never touched.
+    expect(mocks.follower).toHaveBeenCalledWith({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } });
   });
 
   it("never fails the retention pass when the upload sweep fails", async () => {

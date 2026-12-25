@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "data": {
+    "open": true,
+    "sessions": [
+      {
+        "id": "clsession00000000000000001",
+        "slug": "opening-keynote",
+        "title": "Opening keynote",
+        "type": "Keynote",
+        "trackName": "Main hall",
+        "startDateTime": "2030-05-04T09:00:00.000Z",
+        "endDateTime": "2030-05-04T09:45:00.000Z",
+        "delayMinutes": 0,
+        "speakers": ["Ada L."],
+        "clashesWith": []
+      },
+      {
+        "id": "clsession00000000000000002",
+        "slug": "soldering-for-beginners",
+        "title": "Soldering for beginners",
+        "type": "Workshop",
+        "trackName": "Workshop room",
+        "startDateTime": "2030-05-04T10:15:00.000Z",
+        "endDateTime": "2030-05-04T11:15:00.000Z",
+        "delayMinutes": 15,
+        "speakers": [],
+        "clashesWith": ["clsession00000000000000003"]
+      },
+      {
+        "id": "clsession00000000000000003",
+        "slug": "robots-panel",
+        "title": "Building robots together",
+        "type": "Panel",
+        "trackName": "Main hall",
+        "startDateTime": "2030-05-04T11:00:00.000Z",
+        "endDateTime": "2030-05-04T11:45:00.000Z",
+        "delayMinutes": 0,
+        "speakers": ["Grace H.", "Alan T."],
+        "clashesWith": ["clsession00000000000000002"]
+      }
+    ]
+  }
+}

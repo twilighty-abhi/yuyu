@@ -40,6 +40,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
+  // Follow an organisation (docs/FOLLOWERS.md): the organiser emailed followers about this event.
+  { key: "followersTold", label: "Followers told about the event", group: "Organising", where: { followersNotifiedAt: { not: null } } },
   // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
   { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
   // Structured data (lib/structuredData.ts) is on every page search engines may
@@ -47,6 +49,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
+  // Personal agendas (docs/FEATURES.md): the organiser turned them on for the event (off by default).
+  { key: "personalAgenda", label: "Personal agendas", group: "On the day", where: { page: { is: { agendaEnabled: true } } } },
   // Call for speakers (docs/SPEAKER_CALL.md): a call that has been opened at least once (a draft alone doesn't count).
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
@@ -145,7 +149,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
   const peopleReads = { scopes: { some: { scope: { in: API_PEOPLE_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -173,6 +177,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
     prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
     prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
+    // Followers (docs/FOLLOWERS.md): organisations with a confirmed follower, and follows confirmed lately. Counts only.
+    prisma.organisationFollower.groupBy({ by: ["organisationId"], where: { confirmedAt: { not: null } } }).then((rows) => rows.length),
+    prisma.organisationFollower.count({ where: { confirmedAt: { gte: recentSince } } }),
   ]);
   // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
   // email hard-bounced in the period, and how many bounces. Daily counts only.
@@ -193,6 +200,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
+    { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([

@@ -53,6 +53,8 @@ export type AccountExportSource = {
     attendanceCheck?: { sentAt: Date; response: AttendanceResponse | null; respondedAt: Date | null; note: string | null } | null;
     /** Per-day check-in events (docs/DAILY_CHECK_IN.md): each day the user was checked in. */
     dayCheckIns?: Array<{ day: Date; checkedInAt: Date }>;
+    /** Personal agenda (docs/FEATURES.md, "Personal agenda"): the sessions starred for this registration. Optional for older callers. */
+    agendaItems?: Array<{ createdAt: Date; session: { title: string; startDateTime: Date } }>;
   }>;
   feedback: Array<{
     submittedAt: Date;
@@ -90,6 +92,18 @@ export type AccountExportSource = {
     createdAt: Date;
     event: { title: string; organisation: { name: string } } | null;
     series: { title: string; organisation: { name: string } } | null;
+  }>;
+  /**
+   * Organisations the account follows or asked to follow (docs/FOLLOWERS.md):
+   * its own rows and those made with its verified address. Optional so older
+   * callers keep working. The confirmation token is never exported.
+   */
+  organisationFollows?: Array<{
+    email: string;
+    source: string;
+    createdAt: Date;
+    confirmedAt: Date | null;
+    organisation: { name: string };
   }>;
   /**
    * Email opt-outs recorded for the account's verified address
@@ -199,6 +213,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         registeredAt: rsvp.createdAt.toISOString(),
         checkedInAt: iso(rsvp.checkedInAt),
         ...(rsvp.dayCheckIns?.length ? { dayCheckIns: rsvp.dayCheckIns.map((row) => ({ day: row.day.toISOString().slice(0, 10), checkedInAt: row.checkedInAt.toISOString() })) } : {}),
+        ...(rsvp.agendaItems?.length ? { starredSessions: rsvp.agendaItems.map((item) => ({ session: item.session.title, startsAt: item.session.startDateTime.toISOString(), starredAt: item.createdAt.toISOString() })) } : {}),
         team: rsvp.team?.name ?? null,
         teamRole: rsvp.team ? (rsvp.id != null && rsvp.team.leaderRsvpId === rsvp.id ? "leader" : "member") : null,
         answers: rsvp.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
@@ -279,6 +294,15 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         addedAt: collaboration.createdAt.toISOString(),
       }];
     }),
+    // Organisations followed (docs/FOLLOWERS.md); `confirmedAt` is null while
+    // the confirmation email is unanswered.
+    organisationFollows: cap(source.organisationFollows ?? []).map((follow) => ({
+      organisation: follow.organisation.name,
+      email: follow.email,
+      source: follow.source,
+      requestedAt: follow.createdAt.toISOString(),
+      confirmedAt: iso(follow.confirmedAt),
+    })),
     // Which emails this address stopped: "event_messages" for an event (or
     // every event when `event` is null) and "org_announcements".
     emailPreferences: cap(source.emailPreferences ?? []).map((preference) => ({
@@ -321,6 +345,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       speakerProposals: (source.speakerProposals?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailSuppressions: (source.emailSuppressions?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      organisationFollows: (source.organisationFollows?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }

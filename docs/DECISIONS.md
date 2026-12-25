@@ -65,14 +65,79 @@ accident:
 - **Migration names.** The build plan reserved `20270204120000`, and the branch
   first used `20270205150500` and `20270205150510`, but CI requires a new
   migration to sort after every migration already on the base branch, and
-  `20270205153140_wallet_pass_updates` and then
-  `20270206180000_integrations_framework` landed first, so they are
-  `20270206190500_check_in_recorded_at` and
-  `20270206190510_check_in_recorded_at_index`.
+  `20270205153140_wallet_pass_updates`,
+  `20270206180000_integrations_framework` and then
+  `20270207160100_agenda_switch` landed first, so they are
+  `20270207180500_check_in_recorded_at` and
+  `20270207180510_check_in_recorded_at_index`.
 
 Revisit the settling time only together with the transaction timeouts in
 `lib/transactionBusy.ts`: it must stay well above the longest transaction that
 writes a check-in.
+
+## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
+
+Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
+
+- **An agenda belongs to a registration (`AgendaItem.rsvpId`), not to an account** (the roadmap's data shape). Guests without an account get one through their ticket, a cancelled registration takes its stars with it (cascade), and anonymising a registration deletes them (roadmap open question on past registrations: recommended option accepted by the owner). A signed-in person with several registrations for one event uses their own earliest one; children's registrations (no account) hold stars only through their own ticket.
+- **A ticket link may change its own registration's agenda, even an account's** (safest generic reading of "save to the server from their ticket page"). Cancelling and team changes need the owning account signed in because they are destructive; an agenda is a list of published sessions, and the ticket link already shows the ticket and QR itself, so it grants nothing more here. The ticket token is never returned, logged or audited by the agenda, and is never put in a URL by it.
+- **The programme pages use a ticket only if this browser already saved it** (`yuyu:rsvp:<org>:e:<event>`, written when an account registers in that browser). The ticket page does not save a guest's ticket to the browser, so opening a ticket on a shared computer leaves nothing behind. A guest's stars made before registering stay in the browser and are offered back on the ticket page, then cleared there.
+- **Off by default; organisers turn agendas on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change", as share kits do; the default was not one of the owner-settled open questions, so the owner may revisit it). Stars on the public programme and session pages and **My agenda** on the ticket would otherwise appear on every live event with a published programme without organiser action. `EventPage.agendaEnabled` defaults to false, existing events included; **Offer personal agendas** on the dashboard **Programme schedule** page turns it on and needs **Publish and schedule**, like the rest of that page. Turning it off hides stars, agendas, feed entries and the mobile agenda and refuses new stars, but keeps existing stars, so turning it on again restores guests' lists. Organiser counts keep showing on the schedule page either way (organisers only).
+- **Stars need the published programme of a live event.** Only published sessions of the registration's own event can be starred, and only while the event is published with its website released (the programme page's public rule) and agendas are turned on; declined registrations have no agenda. Unstarring always works. An unpublished session keeps its row (so stars return if it is republished) but is hidden from every agenda, feed and count shown to guests.
+- **Clashes use live times, including a session's own overrun.** Two starred sessions clash when they overlap after live delays (`lib/eventProgram.ts`, published sessions only, as on the programme page); sessions that only touch don't clash. A session's live delay (`delayMinutes`, "it overran") moves the sessions after it in its track but not its own shown end, so the agenda adds it to that session's end for clash checks only: a keynote marked 30 minutes over clashes with a starred talk in another track that starts at its planned end. The shown end stays the programme page's end, with a **Running N min over** chip, so the agenda and the programme never disagree about times.
+- **Organisers see counts only** (roadmap open question 2's principle applied to agendas: counts, never the list). The schedule editor shows **N starred** per session to anyone who can open it; declined registrations don't count. No new permission is needed (roadmap rule 9 applies to new grants only).
+- **Starring is not audited.** It is a personal bookmark with no effect on anyone else; auditing every star would flood the audit log. Changes are rate limited instead: `agenda`, 120 a minute per signed-in person or per ticket (keyed by a hash of the token), and for ticket holders also `agendaIp`, 3,000 a minute per client address. The address bucket is venue-sized because hundreds of guests on one venue network share a NAT address in the opening hour; ticket tokens are far too long to guess, so a tight address limit would protect nothing and would only make stars revert for guests.
+- **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
+- **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
+- **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
+## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
+
+Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
+
+- **The organiser chooses at publish** whether to email followers (owner
+  decision: open question 1, recommended option accepted by the owner). The
+  publish dialog's tick box starts unticked, the Emails tab offers the same
+  announcement later, and each event can be announced once. Nothing sends
+  automatically when an event goes live.
+- **Organisers see the follower count only, never addresses** (owner
+  decision: open question 2, recommended option accepted by the owner). No
+  screen, export, API or webhook returns follower addresses.
+- **Unsubscribing from an organisation's announcements ends the follow**, and
+  following again removes that opt-out. Keeping a follower who opted out would
+  make the count include people who will never be emailed; keeping an opt-out
+  after someone asks to follow would make the follow silently useless. The
+  follow row stores an HMAC email key so the unsubscribe token, which knows
+  only the key, can find it.
+- **An unverified account follows by email confirmation, untied to the
+  account.** Tying it to the account before the address is proved would let
+  an account claim, see or remove someone else's follow.
+- **Which events notify**: live, released, listed (Everyone, or approval with
+  listing on) and not ended; invite-only, unlisted approval and hidden-link
+  events never notify. The plan's "approval-only unlisted" is read as
+  unlisted approval events; a listed approval event is public on the
+  organisation page and Discover, so it may notify.
+- **The publish dialog is on the Overview's Publish button**, the only
+  publish dialog Yuyu has. Publishing from the event form has no dialog, so
+  the Emails tab carries the same announcement.
+- **New permission `followers.email`** (owners and admins, grantable), rather
+  than reusing `guests.email`: followers are not an event's guests, and a
+  custom role may want one without the other. Follower counts sit under
+  `analytics.view`.
+- **No row means not following; no history is kept.** Growth is counted from
+  current followers by the month they confirmed, so people who stopped are
+  not counted. A follow-history table would hold personal data for little
+  gain.
+- **No preferences page link to re-follow.** The part 2 preferences page may
+  resubscribe an address to announcements; without a follow there is nothing
+  to send, so the person follows again from the organisation page.
+- **Migration name.** The build plan reserved `20270202140000`, and the
+  branch first used `20270205020100_organisation_followers`, but CI requires a
+  new migration to sort after every migration already on the base branch
+  (`scripts/check-migration-order.mjs`), and
+  `20270205153140_wallet_pass_updates` and then
+  `20270206180000_integrations_framework` landed first, so it is
+  `20270206180100_organisation_followers`.
 
 ## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
 

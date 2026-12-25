@@ -316,8 +316,8 @@ The machine API reads with personal data (`registrations:read`,
 `participants:contact:read`, `participants:answers:read`, `checkins:read`)
 behave the same way: an older image grants nothing for them and drops them
 when a client's scopes are saved there. Their schema changes,
-`20270206190500_check_in_recorded_at` and
-`20270206190510_check_in_recorded_at_index`, are below.
+`20270207180500_check_in_recorded_at` and
+`20270207180510_check_in_recorded_at_index`, are below.
 
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
@@ -1120,6 +1120,48 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270207160100_agenda_switch`
+
+- **What it adds.** The organiser's personal agenda switch
+  ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
+  NOT NULL DEFAULT false`. Agendas are off on every existing event until an
+  organiser turns them on. No enum values, no backfill, no existing row
+  change.
+- **Locks.** `ADD COLUMN` with a constant default is catalogue-only (no
+  rewrite, no scan) but takes ACCESS EXCLUSIVE on `EventPage` until the file
+  commits; the wait is sub-second.
+- **Mixed releases.** The previous release never reads the column. While both
+  run, the old release shows no agenda at all (it predates it) and the new one
+  shows agendas only where turned on. An image-only rollback is safe.
+- **Rollback.** To remove it: `ALTER TABLE "EventPage" DROP COLUMN
+  "agendaEnabled";` (organisers' choices are lost; guests' stars stay in
+  `AgendaItem`).
+- **Check.** `npm run db:verify` reports the column.
+
+### `20270207160000_personal_agenda`
+
+- **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
+  the `AgendaItem` table (one row per starred session: registration id,
+  session id, creation time; primary key `(rsvpId, sessionId)`, an index on
+  `sessionId`, and foreign keys `ON DELETE CASCADE` to `RSVP` and
+  `EventSession`). No enum values, no backfill, no change to an existing
+  column, row or outbox kind.
+- **Locks.** `CREATE TABLE` and its index touch no existing table. Each
+  foreign key takes SHARE ROW EXCLUSIVE on `RSVP` and on `EventSession` while
+  it validates the new, empty table, held until the file commits: reads
+  continue, registrations, check-ins and programme edits wait a sub-second
+  moment. Run it outside doors-open hours, like every migration that touches
+  `RSVP`.
+- **Mixed releases.** The previous release never reads the table; while both
+  run, stars made on the new release are simply not shown by the old one, and
+  deleting a registration or a session on either release still cascades. An
+  image-only rollback is safe.
+- **Rollback.** To remove it: `DROP TABLE "AgendaItem";` (every guest's
+  starred sessions are lost; subscribed calendars drop the session entries at
+  their next refresh).
+- **Check.** `npm run db:verify` reports the table, its primary key, the
+  session index and both cascading foreign keys.
+
 ### `20270204150000_standalone_walk_ins`
 
 - **What it adds.** On-the-spot registration
@@ -1294,6 +1336,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   roll-forward. Recorded opt-outs are never lost by a rollback. The previous
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
+
+### `20270206180100_organisation_followers`
+
+- **What it adds.** Follow an organisation ([Followers](FOLLOWERS.md)): the
+  table `OrganisationFollower` (organisation, optional account, normalised
+  address, HMAC email key, confirmation time, source, confirmation token
+  digest and expiry) with CHECKs `OrganisationFollower_known_source`,
+  `_email_key_shape`, `_token_hash_shape` and `_email_trimmed`, unique indexes
+  on `(organisationId, email)` and `confirmTokenHash`, four plain indexes, and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `User`; and the
+  nullable columns `Event.followersNotifiedAt` and
+  `Event.followersNotifiedCount` (no default). No enum values (the source is
+  text), no backfill. Two new outbox kinds, `follower-confirm` and
+  `follower-new-event`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `User` for the catalogue change only.
+  The two `Event` columns are nullable without a default, so PostgreSQL adds
+  them without rewriting `Event`; the ACCESS EXCLUSIVE lock lasts only for
+  the catalogue change.
+- **Configuration.** None. Follower email keys derive from
+  `MFA_ENCRYPTION_KEY` like email preferences; rotating it means an
+  unsubscribe no longer finds the follow to end (the opt-out itself still
+  stops the emails at delivery).
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table and columns. A previous-release worker
+  fails any `follower-confirm` or `follower-new-event` row it claims; this
+  release requeues them once after the roll-forward. To remove the feature's
+  data entirely (not needed for a rollback): `DROP TABLE "OrganisationFollower";`
+  and `ALTER TABLE "Event" DROP COLUMN "followersNotifiedAt", DROP COLUMN "followersNotifiedCount";`.
+- **Before deploying.** The new `/follow/confirm/{token}` route takes over
+  only `/follow/confirm/…`: an organisation whose slug is exactly `follow`
+  keeps its home page and event pages, and loses only the sub-pages of an
+  event whose slug is `confirm`. New slugs can't be `follow` any more; check
+  existing data first:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'follow';
+  ```
 
 ### `20270205020000_speaker_call`
 
@@ -1649,7 +1729,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
-### `20270206190500_check_in_recorded_at`
+### `20270207180500_check_in_recorded_at`
 
 - **What it adds.** The machine API check-in feed ([API](API.md),
   `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
@@ -1667,7 +1747,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   the column for good (only together with the release that added it):
   `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
 
-### `20270206190510_check_in_recorded_at_index`
+### `20270207180510_check_in_recorded_at_index`
 
 - **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
   `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each

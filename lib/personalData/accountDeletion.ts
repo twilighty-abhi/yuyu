@@ -8,20 +8,22 @@ import type { DeleteForUserHandler } from "@/lib/personalData/types";
  * they are keyed by the account's email or carry the user id inside a text
  * column. Rows linked by a foreign key go with the `User` row (cascade) or
  * keep their row with the link cleared (set null); the registry says which.
- * Used by account deletion (roadmap 2.2) through lib/personalData/run.ts;
- * nothing calls them from a user action yet.
+ * Used by account deletion (roadmap 2.2, lib/core/accountDeletion.ts)
+ * through lib/personalData/run.ts.
  */
 
 const emailMatch = (email: string) => ({ equals: email, mode: "insensitive" as const });
 
 /**
  * Pending second-factor setups (`mfa:<userId>`), email verification links
- * (`email-verification:<userId>`) and password reset links (`reset:<email>`).
- * The anonymous one-minute MFA replay markers are keyed by a digest, not by
- * the person, and expire on their own.
+ * (`email-verification:<userId>`), email change links (`email-change:<userId>`),
+ * the "Keep my account" link of a pending deletion (`keep-account:<userId>`)
+ * and password reset links (`reset:<email>`). The anonymous one-minute MFA
+ * replay markers are keyed by a digest, not by the person, and expire on
+ * their own.
  */
 export const deleteVerificationTokens: DeleteForUserHandler = async (client, { userId, email }) => {
-  const identifiers = [`mfa:${userId}`, `email-verification:${userId}`, ...(email ? [`reset:${email}`, `reset:${email.toLowerCase()}`] : [])];
+  const identifiers = [`mfa:${userId}`, `email-verification:${userId}`, `email-change:${userId}`, `keep-account:${userId}`, ...(email ? [`reset:${email}`, `reset:${email.toLowerCase()}`] : [])];
   return (await client.verificationToken.deleteMany({ where: { identifier: { in: [...new Set(identifiers)] } } })).count;
 };
 

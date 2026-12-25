@@ -221,6 +221,13 @@ model User {
   mfaFailedAttempts  Int       @default(0)
   /// Time of the latest counted attempt; the delay before the next one runs from here.
   mfaLastFailedAt    DateTime?
+  /// Self-service account deletion (docs/ACCOUNT_DELETION.md): when it was asked for and when the
+  /// scheduler deletes the account, after the grace period. Both null unless a deletion is pending.
+  deleteRequestedAt  DateTime?
+  deleteScheduledAt  DateTime?
+  /// A new address waiting to be confirmed from the emailed link (lowercase); not the sign-in
+  /// address until then.
+  pendingEmail       String?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]
@@ -248,6 +255,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+
+  @@index([deleteScheduledAt])
 }
 
 model Account {

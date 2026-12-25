@@ -78,7 +78,7 @@ export const personalDataRegistry = {
   User: {
     personal: true,
     about: "The account holder.",
-    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt"],
+    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt", "pendingEmail", "deleteRequestedAt", "deleteScheduledAt"],
     exportForUser: {
       section: "user",
       // The runner loads the profile first (lib/personalData/run.ts); this hands it on.
@@ -127,7 +127,7 @@ export const personalDataRegistry = {
   },
   VerificationToken: {
     personal: true,
-    about: "Pending two-step setup, email verification and password reset links.",
+    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links.",
     fields: ["identifier", "token"],
     exportForUser: { excluded: "Short-lived secrets." },
     deleteForUser: { action: "delete", run: deleteVerificationTokens, note: "Keyed by user id or email in `identifier`, not by a foreign key." },
@@ -350,7 +350,7 @@ export const personalDataRegistry = {
     about: "A judge's score.",
     fields: ["judgeUserId", "score"],
     exportForUser: { excluded: "The organisation's judging records." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account today. Roadmap 2.2 plans to keep scores shown as \"Removed account\", which needs a schema change." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account. Results only count reviews by someone who can still judge the event, so a deleted judge's scores never counted (docs/DECISIONS.md, 2026-12-25)." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },
@@ -359,7 +359,7 @@ export const personalDataRegistry = {
     about: "A judge's review and organiser-only comment.",
     fields: ["judgeUserId", "comment"],
     exportForUser: { excluded: "The organisation's judging records." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account today (see JudgeScore)." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account (see JudgeScore)." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },

@@ -10,6 +10,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { prisma } from "@/lib/db";
 import { defaultIdCardPrintSettings, normalizeIdCardPrintSettings, type IdCardPrintSettings } from "@/lib/idCardPrint";
 import { BADGE_DESIGN_CONFLICT_MESSAGE, loadSharedBadgeDesign, saveBadgeDesignForUser } from "@/lib/core/badgeDesigns";
+import { BADGE_DESIGN_MAX_BYTES, badgeDesignStoredBytes } from "@/lib/badgeDesignSchema";
 
 /*
  * Shared badge designs (docs/FEATURES.md, "Badge printing"): who may save,
@@ -119,6 +120,10 @@ describe.sequential("shared badge designs", () => {
       .toEqual({ ok: false, error: "Check the badge design and try again." });
     expect(await saveBadgeDesignForUser(ids.owner, { organisationSlug: orgASlug, eventId: ids.eventA, design: design(), expectedVersion: 0, organisationId: ids.orgA }))
       .toEqual({ ok: false, error: "Check the badge design and try again." });
+    // Control characters would outgrow the database's size check as JSON escapes: refused cleanly instead.
+    const keys = Array.from({ length: 16 }, (_, index) => `${"\u0001".repeat(158)}${String(index).padStart(2, "0")}`);
+    expect(await save(ids.owner, { heading: "\u001f".repeat(120), printFieldKeys: keys, printFieldLabels: Object.fromEntries(keys.map((key) => [key, "\u0002".repeat(60)])) }, 0))
+      .toEqual({ ok: false, error: "Check the badge design and try again." });
     limits.limited = true;
     try {
       expect(await save(ids.owner, {}, 0)).toEqual({ ok: false, error: "Too many badge design saves. Try again shortly." });
@@ -191,6 +196,12 @@ describe.sequential("shared badge designs", () => {
     await expect(prisma.$executeRaw`UPDATE "EventBadgeDesign" SET "version" = 0 WHERE "id" = ${row.id}`).rejects.toThrow();
     await expect(prisma.$executeRaw`UPDATE "EventBadgeDesign" SET "design" = '[]'::jsonb WHERE "id" = ${row.id}`).rejects.toThrow();
     await expect(prisma.$executeRaw`UPDATE "EventBadgeDesign" SET "design" = jsonb_build_object('x', repeat('a', 40000)) WHERE "id" = ${row.id}`).rejects.toThrow();
+    // The application's byte estimate never falls below what the CHECK measures.
+    const keys = Array.from({ length: 16 }, (_, index) => `${"\u20ac\"\\".repeat(52)}${String(index).padStart(4, "0")}`);
+    const largest = design({ heading: "\u20ac".repeat(120), printFieldKeys: keys, printFieldLabels: Object.fromEntries(keys.map((key) => [key, "\u20ac".repeat(60)])) });
+    const [measured] = await prisma.$queryRaw<Array<{ bytes: number }>>`SELECT octet_length(${JSON.stringify(largest)}::jsonb::text)::int AS "bytes"`;
+    expect(badgeDesignStoredBytes(largest)).toBeGreaterThanOrEqual(measured.bytes);
+    expect(badgeDesignStoredBytes(largest)).toBeLessThanOrEqual(BADGE_DESIGN_MAX_BYTES);
   });
 
   it("normalises a stored design again when a desk loads it", async () => {

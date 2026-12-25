@@ -6,7 +6,7 @@ import { canAccessEvent, canViewEventDashboard } from "@/lib/eventAccess";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
 import { normalizeIdCardPrintSettings } from "@/lib/idCardPrint";
-import { saveBadgeDesignSchema } from "@/lib/badgeDesignSchema";
+import { BADGE_DESIGN_MAX_BYTES, badgeDesignStoredBytes, saveBadgeDesignSchema } from "@/lib/badgeDesignSchema";
 import type { SaveBadgeDesignResult, SharedBadgeDesign } from "@/lib/badgeDesign";
 
 /*
@@ -72,6 +72,8 @@ export async function saveBadgeDesignForUser(actorUserId: string | null, input: 
   }
 
   const settings = normalizeIdCardPrintSettings(parsed.data.design, event.title, organisation.name);
+  // Refuse here what the database's size check would refuse later as a server error.
+  if (badgeDesignStoredBytes(settings) > BADGE_DESIGN_MAX_BYTES) return fail("Check the badge design and try again.");
   const design = settings as unknown as Prisma.InputJsonObject;
   const expected = parsed.data.expectedVersion;
 

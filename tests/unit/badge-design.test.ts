@@ -4,13 +4,14 @@ import {
   deskDesignStatus,
   metaAfterEdit,
   newestSharedDesign,
+  parseStoredSharedDesign,
   parseSyncMeta,
   resolveDeskDesign,
   sameBadgeDesign,
   shouldOfferSharedSave,
   type SharedBadgeDesign,
 } from "@/lib/badgeDesign";
-import { badgeDesignSettingsSchema, saveBadgeDesignSchema } from "@/lib/badgeDesignSchema";
+import { BADGE_DESIGN_MAX_BYTES, badgeDesignSettingsSchema, badgeDesignStoredBytes, saveBadgeDesignSchema } from "@/lib/badgeDesignSchema";
 
 const defaults = defaultIdCardPrintSettings("Open House", "Example Org");
 const custom = normalizeIdCardPrintSettings({ ...defaults, heading: "Welcome", template: "bold" }, "Open House", "Example Org");
@@ -50,11 +51,62 @@ describe("badge design schema", () => {
       { ...defaults, elementTextSizes: { ...defaults.elementTextSizes, name: 49 } },
       { ...defaults, elementBold: { ...defaults.elementBold, name: "yes" } },
       { ...defaults, heading: "Null\u0000byte" },
+      { ...defaults, heading: "Unit\u001fseparator" },
+      { ...defaults, badgeLabel: "Tab\there" },
+      { ...defaults, footerText: "Delete\u007f" },
+      { ...defaults, printFieldKeys: ["registration:\u0001"] },
+      { ...defaults, printFieldLabels: { "company\u0002": "Company" } },
+      { ...defaults, printFieldLabels: { company: "Two\nlines" } },
     ];
     for (const design of bad) expect(badgeDesignSettingsSchema.safeParse(design).success, JSON.stringify(design).slice(0, 80)).toBe(false);
     const missing: Record<string, unknown> = { ...defaults };
     delete missing.showGrid;
     expect(badgeDesignSettingsSchema.safeParse(missing).success).toBe(false);
+  });
+
+  it("keeps every design it accepts within the database's size check", () => {
+    // Control characters are stored as six-byte escapes, so filling every
+    // string with them would outgrow the check; the schema refuses them.
+    const control = (length: number, seed: number) => `${String.fromCharCode(1 + (seed % 30))}`.repeat(length);
+    const keys = Array.from({ length: 16 }, (_, index) => control(160 - 2, index) + String(index).padStart(2, "0"));
+    const oversized = {
+      ...defaults,
+      heading: control(120, 1),
+      badgeLabel: control(40, 2),
+      footerText: control(80, 3),
+      printFieldKeys: keys,
+      printFieldLabels: Object.fromEntries(keys.map((key, index) => [key, control(60, index)])),
+    };
+    expect(badgeDesignSettingsSchema.safeParse(oversized).success).toBe(false);
+
+    // The largest design the schema allows (three-byte characters everywhere) still fits.
+    const wide = (length: number, index: number) => `${"\u20ac".repeat(length - 2)}${String(index).padStart(2, "0")}`;
+    const wideKeys = Array.from({ length: 16 }, (_, index) => wide(160, index));
+    const largest = {
+      ...defaults,
+      heading: "\u20ac".repeat(120),
+      badgeLabel: "\u20ac".repeat(40),
+      footerText: "\u20ac".repeat(80),
+      printFieldKeys: wideKeys,
+      printFieldLabels: Object.fromEntries(wideKeys.map((key) => [key, "\u20ac".repeat(60)])),
+    };
+    expect(badgeDesignSettingsSchema.safeParse(largest).success).toBe(true);
+    const stored = normalizeIdCardPrintSettings(largest, "Open House", "Example Org");
+    expect(badgeDesignStoredBytes(stored)).toBeLessThanOrEqual(BADGE_DESIGN_MAX_BYTES);
+  });
+
+  it("never under-counts the bytes PostgreSQL stores for a design", () => {
+    // JSONB's text form: one space after every ':' and ',' (PostgreSQL's jsonb_out).
+    const jsonbText = (value: unknown): string => {
+      if (Array.isArray(value)) return `[${value.map(jsonbText).join(", ")}]`;
+      if (value && typeof value === "object") {
+        return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}: ${jsonbText(item)}`).join(", ")}}`;
+      }
+      return JSON.stringify(value);
+    };
+    for (const design of [defaults, custom, { ...custom, printFieldKeys: ["registration:a", "registration:b"], printFieldLabels: { a: "A", b: "B" } }]) {
+      expect(badgeDesignStoredBytes(design)).toBeGreaterThanOrEqual(new TextEncoder().encode(jsonbText(design)).length);
+    }
   });
 
   it("needs the event, the design and the version it replaces, and nothing else", () => {
@@ -135,6 +187,26 @@ describe("which design a desk prints with", () => {
     expect(shouldOfferSharedSave({ ...base, dismissed: true })).toBe(false);
     expect(shouldOfferSharedSave({ ...base, local: null })).toBe(false);
     expect(shouldOfferSharedSave({ ...base, local: defaults })).toBe(false);
+  });
+
+  it("shows a design another tab on this device saved as shared, not as this tab's change", () => {
+    // Tab A saved version 2; tab B's page still carries version 1.
+    const adopted = parseStoredSharedDesign(JSON.stringify(shared(2, other)));
+    expect(adopted).toEqual({ version: 2, settings: other, updatedAt: "2027-02-01T10:00:00.000Z" });
+    const known = newestSharedDesign(shared(1), adopted ? { ...adopted, settings: other } : null);
+    const decision = resolveDeskDesign({ local: other, meta: { version: 2, dirty: false }, shared: known });
+    expect(decision).toMatchObject({ settings: other, persist: false });
+    expect(deskDesignStatus(decision.settings ?? defaults, known)).toBe("shared");
+  });
+
+  it("reads only well-formed stored shared designs", () => {
+    expect(parseStoredSharedDesign(null)).toBeNull();
+    expect(parseStoredSharedDesign("not json")).toBeNull();
+    expect(parseStoredSharedDesign("null")).toBeNull();
+    expect(parseStoredSharedDesign(JSON.stringify({ version: 0, settings: custom, updatedAt: "x" }))).toBeNull();
+    expect(parseStoredSharedDesign(JSON.stringify({ version: 1.5, settings: custom, updatedAt: "x" }))).toBeNull();
+    expect(parseStoredSharedDesign(JSON.stringify({ version: 1, settings: null, updatedAt: "x" }))).toBeNull();
+    expect(parseStoredSharedDesign(JSON.stringify({ version: 1, settings: custom }))).toBeNull();
   });
 
   it("reads only well-formed sync records", () => {

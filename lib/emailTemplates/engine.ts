@@ -304,7 +304,10 @@ export function emailHtmlToText(html: string): string {
     .trim();
 }
 
-/** Subjects are one line, without control characters, at most 240 characters. */
+/** A rendered subject is cut to this many characters. */
+export const RENDERED_SUBJECT_MAX = 240;
+
+/** Subjects are one line, without control characters, at most RENDERED_SUBJECT_MAX characters. */
 export function templateHeaderText(value: string): string {
-  return value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return value.replace(/[\u0000-\u001F\u007F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, RENDERED_SUBJECT_MAX);
 }

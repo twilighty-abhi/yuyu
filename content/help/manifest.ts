@@ -154,6 +154,7 @@ export const helpSections = [
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
+      { slug: "check-in/bulk-badges", title: "Printing badges in bulk", summary: "Print many badges at once on badge stock or A4 and Letter sheets, and reprint by print run." },
     ],
   },
   {

@@ -67,6 +67,54 @@ Choices made here:
 Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
 only with open question 8.
 
+## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
+
+Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
+
+- **The organiser chooses at publish** whether to email followers (owner
+  decision: open question 1, recommended option accepted by the owner). The
+  publish dialog's tick box starts unticked, the Emails tab offers the same
+  announcement later, and each event can be announced once. Nothing sends
+  automatically when an event goes live.
+- **Organisers see the follower count only, never addresses** (owner
+  decision: open question 2, recommended option accepted by the owner). No
+  screen, export, API or webhook returns follower addresses.
+- **Unsubscribing from an organisation's announcements ends the follow**, and
+  following again removes that opt-out. Keeping a follower who opted out would
+  make the count include people who will never be emailed; keeping an opt-out
+  after someone asks to follow would make the follow silently useless. The
+  follow row stores an HMAC email key so the unsubscribe token, which knows
+  only the key, can find it.
+- **An unverified account follows by email confirmation, untied to the
+  account.** Tying it to the account before the address is proved would let
+  an account claim, see or remove someone else's follow.
+- **Which events notify**: live, released, listed (Everyone, or approval with
+  listing on) and not ended; invite-only, unlisted approval and hidden-link
+  events never notify. The plan's "approval-only unlisted" is read as
+  unlisted approval events; a listed approval event is public on the
+  organisation page and Discover, so it may notify.
+- **The publish dialog is on the Overview's Publish button**, the only
+  publish dialog Yuyu has. Publishing from the event form has no dialog, so
+  the Emails tab carries the same announcement.
+- **New permission `followers.email`** (owners and admins, grantable), rather
+  than reusing `guests.email`: followers are not an event's guests, and a
+  custom role may want one without the other. Follower counts sit under
+  `analytics.view`.
+- **No row means not following; no history is kept.** Growth is counted from
+  current followers by the month they confirmed, so people who stopped are
+  not counted. A follow-history table would hold personal data for little
+  gain.
+- **No preferences page link to re-follow.** The part 2 preferences page may
+  resubscribe an address to announcements; without a follow there is nothing
+  to send, so the person follows again from the organisation page.
+- **Migration name.** The build plan reserved `20270202140000`, and the
+  branch first used `20270205020100_organisation_followers`, but CI requires a
+  new migration to sort after every migration already on the base branch
+  (`scripts/check-migration-order.mjs`), and
+  `20270205153140_wallet_pass_updates` and then
+  `20270206180000_integrations_framework` landed first, so it is
+  `20270206180100_organisation_followers`.
+
 ## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
 
 Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the

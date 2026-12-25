@@ -1317,6 +1317,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
+### `20270206180100_organisation_followers`
+
+- **What it adds.** Follow an organisation ([Followers](FOLLOWERS.md)): the
+  table `OrganisationFollower` (organisation, optional account, normalised
+  address, HMAC email key, confirmation time, source, confirmation token
+  digest and expiry) with CHECKs `OrganisationFollower_known_source`,
+  `_email_key_shape`, `_token_hash_shape` and `_email_trimmed`, unique indexes
+  on `(organisationId, email)` and `confirmTokenHash`, four plain indexes, and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `User`; and the
+  nullable columns `Event.followersNotifiedAt` and
+  `Event.followersNotifiedCount` (no default). No enum values (the source is
+  text), no backfill. Two new outbox kinds, `follower-confirm` and
+  `follower-new-event`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `User` for the catalogue change only.
+  The two `Event` columns are nullable without a default, so PostgreSQL adds
+  them without rewriting `Event`; the ACCESS EXCLUSIVE lock lasts only for
+  the catalogue change.
+- **Configuration.** None. Follower email keys derive from
+  `MFA_ENCRYPTION_KEY` like email preferences; rotating it means an
+  unsubscribe no longer finds the follow to end (the opt-out itself still
+  stops the emails at delivery).
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table and columns. A previous-release worker
+  fails any `follower-confirm` or `follower-new-event` row it claims; this
+  release requeues them once after the roll-forward. To remove the feature's
+  data entirely (not needed for a rollback): `DROP TABLE "OrganisationFollower";`
+  and `ALTER TABLE "Event" DROP COLUMN "followersNotifiedAt", DROP COLUMN "followersNotifiedCount";`.
+- **Before deploying.** The new `/follow/confirm/{token}` route takes over
+  only `/follow/confirm/…`: an organisation whose slug is exactly `follow`
+  keeps its home page and event pages, and loses only the sub-pages of an
+  event whose slug is `confirm`. New slugs can't be `follow` any more; check
+  existing data first:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'follow';
+  ```
+
 ### `20270205020000_speaker_call`
 
 - **What it adds.** [Call for speakers](SPEAKER_CALL.md), part 1 (roadmap 4.4):

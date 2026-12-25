@@ -2,7 +2,7 @@
 
 [Documentation index](README.md)
 
-This page contains only work that is not currently implemented. Current behavior belongs in [Features](FEATURES.md).
+This page contains only work that is not currently implemented. Current behavior belongs in [Features](FEATURES.md). The features chosen for 2027 have a phased build plan in [Roadmap 2027](ROADMAP_2027.md).
 
 ## Security and assurance
 

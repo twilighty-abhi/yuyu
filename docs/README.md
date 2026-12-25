@@ -37,6 +37,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Isolated staging deployment](DEPLOYMENT_STAGING.md) | Single-VM Docker Compose staging/test setup behind host Nginx |
 | [Helm chart](../charts/yuyu/README.md) | Kubernetes installation, migration hook, secrets, probes, ingress (including the unbuffered live ticket stream), and replicas |
 | [Future phases](FUTURE_PHASES.md) | Work that is not currently implemented |
+| [Roadmap 2027](ROADMAP_2027.md) | Phased action plan for the next 22 chosen features, with data, rules, branches and open questions |
 
 ## Releases, reviews, and records
 

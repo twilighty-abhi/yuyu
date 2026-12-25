@@ -89,7 +89,7 @@ test("the owner decides privately, then sends every decision at once", async ({ 
   await page.goto(listPath);
   await expect(page.getByText("Ready to send: 1 accepted, 1 not selected.")).toBeVisible();
   await page.getByRole("button", { name: "Send 2 decisions" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Send decisions" }).click();
+  await page.getByRole("alertdialog", { name: "Send 2 decisions?" }).getByRole("button", { name: "Send decisions" }).click();
   await expect(page.getByText("2 decisions sent")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send decisions" })).toBeDisabled();
 

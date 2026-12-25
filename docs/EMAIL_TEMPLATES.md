@@ -30,6 +30,8 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
+| `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
 | `crew-shift-schedule` | `crew-shift-schedule` ([Volunteer shifts](VOLUNTEER_SHIFTS.md), **Send shift schedule**) | `shifts` (the shift list block) |
 | `crew-shift-change` | `crew-shift-change` (a shift saved with **Email the crew on this shift**) | `shift` (the shift details block) |
 

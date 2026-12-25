@@ -407,7 +407,7 @@ export async function sendEventInvitation(params: {
   await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...email, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
-function teamEmailShell(title: string, bodyHtml: string) {
+export function teamEmailShell(title: string, bodyHtml: string) {
   return `
     <!DOCTYPE html>
     <html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
@@ -422,7 +422,7 @@ function teamEmailShell(title: string, bodyHtml: string) {
     </body></html>`;
 }
 
-function teamButton(url: string, label: string) {
+export function teamButton(url: string, label: string) {
   const safeUrl = escapeHtml(url);
   return `<p style="margin:28px 0;"><a href="${safeUrl}" style="background:#18181B; color:#fff; padding:14px 24px; border-radius:999px; text-decoration:none; font-weight:600;">${escapeHtml(label)}</a></p>
           <p style="font-size:13px; color:#666; overflow-wrap:anywhere;">${safeUrl}</p>`;

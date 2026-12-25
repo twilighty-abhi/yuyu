@@ -37,6 +37,7 @@ export const APP_ROUTE_SEGMENTS = [
   "privacy",
   "reset-password",
   "search",
+  "sponsor",
   "styles",
   "submit",
   "super-admin",

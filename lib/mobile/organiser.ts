@@ -60,10 +60,12 @@ export async function resolveEventContext(userId: string, orgSlug: string, event
   const grant = orgPermissions.has("events.manage")
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId }, select: { permissions: true } });
-  // A JUDGE-only grant opens the judging workspace and nothing else: the
+  // A JUDGE-only grant opens the judging workspace and nothing else (and a
+  // MANAGE_SPONSORS-only grant the web sponsor portal): the
   // organiser routes treat it as no access, and the judging routes resolve
   // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md). A grant of
-  // only web-only permissions (MANAGE_VOLUNTEERS) is no access here either.
+  // only web-only permissions (MANAGE_VOLUNTEERS, MANAGE_SPONSORS) is no
+  // access here either.
   if (!access.membership && !(grant && hasMobileOrganiserPermission(grant.permissions))) return null;
   return {
     organisation: access.organisation,

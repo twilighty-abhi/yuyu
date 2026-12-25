@@ -302,7 +302,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
-**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit waits for their email address from 4.5 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
 
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
@@ -427,7 +427,12 @@ and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 5.1 On-the-spot registration · M
 
-Walk-ins exist only inside event groups today. This brings them to standalone
+**Built** on `feat/standalone-walk-ins`: see
+[Features](FEATURES.md#on-the-spot-registration) and
+[Decisions](DECISIONS.md) (2026-12-25). Overrides at the desk stay with
+registration managers, as the owner decided for group walk-ins.
+
+Walk-ins existed only inside event groups. This brings them to standalone
 events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 - `entryMode` and `walkInPlaces` allowed on standalone individual events.
 - **Add walk-in** at the desk: name, optional email, and the questions the
@@ -521,6 +526,12 @@ Builds on crew (`docs/CREW.md`).
 **Branch** `feat/volunteer-shifts`.
 
 ### 6.2 Sponsor portal · XL
+
+**Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
+profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
+and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
+[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)). Staff
+passes, lead capture and the sponsor report remain.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.

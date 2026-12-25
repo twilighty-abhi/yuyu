@@ -174,6 +174,8 @@ describe("eventPageTakesRegistration", () => {
     expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true })).toBe(true);
     expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: false })).toBe(false);
     expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true, walkInOnly: true })).toBe(false);
+    // A walk-in only event outside a group takes nobody online either (docs/FEATURES.md, "On-the-spot registration").
+    expect(eventPageTakesRegistration({ ...open, walkInOnly: true })).toBe(false);
     expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true, registrationClosed: true })).toBe(false);
   });
 });

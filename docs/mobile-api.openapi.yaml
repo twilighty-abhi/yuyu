@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.6.0"
+  version: "1.7.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -51,6 +51,14 @@ info:
     grants no access on its own. Without the header nothing changes, and a
     server before 1.6.0 ignores it, so earlier clients and servers keep
     working unchanged.
+
+    1.7.0 adds Add walk-in for individual events outside an event group
+    (docs/FEATURES.md, "On-the-spot registration"):
+    `GET` and `POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`.
+    The `GET` says whether the event takes walk-ins from this person, with
+    the questions marked "Ask at the door" and the places taken; the `POST`
+    registers, confirms and checks someone in. Nothing else changes, so
+    earlier clients keep working unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -752,6 +760,58 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { description: "`NEEDS_FORCE` (retry with `force: true`), `NOT_REGISTERED` (an event-group pass that isn't registered for this event) or `CONFLICT`.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins:
+    get:
+      tags: [Check-in]
+      summary: "1.7.0: Whether this event takes walk-ins from the caller, and the Add walk-in form"
+      description: |
+        Individual events outside an event group whose entry is "Walk-in only"
+        or "Registration and walk-in" (docs/FEATURES.md, "On-the-spot
+        registration"). `available` is false for every other event (then the
+        lists are empty and the counts null). `questions` are the ones the
+        organiser marked "Ask at the door"; `canOverride` says whether this
+        person may add someone although the event is full (registration
+        managers). Needs `permissions.checkIn`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalkInFormResponse" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Check-in]
+      summary: "1.7.0: Add a walk-in: registered, confirmed and checked in"
+      description: |
+        Places are counted on the server under the event's row lock. A full
+        event answers `409 CAPACITY_FULL` and adds nobody unless
+        `overrideCapacity` is true and the caller manages registrations (the
+        override is audited). An email that already holds a registration for
+        the event answers `409 CONFLICT`: check that person in instead. With
+        an email the person is sent their ticket. The ticket token is never
+        returned. Needs `permissions.checkIn`.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }, { $ref: "#/components/parameters/eventId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                email: { type: string, maxLength: 254, description: "Optional; empty means none." }
+                answers: { type: object, description: "Answers to the questions marked Ask at the door, keyed by question key." }
+                overrideCapacity: { type: boolean, default: false }
+                day: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Per-day check-in only: the event day (YYYY-MM-DD). Omitted means today." }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/WalkInAddedResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: "`CAPACITY_FULL`, or `CONFLICT` (walk-ins are off, the event isn't open, or the email is already registered).", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
         default: { $ref: "#/components/responses/Error" }
 
   /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/undo:
@@ -1710,6 +1770,28 @@ components:
         firstCheckedInAt: { $ref: "#/components/schemas/NullableDateTime", description: "Per-day check-in only: the first entry on any day." }
         notAtMainEntryToday: { const: true, description: "1.2.0, event-group activities only: a main entry of the group runs today and this pass has no check-in there today. A note for staff; never blocks entry." }
 
+    WalkInForm:
+      type: object
+      additionalProperties: false
+      required: [available, questions, placesTaken, capacity, full, canOverride]
+      properties:
+        available: { type: boolean }
+        questions: { type: array, items: { $ref: "#/components/schemas/RegistrationField" } }
+        placesTaken: { type: [integer, "null"] }
+        capacity: { type: [integer, "null"] }
+        full: { type: boolean }
+        canOverride: { type: boolean }
+
+    WalkInAdded:
+      type: object
+      additionalProperties: false
+      required: [result, placesTaken, capacity, emailed]
+      properties:
+        result: { $ref: "#/components/schemas/CheckInResult" }
+        placesTaken: { type: integer }
+        capacity: { type: [integer, "null"] }
+        emailed: { type: boolean, description: The ticket was sent to the email given. }
+
     CheckInPreview:
       unevaluatedProperties: false
       allOf:
@@ -2095,6 +2177,8 @@ components:
     GuestDetailResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/GuestDetail" } } }
     UndoResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Undo" } } }
     CheckInResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInResult" } } }
+    WalkInFormResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/WalkInForm" } } }
+    WalkInAddedResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/WalkInAdded" } } }
     CheckInPreviewResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInPreview" } } }
     LookupResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Lookup" } } }
     CheckInStatsResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/CheckInStats" } } }

@@ -259,7 +259,7 @@ describe("walk-in admission at the desk", () => {
     const foreign = await makePass(otherGroupId, "Gil Foreign");
     expect(await admitWalkInForUser(ownerId, desk(event.id, foreign.scanCode))).toEqual({ ok: false, error: "No matching ticket found." });
     expect(await previewWalkInForUser(ownerId, desk(event.id, foreign.scanCode))).toMatchObject({ ok: false, code: "NOT_REGISTERED" });
-    // A stored mode on an event outside any group does nothing.
+    // An event outside any group never adds anyone by a pass scan (it uses Add walk-in, docs/FEATURES.md).
     const loose = await makeEvent("loose", { groupId: null, entryMode: EventEntryMode.WALK_IN });
     const pass = await makePass(groupId, "Hu Loose");
     expect(await admitWalkInForUser(ownerId, desk(loose.id, pass.scanCode))).toEqual({ ok: false, error: "No matching ticket found." });
@@ -445,7 +445,9 @@ describe("offline roster and settings", () => {
     expect(await setStationWalkInsForUser(staffId, { ...input, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true })).toMatchObject({ ok: false });
     expect(await setStationWalkInsForUser(ownerId, { ...input, stationCanAdmitWalkIns: false, stationCanOverrideCapacity: true })).toMatchObject({ ok: true, data: { stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false } });
 
+    // Outside a group, team events stay registration only (individual ones are covered in standalone-walk-ins.db.test.ts).
     const loose = await makeEvent("settings-loose", { groupId: null, entryMode: EventEntryMode.REGISTRATION_ONLY });
+    await prisma.event.update({ where: { id: loose.id }, data: { registrationMode: "TEAM", teamMaxSize: 4 } });
     expect(await setEntryModeForUser(ownerId, { organisationSlug: orgSlug, eventId: loose.id, entryMode: "WALK_IN" })).toMatchObject({ ok: false });
   });
 

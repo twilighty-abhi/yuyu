@@ -565,7 +565,8 @@ and its rollback note.
   `Event.stationCanAdmitWalkIns` and `Event.stationCanOverrideCapacity`
   (both default `false`), and `RSVP.isWalkIn` (default `false`), with the
   CHECK constraints `Event_walk_in_places_range`,
-  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass`. No existing row
+  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass` (replaced by
+  `RSVP_walk_in_shape` in `20270204150000_standalone_walk_ins`). No existing row
   changes: every event stays registration only and nobody is added by a scan
   until an organiser picks another entry mode.
 - **Locks.** `ALTER TABLE` on `Event` and `RSVP` takes ACCESS EXCLUSIVE on
@@ -1112,6 +1113,52 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270204150000_standalone_walk_ins`
+
+- **What it adds.** On-the-spot registration
+  ([Features](FEATURES.md#on-the-spot-registration)): the
+  `EventDoorRegistration` table (one row per event with a door registration
+  link: key SHA-256 digest with a 64-hex CHECK and a unique index, minutes
+  before the start it opens with a 0–1,440 CHECK, creation times;
+  `ON DELETE CASCADE` to `Event`), `RSVP.registeredAtDoor BOOLEAN NOT NULL
+  DEFAULT false`, and a relaxed walk-in rule: `RSVP_walk_in_needs_pass` (a
+  walk-in is always a pass registration) is dropped and replaced by
+  `RSVP_walk_in_shape` (a pass registration, or an event registration that is
+  not crew and not a child) plus `RSVP_door_registration_shape`
+  (`registeredAtDoor` only on a walk-in without a pass). Both new CHECKs are
+  added `NOT VALID` and deliberately not validated: every existing row
+  satisfies them already, and validating inside the migration's transaction
+  would scan `RSVP` under ACCESS EXCLUSIVE. It also resets the walk-in
+  settings (`entryMode`, `walkInPlaces`, both station switches) of events
+  outside a group that kept them after leaving one; until now they were
+  ignored there, and from this release they would apply. No enum values.
+- **Locks.** The `UPDATE` takes row locks on those few events only. `ADD
+  COLUMN` with a constant default and the CHECK changes take ACCESS
+  EXCLUSIVE on `RSVP` until the file commits, without a rewrite or a scan.
+  The foreign key takes SHARE ROW EXCLUSIVE on `Event` while it validates the
+  new, empty table. All of it is sub-second; run it outside doors-open hours
+  like every migration that touches `RSVP`.
+- **Mixed releases.** The previous release never reads the table or the
+  column and keeps refusing walk-in settings outside a group. Its
+  `effectiveEntryMode` ignores the entry mode of events outside a group, so
+  while both releases run an event with walk-ins on this release looks
+  registration only to the old one (online registration stays open there,
+  and its desks don't offer Add walk-in). Turn walk-ins on outside a group
+  only after every replica runs this release.
+- **Rollback.** An image-only rollback is safe as above. To remove the schema:
+  set walk-ins back to registration only on events outside a group first
+  (`UPDATE "Event" SET "entryMode" = 'REGISTRATION_ONLY', "walkInPlaces" = NULL,
+  "stationCanAdmitWalkIns" = false, "stationCanOverrideCapacity" = false WHERE
+  "eventGroupId" IS NULL;`), then `DROP TABLE "EventDoorRegistration"; ALTER
+  TABLE "RSVP" DROP CONSTRAINT "RSVP_door_registration_shape", DROP
+  CONSTRAINT "RSVP_walk_in_shape", DROP COLUMN "registeredAtDoor";`.
+  Restoring `RSVP_walk_in_needs_pass` (`CHECK (NOT "isWalkIn" OR "passId" IS
+  NOT NULL)`) fails while walk-ins outside a group exist: clear their
+  `isWalkIn` flag first (`UPDATE "RSVP" SET "isWalkIn" = false WHERE
+  "isWalkIn" AND "passId" IS NULL;`; they stay ordinary registrations).
+- **Check.** `npm run db:verify` reports the table, its CHECKs, the unique
+  index, the cascading foreign key, the column and both walk-in CHECKs.
+
 ### `20270204120000_calendar_feeds`
 
 - **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
@@ -1343,3 +1390,64 @@ if they really are invalid. A cleared image simply disappears from its page.
   "auditLogRetentionMonths";` and delete the migration's row from
   `_prisma_migrations`. Removed personal details cannot be restored except
   from a backup.
+### `20270204130200_sponsor_portal`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md), part 1: the
+  `EventPermission` value `MANAGE_SPONSORS`, the enum types
+  `SponsorRevisionStatus` and `SponsorDeliverableStatus`, and the tables
+  `EventSponsorContact` (unique `portalTokenHash` and `(sponsorId, email)`;
+  CHECKs `EventSponsorContact_token_digest_shape` and `_email_lower`),
+  `EventSponsorRevision` (CHECK `EventSponsorRevision_review_shape`; partial
+  unique index `EventSponsorRevision_one_pending`), `EventSponsorDeliverable`
+  and `EventSponsorDeliverableSubmission` (unique `(deliverableId,
+  sponsorId)`; CHECK `EventSponsorDeliverableSubmission_file_shape`), with
+  `ON DELETE CASCADE` keys to `EventSponsor`, `Event` and
+  `EventSponsorDeliverable` and `ON DELETE SET NULL` keys to
+  `EventSponsorContact` and `User`. No existing row changes and no backfill.
+  New outbox kinds `sponsor-portal-invite` and `sponsor-share-kit` (listed
+  for the once-only requeue).
+- **Locks.** The tables are new and empty. Adding their foreign keys takes a
+  brief SHARE ROW EXCLUSIVE lock on `EventSponsor`, `Event`,
+  `EventSponsorContact` and `User` for the catalogue change only, which does
+  not block reads or writes of those rows. `ALTER TYPE "EventPermission" ADD
+  VALUE` takes a brief lock on the type; the value is not used inside the
+  migration, so it runs in the migration transaction on PostgreSQL 12 and
+  later.
+- **Rollback.** The previous release ignores the tables, but its Prisma
+  client cannot read `MANAGE_SPONSORS`: once that grant is saved on any
+  co-organiser or pending invitation, the previous release's dashboards and
+  invitation pages fail for them. Before an image-only rollback, check
+  `SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_SPONSORS' =
+  ANY(permissions);` and the same for `"EventCollaboratorInvite"`. If either
+  is not 0, remove the value (co-organisers keep their other grants; one whose
+  only grant it was loses access):
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_SPONSORS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'MANAGE_SPONSORS'::"EventPermission") WHERE 'MANAGE_SPONSORS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['MANAGE_SPONSORS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'MANAGE_SPONSORS'::"EventPermission") WHERE 'MANAGE_SPONSORS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  Portal links stop working while the previous release runs (it has no
+  `/sponsor` route) and work again after the roll-forward; a queued portal
+  or share kit email the previous worker fails is requeued once by this
+  release. To remove the schema: drop the four tables, then the two enum
+  types (the enum value itself cannot be dropped in place; it is harmless
+  once no row uses it). This deletes contacts, proposed changes,
+  deliverables and the records of sent files; delete the objects under
+  `organisations/*/sponsor-files/` as well.
+- **Before deploying.** The new `/sponsor/{token}` route takes over the
+  path `/sponsor/…`: an organisation whose slug is exactly `sponsor` loses
+  its event pages there (they answer "not found"); its `/sponsor` home page
+  keeps working. New slugs can't be `sponsor` any more, but check existing
+  data first and, if a row comes back, agree a new slug with the
+  organisation's owner and rename it before deploying:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'sponsor';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
+  ```

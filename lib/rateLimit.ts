@@ -76,7 +76,8 @@ export type Bucket =
   | "walletImage"
   | "ogImage"
   | "certificateMail"
-  | "emailUnsubscribe";
+  | "emailUnsubscribe"
+  | "emailPreferences";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -244,6 +245,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.
   emailUnsubscribe: { max: 120, windowMs: 60_000 },
+  // Changes on the preferences page (/email/preferences/:token) and Account →
+  // Email preferences, per client address and per link or account. Counted
+  // in memory when Redis is down, like one-click unsubscribe.
+  emailPreferences: { max: 30, windowMs: 60_000 },
 };
 
 // Local fallback store

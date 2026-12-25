@@ -8,6 +8,8 @@ describe("chromeFor", () => {
     expect(chromeFor("/team/abc")).toBe("site");
     // The attendance confirmation form ("Are you still coming?") sits in the site chrome too.
     expect(chromeFor("/attend/abc")).toBe("site");
+    // The email preferences page from the link in organiser emails.
+    expect(chromeFor("/email/preferences/u1.abc")).toBe("site");
   });
 
   it("leaves organiser-context and app pages to their own layouts", () => {

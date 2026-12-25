@@ -28,6 +28,7 @@ export const APP_ROUTE_SEGMENTS = [
   "dashboard",
   "discover",
   "display",
+  "email",
   "embed",
   "features",
   "help",

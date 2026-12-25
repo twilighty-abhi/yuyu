@@ -171,6 +171,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
 | `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
 | `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | policy: anonymised (rows marked; the next sync overwrites the outside copy) |
+| `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
+| `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
+| `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
 | `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |

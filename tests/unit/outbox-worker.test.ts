@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   failure: vi.fn(),
   webhooks: vi.fn(),
   integrations: vi.fn(),
+  wallet: vi.fn(),
   pooled: vi.fn(),
   rate: vi.fn(),
   retention: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("@/lib/email/sendRate", async (importOriginal) => ({
 }));
 vi.mock("@/lib/webhooks/delivery", () => ({ deliverWebhookBatch: mocks.webhooks }));
 vi.mock("@/lib/integrations/worker", () => ({ runIntegrationSyncBatch: mocks.integrations }));
+vi.mock("@/lib/wallet/updates", () => ({ runWalletUpdates: mocks.wallet }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
 vi.mock("@/lib/retention/job", () => ({ runRetentionPolicies: mocks.retention }));
 vi.mock("@/lib/operationalHeartbeat", () => ({
@@ -50,6 +52,7 @@ describe("outbox scheduler", () => {
     mocks.purge.mockResolvedValue({ verificationTokens: 1 });
     mocks.webhooks.mockResolvedValue({ delivered: 1, failed: 0 });
     mocks.integrations.mockResolvedValue({ synced: 1, failed: 0, written: 3, deleted: 0 });
+    mocks.wallet.mockResolvedValue({ checked: 0, changed: 0, pushed: 0, patched: 0, failed: 0 });
     mocks.retention.mockResolvedValue(null);
   });
 
@@ -106,6 +109,20 @@ describe("outbox scheduler", () => {
     expect(mocks.integrations).toHaveBeenCalledTimes(1);
     release();
     await expect(Promise.all([slow, shared])).resolves.toEqual([{ synced: 1, failed: 0, written: 1, deleted: 0 }, { synced: 1, failed: 0, written: 1, deleted: 0 }]);
+  });
+
+  it("runs wallet pass updates in the same pass without letting them fail it", async () => {
+    mocks.wallet.mockResolvedValue({ checked: 3, changed: 1, pushed: 2, patched: 1, failed: 0 });
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, wallet: { checked: 3, pushed: 2 } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.wallet.mockRejectedValue(new Error("wallet table unavailable"));
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, wallet: { checked: 0, failed: 0 } });
+    errors.mockRestore();
+    expect(mocks.failure).not.toHaveBeenCalled();
+    // The in-process worker gives wallet updates their own timer.
+    mocks.wallet.mockClear();
+    await runOutboxScheduler({ webhooks: false, wallet: false });
+    expect(mocks.wallet).not.toHaveBeenCalled();
   });
 
   it("lets the in-process worker drain email without waiting for webhooks", async () => {

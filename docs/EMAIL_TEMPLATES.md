@@ -4,7 +4,9 @@ Owners and admins can redesign the emails Yuyu sends for their organisation:
 one **layout** (the frame around every email) and the content and subject of
 each organisation email. Anything an organisation does not design keeps
 Yuyu's built-in email. The user guide is the help article
-`organisations/email-templates`.
+`organisations/email-templates`. AI agents drafting templates should use the
+[agent reference](agents/email-templates.md), whose kind and value tables are
+generated from the catalogue and whose examples are checked by a unit test.
 
 ## What can be designed
 
@@ -85,7 +87,8 @@ again before every send:
    (whose `unicode-range` can reveal text) and other at-rules are dropped, and
    so are rules that select on `href` or `src` (attribute selectors with
    background images could reveal a private link character by character).
-3. `sanitize-html` keeps an email-safe allowlist (document, table, text and
+3. `sanitize-html` keeps an email-safe allowlist (`lib/emailTemplates/allowlist.ts`;
+   document, table, text and
    list tags, `img`, `a`, legacy `font`/`center`) with presentational
    attributes. Scripts, forms, frames, embeds, SVG, event handlers, external
    stylesheets, comments (including Outlook conditional comments), `<meta>`

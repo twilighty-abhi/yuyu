@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { ExternalLink, KeyRound, Mail, ShieldCheck, Webhook } from "lucide-react";
+import { ExternalLink, KeyRound, Mail, Plug, ShieldCheck, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { canDeleteOrg, canManageRetention, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
+import { canDeleteOrg, canManageIntegrations, canManageRetention, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
 import { ORG_SETTINGS_PERMISSIONS } from "@/lib/permissionCatalogue";
 import { EditOrgForm } from "@/components/org/EditOrgForm";
 import { CopyOrganisationUrl } from "@/components/org/CopyOrganisationUrl";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import { countWebhookEndpoints } from "@/lib/webhooks/management";
+import { countIntegrations } from "@/lib/integrations/queries";
 import { RetentionPolicyForm } from "@/components/org/RetentionPolicyForm";
 import { HelpLink } from "@/components/help/HelpLink";
 import { loadInstanceRetention } from "@/lib/retention/settings";
@@ -49,6 +50,9 @@ export default async function OrgSettingsPage({ params }: Props) {
   const canDesignEmails = hasOrgPermission(membership, "emailTemplates.manage");
   const canManageRoles = hasOrgPermission(membership, "members.roles");
   const canManagePresets = hasOrgPermission(membership, "events.collaborators");
+  // Integrations copy guests' details outside Yuyu: owners and admins only
+  // (`integrations.manage` is never part of a custom role, docs/INTEGRATIONS.md).
+  const canIntegrate = canManageIntegrations(membership);
   const canDelete = canDeleteOrg(membership);
   // Owner-only, tenant-scoped counts. "Active" means the client is enabled and
   // holds at least one credential that is neither revoked nor expired.
@@ -66,6 +70,7 @@ export default async function OrgSettingsPage({ params }: Props) {
       ])
     : [0, 0];
   const webhooks = canManageWebhooks ? await countWebhookEndpoints(organisation.id) : { total: 0, enabled: 0 };
+  const integrations = canIntegrate ? await countIntegrations(organisation.id) : { connections: 0, syncs: 0 };
   const designedEmails = canDesignEmails ? await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } }) : 0;
   const [activeRoles, presets] = canManageRoles || canManagePresets
     ? await Promise.all([
@@ -189,6 +194,30 @@ export default async function OrgSettingsPage({ params }: Props) {
                 <Link href={`/dashboard/${org.slug}/settings/webhooks`}>
                   <Webhook aria-hidden className="size-4" />
                   Manage webhooks
+                </Link>
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        {canIntegrate ? (
+          <section id="integrations" aria-labelledby="integrations-title" className={cn(sectionCard, "flex flex-col gap-4 md:flex-row md:items-center")}>
+            <div className="min-w-0 flex-1">
+              <h2 id="integrations-title" className="text-h4 text-ink">Integrations</h2>
+              <p className="mt-0.5 text-body-ui text-ink-muted">Keep a Google Sheet or Notion database of an event&apos;s registrations up to date.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Chip tone={integrations.syncs > 0 ? "success" : "neutral"}>
+                {integrations.connections === 0
+                  ? "Nothing connected"
+                  : integrations.syncs === 0
+                    ? `${integrations.connections} connected, no syncs`
+                    : `${integrations.syncs} ${integrations.syncs === 1 ? "sync" : "syncs"}`}
+              </Chip>
+              <Button asChild variant="secondary">
+                <Link href={`/dashboard/${org.slug}/settings/integrations`}>
+                  <Plug aria-hidden className="size-4" />
+                  Manage integrations
                 </Link>
               </Button>
             </div>

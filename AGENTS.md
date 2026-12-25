@@ -254,6 +254,17 @@ field, constraint, or cascade from a component alone.
   emails, answers, or tokens), signing secrets write-only and encrypted, and
   every target SSRF-checked at save and delivery time with the pinned lookup.
   `WEBHOOKS_ALLOW_PRIVATE_TARGETS` is for development and tests only.
+- Integrations (`lib/integrations/*`, `lib/core/integrations.ts`,
+  `docs/INTEGRATIONS.md`) are `integrations.manage` (owner/admin) only. Every
+  column is ticked explicitly and never includes ticket or other bearer links;
+  starting a sync or adding columns needs a recent sign-in and the
+  outside-retention acknowledgement. Provider credentials are write-only,
+  encrypted with the organisation as associated data, and reach an adapter
+  only per call. Adapters plug in through `IntegrationAdapter`, save
+  connections only through `saveIntegrationConnection`, throw
+  `IntegrationProviderError` with safe text, and write values literally.
+  Registration changes reach syncs through `emitWebhookEvent` and
+  `markIntegrationRowsDirtyLater`; mark new edit paths too.
 - Machine API clients are tenant-bound bearer identities, not Auth.js users.
   Require explicit scopes, resolve the tenant solely from the credential, use
   explicit DTOs/selects, and never log or persist a raw credential.

@@ -62,6 +62,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "webhooks.manage": { roles: "OA", grantable: true },
   "api.manage": { roles: "O", grantable: false },
   "emailTemplates.manage": { roles: "OA", grantable: true },
+  "integrations.manage": { roles: "OA", grantable: false },
 };
 
 const ROLE_LETTER: Record<MembershipRole, string> = { OWNER: "O", ADMIN: "A", MEMBER: "M" };

@@ -199,11 +199,12 @@ export const helpSections = [
   {
     id: "developers",
     title: "Connecting other tools",
-    description: "For organisation owners and admins: the machine API and outgoing webhooks.",
+    description: "For organisation owners and admins: the machine API, outgoing webhooks and Google Sheets or Notion sync.",
     access: "org-admin",
     articles: [
       { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
+      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date." },
     ],
   },
   {

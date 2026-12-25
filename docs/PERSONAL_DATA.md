@@ -169,6 +169,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
+| `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
+| `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
+| `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | policy: anonymised (rows marked; the next sync overwrites the outside copy) |
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
@@ -179,6 +182,18 @@ crew flag), so event counts, analytics and history stay correct.
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
 | `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
 | `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
+
+Integrations ([Integrations](INTEGRATIONS.md)) copy registrations to an
+outside service the organisation chose. Yuyu's own rows hold no personal
+values beyond who connected or set it up and the outside row ids. When a
+registration is deleted the next sync deletes its outside row, and when one
+is anonymised the next sync overwrites it; the outside copy is otherwise the
+organisation's responsibility, and the settings screen says so. A
+connection's account label (what the provider calls the account, often an
+address) stays when the member who connected it deletes their Yuyu account:
+the stored sign-in still acts as that outside account, and owners and admins
+need the label to know which access they would disconnect or revoke.
+Disconnecting deletes it with the connection.
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to
@@ -199,7 +214,7 @@ settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address
-is a machine identity, and `RetentionState`, retention policy progress in ids
+is a machine identity, `IntegrationQuotaWindow`, and `RetentionState`, retention policy progress in ids
 and times), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

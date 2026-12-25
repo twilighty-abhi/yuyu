@@ -47,6 +47,7 @@ import { cancelEventCollaboratorInvite } from "@/app/actions/event-collaborators
 import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
 import { revokeApiCredential } from "@/app/actions/api-clients";
+import { requestIntegrationResyncAction } from "@/app/actions/integrations";
 import { updateOrganisationRetentionAction } from "@/app/actions/retention";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
 import { GET as exportAttendeeEmails } from "@/app/api/exports/events/[eventId]/attendee-emails/route";
@@ -178,6 +179,12 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
     ),
   "emailTemplates.manage": async () =>
     decide(await resetEmailTemplate({ organisationSlug: orgSlug, kind: "layout" }), "You do not have permission to change email templates.", "ok"),
+  "integrations.manage": async () =>
+    decide(
+      await requestIntegrationResyncAction({ organisationSlug: orgSlug, syncId: `missing-${suffix}` }),
+      "Only organisation owners and admins can manage integrations.",
+      "Sync not found.",
+    ),
 };
 
 async function user(name: string, role?: MembershipRole, customRoleId?: string) {

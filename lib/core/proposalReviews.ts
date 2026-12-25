@@ -16,6 +16,7 @@ import {
   answerText,
   isSpeakerOnProposal,
   proposalCsvRow,
+  reviewerIsNowSpeaker,
   reviewInputSchema,
   sortProposalsForReview,
   summariseReviews,
@@ -145,7 +146,12 @@ function filteredWhere(ctx: ReviewContext & { call: NonNullable<ReviewContext["c
   if (filters.level) and.push({ level: filters.level });
   if (filters.q) {
     // Speaker names are searchable only by viewers who can see them.
-    and.push(ctx.namesHidden ? { title: { contains: filters.q, mode: "insensitive" } } : { OR: [{ title: { contains: filters.q, mode: "insensitive" } }, { submitterName: { contains: filters.q, mode: "insensitive" } }] });
+    const title: Prisma.SpeakerProposalWhereInput = { title: { contains: filters.q, mode: "insensitive" } };
+    and.push(
+      ctx.namesHidden
+        ? title
+        : { OR: [title, { submitterName: { contains: filters.q, mode: "insensitive" } }, { speakers: { some: { name: { contains: filters.q, mode: "insensitive" } } } }] },
+    );
   }
   if (filters.review === "mine") and.push({ reviews: { some: { reviewerUserId: ctx.userId } } });
   if (filters.review === "todo") and.push(toReviewWhere(ctx));
@@ -206,7 +212,7 @@ export async function listProposalsForReview(ctx: ReviewContext, filters: Review
         submitterEmail: true,
         format: { select: { name: true } },
         speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true } },
-        reviews: { ...(ctx.organiser ? {} : { where: { reviewerUserId: ctx.userId } }), select: { score: true, recommendation: true, reviewerUserId: true } },
+        reviews: { ...(ctx.organiser ? {} : { where: { reviewerUserId: ctx.userId } }), select: { score: true, recommendation: true, reviewerUserId: true, reviewer: { select: { email: true } } } },
       },
     }),
     prisma.speakerCallFormat.findMany({ where: { callId: ctx.call.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true } }),
@@ -215,7 +221,7 @@ export async function listProposalsForReview(ctx: ReviewContext, filters: Review
   const capped = matching.length > REVIEW_LIST_CAP;
   const rows = (capped ? matching.slice(0, REVIEW_LIST_CAP) : matching).map((row) => {
     const mine = row.reviews.find((review) => review.reviewerUserId === ctx.userId) ?? null;
-    const summary = ctx.organiser ? summariseReviews(row.reviews) : null;
+    const summary = ctx.organiser ? summariseReviews(row.reviews.map((review) => ({ ...review, notCounted: reviewerIsNowSpeaker(row, review) }))) : null;
     const isOwn = isSpeakerOnProposal(ctx.viewer, row);
     const view: ReviewListRow = {
       id: row.id,
@@ -270,8 +276,8 @@ export type ReviewProposalDetail = {
   isOwn: boolean;
   canReview: boolean;
   myReview: { score: number; recommendation: ProposalRecommendation | null; comment: string; updatedAt: Date } | null;
-  /** Every review, organisers only. */
-  reviews: Array<{ id: string; reviewerName: string; mine: boolean; score: number; recommendation: ProposalRecommendation | null; comment: string; updatedAt: Date }> | null;
+  /** Every review, organisers only. `notCounted`: its reviewer is now a speaker on the proposal, so it is left out of `summary`. */
+  reviews: Array<{ id: string; reviewerName: string; mine: boolean; score: number; recommendation: ProposalRecommendation | null; comment: string; updatedAt: Date; notCounted: boolean }> | null;
   summary: ReviewSummary | null;
   /** The next proposal the viewer can still review, oldest first. */
   nextToReviewId: string | null;
@@ -314,6 +320,7 @@ export async function loadProposalForReview(ctx: ReviewContext, proposalId: stri
     .map((field) => ({ label: field.label, text: answerText(row.answers.filter((answer) => answer.fieldId === field.id)) }))
     .filter((answer) => answer.text !== "");
   const mine = row.reviews.find((review) => review.reviewerUserId === ctx.userId) ?? null;
+  const reviews = row.reviews.map((review) => ({ ...review, notCounted: reviewerIsNowSpeaker(row, review) }));
   const next = await prisma.speakerProposal.findFirst({
     where: { AND: [visibleWhere(ctx), toReviewWhere(ctx), { id: { not: row.id } }] },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -337,7 +344,7 @@ export async function loadProposalForReview(ctx: ReviewContext, proposalId: stri
     canReview: !isOwn && REVIEWABLE_PROPOSAL_STATUSES.includes(row.status),
     myReview: mine ? { score: mine.score, recommendation: mine.recommendation, comment: mine.comment, updatedAt: mine.updatedAt } : null,
     reviews: ctx.organiser
-      ? row.reviews.map((review) => ({
+      ? reviews.map((review) => ({
           id: review.id,
           reviewerName: review.reviewer.name?.trim() || review.reviewer.email || "A reviewer",
           mine: review.reviewerUserId === ctx.userId,
@@ -345,9 +352,10 @@ export async function loadProposalForReview(ctx: ReviewContext, proposalId: stri
           recommendation: review.recommendation,
           comment: review.comment,
           updatedAt: review.updatedAt,
+          notCounted: review.notCounted,
         }))
       : null,
-    summary: ctx.organiser ? summariseReviews(row.reviews) : null,
+    summary: ctx.organiser ? summariseReviews(reviews) : null,
     nextToReviewId: next?.id ?? null,
   };
 }
@@ -475,12 +483,13 @@ export async function planProposalCsv(ctx: ReviewContext, filters: ReviewListFil
           submittedAt: true,
           abstract: true,
           details: true,
+          userId: true,
           submitterName: true,
           submitterEmail: true,
           format: { select: { name: true, durationMinutes: true } },
           speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true } },
           answers: { select: { fieldId: true, valueText: true, valueBool: true, valueNumber: true, valueDate: true } },
-          reviews: { orderBy: { createdAt: "asc" }, select: { score: true, recommendation: true, comment: true, reviewer: { select: { name: true, email: true } } } },
+          reviews: { orderBy: { createdAt: "asc" }, select: { score: true, recommendation: true, comment: true, reviewerUserId: true, reviewer: { select: { name: true, email: true } } } },
         },
       });
       if (page.length === 0) return;
@@ -496,7 +505,13 @@ export async function planProposalCsv(ctx: ReviewContext, filters: ReviewListFil
           submitterName: row.submitterName,
           submitterEmail: row.submitterEmail,
           coSpeakers: row.speakers,
-          reviews: row.reviews.map((review) => ({ reviewerName: review.reviewer.name?.trim() || review.reviewer.email || "A reviewer", score: review.score, recommendation: review.recommendation, comment: review.comment })),
+          reviews: row.reviews.map((review) => ({
+            reviewerName: review.reviewer.name?.trim() || review.reviewer.email || "A reviewer",
+            score: review.score,
+            recommendation: review.recommendation,
+            comment: review.comment,
+            notCounted: reviewerIsNowSpeaker(row, review),
+          })),
           abstract: row.abstract,
           details: row.details,
           answers: fields.map((field) => answerText(row.answers.filter((answer) => answer.fieldId === field.id))),

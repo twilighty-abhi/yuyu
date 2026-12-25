@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_REVIEW_FILTERS,
+  NOT_COUNTED_NOTE,
   PROPOSAL_CSV_HEADER,
   REVIEW_LIST_CAP,
   REVIEW_SEARCH_MAX,
@@ -11,6 +12,7 @@ import {
   parseReviewListFilters,
   proposalCsvRow,
   reviewInputSchema,
+  reviewerIsNowSpeaker,
   reviewListQuery,
   sortProposalsForReview,
   summariseReviews,
@@ -54,10 +56,24 @@ describe("speaker on a proposal", () => {
   });
 });
 
+describe("reviewer now a speaker", () => {
+  it("matches the reviewer's account and account email against the proposal's speakers", () => {
+    const proposal = { userId: "s1", submitterEmail: "speaker@example.test", speakers: [{ email: "Kim@Example.test" }] };
+    expect(reviewerIsNowSpeaker(proposal, { reviewerUserId: "k1", reviewer: { email: "kim@example.test" } })).toBe(true);
+    expect(reviewerIsNowSpeaker(proposal, { reviewerUserId: "s1", reviewer: { email: null } })).toBe(true);
+    expect(reviewerIsNowSpeaker(proposal, { reviewerUserId: "l1", reviewer: { email: "lee@example.test" } })).toBe(false);
+  });
+
+  it("leaves flagged reviews out of the summary and counts them apart", () => {
+    expect(summariseReviews([{ score: 1, recommendation: "REJECT", notCounted: true }, { score: 4, recommendation: "ACCEPT" }])).toEqual({ count: 1, average: 4, recommendations: { ACCEPT: 1, MAYBE: 0, REJECT: 0 }, notCounted: 1 });
+    expect(summariseReviews([{ score: 1, recommendation: null, notCounted: true }])).toEqual({ count: 0, average: null, recommendations: { ACCEPT: 0, MAYBE: 0, REJECT: 0 }, notCounted: 1 });
+  });
+});
+
 describe("scores", () => {
   it("averages to one decimal place and counts recommendations", () => {
-    expect(summariseReviews([])).toEqual({ count: 0, average: null, recommendations: { ACCEPT: 0, MAYBE: 0, REJECT: 0 } });
-    expect(summariseReviews([{ score: 4, recommendation: "ACCEPT" }, { score: 5, recommendation: "ACCEPT" }, { score: 2, recommendation: null }])).toEqual({ count: 3, average: 3.7, recommendations: { ACCEPT: 2, MAYBE: 0, REJECT: 0 } });
+    expect(summariseReviews([])).toEqual({ count: 0, average: null, recommendations: { ACCEPT: 0, MAYBE: 0, REJECT: 0 }, notCounted: 0 });
+    expect(summariseReviews([{ score: 4, recommendation: "ACCEPT" }, { score: 5, recommendation: "ACCEPT" }, { score: 2, recommendation: null }])).toEqual({ count: 3, average: 3.7, recommendations: { ACCEPT: 2, MAYBE: 0, REJECT: 0 }, notCounted: 0 });
     expect(formatAverage(null)).toBe("–");
     expect(formatAverage(4)).toBe("4.0");
   });
@@ -166,6 +182,7 @@ describe("answers and CSV", () => {
       "1",
       "0",
       "0",
+      "0",
       "A practical look.",
       "Needs a bench.",
       "Kim Reviewer (4, Accept): Practical.",
@@ -174,9 +191,33 @@ describe("answers and CSV", () => {
     ]);
   });
 
+  it("leaves a review out of the numbers and marks its comment when the reviewer is now a speaker", () => {
+    const row = proposalCsvRow({
+      id: "p3",
+      title: "T",
+      status: "SUBMITTED",
+      formatName: null,
+      durationMinutes: null,
+      level: null,
+      submittedAt: null,
+      submitterName: "N",
+      submitterEmail: "n@example.test",
+      coSpeakers: [{ name: "Kim Reviewer", email: "kim@example.test" }],
+      reviews: [
+        { reviewerName: "Kim Reviewer", score: 1, recommendation: "REJECT", comment: "Before co-speaking.", notCounted: true },
+        { reviewerName: "Lee Reviewer", score: 4, recommendation: "ACCEPT", comment: "Good." },
+      ],
+      abstract: "",
+      details: "",
+      answers: [],
+    });
+    expect(row.slice(10, 16)).toEqual(["1", "4.0", "1", "0", "0", "1"]);
+    expect(row[PROPOSAL_CSV_HEADER.indexOf("Review comments")]).toBe(`Kim Reviewer (1, Reject, ${NOT_COUNTED_NOTE}): Before co-speaking.\n\nLee Reviewer (4, Accept): Good.`);
+  });
+
   it("leaves the numbers empty without reviews", () => {
     const row = proposalCsvRow({ id: "p2", title: "T", status: "WITHDRAWN", formatName: null, durationMinutes: null, level: null, submittedAt: null, submitterName: "N", submitterEmail: "n@example.test", coSpeakers: [], reviews: [], abstract: "", details: "", answers: [] });
     expect(row.slice(2, 7)).toEqual(["Withdrawn", "", "", "", ""]);
-    expect(row.slice(10, 15)).toEqual(["0", "", "0", "0", "0"]);
+    expect(row.slice(10, 16)).toEqual(["0", "", "0", "0", "0", "0"]);
   });
 });

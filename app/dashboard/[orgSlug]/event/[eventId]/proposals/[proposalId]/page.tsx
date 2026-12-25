@@ -113,7 +113,10 @@ export default async function ProposalReviewPage({ params }: Props) {
               <p className="mt-1 text-caption text-ink-muted">
                 {proposal.summary && proposal.summary.count > 0
                   ? `Average ${formatAverage(proposal.summary.average)} from ${proposal.summary.count === 1 ? "1 review" : `${proposal.summary.count} reviews`} · ${proposal.summary.recommendations.ACCEPT} accept · ${proposal.summary.recommendations.MAYBE} maybe · ${proposal.summary.recommendations.REJECT} reject`
-                  : "No reviews yet."}
+                  : proposal.reviews.length > 0
+                    ? "No counted reviews yet."
+                    : "No reviews yet."}
+                {proposal.summary && proposal.summary.notCounted > 0 ? ` ${proposal.summary.notCounted === 1 ? "1 review isn't" : `${proposal.summary.notCounted} reviews aren't`} counted.` : ""}
               </p>
               {proposal.reviews.length > 0 ? (
                 <ul className="mt-3 flex flex-col gap-3">
@@ -123,6 +126,9 @@ export default async function ProposalReviewPage({ params }: Props) {
                         {review.mine ? "You" : review.reviewerName} · {review.score}/5
                         {review.recommendation ? ` · ${RECOMMENDATION_LABELS[review.recommendation]}` : ""}
                       </p>
+                      {review.notCounted ? (
+                        <p className="mt-1 text-caption text-ink-muted">Not counted: this reviewer is now a speaker on this proposal, so their review is left out of the average.</p>
+                      ) : null}
                       {review.comment ? <p className="mt-1 whitespace-pre-line wrap-anywhere text-body-ui text-ink-secondary">{review.comment}</p> : null}
                       <p className="mt-1 text-caption text-ink-muted">Updated {formatDayTime(review.updatedAt, ctx.event.timezone)}</p>
                     </li>

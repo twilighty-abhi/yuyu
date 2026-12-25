@@ -36,6 +36,20 @@ the plan left room:
   from the people who decide would make the call unmanageable when an owner
   also submits. A speaker could name a reviewer as a co-speaker to hide the
   proposal from them; that loses the proposal a review and grants nothing.
+- **A review whose author later becomes a speaker on the proposal stops
+  counting.** Speakers can edit co-speakers while a proposal is submitted, so
+  a reviewer can be added after reviewing. Their review stays stored, but
+  organisers see it marked "not counted" and it is left out of the average,
+  the counts, the score sort and the CSV numbers (the CSV keeps its comment,
+  marked, and counts it in "Reviews not counted"). The reviewer loses access
+  to the proposal like any speaker on it, so they can't change or remove the
+  review; leaving it out means a speaker can't vote on their own proposal by
+  reviewing first. Judging differs (a review written before the conflict
+  appears still counts, flagged) because a judge's registration is checked by
+  organisers, while a proposal's co-speaker list is the speaker's own choice.
+  The "No reviews yet" filter still treats such a proposal as reviewed.
+- **Search matches co-speaker names too**, for viewers who may see names; with
+  anonymous review it stays titles only.
 - **Reviewers never see contact details**: no email addresses and no answers
   to EMAIL or PHONE questions, anonymous or not. Anonymous review also hides
   names and restricts search to titles, so a search can't confirm who wrote

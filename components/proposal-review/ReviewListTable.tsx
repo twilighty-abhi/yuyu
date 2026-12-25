@@ -79,6 +79,9 @@ export function ReviewListTable({ rows, organiser }: { rows: ReviewListTableRow[
                     {row.summary.recommendations.ACCEPT} accept · {row.summary.recommendations.MAYBE} maybe · {row.summary.recommendations.REJECT} reject
                   </span>
                 ) : null}
+                {row.summary && row.summary.notCounted > 0 ? (
+                  <span className="block text-caption text-ink-muted">{row.summary.notCounted} not counted (reviewer now a speaker)</span>
+                ) : null}
               </TD>
             ) : null}
           </TR>

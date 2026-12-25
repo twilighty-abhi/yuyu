@@ -95,20 +95,41 @@ export function isSpeakerOnProposal(viewer: ReviewViewer, proposal: ProposalPeop
 /* ---------- Scores ---------- */
 
 export type ReviewSummary = {
+  /** Reviews that count (every review but the `notCounted` ones). */
   count: number;
-  /** Rounded to one decimal place; null with no reviews. */
+  /** Rounded to one decimal place; null with no counted reviews. */
   average: number | null;
   recommendations: Record<ProposalRecommendation, number>;
+  /** Reviews left out of the numbers because their reviewer is now a speaker on the proposal (`reviewerIsNowSpeaker`). */
+  notCounted: number;
 };
 
-export function summariseReviews(reviews: ReadonlyArray<{ score: number; recommendation: ProposalRecommendation | null }>): ReviewSummary {
+/**
+ * Whether a review's author is now a speaker on the proposal. A speaker can
+ * add co-speakers while the proposal is submitted, so a reviewer can become
+ * a speaker after reviewing it. They then lose access to it (it answers like
+ * a missing proposal), and organisers see their review flagged and left out
+ * of the average, the counts and the CSV numbers.
+ */
+export function reviewerIsNowSpeaker(proposal: ProposalPeople, review: { reviewerUserId: string; reviewer: { email: string | null } }): boolean {
+  return isSpeakerOnProposal({ userId: review.reviewerUserId, email: review.reviewer.email }, proposal);
+}
+
+export function summariseReviews(reviews: ReadonlyArray<{ score: number; recommendation: ProposalRecommendation | null; notCounted?: boolean }>): ReviewSummary {
   const recommendations: Record<ProposalRecommendation, number> = { ACCEPT: 0, MAYBE: 0, REJECT: 0 };
   let total = 0;
+  let count = 0;
+  let notCounted = 0;
   for (const review of reviews) {
+    if (review.notCounted) {
+      notCounted += 1;
+      continue;
+    }
+    count += 1;
     total += review.score;
     if (review.recommendation) recommendations[review.recommendation] += 1;
   }
-  return { count: reviews.length, average: reviews.length ? Math.round((total / reviews.length) * 10) / 10 : null, recommendations };
+  return { count, average: count ? Math.round((total / count) * 10) / 10 : null, recommendations, notCounted };
 }
 
 export function formatAverage(average: number | null): string {
@@ -261,6 +282,7 @@ export const PROPOSAL_CSV_HEADER = [
   "Accept",
   "Maybe",
   "Reject",
+  "Reviews not counted",
   "Abstract",
   "Notes for reviewers",
   "Review comments",
@@ -277,19 +299,23 @@ export type ProposalCsvInput = {
   submitterName: string;
   submitterEmail: string;
   coSpeakers: ReadonlyArray<{ name: string; email: string | null }>;
-  reviews: ReadonlyArray<{ reviewerName: string; score: number; recommendation: ProposalRecommendation | null; comment: string }>;
+  /** `notCounted`: the reviewer is now a speaker on the proposal (`reviewerIsNowSpeaker`). */
+  reviews: ReadonlyArray<{ reviewerName: string; score: number; recommendation: ProposalRecommendation | null; comment: string; notCounted?: boolean }>;
   abstract: string;
   details: string;
   /** One answer per question, in the header's question order. */
   answers: readonly string[];
 };
 
+/** How a review left out of the numbers is marked (`reviewerIsNowSpeaker`). */
+export const NOT_COUNTED_NOTE = "not counted: now a speaker on this proposal";
+
 /** One CSV row (cells are neutralised against spreadsheet formulas by `buildCsv`). */
 export function proposalCsvRow(row: ProposalCsvInput): string[] {
   const summary = summariseReviews(row.reviews);
   const comments = row.reviews
     .filter((review) => review.comment)
-    .map((review) => `${review.reviewerName} (${review.score}${review.recommendation ? `, ${RECOMMENDATION_LABELS[review.recommendation]}` : ""}): ${review.comment}`)
+    .map((review) => `${review.reviewerName} (${review.score}${review.recommendation ? `, ${RECOMMENDATION_LABELS[review.recommendation]}` : ""}${review.notCounted ? `, ${NOT_COUNTED_NOTE}` : ""}): ${review.comment}`)
     .join("\n\n");
   return [
     row.id,
@@ -307,6 +333,7 @@ export function proposalCsvRow(row: ProposalCsvInput): string[] {
     String(summary.recommendations.ACCEPT),
     String(summary.recommendations.MAYBE),
     String(summary.recommendations.REJECT),
+    String(summary.notCounted),
     row.abstract,
     row.details,
     comments,

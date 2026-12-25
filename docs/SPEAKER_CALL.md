@@ -183,6 +183,14 @@ addresses, so a speaker could hide a proposal from one reviewer by naming
 them; that costs the proposal a review and gives nobody access, and
 organisers see the review count.
 
+The rule is checked again whenever organisers read reviews: if a reviewer
+becomes a speaker on a proposal after reviewing it (a speaker can edit
+co-speakers while it is submitted), their review is marked "Not counted:
+this reviewer is now a speaker on this proposal" and left out of the
+average, the counts and the score sort (`reviewerIsNowSpeaker` and
+`summariseReviews` in `lib/proposalReview.ts`). The reviewer then answers
+like any speaker on it, so the review can no longer be changed or removed.
+
 ### Anonymous review
 
 With **Anonymous review** on, reviewers get no speaker names in the list,
@@ -209,8 +217,8 @@ event and proposal ids only, never the score or the comment.
 ### The list
 
 Filters live in the URL (`parseReviewListFilters`; unknown values fall back
-to defaults): search (titles, and speaker names for viewers who may see
-them), review state (**Not reviewed by me**: submitted, not reviewed by you
+to defaults): search (titles, and the submitter's and co-speakers' names
+for viewers who may see them), review state (**Not reviewed by me**: submitted, not reviewed by you
 and not your own; **Reviewed by me**; **No reviews yet**, organisers only),
 status, format, level, and sort (newest, oldest, **Highest score**: the
 average for organisers and your own score for reviewers, **Fewest reviews**,
@@ -225,8 +233,10 @@ first.
 proposal (oldest first, streamed in batches of 200) with id, title, status,
 format and length, level, sent time (UTC), speaker name and email,
 co-speakers with emails, number of reviews, average, accept/maybe/reject
-counts, abstract, notes for reviewers, every review comment as
-"Reviewer (score, recommendation): comment", and one column per question.
+counts, reviews not counted (the reviewer is now a speaker on the
+proposal), abstract, notes for reviewers, every review comment as
+"Reviewer (score, recommendation): comment" (a review not counted is marked
+in the brackets), and one column per question.
 Call organisers who also hold `exports.attendees` only; everyone else, and
 every malformed request, gets the same empty, `no-store` 404. Cells are
 neutralised against spreadsheet formulas. Audited as

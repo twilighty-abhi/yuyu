@@ -248,6 +248,8 @@ describe.sequential("proposal review", () => {
       }
       // Another reviewer sees the first reviewer's proposals.
       expect(await titles(await reviewer(users.reviewer2!, event))).toContain("Reviewer's account talk");
+      // Without anonymous review, a reviewer's search matches co-speaker names as well.
+      expect(await titles(await reviewer(users.reviewer2!, event), { q: "Co Speaker" })).toEqual(["Reviewer co-speaks"]);
     });
 
     it("shows organisers everything but drafts, with withdrawn ones on request and their own flagged", async () => {
@@ -289,6 +291,9 @@ describe.sequential("proposal review", () => {
       const organiser = await reviewer(users.owner!, event);
       expect(organiser.namesHidden).toBe(false);
       expect(await titles(organiser, { q: "robin visible" })).toEqual(["Open talk"]);
+      // Co-speaker names too: searchable by organisers, never with names hidden.
+      expect(await titles(ctx, { q: "co speaker" })).toEqual([]);
+      expect(await titles(organiser, { q: "co speaker" })).toEqual(["Reviewer co-speaks"]);
       expect((await loadProposalForReview(organiser, ids.open))?.speakers?.[0]?.name).toBe("Robin Visible");
     });
   });
@@ -343,12 +348,49 @@ describe.sequential("proposal review", () => {
 
       const asOwner = await reviewer(users.owner!, event);
       const ownerRow = (await listProposalsForReview(asOwner, filters())).rows.find((candidate) => candidate.id === ids.open);
-      expect(ownerRow?.summary).toEqual({ count: 2, average: 3.5, recommendations: { ACCEPT: 1, MAYBE: 0, REJECT: 1 } });
+      expect(ownerRow?.summary).toEqual({ count: 2, average: 3.5, recommendations: { ACCEPT: 1, MAYBE: 0, REJECT: 1 }, notCounted: 0 });
       const ownerDetail = await loadProposalForReview(asOwner, ids.open);
       expect(ownerDetail?.reviews?.map((review) => [review.reviewerName, review.score, review.comment])).toEqual([
         ["Pr reviewer", 5, "Reviewer one comment"],
         ["Pr reviewer2", 2, "Reviewer two comment"],
       ]);
+    });
+
+    it("flags and leaves out a review whose reviewer became a co-speaker after writing it", async () => {
+      const { event, ids } = await seed();
+      await saveProposalReview(users.reviewer!, { ...target(event), proposalId: ids.open, review: { score: 1, recommendation: "REJECT", comment: "Written before co-speaking" } });
+      await saveProposalReview(users.reviewer2!, { ...target(event), proposalId: ids.open, review: { score: 4, recommendation: "ACCEPT", comment: "Still independent" } });
+      // The speaker edits the proposal while it is submitted and adds the first reviewer's address
+      // as a co-speaker: what updateSpeakerProposal's content write does (stored in lower case).
+      await prisma.proposalSpeaker.create({ data: { proposalId: ids.open, name: "New co-speaker", email: `pr-reviewer-${suffix}@example.test`, sortOrder: 1 } });
+
+      const asOwner = await reviewer(users.owner!, event);
+      const row = (await listProposalsForReview(asOwner, filters())).rows.find((candidate) => candidate.id === ids.open);
+      expect(row?.summary).toEqual({ count: 1, average: 4, recommendations: { ACCEPT: 1, MAYBE: 0, REJECT: 0 }, notCounted: 1 });
+      const detail = await loadProposalForReview(asOwner, ids.open);
+      expect(detail?.summary).toEqual({ count: 1, average: 4, recommendations: { ACCEPT: 1, MAYBE: 0, REJECT: 0 }, notCounted: 1 });
+      expect(detail?.reviews?.map((review) => [review.reviewerName, review.notCounted])).toEqual([
+        ["Pr reviewer", true],
+        ["Pr reviewer2", false],
+      ]);
+      // The score sort uses the counted average.
+      const byScore = (await listProposalsForReview(asOwner, filters({ sort: "score" }))).rows.map((candidate) => candidate.title);
+      expect(byScore[0]).toBe("Open talk");
+
+      // The new co-speaker now answers like a missing proposal, as for any of their own.
+      const asFormerReviewer = await reviewer(users.reviewer!, event);
+      expect(await loadProposalForReview(asFormerReviewer, ids.open)).toBeNull();
+      expect(await titles(asFormerReviewer)).not.toContain("Open talk");
+
+      // The CSV numbers leave it out too, and its comment is marked.
+      identity.id = users.owner!;
+      const response = await proposalsCsv(new Request(`http://localhost/api/exports/events/${event.id}/proposals?q=open%20talk`), { params: Promise.resolve({ eventId: event.id }) });
+      const text = await response.text();
+      expect(text).toContain("Pr reviewer (1, Reject, not counted: now a speaker on this proposal): Written before co-speaking");
+      const header = text.split(/\r?\n/)[0]!.split(",");
+      const line = text.trim().split(/\r?\n/)[1]!;
+      expect(header.slice(10, 16)).toEqual(["Reviews", "Average score", "Accept", "Maybe", "Reject", "Reviews not counted"]);
+      expect(line).toContain(",1,4.0,1,0,0,1,");
     });
 
     it("removes the viewer's own review only", async () => {

@@ -321,7 +321,8 @@ export async function proxy(request: NextRequest) {
     // refusing it; the route keeps its own wide per-address bucket.
     const globalOptions: RateLimitOptions = /^\/api\/email\/unsubscribe\/?$/.test(pathname) ? { memoryWhenUnavailable: true } : {};
     if (!(await withinLimit(request, identity, "global", "globalVerified", globalOptions))) {
-      return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
+      // The MCP endpoint (docs/MCP.md) answers with the machine API's error shape too.
+      return tooMany(pathname.startsWith("/api/v1") || pathname === "/api/mcp", pathname.startsWith("/api/mobile/"));
     }
   }
 

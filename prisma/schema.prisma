@@ -465,6 +465,8 @@ model Organisation {
   retentionStates        RetentionState[]
   customRoles            OrganisationRole[]
   grantPresets           CollaboratorPreset[]
+  mcpSettings            OrganisationMcpSettings?
+  mcpUsageDays           McpUsageDay[]
 }
 
 /// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
@@ -549,6 +551,35 @@ model ApiCredential {
 
   @@index([apiClientId, revokedAt])
   @@index([expiresAt])
+}
+
+/// AI assistants (MCP) for one organisation (docs/MCP.md), owner only. No
+/// row, or `enabled` false, refuses every call to /api/mcp for the
+/// organisation. `toolGroups` are the tool groups the owner allows
+/// (lib/mcp/tools.ts); an unknown value allows nothing.
+model OrganisationMcpSettings {
+  organisationId String   @id
+  enabled        Boolean  @default(false)
+  toolGroups     String[] @default([])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// MCP calls per organisation, UTC day and tool (docs/MCP.md): counts only,
+/// for the organisation's AI assistants page. `tool` is a tool name from
+/// lib/mcp/tools.ts or `resources/read`. Kept 90 days (lib/retention.ts).
+model McpUsageDay {
+  organisationId String
+  day            DateTime @db.Date
+  tool           String
+  calls          Int      @default(0)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@id([organisationId, day, tool])
+  @@index([day])
 }
 
 /// A single-use invite link. Only the SHA-256 digest of its token is stored.

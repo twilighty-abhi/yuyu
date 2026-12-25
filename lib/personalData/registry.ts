@@ -167,6 +167,8 @@ export const personalDataRegistry = {
   ApiClient: { personal: false, reason: "A machine identity owned by an organisation." },
   ApiClientScope: { personal: false, reason: "A scope granted to a machine client." },
   ApiCredential: { personal: false, reason: "A machine credential digest and its dates." },
+  OrganisationMcpSettings: { personal: false, reason: "An organisation's AI assistants (MCP) switch and allowed tool groups; who changed them is in the audit log." },
+  McpUsageDay: { personal: false, reason: "Daily counts of MCP calls per organisation and tool; nothing about the assistant, the credential or what was read. Deleted after 90 days." },
   OrganisationInvite: {
     personal: true,
     about: "The members who created and used an organisation invite link.",

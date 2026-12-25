@@ -157,6 +157,7 @@ test("an owner gets 200 for their own pages and real 404/307 for everything else
   await expectOk(request, `/dashboard/${orgSlug}/members`);
   await expectOk(request, `/dashboard/${orgSlug}/settings`);
   await expectOk(request, `/dashboard/${orgSlug}/settings/api`);
+  await expectOk(request, `/dashboard/${orgSlug}/settings/mcp`, "AI assistants (MCP)");
   await expectOk(request, `/dashboard/${orgSlug}/settings/webhooks`);
   await expectOk(request, `/dashboard/${orgSlug}/analytics`, "Last 12 months");
   await expectOk(request, `/dashboard/${orgSlug}/analytics?range=all&sort=going`, "All time");
@@ -188,6 +189,7 @@ test("a plain member is sent back from admin settings with a real redirect", asy
   await expectOk(request, `/dashboard/${orgSlug}/members`);
   await expectRedirect(request, `/dashboard/${orgSlug}/settings`, new RegExp(`^/dashboard/${orgSlug}$`));
   await expectRedirect(request, `/dashboard/${orgSlug}/settings/api`, new RegExp(`^/dashboard/${orgSlug}$`));
+  await expectRedirect(request, `/dashboard/${orgSlug}/settings/mcp`, new RegExp(`^/dashboard/${orgSlug}$`));
   await expectRedirect(request, `/dashboard/${orgSlug}/settings/webhooks`, new RegExp(`^/dashboard/${orgSlug}$`));
   await expectRedirect(request, `/dashboard/${orgSlug}/analytics`, new RegExp(`^/dashboard/${orgSlug}$`));
   const csv = await request.get(`/api/exports/orgs/${orgSlug}/analytics`, { maxRedirects: 0 });

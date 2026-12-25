@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   sessionDelete: vi.fn(),
   auditCreate: vi.fn(),
   transaction: vi.fn(),
+  feedFind: vi.fn(),
+  feedDelete: vi.fn(),
 }));
 
 vi.mock("@/lib/permissions", () => ({ requireAuth: mocks.requireAuth }));
@@ -26,6 +28,7 @@ const tx = {
   verificationToken: { deleteMany: vi.fn() },
   session: { deleteMany: mocks.sessionDelete },
   mobileSession: { updateMany: mocks.mobileRevoke },
+  personalCalendarFeed: { findUnique: mocks.feedFind, deleteMany: mocks.feedDelete },
   auditEvent: { create: mocks.auditCreate },
 };
 vi.mock("@/lib/db", () => ({
@@ -56,6 +59,7 @@ describe("account password actions", () => {
     expect(mocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ passwordHash: "new-hash", sessionVersion: { increment: 1 } }) }));
     expect(mocks.sessionDelete).toHaveBeenCalledWith({ where: { userId: "user_1" } });
     expect(mocks.mobileRevoke).toHaveBeenCalledWith({ where: { userId: "user_1", revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(mocks.feedFind).toHaveBeenCalledWith({ where: { userId: "user_1" }, select: { id: true } });
   });
 
   it("lets a recently authenticated Google-only user add a password", async () => {

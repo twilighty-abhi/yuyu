@@ -153,6 +153,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

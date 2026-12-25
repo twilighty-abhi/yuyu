@@ -103,6 +103,33 @@ describe("outbox delivery", () => {
     expect(mocks.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: OutboxStatus.SENT }) }));
   });
 
+  it("gives the confirmation invite the stable calendar UID of the event or series date", async () => {
+    const event = { id: "evt_1", startDateTime: new Date("2030-01-01T10:00:00Z"), endDateTime: new Date("2030-01-01T11:00:00Z"), timezone: "UTC", location: "Hall", calendarSequence: 2 };
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, guestEmail: "attendee@example.test", event });
+    const confirmation = () => message({
+      kind: "rsvp-confirmation",
+      payload: { to: "attendee@example.test", eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" },
+    });
+    mocks.findMany.mockResolvedValue([confirmation()]);
+    await deliverOutboxBatch();
+    expect(mocks.rsvp).toHaveBeenCalledWith(expect.objectContaining({
+      calendarEvent: { startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: "UTC", location: "Hall", uid: "yuyu-event-evt_1", sequence: 2 },
+    }));
+
+    mocks.rsvp.mockClear();
+    mocks.rsvpFind.mockResolvedValue({
+      status: RsvpStatus.CONFIRMED,
+      guestEmail: "attendee@example.test",
+      event: null,
+      eventInstance: { id: "inst_1", startDateTime: event.startDateTime, endDateTime: event.endDateTime, series: { timezone: "UTC" } },
+    });
+    mocks.findMany.mockResolvedValue([confirmation()]);
+    await deliverOutboxBatch();
+    expect(mocks.rsvp).toHaveBeenCalledWith(expect.objectContaining({
+      calendarEvent: { startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: "UTC", uid: "yuyu-instance-inst_1" },
+    }));
+  });
+
   it("words the confirmation from the RSVP's current crew flag", async () => {
     mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, isCrew: true, guestName: "Asha", guestEmail: null, crewMember: { email: "crew@example.test" } });
     mocks.findMany.mockResolvedValue([message({

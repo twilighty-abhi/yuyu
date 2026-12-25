@@ -289,4 +289,19 @@ describe("production migration safety contracts", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
   });
+  it("adds calendar feeds as one Event column, its trigger and one new table, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120000_calendar_feeds/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('ALTER TABLE "Event" ADD COLUMN "calendarSequence" INTEGER NOT NULL DEFAULT 0;');
+    expect(sql).toContain('CREATE TABLE "PersonalCalendarFeed"');
+    expect(sql).toContain(`"PersonalCalendarFeed_token_hash_shape" CHECK ("tokenHash" ~ '^[0-9a-f]{64}$')`);
+    expect(sql).toContain('CREATE UNIQUE INDEX "PersonalCalendarFeed_tokenHash_key"');
+    expect(sql).toContain('FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE');
+    expect(sql).toContain('CREATE TRIGGER "Event_calendar_sequence"');
+    expect(sql).toContain("BEFORE UPDATE ON \"Event\"");
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Event_calendar_sequence", "PersonalCalendarFeed", "PersonalCalendarFeed_token_hash_shape", "PersonalCalendarFeed_tokenHash_key"]) expect(script).toContain(`'${name}'`);
+  });
 });

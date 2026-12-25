@@ -7,6 +7,8 @@ import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
 import { SectionNav } from "./SectionNav";
 
 type Props = {
@@ -73,6 +75,10 @@ type Props = {
    * is live (results published; gallery public after the window closed).
    */
   judging?: { resultsHref: string | null; projectsHref: string | null } | null;
+  /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null for past, cancelled or unreleased events. */
+  calendarLinks?: AddToCalendarLinks | null;
+  /** The public programme feed (absolute URL), offered beside the schedule; null when there is none. */
+  programmeFeedUrl?: string | null;
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -215,6 +221,7 @@ export function EventWebsiteShell(p: Props) {
               maxChildren={p.maxChildren ?? null}
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
+              calendarLinks={p.calendarLinks ?? null}
             />
           </div>
         </aside>
@@ -276,7 +283,10 @@ export function EventWebsiteShell(p: Props) {
                   Live schedule <ArrowRight aria-hidden className="size-4" />
                 </Link>
               </div>
-              <p className="mb-2 text-caption text-ink-muted">All times {formatTimeZoneName(p.event.start, p.event.timezone)}</p>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-caption text-ink-muted">All times {formatTimeZoneName(p.event.start, p.event.timezone)}</p>
+                {p.programmeFeedUrl ? <SubscribeCalendarMenu feedUrl={p.programmeFeedUrl} label="Subscribe to the programme" variant="quiet" align="end" /> : null}
+              </div>
               <ol className="divide-y divide-line border-y border-line">
                 {sessions.map((session) => (
                   <li key={session.id} className="grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1 py-4 sm:grid-cols-[88px_minmax(0,1fr)_auto]">

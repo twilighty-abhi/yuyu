@@ -83,6 +83,8 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
+  calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
@@ -118,6 +120,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
       return { key: feature.key, label: feature.label, group: feature.group, organisations, recent };
     }),
   );
+
+  // Counts only: the table holds nothing but digests and dates.
+  const [calendarFeedLinks, calendarFeedsUsed] = await Promise.all([
+    prisma.personalCalendarFeed.count(),
+    prisma.personalCalendarFeed.count({ where: { lastUsedAt: { gte: activeSince } } }),
+  ]);
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
@@ -165,6 +173,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };

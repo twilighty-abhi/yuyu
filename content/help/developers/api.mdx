@@ -1,4 +1,4 @@
-The machine API lets your own systems read your organisation's events and confirmed participant lists, for example to fill a membership database, print a roster, or show attendance on a club website. It is read-only, and a credential only ever sees the organisation it was created in.
+The machine API lets your own systems read your organisation's events, confirmed participant lists, recurring series, published programme, teams and feedback totals, for example to fill a membership database, print a roster, show your programme on a lobby screen, or put attendance and ratings on a club website. It is read-only, and a credential only ever sees the organisation it was created in.
 
 <Callout kind="permission">
 
@@ -10,11 +10,21 @@ Organisation owners only. Admins, members and co-organisers can't see **API acce
 
 | Scope | What it allows |
 | --- | --- |
-| `events:read` | List your organisation's standalone events and read one event: title, slug, description, tags, cover image, dates, time zone, location, map link, online flag, capacity, status and privacy. Drafts, hidden and cancelled events are included. |
+| `events:read` | List your organisation's one-off events and read one event: title, slug, description, tags, cover image, dates, time zone, location, map link, online flag, capacity, status, privacy, whether people register as individuals or teams, and the event group it belongs to, if any. Drafts, hidden and cancelled events are included. |
 | `participants:read` | List the **confirmed** registrations for one of your events: an id, the display name and when they registered. |
 | `participants:attendance:read` | Used with `participants:read`: filter the list by who has or hasn't checked in, and include the check-in time. It gives no access to the list on its own. |
+| `series:read` | List your recurring series and read one, with its dates. |
+| `programme:read` | List an event's sessions and speakers that you set to **Published**, with what the event website shows about them. |
+| `teams:read` | List the teams of a team event: name, status, how many members and whether they are looking for members. |
+| `feedback:read` | Read the totals of an event's feedback form: how many answered each question, counts per option and averages. |
 
-The API never returns email addresses, user ids, registration answers, invitations, feedback, or ticket, check-in or certificate links. Waitlisted, pending and declined registrations aren't included. Recurring series aren't part of the API yet, and the API can't change anything.
+The API never returns email addresses, user ids, registration answers, invitations, written feedback, who gave feedback, team members, draft or hidden sessions and speakers, or ticket, check-in or certificate links. Waitlisted, pending and declined registrations aren't included in the participant list, and the API can't change anything.
+
+<Callout kind="note">
+
+An event that belongs to an [event group](/help/events/event-groups) shows `eventGroup` with the group's id. People register for it through the group's pass, so don't offer registration for it in your own system.
+
+</Callout>
 
 ## Create an API client
 
@@ -25,7 +35,7 @@ An API client stands for one connected application. It has a name, a set of scop
 1. Open your organisation's dashboard, choose **Settings**, then choose **Manage API access** in the **API access** section.
 2. Under **Create API client**, enter an **Application name** (for example "Members database") and a **Credential label** (for example "Production, October").
 3. If you want the credential to stop working on a date, set **Optional expiry**.
-4. Tick the **Scopes** the application needs, and no more.
+4. Tick the **Scopes** the application needs, and no more. Each scope says what it allows.
 5. Choose **Create client**.
 6. In **Copy this credential now**, choose **Copy**, store the credential in the other system's secret manager, then choose **I have stored it**.
 
@@ -55,6 +65,13 @@ curl -H "Authorization: Bearer YOUR_CLIENT_SECRET" \
 | `GET /api/v1/events` lists events, newest first | `events:read` |
 | `GET /api/v1/events/{eventId}` reads one event | `events:read` |
 | `GET /api/v1/events/{eventId}/participants` lists confirmed participants | `participants:read` |
+| `GET /api/v1/events/{eventId}/sessions` lists published sessions, earliest first | `programme:read` |
+| `GET /api/v1/events/{eventId}/speakers` lists published speakers in your order | `programme:read` |
+| `GET /api/v1/events/{eventId}/teams` lists teams, newest first; add `status=CONFIRMED` to filter | `teams:read` |
+| `GET /api/v1/events/{eventId}/feedback` reads feedback totals | `feedback:read` |
+| `GET /api/v1/series` lists series, newest first | `series:read` |
+| `GET /api/v1/series/{seriesId}` reads one series | `series:read` |
+| `GET /api/v1/series/{seriesId}/dates` lists a series' dates, earliest first; add `from` and `to` (ISO times) to pick a range | `series:read` |
 
 On the participants list, add `attendance=checked_in` or `attendance=not_checked_in` to filter, or `include=attendance` to add a `checkedInAt` time to each person. Both also need `participants:attendance:read`. A participant looks like this:
 
@@ -67,9 +84,13 @@ On the participants list, add `attendance=checked_in` or `attendance=not_checked
 }
 ```
 
+Sessions come with the times your public programme shows, including any running-late delay. In feedback totals, an answer typed into a choice question that matches no option is counted as "Other"; written answers are only counted, never shown.
+
+The full contract, with every field, is the OpenAPI file `docs/api-v1.openapi.yaml` in the Yuyu source.
+
 ### Paging through results
 
-Lists return 50 items by default; set `limit` from 1 to 100. Each response ends with `pagination.nextCursor`. Send it back unchanged as `cursor` to get the next page. When it is `null`, you have everything.
+Lists return 50 items by default; set `limit` from 1 to 100. Each response ends with `pagination.nextCursor`. Send it back unchanged as `cursor` to the same list to get the next page. When it is `null`, you have everything.
 
 ### Errors and limits
 
@@ -80,7 +101,7 @@ Errors look like `{ "error": { "code": "...", "message": "..." } }`.
 | 400 | `INVALID_REQUEST` | A parameter is wrong or not recognised. |
 | 401 | `INVALID_CREDENTIAL` | The credential is wrong, expired or revoked, or its client is disabled. |
 | 403 | `INSUFFICIENT_SCOPE` | The client doesn't have the scope this request needs. |
-| 404 | `RESOURCE_NOT_FOUND` | No such event in your organisation. Another organisation's event looks exactly like a missing one. |
+| 404 | `RESOURCE_NOT_FOUND` | No such event or series in your organisation. Another organisation's looks exactly like a missing one. |
 | 429 | `RATE_LIMITED` | Each client may make up to 600 requests a minute. Wait for the `Retry-After` seconds. |
 
 ## Rotate, revoke and disable

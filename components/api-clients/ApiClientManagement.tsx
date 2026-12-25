@@ -15,7 +15,7 @@ import {
   setApiClientStatus,
   updateApiClientScopes,
 } from "@/app/actions/api-clients";
-import { API_SCOPES, type ApiScope } from "@/lib/api/v1/scopes";
+import { API_SCOPE_DESCRIPTIONS, API_SCOPES, type ApiScope } from "@/lib/api/v1/scopes";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 
@@ -151,11 +151,12 @@ function ClientPanel(props: {
       </div>
       <div className="flex flex-col gap-3 p-5">
         <p className="text-label text-ink">Scopes</p>
-        <div className="flex flex-wrap gap-x-6 gap-y-2.5">
+        <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {API_SCOPES.map((scope) => (
             <CheckboxField
               key={scope}
               label={<span className="font-mono text-sm wrap-anywhere">{scope}</span>}
+              description={API_SCOPE_DESCRIPTIONS[scope]}
               checked={selectedScopes.includes(scope)}
               onCheckedChange={(checked) =>
                 setSelectedScopes((current) =>
@@ -361,6 +362,7 @@ export function ApiClientManagement(props: {
                 <CheckboxCard
                   key={scope}
                   label={<span className="font-mono text-sm wrap-anywhere">{scope}</span>}
+                  description={API_SCOPE_DESCRIPTIONS[scope]}
                   checked={scopes.includes(scope)}
                   onCheckedChange={(checked) =>
                     setScopes((current) =>

@@ -28,13 +28,18 @@ const eventSelect = {
   capacity: true,
   status: true,
   privacyType: true,
+  registrationMode: true,
+  eventGroupId: true,
+  groupRole: true,
   createdAt: true,
 } as const;
 
 function eventDto(event: Awaited<ReturnType<typeof findEventRecord>>) {
   if (!event) return null;
+  const { eventGroupId, groupRole, ...fields } = event;
   return eventDtoSchema.parse({
-    ...event,
+    ...fields,
+    eventGroup: eventGroupId && groupRole ? { id: eventGroupId, role: groupRole } : null,
     startDateTime: event.startDateTime.toISOString(),
     endDateTime: event.endDateTime.toISOString(),
     createdAt: event.createdAt.toISOString(),

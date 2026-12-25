@@ -1,0 +1,21 @@
+{
+  "data": [
+    {
+      "id": "team_example_1",
+      "name": "Team Lantern",
+      "status": "CONFIRMED",
+      "memberCount": 4,
+      "lookingForMembers": false,
+      "createdAt": "2030-02-10T12:00:00.000Z"
+    },
+    {
+      "id": "team_example_2",
+      "name": "Night Owls",
+      "status": "PENDING_APPROVAL",
+      "memberCount": 2,
+      "lookingForMembers": true,
+      "createdAt": "2030-02-09T12:00:00.000Z"
+    }
+  ],
+  "pagination": { "nextCursor": null }
+}

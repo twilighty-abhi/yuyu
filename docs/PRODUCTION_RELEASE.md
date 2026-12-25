@@ -298,6 +298,12 @@ Registration form counting adds the tables `EventFormDailyStat` and
 both tables and the `funnel` field of a registration request, so an
 image-only rollback past it is safe; form use is not counted while the older image runs.
 
+The machine API reads without personal data (`series:read`, `programme:read`,
+`teams:read`, `feedback:read`) add no schema change: scopes are text on
+`ApiClientScope`. An older image grants nothing for a scope it does not know
+and hides it on **Settings → API access**; saving a client's scopes on the
+older image drops the hidden ones, so re-tick them after rolling forward.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on

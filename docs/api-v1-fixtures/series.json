@@ -1,0 +1,15 @@
+{
+  "data": {
+    "id": "ser_example_monthly",
+    "title": "Monthly members' meeting",
+    "slug": "members-meeting",
+    "description": "",
+    "recurrenceRule": "RRULE:FREQ=MONTHLY;BYMONTHDAY=1;COUNT=12",
+    "durationMinutes": 60,
+    "timezone": "UTC",
+    "capacity": null,
+    "status": "DRAFT",
+    "privacyType": "INVITE_ONLY",
+    "createdAt": "2029-12-05T09:00:00.000Z"
+  }
+}

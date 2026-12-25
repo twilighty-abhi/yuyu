@@ -10,6 +10,14 @@ import type { EventPermissionsDto } from "@/lib/mobile/schemas";
  * (docs/PERMISSIONS.md#mobile-api).
  */
 
+/** Grants the mobile API never acts on: the judging workspace (JUDGE) and the sponsor portal (MANAGE_SPONSORS) are web-only. */
+export const WEB_ONLY_GRANTS: ReadonlySet<EventPermission> = new Set([EventPermission.JUDGE, EventPermission.MANAGE_SPONSORS]);
+
+/** Whether a co-organiser grant opens anything in the organiser app. */
+export function hasMobileGrant(grant: readonly EventPermission[]): boolean {
+  return grant.some((permission) => !WEB_ONLY_GRANTS.has(permission));
+}
+
 export function eventPermissionsFor(isAdmin: boolean, grant: readonly EventPermission[], options: { submissionsEnabled?: boolean } = {}): EventPermissionsDto {
   const has = (permission: EventPermission) => isAdmin || grant.includes(permission);
   return {

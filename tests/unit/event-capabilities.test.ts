@@ -38,6 +38,7 @@ const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   canManageCollaborators: null,
   canJudge: EventPermission.JUDGE,
   canManageJudging: null,
+  canManageSponsors: EventPermission.MANAGE_SPONSORS,
 };
 
 const SERIES_MATRIX: Record<keyof SeriesCapabilities, EventPermission | null> = {

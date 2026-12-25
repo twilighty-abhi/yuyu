@@ -59,6 +59,8 @@ export type EventCapabilities = {
   canManageCollaborators: boolean;
   /** Judging workspace: org owner/admin or a `JUDGE` collaborator (docs/HACKATHON.md). */
   canJudge: boolean;
+  /** Event page · Sponsors: the sponsor portal (`MANAGE_SPONSORS`, docs/SPONSOR_PORTAL.md). */
+  canManageSponsors: boolean;
   /** Judging settings, rubric, assignments, awards, and results: org owner/admin only. */
   canManageJudging: boolean;
   /**
@@ -125,6 +127,7 @@ export function eventCapabilities(
     canDeleteEvent: isAdmin,
     canManageCollaborators: isAdmin,
     canJudge: judging.canJudge,
+    canManageSponsors: has(EventPermission.MANAGE_SPONSORS),
     canManageJudging: judging.canManageJudging,
     isJudgeOnly: judging.isJudgeOnly,
   };

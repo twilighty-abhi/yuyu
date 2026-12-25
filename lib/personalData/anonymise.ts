@@ -53,6 +53,10 @@ export const deleteRsvpAnswers: AnonymiseHandler = async (client, rsvpIds) =>
 export const deleteAgendaItems: AnonymiseHandler = async (client, rsvpIds) =>
   (await client.agendaItem.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;
 
+/** Ticket-page push devices (docs/PUSH_NOTIFICATIONS.md) are deleted, with their queued notifications. */
+export const deletePushSubscriptions: AnonymiseHandler = async (client, rsvpIds) =>
+  (await client.pushSubscription.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;
+
 /** "Are you still coming?" replies and notes are deleted. */
 export const deleteAttendanceChecks: AnonymiseHandler = async (client, rsvpIds) =>
   (await client.attendanceCheck.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;

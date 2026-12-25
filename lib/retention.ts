@@ -3,6 +3,7 @@ import "server-only";
 import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
+import { purgePushData } from "@/lib/push/worker";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -87,6 +88,12 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     console.error("[retention] expired bounce records could not be removed");
     return 0;
   });
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): the 7-day log, rows that
+  // expired unsent, and ticket-page devices a week after their event (never fails the pass).
+  const push = await purgePushData(now).catch(() => {
+    console.error("[retention] push notification clean-up failed");
+    return { pushMessages: 0, ticketPushDevices: 0 };
+  });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
     console.error("[retention] the unused-upload sweep failed");
@@ -106,6 +113,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     walletPasses: walletPasses.count,
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
+    ...push,
     orphanUploads,
   };
 }

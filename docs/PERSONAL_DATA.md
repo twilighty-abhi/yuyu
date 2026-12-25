@@ -121,7 +121,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Session` | excluded (secret) | cascade | – | expires |
 | `MobileSession` | excluded (credentials) | cascade | – | expires |
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
@@ -215,7 +215,9 @@ settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address
-is a machine identity, `IntegrationQuotaWindow`, and `RetentionState`, retention policy progress in ids
-and times), `RsvpStatusChange` (opaque ids only, see
+is a machine identity, `IntegrationQuotaWindow`, `RetentionState`, retention
+policy progress in ids and times, `EmailProviderWebhook`, which provider
+webhooks are on, and `EmailFeedbackReceipt`, which message's bounce or
+complaint was counted), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

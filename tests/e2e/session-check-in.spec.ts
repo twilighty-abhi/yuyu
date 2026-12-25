@@ -142,7 +142,7 @@ test("an owner tracks sessions and checks a guest in to the session running in a
   await picker.click();
   await page.getByRole("option", { name: new RegExp(laterTitle) }).click();
   await expect(page).toHaveURL(/\/check-in\?list=/);
-  await expect(page.getByRole("heading", { name: laterTitle })).toBeVisible();
+  await expect(page.getByRole("heading", { name: laterTitle, exact: true })).toBeVisible();
   await expect(page.getByText("Session · Main Hall")).toBeVisible();
   await page.context().close();
 });

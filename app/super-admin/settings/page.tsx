@@ -5,6 +5,8 @@ import { decryptInstanceConfigSecret } from "@/lib/instanceConfigSecrets";
 import { mobileGoogleClientIds } from "@/lib/googleSignIn";
 import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } from "@/components/super-admin/InstanceServiceSettingsForm";
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
+import { WalletSettingsForm } from "@/components/super-admin/WalletSettingsForm";
+import { getWalletSettingsStatus } from "@/lib/wallet/settings";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
@@ -34,10 +36,11 @@ function utcInputValue(value: Date | null | undefined) {
 export default async function SuperAdminSettingsPage() {
   // Layout checks don't re-run on client navigation, so every page checks too.
   await requireSuperAdminMfa();
-  const [settings, email, google] = await Promise.all([
+  const [settings, email, google, wallet] = await Promise.all([
     prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID } }),
     getEmailSettingsStatus(),
     getGoogleSsoStatus(),
+    getWalletSettingsStatus(),
   ]);
   const backup = resolveBackupPosture(settings);
   const sendRate = resolveEmailSendRate(settings?.emailSendRatePerMinute);
@@ -86,7 +89,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, operational alerts, the public hosting credit, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, wallet passes, operational alerts, the public hosting credit, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
       <InstanceBrandingSettingsForm
         initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
@@ -111,6 +114,8 @@ export default async function SuperAdminSettingsPage() {
           hasGoogleClientSecret: Boolean(settings?.googleClientSecretEncrypted),
         }}
       />
+      {/* Write-only: identifiers and the certificate expiry only (lib/wallet/settings.ts). */}
+      <WalletSettingsForm initial={{ apple: { ...wallet.apple, expiresAt: wallet.apple.expiresAt?.toISOString() ?? null }, google: wallet.google }} />
       <OpsWebhookSettingsForm initial={{ enabled: settings?.opsWebhookEnabled ?? false, includeWarnings: settings?.opsWebhookIncludeWarnings ?? true, configuredHost: webhookHost(settings?.opsWebhookUrlEncrypted) }} />
       {/* Saved values only; blank fields mean the built-in default (lib/hostingCredit.ts). */}
       <HostingCreditSettingsForm

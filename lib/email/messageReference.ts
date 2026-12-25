@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import type { EmailEventProvider } from "@prisma/client";
 import { emailKey, emailKeysConfigured, emailSubkey } from "@/lib/email/emailKey";
-import { MESSAGE_REFERENCE_HEADER, MESSAGE_REFERENCE_MAX_LENGTH, POSTMARK_REFERENCE_FIELDS, POSTMARK_VALUE_LIMIT, PROVIDER_REFERENCE_NAME } from "@/lib/email/messageReferenceShape";
+import { MESSAGE_REFERENCE_HEADER, MESSAGE_REFERENCE_MAX_LENGTH, POSTMARK_REFERENCE_FIELDS, POSTMARK_VALUE_LIMIT, PROVIDER_REFERENCE_NAME, SES_EMPTY_PART, SES_REFERENCE_TAGS, SES_TAG_VALUE_SHAPE } from "@/lib/email/messageReferenceShape";
 
 /*
  * The message reference (docs/EMAIL_BOUNCES.md, "Provider webhooks"). A
@@ -82,16 +82,32 @@ export function verifyMessageReference(value: unknown, recipient: string): Messa
   return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? reference : null;
 }
 
+/**
+ * The SES `X-SES-MESSAGE-TAGS` value for a signed reference: one tag per
+ * part, since SES tag values may not contain `.` (messageReferenceShape.ts).
+ * Null if any part would not be a valid tag value, so SES never refuses a
+ * message over its tags.
+ */
+export function sesReferenceTags(reference: string): string | null {
+  const parts = reference.split(".");
+  if (parts.length !== SES_REFERENCE_TAGS.length) return null;
+  const values = parts.map((part) => part || SES_EMPTY_PART);
+  if (!values.every((value) => SES_TAG_VALUE_SHAPE.test(value))) return null;
+  return SES_REFERENCE_TAGS.map((name, index) => `${name}=${values[index]}`).join(", ");
+}
+
 /** The headers that carry a signed reference: our own, and where each turned-on provider echoes it back. */
 export function providerReferenceHeaders(reference: string, providers: readonly EmailEventProvider[]): Record<string, string> {
   const headers: Record<string, string> = { [MESSAGE_REFERENCE_HEADER]: reference };
   for (const provider of new Set(providers)) {
     switch (provider) {
-      case "SES":
+      case "SES": {
         // Returned as `mail.tags` by configuration-set event publishing;
         // identity notifications return the original headers instead.
-        headers["X-SES-MESSAGE-TAGS"] = `${PROVIDER_REFERENCE_NAME}=${reference}`;
+        const tags = sesReferenceTags(reference);
+        if (tags) headers["X-SES-MESSAGE-TAGS"] = tags;
         break;
+      }
       case "POSTMARK":
         headers[`X-PM-Metadata-${POSTMARK_REFERENCE_FIELDS[0]}`] = reference.slice(0, POSTMARK_VALUE_LIMIT);
         if (reference.length > POSTMARK_VALUE_LIMIT) headers[`X-PM-Metadata-${POSTMARK_REFERENCE_FIELDS[1]}`] = reference.slice(POSTMARK_VALUE_LIMIT);

@@ -87,10 +87,10 @@ nothing.
 
 | Provider (path) | Saved value | Check |
 | --- | --- | --- |
-| Amazon SES through SNS (`ses`) | SNS topic ARN | `TopicArn` must be the saved topic. The signing certificate is fetched only from `https://sns.<topic's region>.amazonaws.com/SimpleNotificationService-<hex>.pem` (verified TLS, no redirects, 16 KiB and 10 seconds at most, cached a day) and must be currently valid; the SNS signature (version 1 SHA1withRSA or 2 SHA256withRSA) is checked over the canonical string; `Timestamp` within a day. A verified subscription confirmation is confirmed by fetching its `SubscribeURL`, which must be the same SNS host and topic. |
+| Amazon SES through SNS (`ses`) | SNS topic ARN | `TopicArn` must be the saved topic. The signing certificate is fetched only from `https://sns.<topic's region>.amazonaws.com/SimpleNotificationService-<hex>.pem` (verified TLS, no redirects, 16 KiB and 10 seconds at most; only a certificate that has verified a signature is cached for a day, while fetched-but-unused certificates and failed fetches wait in a separate 10-minute cache, so unknown certificate URLs cannot push the genuine one out or make the server fetch again on every request) and must be currently valid; the SNS signature (version 1 SHA1withRSA or 2 SHA256withRSA) is checked over the canonical string; `Timestamp` within a day. A verified subscription confirmation is confirmed by fetching its `SubscribeURL`, which must be the same SNS host and topic. |
 | Postmark (`postmark`) | A password the super-admin chose (secret) | HTTP Basic credentials in the webhook URL; the password must match (constant time); the user name is not checked. Postmark does not sign webhooks. |
 | SendGrid (`sendgrid`) | The signed event webhook's verification key (ECDSA P-256, public) | ECDSA SHA-256 over timestamp + raw body from the `X-Twilio-Email-Event-Webhook-Signature` and `-Timestamp` headers; timestamp within a day (10 minutes ahead at most). |
-| Mailgun (`mailgun`) | The HTTP webhook signing key (secret) | HMAC-SHA256 of the body's `signature.timestamp` + `signature.token`, hex; timestamp within a day. |
+| Mailgun (`mailgun`) | The HTTP webhook signing key (secret) | HMAC-SHA256 of the body's `signature.timestamp` + `signature.token`, hex; timestamp within a day. The HMAC does not cover `event-data`, so each token is then claimed once (`claimProviderToken`): a keyed digest of the token is stored as a `VerificationToken` with a keyed digest of the event, expiring when the timestamp would be refused anyway. The same token with the same event (a retry) passes; with any other event it is refused. |
 | Brevo (`brevo`) | A token the super-admin chose (secret) | `Authorization: Bearer <token>`, or HTTP Basic with the token as password (constant time). Brevo does not sign webhooks. |
 
 A day covers providers' retries; a replayed report changes nothing, because
@@ -148,11 +148,14 @@ Message-ID, the broadcast id in its tracked links) and the header holds no
 address.
 
 For each provider turned on, the outbox also puts the reference where that
-provider echoes it back: SES `X-SES-MESSAGE-TAGS: yuyu_ref=…` (returned as
-`mail.tags` by configuration-set event publishing; identity notifications
-return `X-Yuyu-Ref` itself when "Include original headers" is on), Postmark
-`X-PM-Metadata-yuyu-ref-a` and `-b` (Postmark caps a value at 80
-characters), SendGrid `X-SMTPAPI` unique argument `yuyu_ref`, Mailgun
+provider echoes it back: SES `X-SES-MESSAGE-TAGS` with one tag per part,
+`yuyu_ref_m`, `yuyu_ref_o`, `yuyu_ref_b` and `yuyu_ref_s` (`-` for an empty
+part), because SES tag values allow only letters, digits, `_` and `-`, so
+the dotted form cannot be one tag; they come back as `mail.tags` from
+configuration-set event publishing and are joined again (identity
+notifications return `X-Yuyu-Ref` itself when "Include original headers" is
+on), Postmark `X-PM-Metadata-yuyu-ref-a` and `-b` (Postmark caps a value
+at 80 characters), SendGrid `X-SMTPAPI` unique argument `yuyu_ref`, Mailgun
 `X-Mailgun-Variables` `yuyu_ref`, Brevo `X-Mailin-custom`. The list of
 providers is read once per outbox batch; a failure to read it only leaves
 those headers out.

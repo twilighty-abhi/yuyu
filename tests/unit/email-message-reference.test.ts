@@ -5,6 +5,7 @@ import {
   outboxMessageIdHeader,
   providerReferenceHeaders,
   referenceHeadersFor,
+  sesReferenceTags,
   setCurrentMessageReference,
   setReferenceProviders,
   signMessageReference,
@@ -14,6 +15,7 @@ import {
 import { MESSAGE_REFERENCE_MAX_LENGTH } from "@/lib/email/messageReferenceShape";
 import { addMessageReference } from "@/lib/email/transporter";
 import { parsePostmark } from "@/lib/email/providerEvents/postmark";
+import { parseSesNotification } from "@/lib/email/providerEvents/ses";
 
 /*
  * The signed message reference (docs/EMAIL_BOUNCES.md, "Provider webhooks"):
@@ -79,7 +81,8 @@ describe("headers", () => {
     const signed = signMessageReference(REFERENCE, ADDRESS)!;
     expect(providerReferenceHeaders(signed, [])).toEqual({ "X-Yuyu-Ref": signed });
     const all = providerReferenceHeaders(signed, ["SES", "POSTMARK", "SENDGRID", "MAILGUN", "BREVO"]);
-    expect(all["X-SES-MESSAGE-TAGS"]).toBe(`yuyu_ref=${signed}`);
+    const [m, o, b, mac] = signed.split(".");
+    expect(all["X-SES-MESSAGE-TAGS"]).toBe(`yuyu_ref_m=${m}, yuyu_ref_o=${o}, yuyu_ref_b=${b}, yuyu_ref_s=${mac}`);
     expect(JSON.parse(all["X-SMTPAPI"]!)).toEqual({ unique_args: { yuyu_ref: signed } });
     expect(JSON.parse(all["X-Mailgun-Variables"]!)).toEqual({ yuyu_ref: signed });
     expect(all["X-Mailin-custom"]).toBe(signed);
@@ -87,6 +90,38 @@ describe("headers", () => {
     expect(all["X-PM-Metadata-yuyu-ref-a"]!.length).toBeLessThanOrEqual(80);
     const reports = parsePostmark({ RecordType: "Bounce", Type: "HardBounce", Email: ADDRESS, Metadata: { "yuyu-ref-a": all["X-PM-Metadata-yuyu-ref-a"], "yuyu-ref-b": all["X-PM-Metadata-yuyu-ref-b"] } });
     expect(reports[0]!.reference).toBe(signed);
+  });
+
+  it("gives SES only tag values it accepts, one tag per part, and joins them back into a reference that verifies", () => {
+    // SES message tags: names and values of ASCII letters, digits, `_` and `-`, at most 256 characters.
+    const SES_TAG = /^[A-Za-z0-9_-]{1,256}$/;
+    const references = [
+      REFERENCE,
+      { outboxMessageId: "cmsg1", organisationId: null, broadcastId: null },
+      { outboxMessageId: "cmsg2", organisationId: "corg2", broadcastId: null },
+      { outboxMessageId: "m".repeat(64), organisationId: "o".repeat(64), broadcastId: "b".repeat(64) },
+    ];
+    for (const reference of references) {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const recipient = `guest${attempt}@example.test`;
+        const signed = signMessageReference(reference, recipient)!;
+        const header = providerReferenceHeaders(signed, ["SES"])["X-SES-MESSAGE-TAGS"]!;
+        const tags = header.split(", ").map((tag) => tag.split("="));
+        expect(tags).toHaveLength(4);
+        for (const [name, value, ...rest] of tags) {
+          expect(rest).toEqual([]);
+          expect(name).toMatch(SES_TAG);
+          expect(value).toMatch(SES_TAG);
+        }
+        // SES returns each tag as a list of strings in `mail.tags`.
+        const returned = Object.fromEntries(tags.map(([name, value]) => [name, [value]]));
+        const reports = parseSesNotification({ eventType: "Bounce", bounce: { bounceType: "Permanent", bounceSubType: "General", bouncedRecipients: [{ emailAddress: recipient }] }, mail: { tags: { "ses:configuration-set": ["example"], ...returned } } });
+        expect(reports[0]!.reference).toBe(signed);
+        expect(verifyMessageReference(reports[0]!.reference, recipient)).toEqual(reference);
+      }
+    }
+    expect(sesReferenceTags("a.b")).toBeNull();
+    expect(sesReferenceTags("a.b c..AAAA")).toBeNull();
   });
 
   it("merges into object and list headers without replacing one already set", () => {

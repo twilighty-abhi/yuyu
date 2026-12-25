@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { MESSAGE_REFERENCE_HEADER, PROVIDER_REFERENCE_NAME } from "@/lib/email/messageReferenceShape";
+import { MESSAGE_REFERENCE_HEADER, SES_EMPTY_PART, SES_REFERENCE_TAGS } from "@/lib/email/messageReferenceShape";
 import { asRecord, bounceKind, headerValue, MAX_REPORTS_PER_REQUEST, pushReport, SIGNATURE_MAX_AGE_MS, SIGNATURE_MAX_SKEW_MS, type ProviderReport } from "./shared";
 
 /*
@@ -132,6 +132,23 @@ export function verifySnsSignature(message: SnsMessage, topicArn: string, certif
   }
 }
 
+/**
+ * The dotted reference put back together from its SES tags (one per part,
+ * `-` for an empty part; messageReferenceShape.ts), or undefined when any
+ * part is missing. SES returns each tag as a list of strings.
+ */
+export function sesTagReference(tags: Record<string, unknown> | null): string | undefined {
+  if (!tags) return undefined;
+  const parts: string[] = [];
+  for (const name of SES_REFERENCE_TAGS) {
+    const raw = tags[name];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value !== "string" || value === "" || value.length > 256) return undefined;
+    parts.push(value === SES_EMPTY_PART ? "" : value);
+  }
+  return parts.join(".");
+}
+
 const PERMANENT_MAILBOX_SUBTYPES = new Set(["General", "NoEmail", "Suppressed", "OnAccountSuppressionList"]);
 
 /**
@@ -140,8 +157,9 @@ const PERMANENT_MAILBOX_SUBTYPES = new Set(["General", "NoEmail", "Suppressed", 
  * (`eventType`) alike. A bounce recipient's `status` code decides when
  * present; otherwise a Permanent bounce of a mailbox subtype is hard and a
  * Transient MailboxFull soft. A complaint counts unless its feedback type
- * is `not-spam`. The reference comes back in `mail.tags` (event publishing)
- * or the original headers (when "include original headers" is on).
+ * is `not-spam`. The reference comes back in `mail.tags`, one tag per part
+ * (event publishing), or the original headers (when "include original
+ * headers" is on).
  */
 export function parseSesNotification(notification: unknown): ProviderReport[] {
   const record = asRecord(notification);
@@ -149,7 +167,7 @@ export function parseSesNotification(notification: unknown): ProviderReport[] {
   const type = record.notificationType ?? record.eventType;
   const mail = asRecord(record.mail);
   const tags = asRecord(mail?.tags);
-  const reference = tags?.[PROVIDER_REFERENCE_NAME] ?? headerValue(mail?.headers, MESSAGE_REFERENCE_HEADER);
+  const reference = sesTagReference(tags) ?? headerValue(mail?.headers, MESSAGE_REFERENCE_HEADER);
   const reports: ProviderReport[] = [];
   if (type === "Bounce") {
     const bounce = asRecord(record.bounce);

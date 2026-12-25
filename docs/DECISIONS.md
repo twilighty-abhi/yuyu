@@ -30,7 +30,10 @@ open:
 - **Each provider also gets the reference in its own echo field** (SES
   tags, Postmark metadata, SendGrid unique args, Mailgun variables, Brevo's
   custom header), only for providers turned on, read once per outbox batch.
-  Postmark's 80-character metadata limit splits it over two fields.
+  Postmark's 80-character metadata limit splits it over two fields. SES tag
+  values allow only letters, digits, `_` and `-`, so SES gets one tag per
+  part (`-` for an empty part) and the parser joins them again; a dotted
+  value would be dropped or make SES refuse the message.
 - **Postmark and Brevo are checked with a password or token, not a
   signature**: neither signs its webhooks; HTTP Basic (Postmark) and a
   bearer token or Basic password (Brevo) are what they offer. The secret is
@@ -53,8 +56,21 @@ open:
   only on a broadcast of the organisation the reference names**, never below
   zero.
 - **Signed timestamps may be a day old** (SNS, SendGrid, Mailgun), which
-  covers providers' retries; replays are harmless because every report is
-  idempotent.
+  covers providers' retries; replaying a signed request is harmless because
+  every report is idempotent.
+- **Mailgun's token is claimed once per event.** Its HMAC covers only the
+  timestamp and token, not the event, so a seen signature could otherwise
+  carry a forged event for a day. A keyed digest of the token is stored as
+  a `VerificationToken` (unique across replicas, deleted by retention when
+  the day is up) together with a digest of the event: a retry of the same
+  event passes, any other event with that token is refused.
+- **Only SNS certificates that have verified a signature are cached for a
+  day.** The certificate URL is known before the signature can be checked,
+  so unverified and failed fetches wait in a separate short cache; unknown
+  URLs cannot push out the genuine certificate or force a fetch per
+  request. No separate per-address limit is added for the SES path: SNS
+  delivers from shared AWS addresses in bursts after a large send, and a
+  refused notification would only be retried later.
 - **Unknown and turned-off providers are one plain 404** checked before any
   other work, so the endpoint does not say which providers are on.
 - **The receipt's `reason` is plain text with a CHECK**, not the suppression

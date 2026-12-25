@@ -7,7 +7,8 @@ import { logOpsError } from "@/lib/opsAlerts";
 import { applePassFilename, buildApplePass } from "@/lib/wallet/apple";
 import { buildGoogleSaveJwt, googleSaveUrl } from "@/lib/wallet/google";
 import { applePassImages, googlePassImages } from "@/lib/wallet/images";
-import { loadAppleWallet, loadGoogleWallet, WalletUnavailableError } from "@/lib/wallet/settings";
+import { isWalletLiveUpdatesEnabled, loadAppleWallet, loadGoogleWallet, WalletUnavailableError } from "@/lib/wallet/settings";
+import { appleWebServiceUrl, issueWalletPassToken, recordIssuedWalletPass } from "@/lib/wallet/live";
 import type { WalletPassContent } from "@/lib/wallet/content";
 
 /*
@@ -16,6 +17,11 @@ import type { WalletPassContent } from "@/lib/wallet/content";
  * GET /api/pass/:viewToken/wallet/:provider. A provider that isn't set up,
  * an unknown token and a ticket without a pass are one plain 404, so a route
  * never tells which of them it was. Nothing here logs the token or the QR.
+ *
+ * With live updates on, the pass is recorded (lib/wallet/live.ts): an Apple
+ * pass gets the web service address and a fresh authentication token (only
+ * when the instance has a public https address), and a Google pass gets
+ * stable ids so later changes can be patched.
  */
 
 export type WalletProvider = "apple" | "google";
@@ -24,7 +30,7 @@ export function walletProvider(value: string): WalletProvider | null {
   return value === "apple" || value === "google" ? value : null;
 }
 
-const PRIVATE_HEADERS = {
+export const PRIVATE_HEADERS = {
   "Cache-Control": "private, no-store",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
@@ -58,10 +64,15 @@ export async function walletPassResponse(
   const content = await loadContent();
   if (!content) notFound();
   try {
+    const live = await isWalletLiveUpdatesEnabled();
     if (provider === "apple") {
       const { identity, signer } = await loadAppleWallet();
       const images = await applePassImages(content);
-      const body = buildApplePass({ content, identity, images, signer });
+      const url = live ? appleWebServiceUrl() : null;
+      const webService = url
+        ? { url, authenticationToken: await issueWalletPassToken((await recordIssuedWalletPass(content, "apple")).walletPassId) }
+        : null;
+      const body = buildApplePass({ content, identity, images, signer, options: { webService } });
       return new Response(new Uint8Array(body), {
         headers: {
           ...PRIVATE_HEADERS,
@@ -71,7 +82,8 @@ export async function walletPassResponse(
       });
     }
     const identity = await loadGoogleWallet();
-    const jwt = await buildGoogleSaveJwt({ content, identity, images: googlePassImages(content), origin: publicOrigin() });
+    if (live) await recordIssuedWalletPass(content, "google");
+    const jwt = await buildGoogleSaveJwt({ content, identity, images: googlePassImages(content), origin: publicOrigin(), options: { live } });
     return new Response(null, { status: 303, headers: { ...PRIVATE_HEADERS, Location: googleSaveUrl(jwt) } });
   } catch (error) {
     if (error instanceof HeavyImageBusyError) return unavailable(503, "The server is busy. Try again shortly.");

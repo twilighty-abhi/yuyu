@@ -25,6 +25,7 @@ function content(overrides: Partial<WalletPassContent> = {}): WalletPassContent 
   return {
     kind: "ticket",
     sourceId: "rsvp_123",
+    organisationId: "org_1",
     classKey: "e-event_1",
     qrValue: QR,
     title: "Community Tech Meetup",

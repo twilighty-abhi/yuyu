@@ -17,6 +17,8 @@ export type WalletPassContent = {
   kind: "ticket" | "groupPass";
   /** The RSVP or Pass id: stable, not a secret, never a token. */
   sourceId: string;
+  /** The organisation that owns the event, series or group (not shown). */
+  organisationId: string;
   /** Groups passes of one event, series or event group: "e-<id>", "s-<id>", "g-<id>". */
   classKey: string;
   qrValue: string;
@@ -94,7 +96,29 @@ export function cleanCoordinates(values: Array<{ latitude: number | null; longit
  * identifier, and identifiers must never carry a bearer value.
  */
 export function passVersion(content: WalletPassContent): string {
+  const { qrValue: _qr, organisationId: _organisation, ...shown } = content;
+  void _qr;
+  void _organisation;
+  return crypto.createHash("sha256").update(JSON.stringify(shown)).digest("hex").slice(0, 12);
+}
+
+/**
+ * Where a pass stands for live updates (docs/WALLET_PASSES.md, "Live
+ * updates"): `active` while the ticket can be used, `cancelled` once the
+ * registration, event or every place of a group pass is gone or no longer
+ * confirmed, `checkedIn` once a single-use ticket was used at the door. A
+ * pass that isn't active is voided in Apple Wallet and leaves the active
+ * list in Google Wallet.
+ */
+export type WalletPassStatus = "active" | "cancelled" | "checkedIn";
+
+/**
+ * A digest of everything a live pass shows, its status included, to tell
+ * whether devices and Google need to hear about a change. The QR value is
+ * left out (it never changes for a pass and is a bearer value).
+ */
+export function passStateVersion(content: WalletPassContent, status: WalletPassStatus): string {
   const { qrValue: _qr, ...shown } = content;
   void _qr;
-  return crypto.createHash("sha256").update(JSON.stringify(shown)).digest("hex").slice(0, 12);
+  return crypto.createHash("sha256").update(JSON.stringify({ status, shown })).digest("hex").slice(0, 32);
 }

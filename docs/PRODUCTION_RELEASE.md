@@ -308,8 +308,8 @@ The machine API reads with personal data (`registrations:read`,
 `participants:contact:read`, `participants:answers:read`, `checkins:read`)
 behave the same way: an older image grants nothing for them and drops them
 when a client's scopes are saved there. Their schema changes,
-`20270204120000_check_in_recorded_at` and
-`20270204120100_check_in_recorded_at_index`, are below.
+`20270204120500_check_in_recorded_at` and
+`20270204120510_check_in_recorded_at_index`, are below.
 
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
@@ -1111,6 +1111,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270204120000_calendar_feeds`
+
+- **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
+  `Event.calendarSequence INTEGER NOT NULL DEFAULT 0`, the
+  `PersonalCalendarFeed` table (one row per account that made a personal
+  feed link: user id, token SHA-256 digest with a 64-hex CHECK, creation and
+  last-read times; unique on `userId` and `tokenHash`; `ON DELETE CASCADE`
+  to `User`), and the `BEFORE UPDATE` trigger `Event_calendar_sequence`
+  (function `bump_event_calendar_sequence`), which adds 1 to
+  `calendarSequence` when an event's start, end, location, online flag or
+  status changes. No enum values, no backfill, no existing value changes.
+- **Locks.** `ADD COLUMN` with a constant default changes the catalogue only
+  (no table rewrite) but takes ACCESS EXCLUSIVE on `Event` until the file
+  commits; `CREATE TRIGGER` takes SHARE ROW EXCLUSIVE on `Event`, already
+  covered by that lock. The foreign key takes SHARE ROW EXCLUSIVE on `User`
+  while it validates the new, empty table. All of it is sub-second; run it
+  outside doors-open hours like every migration that touches `Event`.
+- **Mixed releases.** The previous release never reads the column or the
+  table. The trigger keeps working under it (it only touches
+  `calendarSequence` on that release's own event updates), so an image-only
+  rollback is safe; the feed addresses simply 404 there.
+- **Rollback.** To remove it: `DROP TRIGGER "Event_calendar_sequence" ON
+  "Event"; DROP FUNCTION "bump_event_calendar_sequence"(); DROP TABLE
+  "PersonalCalendarFeed"; ALTER TABLE "Event" DROP COLUMN
+  "calendarSequence";` (people's feed links stop working; subscribed
+  calendars keep their last copy).
+- **Check.** `npm run db:verify` reports the column, the trigger, the table,
+  its CHECK, both unique indexes and the cascading foreign key.
+
 ### `20270201141300_event_now_screen`
 
 - **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
@@ -1173,7 +1202,55 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270204120000_check_in_recorded_at`
+### `20270204100000_custom_roles`
+
+- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
+  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
+  `_description_length`, `_permissions_count`; partial unique index
+  `OrganisationRole_organisationId_active_name_key` on
+  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
+  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
+  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
+  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
+  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
+  and `OrganisationInvite_custom_role_member_only`, and the index
+  `Membership_customRoleId_idx`. No enum values and no backfill: every
+  existing membership keeps `customRoleId` NULL and exactly its access.
+- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
+  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
+  are added `NOT VALID` and validated in the same transaction, a scan of
+  those small tables under that lock. The foreign keys take a SHARE ROW
+  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
+  `OrganisationInvite` until commit. No registration or check-in table is
+  touched.
+- **Rollback.** The previous release ignores the tables and columns, so an
+  image-only rollback keeps working, but **members with a custom role fall
+  back to the plain Member role** while it runs (the old checks look at the
+  role only), and the old checks still treat owners and admins as before.
+  Nothing is lost: the roles and assignments apply again after the
+  roll-forward. Roles archived or changed meanwhile cannot be changed from
+  the old release, which has no screen for them.
+
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.
+
+### `20270204120500_check_in_recorded_at`
 
 - **What it adds.** The machine API check-in feed ([API](API.md),
   `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
@@ -1191,7 +1268,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   the column for good (only together with the release that added it):
   `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
 
-### `20270204120100_check_in_recorded_at_index`
+### `20270204120510_check_in_recorded_at_index`
 
 - **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
   `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each

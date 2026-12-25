@@ -2,7 +2,8 @@ import "server-only";
 
 import { EventPermission } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership } from "@/lib/permissions";
+import { hasOrgPermission, orgPermissionsCoverGrant, orgPermissionsFor } from "@/lib/permissionCatalogue";
 
 export async function canAccessEvent(params: {
   userId: string;
@@ -17,7 +18,8 @@ export async function canAccessEvent(params: {
     : await prisma.eventSeries.findFirst({ where: { id: params.eventSeriesId, organisationId: params.organisationId }, select: { id: true } });
   if (!targetBelongsToOrganisation) return false;
   const membership = await getMembership(params.userId, params.organisationId);
-  if (membership && isOrgAdmin(membership.role)) return true;
+  // events.manage covers every grant, guests.manage the guest-facing ones (ORG_PERMISSIONS_COVERING_GRANT).
+  if (membership && orgPermissionsCoverGrant(orgPermissionsFor(membership), params.permission)) return true;
   const grant = await prisma.eventCollaborator.findFirst({
     where: {
       userId: params.userId,
@@ -50,7 +52,7 @@ export async function canViewEventDashboard(params: {
 }
 
 /**
- * Registration management for an RSVP target: organisation OWNER/ADMIN, or the
+ * Registration management for an RSVP target: `events.manage` or `guests.manage`, or the
  * exact `MANAGE_REGISTRATIONS` grant on the event (standalone RSVPs) or on the
  * occurrence's series (series RSVPs). The target must belong to the organisation.
  */
@@ -70,4 +72,20 @@ export async function canManageRegistrationsFor(params: {
   });
   if (!instance) return false;
   return canAccessEvent({ userId: params.userId, organisationId: params.organisationId, eventSeriesId: instance.eventSeriesId, permission: EventPermission.MANAGE_REGISTRATIONS });
+}
+
+/**
+ * Guest CSV downloads of one event (attendee, email and team files):
+ * `exports.attendees`, or the exact `MANAGE_REGISTRATIONS` grant on that
+ * event. Organisation permissions that cover the grant elsewhere
+ * (`events.manage`, `guests.manage`) do not open downloads by themselves.
+ */
+export async function canExportEventGuests(params: { userId: string; organisationId: string; eventId: string }) {
+  const membership = await getMembership(params.userId, params.organisationId);
+  if (hasOrgPermission(membership, "exports.attendees")) return true;
+  const grant = await prisma.eventCollaborator.findFirst({
+    where: { userId: params.userId, eventId: params.eventId, event: { organisationId: params.organisationId }, permissions: { has: EventPermission.MANAGE_REGISTRATIONS } },
+    select: { id: true },
+  });
+  return Boolean(grant);
 }

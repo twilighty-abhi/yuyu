@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, ChevronRight, LayoutTemplate } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { Chip, PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { EMAIL_LAYOUT, EMAIL_LAYOUT_KIND, EMAIL_TEMPLATE_GROUPS, EMAIL_TEMPLATE_KINDS } from "@/lib/emailTemplates/catalog";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Email templates", description: "Desi
 export default async function EmailTemplatesPage({ params }: { params: Promise<{ orgSlug: string }> }) {
   const { orgSlug } = await params;
   // Owners and admins only; members and co-organisers are redirected away.
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "emailTemplates.manage");
   const saved = new Map((await listOrganisationEmailTemplates(organisation.id)).map((row) => [row.id, row]));
   const now = new Date();
   const base = `/dashboard/${organisation.slug}/settings/email-templates`;

@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin, requireOrgRole } from "@/lib/permissions";
+import { getMembership, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
 import { auth } from "@/lib/auth";
 import { listFeedbackResponsesPage, type FeedbackResponsesPage } from "@/lib/eventDashboard/feedbackResponses";
 import { recordAuditEvent } from "@/lib/audit";
@@ -17,7 +17,7 @@ import { saveFeedbackSettingsWithAccess } from "@/lib/core/feedbackSettings";
 const base = z.object({ organisationSlug: z.string().trim().min(1).max(120), eventId: z.string().trim().min(1).max(128) });
 
 async function access(input: { organisationSlug: string; eventId: string }) {
-  const { organisation, userId } = await requireOrgRole(input.organisationSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(input.organisationSlug, "events.manage");
   if (await isActionRateLimited("feedback", userId)) return { error: "Too many feedback form changes. Try again shortly." } as const;
   const event = await prisma.event.findFirst({ where: { id: input.eventId, organisationId: organisation.id }, select: { id: true, slug: true } });
   return event ? { organisation, userId, event } : null;
@@ -186,7 +186,7 @@ export async function loadFeedbackResponsesPage(input: unknown): Promise<ActionR
   if (await isActionRateLimited("search", userId)) return { ok: false, error: "Too many requests. Try again shortly." };
   const organisation = await prisma.organisation.findUnique({ where: { slug: parsed.data.organisationSlug }, select: { id: true } });
   const membership = organisation ? await getMembership(userId, organisation.id) : null;
-  if (!organisation || !membership || !isOrgAdmin(membership.role)) return { ok: false, error: "You do not have permission to view feedback responses." };
+  if (!organisation || !hasOrgPermission(membership, "events.manage")) return { ok: false, error: "You do not have permission to view feedback responses." };
   const event = await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: organisation.id }, select: { id: true } });
   if (!event) return { ok: false, error: "Event not found." };
   return { ok: true, data: await listFeedbackResponsesPage({ eventId: event.id, organisationId: organisation.id }, { page: parsed.data.page ?? 1 }) };

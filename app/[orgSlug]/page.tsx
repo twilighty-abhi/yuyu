@@ -13,8 +13,10 @@ import { Callout, Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolveShortLinkSegment } from "@/lib/shortLinkResolve";
-import { JsonLd } from "@/components/seo/JsonLd";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
+import { organisationFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { organisationJsonLd } from "@/lib/structuredData";
 
 type Props = { params: Promise<{ orgSlug: string }> };
@@ -97,10 +99,11 @@ export default async function OrganisationPage({ params }: Props) {
     orderBy: { startDateTime: "asc" },
     take: PUBLIC_COLLECTION_LIMIT + 1,
   });
-  const [membership, events, instances] = await Promise.all([
+  const [membership, events, instances, origin] = await Promise.all([
     session?.user?.id ? getMembership(session.user.id, org.id) : Promise.resolve(null),
     eventQuery,
     instanceQuery,
+    getRequestOrigin(),
   ]);
   const collectionTruncated = events.length > PUBLIC_COLLECTION_LIMIT || instances.length > PUBLIC_COLLECTION_LIMIT;
   const visibleEvents = events.slice(0, PUBLIC_COLLECTION_LIMIT);
@@ -174,6 +177,8 @@ export default async function OrganisationPage({ params }: Props) {
             {upcomingCount > 0 ? <Chip className="bg-tint-peach text-warning-fg">{upcomingCount} upcoming</Chip> : null}
             {merged.length > 0 ? <Chip>{merged.length} {merged.length === 1 ? "event" : "events"} hosted</Chip> : null}
             <CopyOrganisationUrl slug={org.slug} />
+            {/* The public listing as a calendar feed (docs/FEATURES.md, "Calendar feeds"). */}
+            <SubscribeCalendarMenu feedUrl={`${origin}${organisationFeedPath(org.slug)}`} label="Subscribe to calendar" />
           </div>
         </div>
       </header>

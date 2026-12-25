@@ -47,7 +47,7 @@ async function requireWebhookAdmin(slug: string, bucket: "webhookManage" | "webh
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   if (!organisation) return { error: "Organisation not found." };
   const membership = await getMembership(session.user.id, organisation.id);
-  if (!canManageWebhooks(membership)) return { error: "Only organisation owners and admins can manage webhooks." };
+  if (!canManageWebhooks(membership)) return { error: "You do not have permission to manage webhooks." };
   if (await isActionRateLimited(bucket, session.user.id)) {
     return { error: bucket === "webhookTest" ? "Too many test sends. Try again later." : "Too many webhook changes. Try again shortly." };
   }

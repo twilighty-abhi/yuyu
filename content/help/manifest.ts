@@ -61,6 +61,7 @@ export const helpSections = [
       { slug: "attending/finding-events", title: "Finding events", summary: "Discover, search, organisation pages and short links." },
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar or phone wallet, or cancel." },
+      { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
       { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, and which emails always arrive." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
@@ -79,6 +80,7 @@ export const helpSections = [
       { slug: "organisations/create", title: "Creating an organisation", summary: "Start the workspace your events live in." },
       { slug: "organisations/roles", title: "Roles and permissions", summary: "What owners, admins, members and co-organisers can each do." },
       { slug: "organisations/members", title: "Inviting and managing members", summary: "Invite people, change roles and remove members." },
+      { slug: "organisations/custom-roles", title: "Custom roles and presets", summary: "Give members exactly the permissions they need, and save co-organiser presets." },
       { slug: "organisations/co-organisers", title: "Event co-organisers", summary: "Give someone outside your organisation exact permissions on one event." },
       { slug: "organisations/settings", title: "Organisation settings", summary: "Name, address, logo, public page, wallet passes, and deleting an organisation." },
       { slug: "organisations/email-templates", title: "Email templates", summary: "Design the emails Yuyu sends for your organisation, from presets or your own HTML." },
@@ -158,6 +160,7 @@ export const helpSections = [
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
+      { slug: "check-in/bulk-badges", title: "Printing badges in bulk", summary: "Print many badges at once on badge stock or A4 and Letter sheets, and reprint by print run." },
     ],
   },
   {

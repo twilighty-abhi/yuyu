@@ -1,5 +1,6 @@
 import { EventPermission } from "@prisma/client";
 import { judgingPermissionsFor } from "@/lib/judgingPermissions";
+import { BUILT_IN_ROLE_PERMISSIONS, orgPermissionsCoverGrant, type OrgPermission } from "@/lib/permissionCatalogue";
 import type { EventPermissionsDto } from "@/lib/mobile/schemas";
 
 /*
@@ -10,18 +11,26 @@ import type { EventPermissionsDto } from "@/lib/mobile/schemas";
  * (docs/PERMISSIONS.md#mobile-api).
  */
 
-export function eventPermissionsFor(isAdmin: boolean, grant: readonly EventPermission[], options: { submissionsEnabled?: boolean } = {}): EventPermissionsDto {
-  const has = (permission: EventPermission) => isAdmin || grant.includes(permission);
+/**
+ * `org` is the caller's organisation permission set (`orgPermissionsFor`,
+ * custom roles included), or a boolean shorthand: true for the admin set,
+ * false for none (a plain member or a collaborator who is not a member).
+ */
+export function eventPermissionsFor(org: boolean | ReadonlySet<OrgPermission>, grant: readonly EventPermission[], options: { submissionsEnabled?: boolean } = {}): EventPermissionsDto {
+  const held: ReadonlySet<OrgPermission> = org === true ? BUILT_IN_ROLE_PERMISSIONS.ADMIN : org === false ? new Set<OrgPermission>() : org;
+  const isAdmin = held.has("events.manage");
+  const has = (permission: EventPermission) => orgPermissionsCoverGrant(held, permission) || grant.includes(permission);
   return {
     checkIn: has(EventPermission.CHECK_IN),
-    // Emails, feedback settings and the registration window are organisation
-    // OWNER/ADMIN operations on the web, so they are here too.
-    manageRegistrations: isAdmin,
-    sendEmails: isAdmin,
+    // The same organisation permissions as the web: guests on every event
+    // (events.manage, guests.manage), emails (guests.email), feedback
+    // settings (events.manage) and the registration window (events.publish).
+    manageRegistrations: orgPermissionsCoverGrant(held, EventPermission.MANAGE_REGISTRATIONS),
+    sendEmails: held.has("guests.email"),
     schedule: has(EventPermission.PUBLISH_AND_SCHEDULE),
     manageFeedback: isAdmin,
-    manageRegistrationWindow: isAdmin,
-    // The judging workspace (resolveJudgeContext): OWNER/ADMIN or the JUDGE grant,
+    manageRegistrationWindow: held.has("events.publish"),
+    // The judging workspace (resolveJudgeContext): events.manage or the JUDGE grant,
     // and only once the event takes submissions.
     judge: Boolean(options.submissionsEnabled) && judgingPermissionsFor(isAdmin, false, grant).canJudge,
   };

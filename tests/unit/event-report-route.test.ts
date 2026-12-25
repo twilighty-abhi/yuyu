@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   occurrenceMetrics: vi.fn(),
   pdf: vi.fn(),
   membership: vi.fn(),
-  isAdmin: vi.fn(),
   audit: vi.fn(),
   eventFind: vi.fn(),
   instanceFind: vi.fn(),
@@ -16,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: mocks.isAdmin }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant };
+});
 vi.mock("@/lib/actionRateLimit", () => ({ isUserRateLimited: mocks.rateLimited }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.eventFind }, eventInstance: { findUnique: mocks.instanceFind } } }));
 vi.mock("@/lib/eventReport", () => ({
@@ -47,7 +49,6 @@ beforeEach(() => {
   mocks.metrics.mockResolvedValue(metrics);
   mocks.occurrenceMetrics.mockResolvedValue({ ...metrics, targetType: "occurrence", targetId: "instance_1" });
   mocks.membership.mockResolvedValue({ role: "MEMBER" });
-  mocks.isAdmin.mockReturnValue(false);
   mocks.rateLimited.mockResolvedValue(false);
   mocks.available.mockReturnValue(true);
   mocks.pdf.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
@@ -73,7 +74,7 @@ describe("event report route", () => {
   });
 
   it("answers an unknown event or one that has not ended without loading metrics", async () => {
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     mocks.eventFind.mockResolvedValueOnce(null);
     expect((await eventRequest()).status).toBe(404);
     mocks.available.mockReturnValue(false);
@@ -82,7 +83,7 @@ describe("event report route", () => {
   });
 
   it("limits report generation per admin before loading metrics", async () => {
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     mocks.rateLimited.mockResolvedValue(true);
     const response = await eventRequest();
     expect(response.status).toBe(429);
@@ -92,7 +93,7 @@ describe("event report route", () => {
   });
 
   it("serves an audited, non-cacheable attachment to an organisation admin", async () => {
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     const response = await eventRequest();
     expect(response.status).toBe(200);
     expect(response.headers.get("content-disposition")).toBe('attachment; filename="safe-report.pdf"');
@@ -107,7 +108,7 @@ describe("occurrence report route", () => {
     expect((await occurrenceRequest()).status).toBe(404);
     expect(mocks.occurrenceMetrics).not.toHaveBeenCalled();
 
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     const response = await occurrenceRequest();
     expect(response.status).toBe(200);
     expect(mocks.membership).toHaveBeenCalledWith("user_1", "org_1");

@@ -105,6 +105,12 @@ const deskCache = new Map<string, CacheEntry>();
 const learnedShared = new Map<string, SharedBadgeDesign>();
 /** Events whose "replaced your changes" notice was dismissed in this page session. */
 const replacedNoticeSeen = new Set<string>();
+/**
+ * Whether the offer to share applied when the designer first read this
+ * event's design in this page session. The offer is about a design the
+ * browser already held, so editing a design later never brings it up.
+ */
+const offerAtFirstRead = new Map<string, boolean>();
 
 function readLocal(eventId: string, eventTitle: string, organisationName: string) {
   const saved = storageGet(storageKey(eventId));
@@ -125,11 +131,13 @@ function readDesk(eventId: string, eventTitle: string, organisationName: string,
   const local = readLocal(eventId, eventTitle, organisationName);
   const decision = resolveDeskDesign({ local, meta: parseSyncMeta(storageGet(syncKey(eventId))), shared });
   const settings = decision.settings ?? defaults;
+  const offerNow = shouldOfferSharedSave({ canSave, shared, local, defaults, dismissed: storageGet(offerKey(eventId)) === "dismissed" });
+  if (!offerAtFirstRead.has(eventId)) offerAtFirstRead.set(eventId, offerNow);
   const value: DeskDesign = {
     settings,
     shared,
     status: deskDesignStatus(settings, shared),
-    offerSave: shouldOfferSharedSave({ canSave, shared, local, defaults, dismissed: storageGet(offerKey(eventId)) === "dismissed" }),
+    offerSave: offerNow && (offerAtFirstRead.get(eventId) ?? false),
     replacedLocal: decision.replacedLocal && !replacedNoticeSeen.has(eventId),
     persist: decision.persist && decision.meta ? { settings, meta: decision.meta } : null,
   };

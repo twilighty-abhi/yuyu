@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { AccountExportSource } from "@/lib/accountDataExport";
+import type { ApiScope } from "@/lib/api/v1/scopes";
 
 /**
  * Types for the personal data registry (lib/personalData/registry.ts,
@@ -118,6 +119,22 @@ export type RetentionRule =
   /** Kept for as long as the parent (event, organisation, account) exists; the reason says why. */
   | { action: "keep"; reason: string };
 
+/* ---------- Disclosures ---------- */
+
+/**
+ * Personal data that leaves Yuyu through an integration an organisation set
+ * up. `machine-api`: the organisation's own API clients (docs/API.md), only
+ * with the named scope granted by an owner. The fields are the model's
+ * columns sent (checked against the schema); the note says what else is
+ * left out.
+ */
+export type Disclosure = {
+  channel: "machine-api";
+  scope: ApiScope;
+  fields: readonly string[];
+  note: string;
+};
+
 /* ---------- Entries ---------- */
 
 export type NotPersonalEntry = {
@@ -141,6 +158,8 @@ export type PersonalEntry = {
   deleteForUser: DeletionRule;
   anonymise: AnonymiseRule;
   retention: RetentionRule;
+  /** Where its data can leave Yuyu through an integration; absent when nowhere. */
+  disclosures?: readonly Disclosure[];
 };
 
 export type RegistryEntry = NotPersonalEntry | PersonalEntry;

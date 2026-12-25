@@ -6,6 +6,7 @@ import { ACCOUNT_EXPORT_SECTIONS } from "@/lib/personalData/exportLoaders";
 import { personalDataRegistry } from "@/lib/personalData/registry";
 import { personalEntries } from "@/lib/personalData/run";
 import type { GroupRetentionCounter, ModelName, PersonalEntry, RegistryEntry } from "@/lib/personalData/types";
+import { API_PERSONAL_DATA_SCOPES, API_SCOPES } from "@/lib/api/v1/scopes";
 
 /*
  * The personal data registry against the Prisma schema (DMMF): every model
@@ -169,6 +170,38 @@ describe("personal data registry: retention", () => {
   it("keeps the event-group removal to guardian details, consent and answers", () => {
     const models = personal.filter(([, entry]) => entry.retention.action === "remove" && entry.retention.eventGroup).map(([name]) => name);
     expect(models.sort()).toEqual(["Pass", "PassAnswer", "PassBooking"] satisfies ModelName[]);
+  });
+});
+
+describe("personal data registry: disclosures", () => {
+  const disclosures = personal.flatMap(([name, entry]) => (entry.disclosures ?? []).map((disclosure) => ({ name, ...disclosure })));
+
+  it("lists only columns that exist on the model, with a note", () => {
+    for (const disclosure of disclosures) {
+      const fields = new Set(modelByName.get(disclosure.name)!.fields.map((field) => field.name));
+      expect(disclosure.fields.length, `${disclosure.name} → ${disclosure.scope} lists no columns`).toBeGreaterThan(0);
+      for (const field of disclosure.fields) expect(fields.has(field), `${disclosure.name}.${field} (${disclosure.scope})`).toBe(true);
+      expect(disclosure.note.trim(), `${disclosure.name} → ${disclosure.scope}`).not.toBe("");
+    }
+  });
+
+  it("registers exactly the machine API scopes that return personal data", () => {
+    // A new scope that returns personal data goes in API_PERSONAL_DATA_SCOPES and in the entries it reads from.
+    const disclosed = [...new Set(disclosures.filter((disclosure) => disclosure.channel === "machine-api").map((disclosure) => disclosure.scope))].sort();
+    expect(disclosed).toEqual([...API_PERSONAL_DATA_SCOPES].sort());
+    for (const scope of disclosed) expect(API_SCOPES).toContain(scope);
+  });
+
+  it("never discloses a secret column", () => {
+    const secret = /token|hash|secret|password|encrypted|recoveryCodes/i;
+    for (const disclosure of disclosures) {
+      expect(disclosure.fields.filter((field) => secret.test(field)), `${disclosure.name} → ${disclosure.scope}`).toEqual([]);
+    }
+  });
+
+  it("names every disclosed scope in docs/PERSONAL_DATA.md", () => {
+    const doc = readFileSync(path.join(process.cwd(), "docs", "PERSONAL_DATA.md"), "utf8");
+    for (const scope of API_PERSONAL_DATA_SCOPES) expect(doc, scope).toContain(`| \`${scope}\` |`);
   });
 });
 

@@ -47,6 +47,7 @@ import {
   sendTeamMemberAddedEmail,
 } from "@/lib/email";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
+import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
 import { emailTemplateKind, isEmailTemplateKind } from "@/lib/emailTemplates/catalog";
 
 const base = { to: "guest@example.test", eventTitle: "Launch <night>", messageId: "<stable@outbox.invalid>", organisationId: "org_1" };
@@ -68,6 +69,8 @@ const cases: Array<[string, string, () => Promise<void>]> = [
   ["submission link", "submission-link", () => sendSubmissionLinkEmail({ ...base, submitPath: "/submit/s" })],
   ["results", "results-published", () => sendResultsPublishedEmail({ ...base, resultsPath: "/riverside/launch/results" })],
   ["certificate", "feedback-certificate", () => sendFeedbackCertificateEmail({ ...base, claimPath: "/riverside/launch/certificate/c" })],
+  ["follow confirm", "follower-confirm", () => sendFollowerConfirmEmail({ ...base, organisationName: "Riverside", organisationPath: "/riverside", confirmPath: `/follow/confirm/${"A".repeat(43)}` })],
+  ["follower new event", "follower-new-event", () => sendFollowerNewEventEmail({ ...base, organisationName: "Riverside", organisationPath: "/riverside", eventPath: "/riverside/launch", startDateTime: calendarEvent.startDateTime, endDateTime: calendarEvent.endDateTime, timezone: "UTC", location: "Hall A" })],
 ];
 
 describe("organisation email senders", () => {
@@ -77,7 +80,7 @@ describe("organisation email senders", () => {
   });
 
   it("covers every kind in the catalogue", () => {
-    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate"]));
+    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "follower-confirm", "follower-new-event"]));
   });
 
   it.each(cases)("%s asks for its kind with every required value and sends the design", async (_label, kind, send) => {

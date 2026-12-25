@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   mobileSession: vi.fn(),
   mobileRefreshTokenHistory: vi.fn(),
   webhookDelivery: vi.fn(),
+  follower: vi.fn(),
   sweep: vi.fn(),
 }));
 
@@ -28,6 +29,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   mobileSession: { deleteMany: mocks.mobileSession },
   mobileRefreshTokenHistory: { deleteMany: mocks.mobileRefreshTokenHistory },
   webhookDelivery: { deleteMany: mocks.webhookDelivery },
+  organisationFollower: { deleteMany: mocks.follower },
 } }));
 
 import { purgeExpiredOperationalData } from "@/lib/retention";
@@ -38,7 +40,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.follower]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -63,6 +65,7 @@ describe("operational retention", () => {
       mobileRefreshTokens: 1,
       mobileSessions: 1,
       webhookDeliveries: 1,
+      unconfirmedFollows: 1,
       orphanUploads: 2,
     });
     // Unused uploads are swept in the same pass (hourly inside lib/uploadCleanup.ts).
@@ -78,6 +81,8 @@ describe("operational retention", () => {
     ] } });
     // Webhook delivery history is kept for 30 days whatever OUTBOX_RETENTION_DAYS says; live leases are never purged.
     expect(mocks.webhookDelivery).toHaveBeenCalledWith({ where: { createdAt: { lt: new Date("2030-01-30T00:00:00.000Z") }, status: { not: "PROCESSING" } } });
+    // Follow requests nobody confirmed go once their link expires; confirmed follows are never touched.
+    expect(mocks.follower).toHaveBeenCalledWith({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } });
   });
 
   it("never fails the retention pass when the upload sweep fails", async () => {

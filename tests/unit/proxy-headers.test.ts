@@ -75,6 +75,18 @@ describe("capability page caching", () => {
     }
   });
 
+  it("marks door registration links no-store but leaves the event page alone", async () => {
+    for (const path of ["/acme/launch/door?k=" + "k".repeat(43), "/acme/launch/door/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch", "/acme/doors", "/help/check-in/on-the-spot-registration"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
   it("marks personal feedback and certificate-claim links no-store", async () => {
     for (const path of [
       "/acme/launch/feedback?t=" + "t".repeat(25),

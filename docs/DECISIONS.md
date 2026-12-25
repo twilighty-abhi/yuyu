@@ -63,6 +63,61 @@ add the reviewer workspace), if organisers ask for co-organisers to run
 calls (that would be a new grant, not a reuse of `EDIT_DETAILS`), or if a
 lost-link email turns out to be needed.
 
+## 2026-12-25: The agent email template reference is generated where it lists code values and tested where it teaches
+
+Roadmap item 8.1 ([agent reference](agents/email-templates.md)), built as the
+roadmap describes it (the plan as accepted by the owner, open questions taking
+the recommended option). Decisions this work relies on:
+
+- **Generated tables, checked prose.** The kind, value, allowlist and limit
+  tables are written by `npm run docs:agents` from `lib/emailTemplates`
+  between `<!-- BEGIN:generated:… -->` markers, and
+  `tests/unit/agent-email-template-guide.test.ts` fails when they differ, so
+  the guide cannot drift from the catalogue. The prose rules are hand-written
+  but each worked example (one per kind family, the layout, the complete
+  invitation with and without `{{unsubscribeUrl}}`, and ten mistakes) carries a
+  visible **Check:** line with the result it must get, and the test runs every
+  one through `checkEmailTemplate` and renders the passing ones.
+- **The allowlist moved to its own pure module.** The generator runs under
+  plain Node, which cannot load `sanitize.ts` (`server-only`, the sanitiser
+  libraries). `lib/emailTemplates/allowlist.ts` now holds the tag, attribute
+  and `<meta name>` lists unchanged, `sanitize.ts` imports them, and the guide
+  is built from the same values. The rendered subject length (240) became the
+  named constant `RENDERED_SUBJECT_MAX` for the same reason. No behaviour
+  changed; the existing template suites pass unchanged.
+- **Scripts load the TypeScript directly.** `scripts/lib/load-typescript.mjs`
+  uses Node's type stripping (Node 22.18+, as `brand:generate` already needs)
+  with a resolve hook for extensionless relative imports and an empty
+  `server-only`, as the unit tests do. No new dependency (no `tsx`), and the
+  app build is unaffected.
+- **A local checker, not a new endpoint.** `npm run email-template:check`
+  runs the real check and the real renderer on a local file with sample values
+  and sends nothing. An HTTP or MCP validator is left to roadmap 8.2, which
+  plans a `validate_email_template` tool with its own authentication, scopes
+  and rate limits.
+- **Agents never make a template live.** The guide says an agent's output is a
+  draft an owner or admin saves in the app; nothing here changes who may save
+  templates.
+- **Generic.** The guide and examples use the catalogue's sample organisation
+  and `example.org` addresses only. No schema change, no new personal data, no
+  new permission, email kind or route; nothing for the super-admin Adoption
+  page to count.
+
+## 2026-12-25: On-the-spot registration reuses the walk-in rules, keeps overrides with registration managers, and stores the door key as a digest
+
+Roadmap item 5.1 ([Features](FEATURES.md#on-the-spot-registration)). Decisions this work relies on:
+
+- **Walk-ins outside a group are individual events only** (recommended option accepted by the owner: the roadmap's "Not in v1: team events, children, offline walk-ins"). The entry mode settings refuse a team event, switching an event with walk-ins to team registration is refused, and Add walk-in and the door form register one person each, never children. Walk-ins need a connection: nothing is queued offline because places are counted under the `Event` row lock.
+- **The stored entry mode is now the mode that applies, in a group or not.** `effectiveEntryMode` no longer forces `REGISTRATION_ONLY` outside a group. To keep every existing event unchanged, the migration resets walk-in settings that events kept after leaving a group (they were ignored until now), and joining, leaving or deleting a group resets them from now on (walk-ins in a group and outside one are different features, so neither carries over) and deletes any door registration link, so an old QR never works again when walk-ins are turned back on. Grouped events keep pass-scan walk-ins exactly as before; Add walk-in and the door link are for events outside a group only, and pass scans stay limited to grouped events.
+- **Adding past capacity at the desk needs registration management, not just CHECK_IN** (owner decision of 2026-12-23 for walk-ins, kept here; the roadmap text said "override with the `CHECK_IN` grant"). The roadmap line contradicts the earlier owner rule that overrides change capacity and belong with registration managers, so the safer, existing rule wins: CHECK_IN staff add walk-ins while there is room; organisation `events.manage`/`guests.manage` holders and `MANAGE_REGISTRATIONS` collaborators may override, audited as `EVENT_WALK_IN_CAPACITY_OVERRIDE`; the PIN station follows `stationCanAdmitWalkIns` and `stationCanOverrideCapacity`. Revisit only on an explicit owner decision.
+- **The door registration link is a digest-stored bearer key, shown once** (roadmap rule 7). 256 random bits in the `k` query parameter, stored as a SHA-256 hex digest in `EventDoorRegistration`; replacing it stops the old QR at once and turning walk-ins off deletes it. The organiser downloads the QR when it is made; a lost QR is replaced, never shown again. Only `events.manage` holders manage it, like the entry mode, because it lets anyone at the venue register after online registration closed. Unknown, malformed, replaced and turned-off keys, another event's key and an event that isn't live share one 404.
+- **Door registrations are confirmed walk-ins, not checked in, whatever the privacy setting.** Making the door QR is the organiser's choice to admit whoever is at the door while places last, so the registration is confirmed (also on approval-required events) and the guest shows the ticket at the desk. It is marked `registeredAtDoor`, so undoing its check-in keeps it, unlike a desk walk-in, which exists only because of its check-in and is removed with it. It uses any free place, including places held for walk-ins, exactly like a pass walk-in.
+- **The door form never shows another person's ticket and says nothing about an email address** (recommended option accepted by the owner, applying owner decision D1 of December 2026 to the door). The door QR is posted at the venue, so its key is in practice public. It registers guests only (no sign-in). Without an email, the new ticket is shown on screen. With an email, the ticket is only emailed and the answer is always "We've emailed your ticket": a new address, including one that belongs to an account (as at the desk, so someone at the door is never sent to an online form that may have closed), gets a new confirmed registration; an address that already holds a registration for the event gets nothing new and is sent its existing ticket (nothing for a declined one, at most one resend per address and event every 15 minutes), like the public guest form. Places are checked before the address, so "full" says nothing about it either. The accepted residual signal is D1's: a new registration takes a place while a repeated address does not. Desk staff, who may see the guest list anyway, are told plainly that the email is already registered.
+- **Online registration respects the walk-in modes outside a group too.** A walk-in only event takes no online registration (an organiser can still add someone by hand), and in "Registration and walk-in" an online registration or manual add waits once the online share (capacity minus places held) is used, as staff confirmations already did.
+- **No new email kind.** A walk-in with an email gets the existing `rsvp-confirmation` ticket email (essential); door registrations count as guest sign-ups for the outbox's spreading of a flooded event's mail.
+- **The migration name sorts after the newest migration on the base branch** (`20270204150000_standalone_walk_ins`) rather than the reserved `20270203100000` prefix, because `scripts/check-migration-order.mjs` and roadmap rule 4 require new migrations to sort after existing ones.
+- **Personal data** (registry, 2.1): `EventDoorRegistration` is not personal (a key digest and a time). Walk-ins are ordinary `RSVP` rows (`isWalkIn`, `registeredAtDoor` are flags), so the RSVP entry covers export, deletion, anonymising and retention; a walk-in without an email has a random `walkin:` attendee key.
+
 ## 2026-12-25: Sponsor portal part 1: contacts are not accounts, links expire, changes wait for approval, files stay private
 
 Roadmap 2027 item 6.2, part 1 ([Sponsor portal](SPONSOR_PORTAL.md)): sponsor
@@ -127,6 +182,7 @@ deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
   share kit emails ever become automatic or go to many sponsors at once. The
   kinds are listed in `OUTBOX_KINDS_ADDED_AFTER_1_1` (roadmap rule 5), not the
   1.0 list.
+
 ## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
 
 Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this

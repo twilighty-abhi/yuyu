@@ -638,10 +638,12 @@ model Event {
   /// When a new check-in day starts, in minutes after local midnight in the
   /// event's time zone (240 = 04:00). A CHECK constraint keeps it in 0..720.
   checkInDayStartMinute               Int                @default(240)
-  /// Grouped events only (docs/EVENT_GROUPS.md, "Walk-in entry"): whether a
-  /// pass holder can be added at the door by a scan. REGISTRATION_ONLY (the
-  /// default, and the only mode used outside a group) never adds anyone by
-  /// scan; WALK_IN takes no online registration; BOTH takes both.
+  /// How people get in (docs/EVENT_GROUPS.md, "Walk-in entry", and
+  /// docs/FEATURES.md, "On-the-spot registration"). REGISTRATION_ONLY (the
+  /// default) adds nobody at the door; WALK_IN takes no online registration;
+  /// BOTH takes both. Grouped events add pass holders by a scan; individual
+  /// events outside a group add walk-ins at the desk and through the door
+  /// registration link. Team events stay REGISTRATION_ONLY.
   entryMode                           EventEntryMode     @default(REGISTRATION_ONLY)
   /// BOTH only: places held back from online registration for the door.
   /// A CHECK keeps it in 1..1000000 and null outside BOTH.
@@ -711,6 +713,8 @@ model Event {
   speakerCall         SpeakerCall?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
+  /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
+  doorRegistration    EventDoorRegistration?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -1543,10 +1547,17 @@ model RSVP {
   /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
   /// booking can share the contact's email. One RSVP per pass per event.
   passId                 String?
-  /// Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry").
-  /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
-  /// check-in deletes it, which frees the place.
+  /// Added at the door: by a pass scan (docs/EVENT_GROUPS.md, "Walk-in
+  /// entry"), at the desk, or through the door registration link of an event
+  /// outside a group (docs/FEATURES.md, "On-the-spot registration"). Never
+  /// crew or a child (RSVP_walk_in_shape). Undoing the only check-in of one
+  /// added at the desk deletes it, which frees the place.
   isWalkIn               Boolean    @default(false)
+  /// A walk-in who registered on their own phone through the door
+  /// registration link and shows the ticket at the desk. Always a walk-in
+  /// outside a group (RSVP_door_registration_shape); undoing its check-in
+  /// keeps the registration.
+  registeredAtDoor       Boolean    @default(false)
   /// A guest's own sign-up on a public form (no account, not added by an
   /// organiser, not a pass or crew registration). Counted per event and hour
   /// to spread confirmation emails of a flooded event (lib/outbox.ts).
@@ -2961,4 +2972,23 @@ model PersonalCalendarFeed {
   lastUsedAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// The door registration link of an individual event outside a group
+/// (docs/FEATURES.md, "On-the-spot registration"): guests at the venue scan a
+/// QR (`/{org}/{event}/door?k=...`) and register on their phone, from
+/// `opensMinutesBefore` before the start until the end, places permitting.
+/// The row exists only while a link is on; turning it off deletes it.
+model EventDoorRegistration {
+  eventId            String   @id
+  /// Hex SHA-256 of the link key (lib/doorRegistrationKey.ts). The raw key
+  /// is shown once; never log, audit or return it. A CHECK keeps the shape.
+  keyHash            String   @unique
+  /// Minutes before the start that the link starts working. CHECK 0..1440.
+  opensMinutesBefore Int      @default(60)
+  keyCreatedAt       DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }

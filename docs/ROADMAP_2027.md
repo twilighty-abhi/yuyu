@@ -432,7 +432,12 @@ Review and decisions below are still to do.
 
 ### 5.1 On-the-spot registration · M
 
-Walk-ins exist only inside event groups today. This brings them to standalone
+**Built** on `feat/standalone-walk-ins`: see
+[Features](FEATURES.md#on-the-spot-registration) and
+[Decisions](DECISIONS.md) (2026-12-25). Overrides at the desk stay with
+registration managers, as the owner decided for group walk-ins.
+
+Walk-ins existed only inside event groups. This brings them to standalone
 events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 - `entryMode` and `walkInPlaces` allowed on standalone individual events.
 - **Add walk-in** at the desk: name, optional email, and the questions the
@@ -635,6 +640,10 @@ Ticket links are not returned (open question 8).
 Added by the owner on 2026-12-25.
 
 ### 8.1 Agent reference for building email templates · S
+
+**Status: built** (`feat/agent-email-template-guide`): [Agent references](agents/README.md),
+[email templates](agents/email-templates.md), `npm run docs:agents` and
+`npm run email-template:check`.
 
 **Problem.** `docs/EMAIL_TEMPLATES.md` explains the organisation email
 templates to people. AI agents (coding agents working on Yuyu, and assistants

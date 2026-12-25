@@ -737,7 +737,7 @@ export async function downloadOfflineCheckInRosterForUser(
       // outside any group, as the online desk does (lib/core/passScan.ts).
       isGrouped: ctx.event.eventGroupId != null,
       // Walk-ins are never queued offline: they need the Event lock to count places.
-      walkIns: allowsWalkIns(ctx.event),
+      walkIns: ctx.event.eventGroupId != null && allowsWalkIns(ctx.event),
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];
@@ -1245,7 +1245,7 @@ export async function fastScanForUser(actorUserId: string | null, input: unknown
 
   // A pass at an event that takes walk-ins: admitWalkIn handles every case
   // (registered, waitlisted, not registered) under the Event lock.
-  if (allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
+  if (ctx.event.eventGroupId && allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
     const admitted = await admitWalkInInContext(ctx, token, day, false);
     // Not this group's pass: fall through to the ordinary answer below.
     if (admitted.ok || admitted.error !== "No matching ticket found.") return admitted;

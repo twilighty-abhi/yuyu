@@ -186,7 +186,7 @@ registration, feedback and group question definitions, `CheckInList`,
 custom roles and co-organiser presets (`OrganisationRole`,
 `CollaboratorPreset`: organiser-written labels and permission ids; who holds
 a role is on `Membership`),
-judging criteria and awards, `EventNowScreen`, the call for speakers'
+judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`, the call for speakers'
 settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `SpeakerCallField`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,

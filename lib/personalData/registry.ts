@@ -285,6 +285,7 @@ export const personalDataRegistry = {
     retention: WITH_REGISTRATION,
   },
   EventCrewJoinLink: { personal: false, reason: "An event's crew sign-up link." },
+  EventDoorRegistration: { personal: false, reason: "An event's door registration link: a hashed key and when it opens, never about a person. People who register through it are registrations." },
   CrewShift: { personal: false, reason: "An event's volunteer shift: organiser-written title, role, place, description, times and the number of people needed." },
   CrewShiftAssignment: {
     personal: true,

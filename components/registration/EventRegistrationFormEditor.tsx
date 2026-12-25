@@ -69,6 +69,9 @@ type Editing = {
   /** Event-group "each person" questions only: also ask the children a parent registers (settings.askChildren). */
   askChildren: boolean;
   originalAskChildren: boolean;
+  /** Event forms of events that take walk-ins: also ask this at the door (settings.askAtDoor). */
+  askAtDoor: boolean;
+  originalAskAtDoor: boolean;
 };
 
 type SaveExtra = { fieldId?: string; key?: string; askPer?: GroupQuestionScope };
@@ -128,9 +131,15 @@ const toSaveable = (field: RegistrationFieldRow): SaveableQuestion => ({
 });
 
 type EditorProps = { organisationSlug: string; fields: RegistrationFieldRow[] } & (
-  | { eventId: string; groupId?: never; speakerCallEventId?: never }
-  | { groupId: string; eventId?: never; speakerCallEventId?: never }
-  | { speakerCallEventId: string; eventId?: never; groupId?: never }
+  | {
+      eventId: string;
+      groupId?: never;
+      speakerCallEventId?: never;
+      /** The event takes walk-ins outside a group (docs/FEATURES.md, "On-the-spot registration"): offer **Ask at the door**. */
+      walkIns?: boolean;
+    }
+  | { groupId: string; eventId?: never; speakerCallEventId?: never; walkIns?: never }
+  | { speakerCallEventId: string; eventId?: never; groupId?: never; walkIns?: never }
 );
 
 /**
@@ -144,6 +153,7 @@ export function EventRegistrationFormEditor(props: EditorProps) {
   const { organisationSlug, eventId, groupId, speakerCallEventId } = props;
   const isGroup = groupId != null;
   const isSpeakerCall = speakerCallEventId != null;
+  const offerAskAtDoor = !isGroup && !isSpeakerCall && props.walkIns === true;
   const server = useMemo(
     () => (groupId != null ? groupTarget(organisationSlug, groupId) : speakerCallEventId != null ? speakerCallTarget(organisationSlug, speakerCallEventId) : eventTarget(organisationSlug, eventId!)),
     [organisationSlug, eventId, groupId, speakerCallEventId],
@@ -190,7 +200,7 @@ export function EventRegistrationFormEditor(props: EditorProps) {
   const addButton = useRef<HTMLButtonElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
 
-  const dirty = editing ? !draftsEqual(editing.draft, editing.original) || editing.askPer !== editing.originalAskPer || editing.askChildren !== editing.originalAskChildren : false;
+  const dirty = editing ? !draftsEqual(editing.draft, editing.original) || editing.askPer !== editing.originalAskPer || editing.askChildren !== editing.originalAskChildren || editing.askAtDoor !== editing.originalAskAtDoor : false;
   useUnsavedChangesGuard(dirty);
 
   useEffect(() => {
@@ -263,14 +273,15 @@ export function EventRegistrationFormEditor(props: EditorProps) {
     const draft = draftFromField(field);
     const askPer = field.askPer ?? DEFAULT_ASK_PER;
     const askChildren = field.settings.askChildren === true;
-    setEditing({ id: field.id, draft, original: draft, errors: {}, askPer, originalAskPer: askPer, askChildren, originalAskChildren: askChildren });
+    const askAtDoor = field.settings.askAtDoor === true;
+    setEditing({ id: field.id, draft, original: draft, errors: {}, askPer, originalAskPer: askPer, askChildren, originalAskChildren: askChildren, askAtDoor, originalAskAtDoor: askAtDoor });
     setFocusRequest({ target: "label" });
   }
 
   function pickType(type: RegistrationFieldType) {
     if (!confirmDiscard()) return;
     const draft = newDraft(type);
-    setEditing({ id: NEW_ID, draft, original: draft, errors: {}, askPer: DEFAULT_ASK_PER, originalAskPer: DEFAULT_ASK_PER, askChildren: false, originalAskChildren: false });
+    setEditing({ id: NEW_ID, draft, original: draft, errors: {}, askPer: DEFAULT_ASK_PER, originalAskPer: DEFAULT_ASK_PER, askChildren: false, originalAskChildren: false, askAtDoor: false, originalAskAtDoor: false });
     setAddOpen(false);
     setFocusRequest({ target: "label" });
   }
@@ -293,7 +304,11 @@ export function EventRegistrationFormEditor(props: EditorProps) {
     const current = editing;
     const isNew = current.id === NEW_ID;
     // "Also ask children" rides in the settings, for "each person" group questions only.
-    const question = isGroup && current.askPer === "PERSON" && current.askChildren ? { ...result.value, settings: { ...result.value.settings, askChildren: true } } : result.value;
+    const withChildren = isGroup && current.askPer === "PERSON" && current.askChildren ? { ...result.value, settings: { ...result.value.settings, askChildren: true } } : result.value;
+    // "Ask at the door" rides in the settings too, for event forms only. A
+    // question keeps it while walk-ins are off, so turning them back on restores it.
+    const keepAtDoor = !isGroup && !isSpeakerCall && (offerAskAtDoor ? current.askAtDoor : current.originalAskAtDoor);
+    const question = keepAtDoor ? { ...withChildren, settings: { ...withChildren.settings, askAtDoor: true } } : withChildren;
     const askPer = isGroup ? { askPer: current.askPer } : {};
     startTransition(async () => {
       const res = await upsert(question, isNew ? { ...askPer } : { fieldId: current.id, ...askPer });
@@ -501,6 +516,15 @@ export function EventRegistrationFormEditor(props: EditorProps) {
                   description="Ask this of children a parent registers too. Leave it off for questions meant for adults, such as their job."
                 />
               ) : null}
+            </div>
+          ) : offerAskAtDoor ? (
+            <div className="flex flex-col gap-2 border-t border-line pt-3">
+              <CheckboxField
+                checked={editing.askAtDoor}
+                onCheckedChange={(value) => setEditing((current) => (current ? { ...current, askAtDoor: value === true } : current))}
+                label="Ask at the door"
+                description="Also ask this when someone is added at the door, at the desk or through the door registration link. Other questions are skipped there."
+              />
             </div>
           ) : undefined
         }

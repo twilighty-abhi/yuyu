@@ -99,6 +99,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Event dashboard invitations are queued through the same durable outbox and link invitees to the event registration page.
 - Organisation admins can email selected groups of existing registrations from the event's **Emails** tab: choose any combination of confirmed, waitlisted, pending-approval, and rejected registrations, optionally narrowed to people who did or did not check in. Thirteen starter templates (reminders, know-before-you-go logistics, agenda updates, speaker announcements, schedule or venue changes, cancellation, waitlist and approval updates, on-the-day notes, thank-you, missed-you, and slides/resources) prefill the subject, a rich-text message, and a suggested audience. The editor supports headings, bold/italic, lists, quotes, links, call-to-action buttons, and placeholders for `{{name}}`, `{{event}}`, `{{eventDate}}`, `{{location}}`, `{{eventUrl}}`, `{{ticketLink}}`, `{{feedbackUrl}}`, `{{scheduleUrl}}`, and `{{organisation}}`. Message HTML is reduced to a small sanitised subset on the server, a plain-text alternative is generated automatically, and the dashboard preview is rendered by the server with the real email template at desktop and mobile widths. Five visual designs (Classic, Minimal, Accent band in the event colour, Photo header with the event cover, and Letter) frame the same content; the choice is stored with each broadcast and used for the preview, tests and delivery. Organisers can send themselves a test, review the recipient count and subject in a confirmation step that must be ticked before sending, undo within five seconds, and reuse any previously sent email with its design. Each recipient is a separate outbox message rendered at delivery time, one per email address; ticket links are only inserted for confirmed registrations, and a registration that leaves the audience before delivery is skipped. Sends are rate limited and audited without recipient data. Test sends link `{{ticketLink}}` to the organiser's own ticket when they are confirmed for the event, and otherwise to the event page. Sent emails build image and site links from `NEXT_PUBLIC_BASE_URL`; without it, the photo header falls back to the colour band and site-relative images are left out (the dashboard preview works either way).
 - Organisation owners and admins can redesign the emails Yuyu sends for the organisation (Settings → **Email templates**, [Email templates](EMAIL_TEMPLATES.md)): one layout around every email (six presets, a brand colour, the organisation logo) and the subject and content of each registration, waitlist, approval, decline, crew, sign-in, invitation, attendance, team, event-group and hackathon email (Standard, Friendly and Short presets each). The editor takes HTML typed in or uploaded as a file, sanitises and checks it (errors with line numbers, warnings, and a list of what was removed), and previews it live with sample values at desktop and phone widths, with a plain-text tab, a test send to the member's own address, and reset to Yuyu's design. Values such as `{{event}}`, `{{ticketUrl}}` and `{{#if teamName}}…{{/if}}` are filled per recipient at delivery; a template that can't be used falls back to the built-in email.
+- AI agents drafting those templates have their own reference, [docs/agents/email-templates.md](agents/email-templates.md): the template language, every kind and value (tables generated from the catalogue), what the sanitiser keeps, private links, the unsubscribe link and footer fallback, mail-client rules, worked examples that a unit test runs through the real check, and a pre-flight checklist. `npm run email-template:check -- <kind> <file.html>` checks a draft (and with `--preview` renders it with sample values) using the same code as the editor.
 - **Email reach** (`lib/eventDashboard/emailReach.ts`): every broadcast sent since delivery counting began keeps `deliveredCount`, `failedCount` and `skippedCount` on `EventBroadcast`. The outbox worker adds one to exactly one of them when it finishes a recipient's message (sent; failed permanently after its last attempt; dropped because the registration left the audience, was removed or changed address), in the same transaction that marks or deletes the outbox row and only if that claim-checked change happened, so retries, concurrent workers and a claim taken over by stale-claim recovery never count twice; a super-admin **Retry failed email** takes a requeued recipient back out of the failed count. The counts outlive the 30-day outbox retention. Broadcasts sent before have no counts and say "Delivery not tracked". **Sent before** in the Emails tab shows each email's delivered, failed, skipped and still-sending numbers (still sending is read from the queue), and the visits and sign-ups from its links.
 - **Campaign tags on the email's own links** (`lib/broadcastLinks.ts`): in a sent broadcast, `{{eventUrl}}`, `{{scheduleUrl}}`, the event-page fallback of `{{ticketLink}}` and the design's "View the event page" link carry `utm_source=yuyu&utm_medium=email&utm_campaign=b-<broadcast id>`, so page visits ([Page visits](#page-visits)) count the visits and sign-ups each email brings, matched back to the broadcast by its campaign. Ticket, pass, feedback (with or without its token), certificate, manage and any other capability link, links the organiser typed into the message, and test sends are never tagged. There is no open pixel and no click redirect. The send confirmation and each row of **Sent before** say so and show the campaign.
 - The Analytics tab's **Emails** card adds every broadcast of the event up: emails sent, delivered of the tracked recipients, failed and skipped, and visits and sign-ups from emails. Owners and admins (who can open the Emails tab) also see the latest three emails by subject; collaborators with the registrations permission see the totals only.
@@ -252,6 +253,74 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 - Custom check-in lists per event beyond venue entry, such as "Swag collection", "Lunch – Day 1" or "Workshop B". The check-in page has a list switcher (**Entry**, which is the unchanged door desk, plus each open list, at `?list=<id>`). With a list selected, a scan, a typed ticket code or a search result marks the guest for that list at once, with success, "Already checked in to Swag at 10:42" and refusal feedback (sound and vibration like the entry desk, announced politely to screen readers), **Undo**, collected / eligible counts, a waitlist **Override** with the same rule as entry, and a guest view filtered by collected or not collected. Eligibility is the entry gate (`gateCheckInForStatus`): confirmed guests pass, the waitlist needs Override, pending and declined registrations are blocked; a list can also require entry check-in first. **Manage lists** (Check-in tab and check-in page) creates, renames, reorders, archives and restores lists and toggles the entry requirement; archived lists are read-only, hidden from the desk, and keep their data. List check-ins never change entry check-in, `RSVP.checkedInAt`, the live ticket or the entry history. Each guest's lists show in the Guests list, and the attendee CSV gains a `Check-in: <list>` column per list with the time or blank. Standalone events only; series occurrences, the mobile API, offline list check-in, the venue station and live ticket updates for lists are not covered yet.
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
+
+## On-the-spot registration
+
+Walk-ins for individual events outside an event group (roadmap 5.1; core in
+`lib/core/standaloneWalkIns.ts` and `lib/core/standaloneWalkInsDesk.ts`,
+rules in `lib/walkInRules.ts`, help article
+`check-in/on-the-spot-registration`). Grouped events keep their pass-scan
+walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
+
+- **Entry.** **Check-in → Check-in settings → Entry** offers **Registration
+  only** (default), **Walk-in only** (no online registration: the event page
+  says "No online registration – register at the door when you arrive", the
+  RSVP endpoints answer that the event takes no online registration, the
+  mobile public DTO reports `registrationOpen: false` with that reason, and
+  the page carries no structured-data offer) and **Registration and walk-in**
+  (with **Places held for walk-ins**: online registration, manual adds and
+  automatic promotion stop at the capacity minus those places). Team events
+  stay registration only, and an event with walk-ins can't switch to team
+  registration. Owners, admins and roles with `events.manage` change it;
+  turning it back to registration only also turns off the door link. An
+  event that leaves a group goes back to the defaults.
+- **Ask at the door.** A question setting (`settings.askAtDoor`, offered in
+  the question builder while the event takes walk-ins). Only those questions
+  are asked at the desk and on the door form; required ones must be answered,
+  the others are skipped.
+- **Add walk-in** at the signed-in desk (CHECK_IN), the PIN door station (only
+  with **Door station can add walk-ins**) and the mobile app: a name, an
+  optional email and the Ask at the door questions. Under the `Event` row lock
+  the event is re-read and the confirmed places counted (crew excluded); the
+  person is registered (`RSVP.isWalkIn`), confirmed and checked in in the same
+  transaction (live ticket update and `registration.created`/`checkin.created`
+  webhooks after commit) and, with an email, sent the usual ticket email.
+  Walk-ins use any free place up to the capacity, including places held for
+  the door. A full event answers **Full** with the count; **Add over capacity**
+  is offered to organisation `events.manage`/`guests.manage` holders and
+  `MANAGE_REGISTRATIONS` collaborators (and to a station with **Door station
+  can add walk-ins when full**), recorded as `EVENT_WALK_IN_CAPACITY_OVERRIDE`.
+  An email that already holds a registration is refused ("search for them to
+  check them in"). A walk-in without an email gets a random `walkin:` attendee
+  key. Undoing the check-in of a walk-in added at the desk removes it, as for
+  pass walk-ins. Walk-ins need a connection; nothing is queued offline.
+- **Door registration QR** (`EventDoorRegistration`, `lib/doorRegistrationKey.ts`).
+  **Create door registration QR** makes `/:orgSlug/:eventSlug/door?k={key}`
+  with a 256-bit key shown once (with **Download QR code (PNG)** and **Copy
+  link**) and stored only as a SHA-256 digest; **Replace link** stops the old QR
+  at once and **Turn off** deletes it. It works from **Opens (minutes before
+  the start)** (60 by default, 0 to 1,440) until the event ends, while the
+  event is published with its page released and takes walk-ins, also after
+  online registration closed. A guest enters a name, an optional email and
+  the Ask at the door answers; while there is a free place they get a
+  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in).
+  Without an email their ticket page opens, to show at the desk; with an email
+  the ticket is only emailed and the page says so, whatever the address (an
+  address already registered for the event is sent its existing ticket and
+  nothing new is made). Before the window, after the end or when full, the
+  page says so; a rush that can't get a turn asks them to try again.
+  Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
+  are a plain 404. Undoing such a guest's check-in keeps the registration.
+- **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`
+  ([Mobile API](MOBILE_API.md)).
+- **Adoption** (super admin): **Walk-ins outside a group** and **Door
+  registration QR**.
+- Audit: `EVENT_ENTRY_MODE_UPDATED`, `EVENT_STATION_WALK_INS_UPDATED`,
+  `EVENT_WALK_IN_CAPACITY_OVERRIDE`, `EVENT_WALK_IN_REMOVED`,
+  `EVENT_DOOR_REGISTRATION_LINK_CREATED` (whether replaced),
+  `EVENT_DOOR_REGISTRATION_WINDOW_UPDATED` and
+  `EVENT_DOOR_REGISTRATION_LINK_TURNED_OFF`; never a key or ticket.
+- Not included: team events, children, offline walk-ins.
 
 ## Wallet passes
 

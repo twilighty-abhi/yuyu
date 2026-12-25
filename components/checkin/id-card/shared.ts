@@ -13,6 +13,7 @@ import {
   deskDesignStatus,
   metaAfterEdit,
   newestSharedDesign,
+  parseStoredSharedDesign,
   parseSyncMeta,
   resolveDeskDesign,
   shouldOfferSharedSave,
@@ -52,6 +53,8 @@ export const registrationFieldKey = (key: string) => `registration:${key}`;
 const storageKey = (eventId: string) => `yuyu:checkin:id-card:${eventId}`;
 const syncKey = (eventId: string) => `yuyu:checkin:id-card-sync:${eventId}`;
 const offerKey = (eventId: string) => `yuyu:checkin:id-card-offer:${eventId}`;
+/** The shared design a tab on this device last adopted, so every open tab knows it. */
+const adoptedKey = (eventId: string) => `yuyu:checkin:id-card-shared:${eventId}`;
 const settingsChangedEvent = "yuyu:id-card-print-settings-changed";
 
 /* ---------- Browser storage, with an in-memory stand-in ---------- */
@@ -122,8 +125,24 @@ function readLocal(eventId: string, eventTitle: string, organisationName: string
   }
 }
 
+/** Parsed per raw value, since the store is read on every render. */
+const adoptedCache = new Map<string, { raw: string | null; context: string; value: SharedBadgeDesign | null }>();
+
+function readAdopted(eventId: string, eventTitle: string, organisationName: string): SharedBadgeDesign | null {
+  const raw = storageGet(adoptedKey(eventId));
+  const context = `${eventTitle}|${organisationName}`;
+  const cached = adoptedCache.get(eventId);
+  if (cached && cached.raw === raw && cached.context === context) return cached.value;
+  const stored = parseStoredSharedDesign(raw);
+  const value = stored
+    ? { version: stored.version, settings: normalizeIdCardPrintSettings(stored.settings, eventTitle, organisationName), updatedAt: stored.updatedAt }
+    : null;
+  adoptedCache.set(eventId, { raw, context, value });
+  return value;
+}
+
 function readDesk(eventId: string, eventTitle: string, organisationName: string, pageShared: SharedBadgeDesign | null, canSave: boolean): DeskDesign {
-  const shared = newestSharedDesign(pageShared, learnedShared.get(eventId));
+  const shared = newestSharedDesign(newestSharedDesign(pageShared, learnedShared.get(eventId)), readAdopted(eventId, eventTitle, organisationName));
   const key = [shared?.version ?? 0, shared?.updatedAt ?? "", eventTitle, organisationName, canSave ? 1 : 0].join("|");
   const cached = deskCache.get(eventId);
   if (cached && cached.key === key) return cached.value;
@@ -177,7 +196,7 @@ export function useIdCardSettings({
     return { settings, shared: sharedDesign, status: sharedDesign ? "shared" : "local", offerSave: false, replacedLocal: false, persist: null };
   }, [eventTitle, organisationName, sharedDesign]);
   const subscribe = useCallback((onStoreChange: () => void) => {
-    const keys = new Set([storageKey(eventId), syncKey(eventId), offerKey(eventId)]);
+    const keys = new Set([storageKey(eventId), syncKey(eventId), offerKey(eventId), adoptedKey(eventId)]);
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || keys.has(event.key)) {
         deskCache.delete(eventId);
@@ -257,7 +276,11 @@ export function useIdCardSettings({
   /** Print with a shared design from now on: after saving it, or choosing someone else's. */
   const adoptShared = useCallback((next: SharedBadgeDesign) => {
     const known = newestSharedDesign(learnedShared.get(eventId), next);
-    if (known) learnedShared.set(eventId, known);
+    if (known) {
+      learnedShared.set(eventId, known);
+      // Other tabs on this device read it too, so they do not show the save as their own unsaved change.
+      storageSet(adoptedKey(eventId), JSON.stringify(known));
+    }
     storageSet(storageKey(eventId), JSON.stringify(next.settings));
     storageSet(syncKey(eventId), JSON.stringify({ version: next.version, dirty: false } satisfies BadgeDesignSyncMeta));
     latest.current = { ...latest.current, settings: next.settings, shared: known };

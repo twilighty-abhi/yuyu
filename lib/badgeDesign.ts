@@ -123,6 +123,26 @@ export function shouldOfferSharedSave(input: {
   return input.canSave && !input.shared && !input.dismissed && input.local !== null && !sameBadgeDesign(input.local, input.defaults);
 }
 
+/**
+ * Parse the shared design a tab on this device last adopted (after saving it,
+ * or choosing someone else's), so every tab knows about it, not only the one
+ * that saved. The settings still need normalising by the caller. Anything
+ * unexpected is treated as none.
+ */
+export function parseStoredSharedDesign(value: string | null): { version: number; settings: unknown; updatedAt: string } | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as Partial<SharedBadgeDesign> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    const { version, settings, updatedAt } = parsed;
+    if (typeof version !== "number" || !Number.isInteger(version) || version < 1) return null;
+    if (typeof updatedAt !== "string" || !settings || typeof settings !== "object") return null;
+    return { version, settings, updatedAt };
+  } catch {
+    return null;
+  }
+}
+
 /** Parse a stored sync record; anything unexpected is treated as none. */
 export function parseSyncMeta(value: string | null): BadgeDesignSyncMeta | null {
   if (!value) return null;

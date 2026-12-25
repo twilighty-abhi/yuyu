@@ -1468,20 +1468,26 @@ model EventNowScreen {
 }
 
 model EventSponsor {
-  id          String            @id @default(cuid())
-  eventId     String
-  name        String
-  logoUrl     String?
-  description String            @default("")
-  websiteUrl  String?
-  tier        SponsorTier       @default(PARTNER)
-  visibility  ContentVisibility @default(DRAFT)
-  sortOrder   Int               @default(0)
+  id             String            @id @default(cuid())
+  eventId        String
+  name           String
+  logoUrl        String?
+  description    String            @default("")
+  websiteUrl     String?
+  tier           SponsorTier       @default(PARTNER)
+  visibility     ContentVisibility @default(DRAFT)
+  sortOrder      Int               @default(0)
+  /// Staff passes the sponsor may name through the portal (docs/SPONSOR_PORTAL.md,
+  /// "Staff passes"). 0 (the default) means none: the portal shows no staff
+  /// section. 0..100 (CHECK EventSponsor_staff_pass_limit_range).
+  staffPassLimit Int               @default(0)
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
   revisions   EventSponsorRevision[]
   submissions EventSponsorDeliverableSubmission[]
+  /// Staff passes: confirmed registrations outside capacity, deleted with the sponsor.
+  staffPasses RSVP[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1695,6 +1701,13 @@ model RSVP {
   /// wording version (GUARDIAN_CONSENT_VERSION). Registration managers only.
   guardianConsentAt      DateTime?
   guardianConsentVersion String?
+  /// A sponsor staff pass (docs/SPONSOR_PORTAL.md, "Staff passes"): booth
+  /// staff a sponsor named in the portal. Always CONFIRMED, never crew, a
+  /// team member, a pass, a walk-in or a child, and never counted against
+  /// Event.capacity (`takesCapacity` in lib/registrationKinds.ts). The attendeeKey is
+  /// `sponsor:<sponsorId>:<email>` (CHECK RSVP_sponsor_staff_shape), so it
+  /// never collides with the person's own registration. Deleted with the sponsor.
+  sponsorId              String?
   createdAt              DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1722,12 +1735,14 @@ model RSVP {
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
   childRsvps         RSVP[]                  @relation("ChildRegistrations")
+  sponsor            EventSponsor?           @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
 
   @@unique([eventId, passId])
   @@index([eventId])
   @@index([teamId])
   @@index([passId])
   @@index([guardianRsvpId])
+  @@index([sponsorId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")
@@ -2481,6 +2496,14 @@ model InstanceSetting {
   /// Audit log entries older than this many months are deleted daily. Null
   /// keeps them (the default). CHECK: at least 12, in the offered periods.
   auditLogRetentionMonths     Int?
+  /// The instance's Notion app for organisations' Notion sync
+  /// (docs/INTEGRATIONS.md, "Notion"). The client ID is not a secret; the
+  /// client secret is write-only AES-GCM ciphertext
+  /// (lib/instanceConfigSecrets.ts). Without both, organisations can still
+  /// connect with an internal integration token; "Connect with Notion" is
+  /// hidden.
+  notionClientId              String?
+  notionClientSecretEncrypted String?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -3007,6 +3030,10 @@ model IntegrationSync {
   targetId            String?
   targetLabel         String                @default("")
   targetUrl           String?
+  /// What the provider adapter keeps about the target between passes (for
+  /// Notion, the ids of the database properties Yuyu created). Opaque, never
+  /// a token or a guest's value. CHECK: at most 8000 characters.
+  targetState         String?
   columns             String[]
   status              IntegrationSyncStatus @default(ACTIVE)
   /// Set on creation, by Resync and by a column change: the next pass rewrites every row.

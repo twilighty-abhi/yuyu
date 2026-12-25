@@ -453,8 +453,11 @@ Builds on crew (`docs/CREW.md`).
 **Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
 profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
 and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
-[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)). Staff
-passes, lead capture and the sponsor report remain.
+[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
+**Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
+outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
+[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). Lead capture and the
+sponsor report remain.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.
@@ -537,11 +540,11 @@ Ticket links are not returned (open question 8).
 [Integrations](INTEGRATIONS.md) and [Features](FEATURES.md). Settings →
 Integrations, the four tables, encrypted credentials, dirty marking, the
 worker with turn-taking and quotas, Resync, disconnect and the audit and
-outside-retention warnings are in place; the Google Sheets and Notion adapters
-plug into `lib/integrations/adapters.ts` through the interface in
-`lib/integrations/adapter.ts` and save connections with
-`saveIntegrationConnection`. The bullets below remain the plan for those two
-PRs.
+outside-retention warnings are in place. **Notion shipped**
+(`feat/sync-notion`): see [Integrations](INTEGRATIONS.md#notion). The Google
+Sheets adapter plugs into `lib/integrations/adapters.ts` through the
+interface in `lib/integrations/adapter.ts` and saves connections with
+`saveIntegrationConnection`. The bullets below remain the plan for that PR.
 
 - Settings → **Integrations** (owners and admins).
 - `IntegrationConnection`: organisation, provider, account label, encrypted

@@ -170,6 +170,9 @@ export const SECURITY_AUDIT_ACTIONS = [
   "INTEGRATION_DISCONNECTED",
   "INTEGRATION_SYNC_CREATED",
   "INTEGRATION_SYNC_COLUMNS_CHANGED",
+  // The instance's Notion app for Notion sync (docs/INTEGRATIONS.md, "Notion").
+  "NOTION_APP_SETTINGS_UPDATED",
+  "NOTION_APP_SETTINGS_REMOVED",
 ] as const;
 
 /** The instant `minutes` before `now`. */

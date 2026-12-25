@@ -32,6 +32,7 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "follower-new-event",
   "sponsor-portal-invite",
   "sponsor-share-kit",
+  "sponsor-staff-pass",
   "crew-shift-schedule",
   "crew-shift-change",
 ] as const;
@@ -402,6 +403,15 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
       { name: "storyImageUrl", label: "Story image link", description: "Downloads the 1080 × 1920 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=story&download=1` },
       { name: "landscapeImageUrl", label: "Landscape image link", description: "Downloads the 1200 × 627 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=landscape&download=1` },
     ],
+  },
+  {
+    id: "sponsor-staff-pass",
+    label: "Sponsor staff pass",
+    group: "Sponsors",
+    description: "Sent to a person a sponsor named as their staff in the sponsor portal. Carries their staff pass, a ticket that does not take a guest place.",
+    required: ["ticketUrl"],
+    defaultSubject: "Your staff pass for {{event}}",
+    variables: [event, sponsor, startsAt, endsAt, location, eventDetails, calendarUrl, ticketUrl, walletButtons],
   },
   {
     id: "follower-confirm",

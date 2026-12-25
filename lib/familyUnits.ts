@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Prisma, RsvpStatus } from "@prisma/client";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { CHILD_KEY_PREFIX } from "@/lib/childRegistration";
 
 /**
@@ -120,7 +121,7 @@ export async function waitingFamiliesTx(
   status: RsvpStatus = RsvpStatus.WAITLISTED,
 ): Promise<FamilyMember[][]> {
   const rows = await tx.rSVP.findMany({
-    where: { ...target, status, isCrew: false },
+    where: { ...target, status, ...guestRegistration },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: familyMemberSelect,
     take: 1000,

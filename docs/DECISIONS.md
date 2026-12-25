@@ -4,6 +4,42 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
+
+Roadmap item 5.2, step 1, as planned (recommended option accepted by the
+owner): one `EventBadgeDesign` per event holds the badge designer's settings,
+validated by Zod, and a design kept in a browser is offered for saving so
+every desk prints one design. The implementation choices this relies on:
+
+- **Who saves.** Anyone who can run the check-in desk (owners, admins and the
+  `CHECK_IN` grant), because they are the people who already designed badges
+  in their own browser; requiring admin would leave desks staffed by
+  volunteers unable to fix a badge on the day. The PIN door station has no
+  account, so it reads the shared design and never saves it. When the
+  permission catalogue (roadmap 1.1) lands, this maps onto its check-in
+  permission; no new `EventPermission` value is added here.
+- **Explicit save, not autosave to the server.** The designer still saves to
+  the browser as you go (it works offline and on every keystroke and drag);
+  **Save for all desks** is a deliberate step, so half-finished edits never
+  reach desks that are printing.
+- **One design for everyone, newest wins.** A save names the shared version it
+  was made on; a save on top of a newer version is refused and the person
+  chooses **Use theirs** or **Save mine instead**. A desk that sees a newer
+  shared version switches to it even over its own unsaved changes, and says
+  so, because the goal is that desks never print different badges.
+- **No personal data.** The design holds layout and organiser text only; the
+  last saver is a nullable reference cleared when their account is deleted
+  (`ON DELETE SET NULL`), with the history in the audit log. Until the
+  personal data registry (roadmap 2.1) exists this is recorded here and in the
+  pull request: nothing for the personal export, nothing for retention.
+- **Not copied when an event is cloned**, because printed answers refer to the
+  source event's registration form, which cloning does not copy either.
+
+Revisit if organisers ask for several named designs per event (for example
+one for speakers and one for attendees); that needs a design id on the print
+run, which the bulk printing step (5.2, step 2) can add without changing this
+table's meaning.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

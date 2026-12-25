@@ -7,9 +7,9 @@ import { GOOGLE_SHEETS_STATE_COOKIE, GOOGLE_SHEETS_STATE_COOKIE_PATH, GOOGLE_SHE
 
 /*
  * The redirect the Google Sheets connect routes answer with
- * (docs/INTEGRATIONS.md, "Google Sheets"). Same-origin paths are resolved
- * against the canonical public origin, never a request header; Google's
- * consent URL is absolute. The state cookie is HttpOnly, scoped to the Google
+ * (docs/INTEGRATIONS.md, "Google Sheets"): Google's consent URL, or one of
+ * Yuyu's own paths as a relative Location (never built from a request
+ * header). The state cookie is HttpOnly, scoped to the Google
  * Sheets routes, SameSite=Lax (Google's redirect back is a top-level GET) and
  * Secure on an HTTPS address; the callback always clears it.
  */
@@ -30,9 +30,12 @@ function cookieOptions(maxAge: number) {
   };
 }
 
-export function connectRedirect(request: Request, step: GoogleConnectStep, options: { clearState?: boolean } = {}) {
-  const target = step.redirect.startsWith("https://") ? step.redirect : new URL(step.redirect, configuredPublicOrigin() ?? new URL(request.url).origin).toString();
-  const response = NextResponse.redirect(target, 303);
+export function connectRedirect(step: GoogleConnectStep, options: { clearState?: boolean } = {}) {
+  // Google's consent URL is absolute; Yuyu's own pages are sent as a relative
+  // Location, so the browser stays on the address it is using.
+  const sameOrigin = step.redirect.startsWith("/") && !step.redirect.startsWith("//");
+  if (!sameOrigin && !step.redirect.startsWith("https://accounts.google.com/")) throw new Error("Refusing an unexpected connect redirect.");
+  const response = new NextResponse(null, { status: 303, headers: { Location: step.redirect } });
   response.headers.set("Cache-Control", "no-store");
   // The callback URL carries Google's one-time code: never send it on as a referrer.
   response.headers.set("Referrer-Policy", "no-referrer");

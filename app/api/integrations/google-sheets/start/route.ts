@@ -24,5 +24,5 @@ export async function GET(request: Request) {
   const session = await auth();
   const query = Object.fromEntries(new URL(request.url).searchParams);
   const step = await startGoogleSheetsConnect({ userId: session?.user?.id ?? null, recentSignIn: await hasRecentAuthentication() }, query);
-  return connectRedirect(request, step);
+  return connectRedirect(step);
 }

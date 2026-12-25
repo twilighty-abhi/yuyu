@@ -365,3 +365,26 @@ describe("connection result notices", () => {
     expect(googleConnectNotice(["connected"])).toBeNull();
   });
 });
+
+describe("connect route responses", () => {
+  it("sends Yuyu's own pages as a relative 303, sets the sealed cookie only when starting, and clears it on the callback", async () => {
+    const { connectRedirect } = await import("@/lib/integrations/google/routeResponse");
+    const back = connectRedirect({ redirect: "/dashboard/fictional-club/settings/integrations?google=failed" }, { clearState: true });
+    expect(back.status).toBe(303);
+    expect(back.headers.get("location")).toBe("/dashboard/fictional-club/settings/integrations?google=failed");
+    expect(back.headers.get("cache-control")).toBe("no-store");
+    expect(back.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(back.headers.get("set-cookie")).toMatch(/^yuyu-gsheets-oauth=;.*Max-Age=0/i);
+
+    const start = connectRedirect({ redirect: "https://accounts.google.com/o/oauth2/v2/auth?state=x", state: "v1.sealed" });
+    const cookie = start.headers.get("set-cookie") ?? "";
+    expect(cookie).toContain("yuyu-gsheets-oauth=v1.sealed");
+    expect(cookie).toMatch(/HttpOnly/i);
+    expect(cookie).toMatch(/SameSite=lax/i);
+    expect(cookie).toContain("Path=/api/integrations/google-sheets");
+    expect(cookie).toContain("Max-Age=600");
+
+    expect(() => connectRedirect({ redirect: "//evil.example/" })).toThrow();
+    expect(() => connectRedirect({ redirect: "https://evil.example/" })).toThrow();
+  });
+});

@@ -19,5 +19,5 @@ export async function GET(request: Request) {
   const sealed = (await cookies()).get(GOOGLE_SHEETS_STATE_COOKIE)?.value;
   const query = Object.fromEntries(new URL(request.url).searchParams);
   const step = await completeGoogleSheetsConnect(session?.user?.id ?? null, sealed, query);
-  return connectRedirect(request, step, { clearState: true });
+  return connectRedirect(step, { clearState: true });
 }

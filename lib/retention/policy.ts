@@ -13,8 +13,8 @@
  *   them), private-event guest lists are deleted, and certificates stop
  *   working. Counts, check-ins, status history and analytics stay.
  *
- * Nothing is removed until the organisation's owners have been told at least
- * RETENTION_NOTICE_DAYS days before (docs/DECISIONS.md, 2026-12-25).
+ * Nothing is removed until the organisation's owners' notice was delivered at
+ * least RETENTION_NOTICE_DAYS days before (docs/DECISIONS.md, 2026-12-25).
  */
 
 /** Periods an owner can choose for guests' personal details; null is off. */
@@ -104,13 +104,16 @@ export function addMonths(date: Date, months: number): Date {
 }
 
 export type RetentionProgress = {
+  /** When the owners' notice was queued; null when none stands. */
   noticeAt: Date | null;
+  /** When that notice reached an owner. The 14 days run from here. */
+  noticeDeliveredAt: Date | null;
   answersRemovedAt: Date | null;
   feedbackTextRemovedAt: Date | null;
   guestsRemovedAt: Date | null;
 };
 
-export const NO_PROGRESS: RetentionProgress = { noticeAt: null, answersRemovedAt: null, feedbackTextRemovedAt: null, guestsRemovedAt: null };
+export const NO_PROGRESS: RetentionProgress = { noticeAt: null, noticeDeliveredAt: null, answersRemovedAt: null, feedbackTextRemovedAt: null, guestsRemovedAt: null };
 
 export function removedAt(progress: RetentionProgress, stage: RetentionStage): Date | null {
   if (stage === "answers") return progress.answersRemovedAt ?? progress.guestsRemovedAt;
@@ -130,9 +133,9 @@ export type StageSchedule = {
 
 /**
  * Each scheduled part with its dates. `anchor` is when the event (or the
- * group, or the series date) ended. Before the owners have been told, the
- * removal date assumes the notice goes out now, so the date shown is never
- * sooner than the job could act.
+ * group, or the series date) ended. Until the owners' notice has been
+ * delivered, the removal date assumes it is delivered now, so the date shown
+ * is never sooner than the job could act.
  */
 export function retentionSchedule(anchor: Date, periods: RetentionPeriods, progress: RetentionProgress, now: Date): StageSchedule[] {
   const schedule: StageSchedule[] = [];
@@ -140,8 +143,8 @@ export function retentionSchedule(anchor: Date, periods: RetentionPeriods, progr
     const months = periods[stage];
     if (months == null) continue;
     const dueAt = addMonths(anchor, months);
-    const noticeAt = progress.noticeAt ?? new Date(Math.max(now.getTime(), dueAt.getTime() - RETENTION_NOTICE_MS));
-    const removeOn = new Date(Math.max(dueAt.getTime(), noticeAt.getTime() + RETENTION_NOTICE_MS));
+    const told = progress.noticeDeliveredAt ?? new Date(Math.max(now.getTime(), dueAt.getTime() - RETENTION_NOTICE_MS));
+    const removeOn = new Date(Math.max(dueAt.getTime(), told.getTime() + RETENTION_NOTICE_MS));
     schedule.push({ stage, months, dueAt, removeOn, removedAt: removedAt(progress, stage) });
   }
   return schedule;
@@ -152,15 +155,26 @@ export function pendingStages(schedule: StageSchedule[]) {
   return schedule.filter((item) => !item.removedAt).sort((a, b) => a.removeOn.getTime() - b.removeOn.getTime());
 }
 
-/** Whether the owners should be told now: something becomes due within the notice period and they have not been told. */
+/**
+ * Whether the owners should be told now: something becomes due within the
+ * notice period and no notice stands. A notice that was queued but has not
+ * been delivered within RETENTION_NOTICE_DAYS (the outbox gave up, or no
+ * owner could receive it) is sent again.
+ */
 export function needsNotice(schedule: StageSchedule[], progress: RetentionProgress, now: Date) {
-  if (progress.noticeAt) return false;
+  if (progress.noticeDeliveredAt) return false;
+  if (progress.noticeAt && progress.noticeAt.getTime() + RETENTION_NOTICE_MS > now.getTime()) return false;
   return pendingStages(schedule).some((item) => item.dueAt.getTime() - RETENTION_NOTICE_MS <= now.getTime());
 }
 
-/** The parts the job may remove now: due, and the owners were told long enough ago. */
+/** Whether the owners' notice was delivered at least RETENTION_NOTICE_DAYS before `now`. */
+export function noticeServed(progress: Pick<RetentionProgress, "noticeDeliveredAt">, now: Date) {
+  return progress.noticeDeliveredAt != null && progress.noticeDeliveredAt.getTime() + RETENTION_NOTICE_MS <= now.getTime();
+}
+
+/** The parts the job may remove now: due, and the owners' notice was delivered long enough ago. */
 export function dueStages(schedule: StageSchedule[], progress: RetentionProgress, now: Date): RetentionStage[] {
-  if (!progress.noticeAt || progress.noticeAt.getTime() + RETENTION_NOTICE_MS > now.getTime()) return [];
+  if (!noticeServed(progress, now)) return [];
   return pendingStages(schedule).filter((item) => item.dueAt.getTime() <= now.getTime()).map((item) => item.stage);
 }
 

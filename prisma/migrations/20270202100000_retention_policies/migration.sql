@@ -9,8 +9,9 @@
 -- validation scan of "Event" (every row NULL) runs under that lock; it is
 -- quick, but registration waits for it. The new table's foreign keys take a
 -- brief SHARE ROW EXCLUSIVE lock on "Organisation", "Event", "EventGroup"
--- and "EventInstance" for the catalogue change only. No enum values, no
--- backfill, no existing row changes.
+-- and "EventInstance" for the catalogue change only. The nullable
+-- "OperationalHeartbeat"."resumeAfter" column is a catalogue change on a
+-- table of a few rows. No enum values, no backfill, no existing row changes.
 
 -- AlterTable
 ALTER TABLE "Event" ADD COLUMN "retentionMonths" INTEGER;
@@ -45,7 +46,9 @@ CREATE TABLE "RetentionState" (
     "eventId" TEXT,
     "eventGroupId" TEXT,
     "eventInstanceId" TEXT,
-    "noticeAt" TIMESTAMP(3) NOT NULL,
+    "noticeAt" TIMESTAMP(3),
+    "noticeBatch" TEXT,
+    "noticeDeliveredAt" TIMESTAMP(3),
     "answersRemovedAt" TIMESTAMP(3),
     "feedbackTextRemovedAt" TIMESTAMP(3),
     "guestsRemovedAt" TIMESTAMP(3),
@@ -67,6 +70,12 @@ CREATE UNIQUE INDEX "RetentionState_eventInstanceId_key" ON "RetentionState"("ev
 
 -- CreateIndex
 CREATE INDEX "RetentionState_organisationId_idx" ON "RetentionState"("organisationId");
+
+-- CreateIndex
+CREATE INDEX "RetentionState_noticeBatch_idx" ON "RetentionState"("noticeBatch");
+
+-- AlterTable: where the daily retention job resumes after a hand-over (null otherwise).
+ALTER TABLE "OperationalHeartbeat" ADD COLUMN "resumeAfter" TEXT;
 
 -- AddForeignKey
 ALTER TABLE "RetentionState" ADD CONSTRAINT "RetentionState_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE ON UPDATE CASCADE;

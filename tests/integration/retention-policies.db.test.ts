@@ -8,8 +8,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * is removed at its own time through the personal data registry, in
  * batches, keeping counts and check-ins; other organisations are never
  * touched; event groups and series dates are covered; who may change a
- * policy; a change withdraws pending notices; the audit log limit; and the
- * daily claim lets one runner in at a time.
+ * policy; a change withdraws pending notices (also after a part was
+ * removed); the 14 days run from the notice's delivery; a pass hands over
+ * with a cursor; the audit log limit; and the daily claim lets one runner in
+ * at a time.
  */
 
 const identity = vi.hoisted(() => ({ id: "" }));
@@ -27,6 +29,7 @@ import { getEventRetention } from "@/lib/retention/settings";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { addMonths } from "@/lib/retention/policy";
 import { RETENTION_NOTICE_OUTBOX_KIND } from "@/lib/email/retentionNotice";
+import { markRetentionNoticeDelivered } from "@/lib/retention/notices";
 
 const DAY = 86_400_000;
 const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
@@ -128,7 +131,14 @@ async function endPolicies(organisationId: string) {
   await prisma.event.updateMany({ where: { organisationId }, data: { retentionMonths: null } });
 }
 
-const notices = (organisationId: string) => prisma.outboxMessage.findMany({ where: { kind: RETENTION_NOTICE_OUTBOX_KIND, organisationId } });
+const notices = (organisationId: string) => prisma.outboxMessage.findMany({ where: { kind: RETENTION_NOTICE_OUTBOX_KIND, organisationId }, orderBy: { createdAt: "asc" } });
+
+/** What the outbox does once a notice email is accepted: record its delivery (at a test time). */
+async function deliverNotices(organisationId: string, at: Date) {
+  for (const message of await notices(organisationId)) {
+    await markRetentionNoticeDelivered((message.payload as { noticeBatch: string }).noticeBatch, at);
+  }
+}
 
 let owner = { id: "", email: "" as string | null };
 let admin = { id: "" };
@@ -217,11 +227,11 @@ describe("notice, then removal in stages", () => {
     const result = await runRetentionWork(noticeAt, later());
     expect(result).toMatchObject({ notices: 1, complete: true });
     const state = await prisma.retentionState.findUniqueOrThrow({ where: { eventId } });
-    expect(state).toMatchObject({ organisationId: orgId, noticeAt, answersRemovedAt: null, guestsRemovedAt: null });
+    expect(state).toMatchObject({ organisationId: orgId, noticeAt, noticeDeliveredAt: null, answersRemovedAt: null, guestsRemovedAt: null });
     const queued = await notices(orgId);
     expect(queued).toHaveLength(1);
-    const payload = queued[0]!.payload as { to: string; userId: string; items: Array<{ title: string; what: string; date: string }> };
-    expect(payload).toMatchObject({ to: owner.email, userId: owner.id });
+    const payload = queued[0]!.payload as { to: string; userId: string; noticeBatch: string; items: Array<{ title: string; what: string; date: string }> };
+    expect(payload).toMatchObject({ to: owner.email, userId: owner.id, noticeBatch: state.noticeBatch });
     // Removal is 14 days after the notice, which is later than the policy's due date here.
     expect(payload.items).toEqual([{ title: expect.stringMatching(/^Meetup /), what: "Registration answers", date: "14 Feb 2026" }]);
     // Titles and counts only in the audit: no names or addresses.
@@ -230,6 +240,7 @@ describe("notice, then removal in stages", () => {
 
     await runRetentionWork(new Date(noticeAt.getTime() + DAY), later());
     expect(await notices(orgId)).toHaveLength(1);
+    await deliverNotices(orgId, noticeAt);
     const schedule = await getEventRetention(orgId, eventId, noticeAt);
     expect(schedule?.next).toMatchObject({ stage: "answers", removeOn: new Date(noticeAt.getTime() + 14 * DAY) });
   });
@@ -288,6 +299,54 @@ describe("notice, then removal in stages", () => {
   });
 });
 
+describe("the 14 days run from the notice's delivery", () => {
+  it("removes nothing while the notice is undelivered, sends it again after 14 days, and counts only the new one", async () => {
+    const org = await makeOrg("undelivered", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 3 });
+    const event = await makeEvent(org.id, new Date("2025-01-10T18:00:00Z"));
+    await seedGuests(event.id, attendee.id);
+    const before = await rsvpSnapshot(event.id);
+    const first = new Date("2026-01-01T00:00:00Z");
+    await runRetentionWork(first, later());
+    const original = ((await notices(org.id))[0]!.payload as { noticeBatch: string }).noticeBatch;
+    // Queued, never delivered: no second email yet and nothing removed.
+    await runRetentionWork(new Date(first.getTime() + 13 * DAY), later());
+    expect(await notices(org.id)).toHaveLength(1);
+    await runRetentionWork(new Date(first.getTime() + 20 * DAY), later());
+    expect(await rsvpSnapshot(event.id)).toEqual(before);
+    const queued = await notices(org.id);
+    expect(queued).toHaveLength(2);
+    const resent = (queued[1]!.payload as { noticeBatch: string }).noticeBatch;
+    expect(resent).not.toBe(original);
+    expect(await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } })).toMatchObject({ noticeBatch: resent, noticeAt: new Date(first.getTime() + 20 * DAY), noticeDeliveredAt: null });
+    // The replaced email arriving late no longer counts.
+    expect(await markRetentionNoticeDelivered(original, new Date(first.getTime() + 20 * DAY))).toBe(0);
+    const delivered = new Date(first.getTime() + 21 * DAY);
+    expect(await markRetentionNoticeDelivered(resent, delivered)).toBe(1);
+    await runRetentionWork(new Date(delivered.getTime() + 13 * DAY), later());
+    expect(await rsvpSnapshot(event.id)).toEqual(before);
+    await runRetentionWork(new Date(delivered.getTime() + 14 * DAY), later());
+    expect((await rsvpSnapshot(event.id)).every((row) => row.guestName === ANONYMISED_NAME)).toBe(true);
+    await endPolicies(org.id);
+  });
+
+  it("follows the policy from the notice date when no owner can receive email", async () => {
+    const unreachable = await prisma.user.create({ data: { name: "No Address" } });
+    userIds.push(unreachable.id);
+    const org = await makeOrg("unreachable", [{ userId: unreachable.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 3 });
+    const event = await makeEvent(org.id, new Date("2025-01-10T18:00:00Z"));
+    await seedGuests(event.id, attendee.id);
+    const first = new Date("2026-01-01T00:00:00Z");
+    await runRetentionWork(first, later());
+    expect(await notices(org.id)).toHaveLength(0);
+    expect(await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } })).toMatchObject({ noticeAt: first, noticeDeliveredAt: first });
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { organisationId: org.id, action: "RETENTION_NOTICE_QUEUED" } });
+    expect(audit.metadata).toEqual({ targets: 1, recipients: 0 });
+    await runRetentionWork(new Date(first.getTime() + 14 * DAY), later());
+    expect((await rsvpSnapshot(event.id)).every((row) => row.guestName === ANONYMISED_NAME)).toBe(true);
+    await endPolicies(org.id);
+  });
+});
+
 describe("handing over between passes", () => {
   it("stops when the pass runs out of time and the next pass carries on", async () => {
     const org = await makeOrg("handover", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 3 });
@@ -298,6 +357,35 @@ describe("handing over between passes", () => {
     expect(await prisma.retentionState.count({ where: { eventId: event.id } })).toBe(0);
     expect(await runRetentionWork(now, later())).toMatchObject({ complete: true, notices: 1 });
     await endPolicies(org.id);
+  });
+
+  it("resumes after the last organisation the previous pass finished", async () => {
+    const first = await makeOrg("resume-a", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 6 });
+    const second = await makeOrg("resume-b", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 6 });
+    const [earlier, laterOrg] = [first, second].sort((a, b) => (a.id < b.id ? -1 : 1));
+    await makeEvent(earlier!.id, new Date("2025-01-10T18:00:00Z"));
+    await makeEvent(laterOrg!.id, new Date("2025-01-10T18:00:00Z"));
+    const now = new Date("2026-01-01T00:00:00Z");
+    // Out of time before any organisation: the cursor stays where it was.
+    expect(await runRetentionWork(now, Date.now() - 1, earlier!.id)).toMatchObject({ complete: false, resumeAfter: earlier!.id });
+    const result = await runRetentionWork(now, later(), earlier!.id);
+    expect(result.complete).toBe(true);
+    expect(result.resumeAfter! >= laterOrg!.id).toBe(true);
+    expect(await notices(earlier!.id)).toHaveLength(0);
+    expect(await notices(laterOrg!.id)).toHaveLength(1);
+
+    // The scheduler wrapper reads the cursor a hand-over left and clears it when the run completes.
+    await prisma.operationalHeartbeat.upsert({
+      where: { key: RETENTION_HEARTBEAT_KEY },
+      create: { key: RETENTION_HEARTBEAT_KEY, resumeAfter: laterOrg!.id },
+      update: { lastStartedAt: null, lastSucceededAt: null, resumeAfter: laterOrg!.id },
+    });
+    expect(await runRetentionPolicies({ now, budgetMs: 60_000 })).toMatchObject({ complete: true });
+    expect(await notices(earlier!.id)).toHaveLength(0);
+    expect(await prisma.operationalHeartbeat.findUniqueOrThrow({ where: { key: RETENTION_HEARTBEAT_KEY } })).toMatchObject({ resumeAfter: null });
+    await prisma.operationalHeartbeat.deleteMany({ where: { key: RETENTION_HEARTBEAT_KEY } });
+    await endPolicies(earlier!.id);
+    await endPolicies(laterOrg!.id);
   });
 
   it("queues one notice per owner when two passes race", async () => {
@@ -321,6 +409,7 @@ describe("one event's shorter period", () => {
     const keptBefore = await rsvpSnapshot(kept.id);
     const first = new Date("2026-01-01T00:00:00Z");
     await runRetentionWork(first, later());
+    await deliverNotices(org.id, first);
     await runRetentionWork(new Date(first.getTime() + 15 * DAY), later());
     expect((await rsvpSnapshot(short.id)).every((row) => row.guestName === ANONYMISED_NAME)).toBe(true);
     expect(await rsvpSnapshot(kept.id)).toEqual(keptBefore);
@@ -353,6 +442,7 @@ describe("event groups and series dates", () => {
     const first = new Date("2026-01-01T00:00:00Z");
     await runRetentionWork(first, later());
     expect(await prisma.retentionState.count({ where: { organisationId: org.id } })).toBe(3);
+    await deliverNotices(org.id, first);
     await runRetentionWork(new Date(first.getTime() + 15 * DAY), later());
 
     expect(await prisma.passBooking.findUniqueOrThrow({ where: { id: booking.id } })).toMatchObject({ contactName: ANONYMISED_NAME, contactEmail: anonymisedEmail(booking.id), guardianConsentAt: null });
@@ -435,6 +525,50 @@ describe("changing a policy", () => {
     expect(await updateEventRetention({ organisationId: orgId, actorUserId: admin.id }, eventId, null)).toMatchObject({ ok: true });
     expect(await prisma.retentionState.count({ where: { eventId } })).toBe(0);
   });
+
+  it("withdraws a notice after an earlier part was removed, and waits 14 days from the new notice", async () => {
+    const end = new Date("2025-01-10T18:00:00Z");
+    const org = await makeOrg("partial", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 12, retentionAnswerMonths: 1 });
+    const event = await makeEvent(org.id, end);
+    await seedGuests(event.id, attendee.id);
+    const noticeAt = new Date(addMonths(end, 1).getTime() - 10 * DAY);
+    await runRetentionWork(noticeAt, later());
+    await deliverNotices(org.id, noticeAt);
+    await runRetentionWork(new Date(noticeAt.getTime() + 14 * DAY), later());
+    expect(await prisma.rsvpAnswer.count({ where: { rsvp: { eventId: event.id } } })).toBe(0);
+    const before = await rsvpSnapshot(event.id);
+
+    // Months later the owner shortens the guest period to one that has already passed.
+    const result = await updateOrganisationRetention({ organisationId: org.id, actorUserId: owner.id }, { guestMonths: 3, answerMonths: 1, feedbackTextMonths: null });
+    expect(result).toEqual({ ok: true, data: { noticesWithdrawn: 1 } });
+    const withdrawn = await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } });
+    expect(withdrawn).toMatchObject({ noticeAt: null, noticeBatch: null, noticeDeliveredAt: null });
+    expect(withdrawn.answersRemovedAt).not.toBeNull();
+
+    const changedAt = new Date(addMonths(end, 6).getTime());
+    await runRetentionWork(changedAt, later());
+    expect(await rsvpSnapshot(event.id)).toEqual(before);
+    expect(await notices(org.id)).toHaveLength(2);
+    expect(await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } })).toMatchObject({ noticeAt: changedAt });
+    await markRetentionNoticeDelivered(((await notices(org.id))[1]!.payload as { noticeBatch: string }).noticeBatch, changedAt);
+    await runRetentionWork(new Date(changedAt.getTime() + 13 * DAY), later());
+    expect(await rsvpSnapshot(event.id)).toEqual(before);
+    await runRetentionWork(new Date(changedAt.getTime() + 14 * DAY), later());
+    expect((await rsvpSnapshot(event.id)).every((row) => row.guestName === ANONYMISED_NAME)).toBe(true);
+    await endPolicies(org.id);
+  });
+
+  it("withdraws nothing when the same values are saved again", async () => {
+    const org = await makeOrg("unchanged", [{ userId: owner.id, role: MembershipRole.OWNER }], { retentionGuestMonths: 6 });
+    const event = await makeEvent(org.id, new Date("2025-01-10T18:00:00Z"), { retentionMonths: 3 });
+    const now = new Date("2026-01-01T00:00:00Z");
+    await runRetentionWork(now, later());
+    const state = await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } });
+    expect(await updateOrganisationRetention({ organisationId: org.id, actorUserId: owner.id }, { guestMonths: 6, answerMonths: null, feedbackTextMonths: null })).toEqual({ ok: true, data: { noticesWithdrawn: 0 } });
+    expect(await updateEventRetention({ organisationId: org.id, actorUserId: owner.id }, event.id, 3)).toMatchObject({ ok: true });
+    expect(await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } })).toEqual(state);
+    await endPolicies(org.id);
+  });
 });
 
 describe("instance limit and audit log", () => {
@@ -494,12 +628,22 @@ describe("delivering the owners' notice", () => {
     const { enqueueRetentionNotice, deliverOutboxBatch } = await import("@/lib/outbox");
     const org = await makeOrg("delivery", [{ userId: owner.id, role: MembershipRole.OWNER }, { userId: admin.id, role: MembershipRole.ADMIN }]);
     const items = [{ title: "Spring meetup", date: "3 Jun 2027", what: "Guests' personal details" }];
-    const toOwner = await enqueueRetentionNotice(prisma, { to: owner.email!, userId: owner.id, organisationId: org.id, items, more: 0 });
-    const toAdmin = await enqueueRetentionNotice(prisma, { to: `admin-${suffix}@example.test`, userId: admin.id, organisationId: org.id, items, more: 0 });
-    const wrongAddress = await enqueueRetentionNotice(prisma, { to: `someone-else-${suffix}@example.test`, userId: owner.id, organisationId: org.id, items, more: 0 });
+    const event = await makeEvent(org.id, new Date("2025-01-10T18:00:00Z"));
+    const noticeBatch = randomUUID();
+    await prisma.retentionState.create({ data: { organisationId: org.id, eventId: event.id, noticeAt: new Date(), noticeBatch } });
+    const notice = { organisationId: org.id, noticeBatch, items, more: 0 };
+    const toOwner = await enqueueRetentionNotice(prisma, { ...notice, to: owner.email!, userId: owner.id });
+    const toAdmin = await enqueueRetentionNotice(prisma, { ...notice, to: `admin-${suffix}@example.test`, userId: admin.id });
+    const wrongAddress = await enqueueRetentionNotice(prisma, { ...notice, to: `someone-else-${suffix}@example.test`, userId: owner.id });
+    // A notice a policy change withdrew, or a resend replaced, is not sent.
+    const replaced = await enqueueRetentionNotice(prisma, { ...notice, noticeBatch: randomUUID(), to: owner.email!, userId: owner.id });
     for (let pass = 0; pass < 5; pass += 1) await deliverOutboxBatch(100);
     expect(await prisma.outboxMessage.findUnique({ where: { id: toOwner.id }, select: { status: true } })).toEqual({ status: "SENT" });
     expect(await prisma.outboxMessage.findUnique({ where: { id: toAdmin.id } })).toBeNull();
     expect(await prisma.outboxMessage.findUnique({ where: { id: wrongAddress.id } })).toBeNull();
+    expect(await prisma.outboxMessage.findUnique({ where: { id: replaced.id } })).toBeNull();
+    // The delivery starts the 14 days.
+    const state = await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } });
+    expect(state.noticeDeliveredAt).not.toBeNull();
   });
 });

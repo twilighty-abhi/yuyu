@@ -353,6 +353,8 @@ try {
         (table_name = 'Organisation' AND column_name IN ('retentionGuestMonths', 'retentionAnswerMonths', 'retentionFeedbackTextMonths'))
         OR (table_name = 'Event' AND column_name = 'retentionMonths')
         OR (table_name = 'InstanceSetting' AND column_name IN ('retentionMaxGuestMonths', 'auditLogRetentionMonths'))
+        OR (table_name = 'RetentionState' AND column_name IN ('noticeAt', 'noticeBatch', 'noticeDeliveredAt'))
+        OR (table_name = 'OperationalHeartbeat' AND column_name = 'resumeAfter')
       )
     `,
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'RetentionState'`,
@@ -362,19 +364,19 @@ try {
         'RetentionState_one_target', 'RetentionState_organisationId_fkey', 'RetentionState_eventId_fkey', 'RetentionState_eventGroupId_fkey', 'RetentionState_eventInstanceId_fkey')
         AND convalidated
     `,
-    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('RetentionState_eventId_key', 'RetentionState_eventGroupId_key', 'RetentionState_eventInstanceId_key', 'RetentionState_organisationId_idx')`,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('RetentionState_eventId_key', 'RetentionState_eventGroupId_key', 'RetentionState_eventInstanceId_key', 'RetentionState_organisationId_idx', 'RetentionState_noticeBatch_idx')`,
   ]);
   const retentionColumnNames = new Set(retentionColumns.map((row) => `${row.table_name}.${row.column_name}`));
   const retentionConstraintNames = new Set(retentionConstraints.map((row) => row.conname));
   const retentionIndexNames = new Set(retentionIndexes.map((row) => row.indexname));
   missing.push(
-    ...["Organisation.retentionGuestMonths", "Organisation.retentionAnswerMonths", "Organisation.retentionFeedbackTextMonths", "Event.retentionMonths", "InstanceSetting.retentionMaxGuestMonths", "InstanceSetting.auditLogRetentionMonths"].filter((column) => !retentionColumnNames.has(column)),
+    ...["Organisation.retentionGuestMonths", "Organisation.retentionAnswerMonths", "Organisation.retentionFeedbackTextMonths", "Event.retentionMonths", "InstanceSetting.retentionMaxGuestMonths", "InstanceSetting.auditLogRetentionMonths", "RetentionState.noticeAt", "RetentionState.noticeBatch", "RetentionState.noticeDeliveredAt", "OperationalHeartbeat.resumeAfter"].filter((column) => !retentionColumnNames.has(column)),
     ...(retentionTables.length > 0 ? [] : ["RetentionState"]),
     ...["Organisation_retention_months_offered", "Event_retention_months_offered", "InstanceSetting_retention_max_offered", "InstanceSetting_audit_retention_offered", "RetentionState_one_target"].filter((name) => !retentionConstraintNames.has(name)),
     ...["RetentionState_organisationId_fkey", "RetentionState_eventId_fkey", "RetentionState_eventGroupId_fkey", "RetentionState_eventInstanceId_fkey"]
       .filter((name) => !retentionConstraints.some((row) => row.conname === name && row.confdeltype === "c"))
       .map((name) => `${name}:ON DELETE CASCADE`),
-    ...["RetentionState_eventId_key", "RetentionState_eventGroupId_key", "RetentionState_eventInstanceId_key", "RetentionState_organisationId_idx"].filter((name) => !retentionIndexNames.has(name)),
+    ...["RetentionState_eventId_key", "RetentionState_eventGroupId_key", "RetentionState_eventInstanceId_key", "RetentionState_organisationId_idx", "RetentionState_noticeBatch_idx"].filter((name) => !retentionIndexNames.has(name)),
   );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);

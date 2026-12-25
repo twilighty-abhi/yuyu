@@ -1975,6 +1975,9 @@ model OperationalHeartbeat {
   lastSent        Int       @default(0)
   lastFailed      Int       @default(0)
   lastError       String?
+  /// Retention job only (lib/retention/job.ts): the last organisation a
+  /// pass finished before handing over, so the next pass resumes after it.
+  resumeAfter     String?
   updatedAt       DateTime  @updatedAt
 }
 
@@ -2399,8 +2402,15 @@ model RetentionState {
   eventId               String?   @unique
   eventGroupId          String?   @unique
   eventInstanceId       String?   @unique
-  /// When the owners' notice was queued.
-  noticeAt              DateTime
+  /// When the owners' notice was queued; null when none stands (a policy
+  /// change withdraws it, so the owners are told again).
+  noticeAt              DateTime?
+  /// Random id of the notice that `noticeAt` records; the outbox email
+  /// carries it, so only the current notice counts as delivered.
+  noticeBatch           String?
+  /// When the notice reached the first owner (the outbox accepted it). The
+  /// 14 days run from here, not from `noticeAt`.
+  noticeDeliveredAt     DateTime?
   /// When each part was removed; null until then.
   answersRemovedAt      DateTime?
   feedbackTextRemovedAt DateTime?
@@ -2414,4 +2424,5 @@ model RetentionState {
   eventInstance EventInstance? @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
 
   @@index([organisationId])
+  @@index([noticeBatch])
 }

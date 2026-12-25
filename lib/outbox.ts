@@ -19,13 +19,14 @@ import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
-import { reportOpsAlert } from "@/lib/opsAlerts";
+import { logOpsError, reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
+import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -1490,7 +1491,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           where: { organisationId: payload.organisationId, userId: payload.userId, role: "OWNER" },
           select: { user: { select: { email: true } }, organisation: { select: { name: true, slug: true } } },
         });
-        if (!owner || owner.user.email?.toLowerCase() !== payload.to.toLowerCase()) {
+        // A notice that a policy change withdrew, or a resend replaced, is not sent.
+        if (!owner || owner.user.email?.toLowerCase() !== payload.to.toLowerCase() || !(await isRetentionNoticeCurrent(payload.noticeBatch))) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
@@ -1501,6 +1503,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           items: payload.items,
           more: payload.more,
           messageId: stableMessageId,
+        });
+        // The 14 days before any removal start now (lib/retention/notices.ts). Never fail a sent email over this:
+        // an unrecorded delivery only means the notice is sent again later.
+        await markRetentionNoticeDelivered(payload.noticeBatch, new Date()).catch((error) => {
+          logOpsError("[retention] could not record a delivered retention notice", { level: "warning", source: "retention", title: "Retention notice delivery not recorded", error });
         });
       } else if (message.kind === "email-template-test") {
         const payload = asEmailTemplateTestPayload(message.payload);

@@ -55,7 +55,7 @@ export async function loadRetentionSettings(organisationId: string, client: Pers
   return organisation ? toRetentionSettings(instance.retentionMaxGuestMonths, organisation) : null;
 }
 
-export const RETENTION_PROGRESS_SELECT = { noticeAt: true, answersRemovedAt: true, feedbackTextRemovedAt: true, guestsRemovedAt: true } as const;
+export const RETENTION_PROGRESS_SELECT = { noticeAt: true, noticeDeliveredAt: true, answersRemovedAt: true, feedbackTextRemovedAt: true, guestsRemovedAt: true } as const;
 
 /** When a group counts as over: its own end, or its last event's end if that is later. */
 export async function groupAnchor(client: PersonalDataClient, groupId: string): Promise<Date | null> {

@@ -26,6 +26,8 @@ export type RetentionNoticePayload = {
   to: string;
   userId: string;
   organisationId: string;
+  /** The notice this email announces (`RetentionState.noticeBatch`): it counts as delivered, and is sent only while current. */
+  noticeBatch: string;
   items: RetentionNoticeItem[];
   /** Items beyond RETENTION_NOTICE_MAX_ITEMS. */
   more: number;
@@ -44,7 +46,7 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 export function asRetentionNoticePayload(value: unknown): RetentionNoticePayload | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const payload = value as Record<string, unknown>;
-  if (!isText(payload.to, 320) || !isText(payload.userId, 64) || !isText(payload.organisationId, 64)) return null;
+  if (!isText(payload.to, 320) || !isText(payload.userId, 64) || !isText(payload.organisationId, 64) || !isText(payload.noticeBatch, 64)) return null;
   if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > RETENTION_NOTICE_MAX_ITEMS) return null;
   const items: RetentionNoticeItem[] = [];
   for (const item of payload.items) {
@@ -54,7 +56,7 @@ export function asRetentionNoticePayload(value: unknown): RetentionNoticePayload
     items.push({ title, date, what });
   }
   const more = typeof payload.more === "number" && Number.isInteger(payload.more) && payload.more >= 0 ? payload.more : 0;
-  return { to: payload.to, userId: payload.userId, organisationId: payload.organisationId, items, more };
+  return { to: payload.to, userId: payload.userId, organisationId: payload.organisationId, noticeBatch: payload.noticeBatch, items, more };
 }
 
 export function buildRetentionNoticeEmail(params: { organisationName: string; organisationSlug: string; items: RetentionNoticeItem[]; more: number }) {

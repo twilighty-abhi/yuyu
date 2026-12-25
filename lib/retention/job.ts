@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { enqueueRetentionNotice } from "@/lib/outbox";
@@ -17,6 +18,7 @@ import {
   NO_PROGRESS,
   RETENTION_NOTICE_MS,
   RETENTION_STAGES,
+  noticeServed,
   STAGE_LABELS,
   addMonths,
   dueStages,
@@ -43,14 +45,21 @@ import {
  * Each day it:
  * 1. tells each organisation's owners, in one email, about every event,
  *    event group or series date that comes within 14 days of a removal, and
- *    records the notice (`RetentionState`);
- * 2. removes what is due, never sooner than 14 days after that notice,
+ *    records the notice (`RetentionState`, lib/retention/notices.ts); the
+ *    outbox records when it reached an owner, and a notice not delivered
+ *    within 14 days is sent again;
+ * 2. removes what is due, never sooner than 14 days after that notice was
+ *    delivered,
  *    through the personal data registry's `policy` handlers, in batches of
  *    RETENTION_BATCH rows, each batch in its own transaction under the
  *    target's row lock; counts, check-ins, status history and analytics
  *    stay;
  * 3. deletes audit log entries older than the instance's audit retention,
  *    when a super-admin set one.
+ *
+ * A pass that runs out of time records the last organisation it finished
+ * (`OperationalHeartbeat.resumeAfter`), and the next pass resumes after it,
+ * so a long day's work always moves forward.
  *
  * With no policy anywhere it finds nothing to do and only records its
  * heartbeat. It never throws into the scheduler and never fails email.
@@ -79,6 +88,8 @@ export type RetentionRunResult = {
   failed: number;
   /** False when the pass ran out of time and the next pass carries on. */
   complete: boolean;
+  /** The last organisation this pass finished (or the one it resumed after); the next pass resumes after it. */
+  resumeAfter: string | null;
 };
 
 type Target = {
@@ -254,18 +265,39 @@ async function planOrganisation(organisation: { id: string; retentionGuestMonths
   return plan;
 }
 
-/** Record the notice for each target and queue one email per owner. One transaction per organisation. */
+function idsOf(targets: Target[], kind: RetentionTargetKind) {
+  return targets.filter((target) => target.kind === kind).map((target) => target.id);
+}
+
+/**
+ * Record the notice for each target under a new batch id and queue one email
+ * per owner carrying it. One transaction per organisation. Targets with a
+ * row (a withdrawn notice, an undelivered one, or a part already removed)
+ * get the new notice in place; the others get a new row.
+ */
 async function sendNotices(organisationId: string, targets: Target[], now: Date) {
   const items: RetentionNoticeItem[] = targets.map((target) => {
-    const next = pendingStages(retentionSchedule(target.anchor, target.periods, { ...target.progress, noticeAt: now }, now))[0]!;
+    const next = pendingStages(retentionSchedule(target.anchor, target.periods, { ...target.progress, noticeDeliveredAt: now }, now))[0]!;
     return { title: target.title.slice(0, 300) || "Untitled", date: formatDate(next.removeOn, target.timezone), what: STAGE_LABELS[next.stage] };
   });
+  const noticeBatch = randomUUID();
   return prisma.$transaction(async (tx) => {
-    const created = await tx.retentionState.createMany({
-      data: targets.map((target) => ({ organisationId, noticeAt: now, ...targetWhere(target) })),
+    const notice = { noticeAt: now, noticeBatch, noticeDeliveredAt: null };
+    // Only rows with no standing notice: withdrawn, or queued RETENTION_NOTICE_DAYS ago and never delivered
+    // (the same rule as needsNotice). A delivered or freshly queued notice is never replaced, so two passes
+    // that race queue one email.
+    const noStandingNotice = { noticeDeliveredAt: null, OR: [{ noticeAt: null }, { noticeAt: { lte: new Date(now.getTime() - RETENTION_NOTICE_MS) } }] };
+    let recorded = 0;
+    for (const [kind, field] of [["event", "eventId"], ["eventGroup", "eventGroupId"], ["occurrence", "eventInstanceId"]] as const) {
+      const ids = idsOf(targets, kind);
+      if (ids.length === 0) continue;
+      recorded += (await tx.retentionState.updateMany({ where: { organisationId, [field]: { in: ids }, ...noStandingNotice }, data: notice })).count;
+    }
+    recorded += (await tx.retentionState.createMany({
+      data: targets.map((target) => ({ organisationId, ...notice, ...targetWhere(target) })),
       skipDuplicates: true,
-    });
-    if (created.count === 0) return 0;
+    })).count;
+    if (recorded === 0) return 0;
     const owners = await tx.membership.findMany({
       where: { organisationId, role: "OWNER" },
       select: { userId: true, user: { select: { email: true } } },
@@ -279,11 +311,16 @@ async function sendNotices(organisationId: string, targets: Target[], now: Date)
         to,
         userId: owner.userId,
         organisationId,
+        noticeBatch,
         items: items.slice(0, RETENTION_NOTICE_MAX_ITEMS),
         more: Math.max(0, items.length - RETENTION_NOTICE_MAX_ITEMS),
       });
       recipients += 1;
     }
+    // No owner can receive email (every owner account was deleted or has no
+    // address): nobody can be told, so the policy runs from today rather than
+    // never (docs/RETENTION.md).
+    if (recipients === 0) await tx.retentionState.updateMany({ where: { noticeBatch }, data: { noticeDeliveredAt: now } });
     // Counts only: never titles, names or addresses.
     await recordAuditEvent({
       client: tx,
@@ -291,9 +328,9 @@ async function sendNotices(organisationId: string, targets: Target[], now: Date)
       organisationId,
       targetType: "Organisation",
       targetId: organisationId,
-      metadata: { targets: created.count, recipients },
+      metadata: { targets: recorded, recipients },
     });
-    return created.count;
+    return recorded;
   }, { timeout: 30_000 });
 }
 
@@ -352,8 +389,8 @@ async function processTarget(item: WorkItem, now: Date, deadline: number): Promi
       const step = await prisma.$transaction(async (tx) => {
         if (!(await lockTarget(tx, target))) return null;
         const state = await tx.retentionState.findUnique({ where: targetWhere(target), select: RETENTION_PROGRESS_SELECT });
-        // The notice must still stand (a policy change deletes it) and be old enough.
-        if (!state || state.noticeAt.getTime() + RETENTION_NOTICE_MS > now.getTime()) return null;
+        // The notice must still stand (a policy change withdraws it) and have been delivered long enough ago.
+        if (!state || !noticeServed(state, now)) return null;
         if (removedAt(toProgress(state, target.reopened), stage)) return { changed: 0, done: true };
         const result = await runPolicyRetention(tx, { target: target.kind, targetId: target.id, stage }, RETENTION_BATCH, now);
         if (result.done) {
@@ -409,18 +446,22 @@ async function purgeAuditLog(months: number, now: Date, deadline: number): Promi
  * One pass of the day's retention work. Exported for tests and for the
  * scheduler wrapper below; the caller holds the daily claim.
  */
-export async function runRetentionWork(now: Date, deadline: number): Promise<RetentionRunResult> {
-  const result: RetentionRunResult = { notices: 0, targets: 0, rows: 0, auditEntriesDeleted: 0, failed: 0, complete: true };
+export async function runRetentionWork(now: Date, deadline: number, resumeAfter: string | null = null): Promise<RetentionRunResult> {
+  const result: RetentionRunResult = { notices: 0, targets: 0, rows: 0, auditEntriesDeleted: 0, failed: 0, complete: true, resumeAfter };
   const instance = await loadInstanceRetention();
   // With an instance limit every organisation is covered; otherwise only those with a period of their own or on an event.
+  // A pass that handed over resumes after the last organisation it finished.
   const organisations = await prisma.organisation.findMany({
-    where: instance.retentionMaxGuestMonths != null ? {} : {
-      OR: [
-        { retentionGuestMonths: { not: null } },
-        { retentionAnswerMonths: { not: null } },
-        { retentionFeedbackTextMonths: { not: null } },
-        { events: { some: { retentionMonths: { not: null } } } },
-      ],
+    where: {
+      ...(resumeAfter ? { id: { gt: resumeAfter } } : {}),
+      ...(instance.retentionMaxGuestMonths != null ? {} : {
+        OR: [
+          { retentionGuestMonths: { not: null } },
+          { retentionAnswerMonths: { not: null } },
+          { retentionFeedbackTextMonths: { not: null } },
+          { events: { some: { retentionMonths: { not: null } } } },
+        ],
+      }),
     },
     select: ORGANISATION_SELECT,
     orderBy: { id: "asc" },
@@ -453,6 +494,8 @@ export async function runRetentionWork(now: Date, deadline: number): Promise<Ret
       result.failed += 1;
       logOpsError("[retention] planning an organisation failed", { level: "error", source: "retention", title: "Retention policy planning failed", error });
     }
+    // Finished for today (a failure is retried the next day).
+    result.resumeAfter = organisation.id;
   }
 
   if (result.complete && instance.auditLogRetentionMonths != null) {
@@ -514,13 +557,15 @@ export async function runRetentionPolicies(options: { now?: Date; budgetMs?: num
     return null;
   }
   try {
-    const result = await runRetentionWork(now, Date.now() + (options.budgetMs ?? RETENTION_PASS_BUDGET_MS));
+    // Read after the claim, so it is the cursor the previous pass left.
+    const claimed = await heartbeat.findUnique({ where: { key: RETENTION_HEARTBEAT_KEY }, select: { resumeAfter: true } });
+    const result = await runRetentionWork(now, Date.now() + (options.budgetMs ?? RETENTION_PASS_BUDGET_MS), claimed?.resumeAfter ?? null);
     await heartbeat.update({
       where: { key: RETENTION_HEARTBEAT_KEY },
       data: result.complete
-        ? { lastSucceededAt: new Date(), lastSent: result.targets, lastFailed: result.failed, lastError: null }
-        // Hand over: release the claim so the next minute's pass carries on.
-        : { lastStartedAt: null },
+        ? { lastSucceededAt: new Date(), lastSent: result.targets, lastFailed: result.failed, lastError: null, resumeAfter: null }
+        // Hand over: release the claim so the next minute's pass resumes after the last organisation it finished.
+        : { lastStartedAt: null, resumeAfter: result.resumeAfter },
     });
     return result;
   } catch (error) {

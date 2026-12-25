@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { loadInstanceRetention, ORGANISATION_RETENTION_SELECT, toRetentionSettings } from "@/lib/retention/settings";
+import { withdrawRetentionNotices } from "@/lib/retention/notices";
 import {
   AUDIT_RETENTION_MONTHS,
   INSTANCE_RETENTION_MONTHS,
@@ -21,14 +22,14 @@ import {
  * query here is scoped by the caller's organisation, so another tenant's
  * event is "not found".
  *
- * A change withdraws every notice that has not led to a removal yet, so the
- * daily job tells the owners again under the new policy and waits another 14
- * days. Nothing is removed sooner than 14 days after the owners were told.
+ * A change withdraws every notice that still has something left to remove,
+ * including where an earlier part already went, so the daily job tells the
+ * owners again under the new policy and waits another 14 days from that
+ * delivery. Saving the same values again changes nothing and withdraws
+ * nothing. Nothing is removed sooner than 14 days after the owners were told.
  */
 
 export type RetentionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string; field?: RetentionSettingsError["field"] };
-
-const NOTHING_REMOVED = { answersRemovedAt: null, feedbackTextRemovedAt: null, guestsRemovedAt: null } as const;
 
 class Refusal extends Error {
   constructor(message: string, readonly field?: RetentionSettingsError["field"]) {
@@ -48,8 +49,11 @@ export async function updateOrganisationRetention(ctx: OrganisationRetentionCont
   let withdrawn = 0;
   try {
     await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<unknown[]>`SELECT "id" FROM "Organisation" WHERE "id" = ${ctx.organisationId} FOR UPDATE`;
+      const locked = await tx.$queryRaw<Array<{ retentionGuestMonths: number | null; retentionAnswerMonths: number | null; retentionFeedbackTextMonths: number | null }>>`
+        SELECT "retentionGuestMonths", "retentionAnswerMonths", "retentionFeedbackTextMonths" FROM "Organisation" WHERE "id" = ${ctx.organisationId} FOR UPDATE
+      `;
       if (locked.length === 0) throw new Refusal("Organisation not found.");
+      const before = locked[0]!;
       const instance = await loadInstanceRetention(tx);
       const invalid = validateOrganisationRetention(input, instance.retentionMaxGuestMonths);
       if (invalid) throw new Refusal(invalid.message, invalid.field);
@@ -57,7 +61,10 @@ export async function updateOrganisationRetention(ctx: OrganisationRetentionCont
         where: { id: ctx.organisationId },
         data: { retentionGuestMonths: input.guestMonths, retentionAnswerMonths: input.answerMonths, retentionFeedbackTextMonths: input.feedbackTextMonths },
       });
-      withdrawn = (await tx.retentionState.deleteMany({ where: { organisationId: ctx.organisationId, ...NOTHING_REMOVED } })).count;
+      const changed = before.retentionGuestMonths !== input.guestMonths
+        || before.retentionAnswerMonths !== input.answerMonths
+        || before.retentionFeedbackTextMonths !== input.feedbackTextMonths;
+      if (changed) withdrawn = await withdrawRetentionNotices(tx, { organisationId: ctx.organisationId });
     });
   } catch (error) {
     return refuse(error);
@@ -83,8 +90,8 @@ export const GROUPED_EVENT_RETENTION = "This event is part of an event group: it
 export async function updateEventRetention(ctx: OrganisationRetentionContext, eventId: string, months: number | null): Promise<RetentionResult> {
   try {
     await prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ eventGroupId: string | null }>>`
-        SELECT "eventGroupId" FROM "Event" WHERE "id" = ${eventId} AND "organisationId" = ${ctx.organisationId} FOR UPDATE
+      const rows = await tx.$queryRaw<Array<{ eventGroupId: string | null; retentionMonths: number | null }>>`
+        SELECT "eventGroupId", "retentionMonths" FROM "Event" WHERE "id" = ${eventId} AND "organisationId" = ${ctx.organisationId} FOR UPDATE
       `;
       if (rows.length === 0) throw new Refusal("Event not found.");
       if (rows[0]!.eventGroupId && months != null) throw new Refusal(GROUPED_EVENT_RETENTION, "eventMonths");
@@ -95,7 +102,7 @@ export async function updateEventRetention(ctx: OrganisationRetentionContext, ev
       const invalid = validateEventRetention(months, toRetentionSettings(instance.retentionMaxGuestMonths, organisation));
       if (invalid) throw new Refusal(invalid.message, invalid.field);
       await tx.event.update({ where: { id: eventId }, data: { retentionMonths: months } });
-      await tx.retentionState.deleteMany({ where: { eventId, ...NOTHING_REMOVED } });
+      if (rows[0]!.retentionMonths !== months) await withdrawRetentionNotices(tx, { eventId });
     });
   } catch (error) {
     return refuse(error);
@@ -134,7 +141,7 @@ export async function updateInstanceRetention(actorUserId: string, input: Instan
       update: input,
     });
     if (before.retentionMaxGuestMonths !== input.retentionMaxGuestMonths) {
-      withdrawn = (await tx.retentionState.deleteMany({ where: NOTHING_REMOVED })).count;
+      withdrawn = await withdrawRetentionNotices(tx, {});
     }
     return before;
   });

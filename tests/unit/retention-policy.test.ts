@@ -76,26 +76,35 @@ describe("schedule, notice and removal", () => {
     for (const item of retentionSchedule(anchor, periods, NO_PROGRESS, late)) expect(item.removeOn.getTime()).toBe(late.getTime() + RETENTION_NOTICE_MS);
   });
 
-  it("asks for a notice once something is due within 14 days, and removes only 14 days after it", () => {
+  it("asks for a notice once something is due within 14 days, and removes only 14 days after it was delivered", () => {
     const dueAt = new Date("2027-02-10T18:00:00Z");
     const early = new Date(dueAt.getTime() - 15 * DAY);
     expect(needsNotice(retentionSchedule(anchor, periods, NO_PROGRESS, early), NO_PROGRESS, early)).toBe(false);
     const inWindow = new Date(dueAt.getTime() - 13 * DAY);
     expect(needsNotice(retentionSchedule(anchor, periods, NO_PROGRESS, inWindow), NO_PROGRESS, inWindow)).toBe(true);
 
-    const noticed = { ...NO_PROGRESS, noticeAt: inWindow };
-    expect(needsNotice(retentionSchedule(anchor, periods, noticed, inWindow), noticed, inWindow)).toBe(false);
-    // Due, but the notice is only 13 days old: nothing yet.
-    const notYet = new Date(inWindow.getTime() + 13 * DAY);
-    expect(dueStages(retentionSchedule(anchor, periods, noticed, notYet), noticed, notYet)).toEqual([]);
-    const ready = new Date(inWindow.getTime() + 14 * DAY);
-    expect(dueStages(retentionSchedule(anchor, periods, noticed, ready), noticed, ready)).toEqual(["answers"]);
+    // Queued but not delivered yet: no second notice, and nothing is ever due.
+    const queued = { ...NO_PROGRESS, noticeAt: inWindow };
+    expect(needsNotice(retentionSchedule(anchor, periods, queued, inWindow), queued, inWindow)).toBe(false);
+    const muchLater = new Date(inWindow.getTime() + 30 * DAY);
+    expect(dueStages(retentionSchedule(anchor, periods, queued, muchLater), queued, muchLater)).toEqual([]);
+    // Still undelivered 14 days on: send it again.
+    const resend = new Date(inWindow.getTime() + 14 * DAY);
+    expect(needsNotice(retentionSchedule(anchor, periods, queued, resend), queued, resend)).toBe(true);
+
+    // Delivered a day after it was queued: the 14 days run from the delivery.
+    const delivered = { ...queued, noticeDeliveredAt: new Date(inWindow.getTime() + DAY) };
+    expect(needsNotice(retentionSchedule(anchor, periods, delivered, resend), delivered, resend)).toBe(false);
+    expect(dueStages(retentionSchedule(anchor, periods, delivered, resend), delivered, resend)).toEqual([]);
+    expect(retentionSchedule(anchor, periods, delivered, resend)[0]!.removeOn).toEqual(new Date(inWindow.getTime() + 15 * DAY));
+    const ready = new Date(inWindow.getTime() + 15 * DAY);
+    expect(dueStages(retentionSchedule(anchor, periods, delivered, ready), delivered, ready)).toEqual(["answers"]);
     // Without a notice nothing is ever due.
     expect(dueStages(retentionSchedule(anchor, periods, NO_PROGRESS, ready), NO_PROGRESS, ready)).toEqual([]);
   });
 
   it("counts answers as removed once the guests are, and lists nothing pending when all is done", () => {
-    const done = { noticeAt: new Date("2027-01-01T00:00:00Z"), answersRemovedAt: null, feedbackTextRemovedAt: null, guestsRemovedAt: new Date("2027-05-01T00:00:00Z") };
+    const done = { ...NO_PROGRESS, noticeAt: new Date("2027-01-01T00:00:00Z"), noticeDeliveredAt: new Date("2027-01-01T00:05:00Z"), guestsRemovedAt: new Date("2027-05-01T00:00:00Z") };
     const later = new Date("2027-06-01T00:00:00Z");
     expect(pendingStages(retentionSchedule(anchor, periods, done, later))).toEqual([]);
     expect(dueStages(retentionSchedule(anchor, periods, done, later), done, later)).toEqual([]);

@@ -74,7 +74,7 @@ test("the owner starts the call as a draft and opens it", async ({ page }) => {
   await page.getByRole("button", { name: "Start a call for speakers" }).click();
   await expect(page.getByRole("heading", { name: /Call status/ })).toBeVisible();
   await expect(page.getByText("Draft", { exact: true }).first()).toBeVisible();
-  for (const name of ["Talk", "Workshop", "Lightning talk"]) await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+  for (const name of ["Talk", "Workshop", "Lightning talk"]) await expect(page.getByRole("button", { name: `Edit ${name}`, exact: true })).toBeVisible();
 
   // A draft call is hidden from the public.
   const anonymous = await page.context().browser()!.newContext();

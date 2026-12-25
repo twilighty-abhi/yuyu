@@ -62,7 +62,8 @@ export async function upsertEventRegistrationField(
   const { organisationSlug, eventId, fieldId, label, type, required, helpText, placeholder } =
     parsed.data;
   const options = parsed.data.options ?? [];
-  const settings = settingsForType(type, parsed.data.settings);
+  // "Ask at the door" (docs/FEATURES.md, "On-the-spot registration") rides beside the type's own rules.
+  const settings = { ...settingsForType(type, parsed.data.settings), ...(parsed.data.settings.askAtDoor ? { askAtDoor: true } : {}) };
 
   const { organisation, userId } = await requireOrgPermission(organisationSlug, "events.manage");
   if (await isActionRateLimited("rsvp", userId)) return { ok: false, error: "Too many form updates. Try again shortly." };

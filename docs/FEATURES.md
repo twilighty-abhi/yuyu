@@ -38,7 +38,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Expiring, revocable organisation invitation links.
 - Organisation deletion (the owner types the organisation's exact name to confirm) and audited administrative changes.
 - Outgoing webhooks (owners and admins, **Settings → Webhooks**): up to 10 signed endpoints per organisation for registrations, status changes, check-ins, publish/cancel and feedback, with a reveal-once signing secret, rotation, test sends, a delivery log with redelivery, automatic retries and auto-disable. Payloads carry names and statuses only. See [Organisation webhooks](WEBHOOKS.md).
-- Event collaborators (co-organisers) invited per event through expiring links (`/join/event-collaborator/:token`), with exact grants: `EDIT_DETAILS`, `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS`, `CHECK_IN`, `PUBLISH_AND_SCHEDULE`, and `JUDGE`. Collaborators reach only the events they were granted. `EDIT_DETAILS` covers event-page content (page settings, highlights, speakers, sponsors, resources, FAQs) and setting up custom check-in lists, `MANAGE_REGISTRATIONS` the guest list (approvals, waitlist, manual guests, edits, removals, attendee CSV, registration numbers), `MANAGE_INVITATIONS` the invite list, `CHECK_IN` the check-in desk, badges and scanning into custom check-in lists, `PUBLISH_AND_SCHEDULE` the programme schedule, and `JUDGE` the hackathon judging workspace only (scoring assigned entries; never available on a series, and never any other control); the other grants apply the same way on a series page. Setting the event Live, short links, the Details form, the registration form, emails, feedback, reports, the check-in station PIN, cloning, embedding, deleting, co-organisers, judging settings, and organisation settings stay with owners and admins (see [Permissions](PERMISSIONS.md)).
+- Event collaborators (co-organisers) invited per event through expiring links (`/join/event-collaborator/:token`), with exact grants: `EDIT_DETAILS`, `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS`, `CHECK_IN`, `PUBLISH_AND_SCHEDULE`, `JUDGE`, and `MANAGE_SPONSORS`. Collaborators reach only the events they were granted. `EDIT_DETAILS` covers event-page content (page settings, highlights, speakers, sponsors, resources, FAQs) and setting up custom check-in lists, `MANAGE_REGISTRATIONS` the guest list (approvals, waitlist, manual guests, edits, removals, attendee CSV, registration numbers), `MANAGE_INVITATIONS` the invite list, `CHECK_IN` the check-in desk, badges and scanning into custom check-in lists, `PUBLISH_AND_SCHEDULE` the programme schedule, `JUDGE` the hackathon judging workspace only (scoring assigned entries; never available on a series, and never any other control), and `MANAGE_SPONSORS` the [sponsor portal](#sponsor-portal) (one-off events only; web only); the other grants apply the same way on a series page. Setting the event Live, short links, the Details form, the registration form, emails, feedback, reports, the check-in station PIN, cloning, embedding, deleting, co-organisers, judging settings, and organisation settings stay with owners and admins (see [Permissions](PERMISSIONS.md)).
 
 ## Events
 
@@ -249,6 +249,74 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## On-the-spot registration
+
+Walk-ins for individual events outside an event group (roadmap 5.1; core in
+`lib/core/standaloneWalkIns.ts` and `lib/core/standaloneWalkInsDesk.ts`,
+rules in `lib/walkInRules.ts`, help article
+`check-in/on-the-spot-registration`). Grouped events keep their pass-scan
+walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
+
+- **Entry.** **Check-in → Check-in settings → Entry** offers **Registration
+  only** (default), **Walk-in only** (no online registration: the event page
+  says "No online registration – register at the door when you arrive", the
+  RSVP endpoints answer that the event takes no online registration, the
+  mobile public DTO reports `registrationOpen: false` with that reason, and
+  the page carries no structured-data offer) and **Registration and walk-in**
+  (with **Places held for walk-ins**: online registration, manual adds and
+  automatic promotion stop at the capacity minus those places). Team events
+  stay registration only, and an event with walk-ins can't switch to team
+  registration. Owners, admins and roles with `events.manage` change it;
+  turning it back to registration only also turns off the door link. An
+  event that leaves a group goes back to the defaults.
+- **Ask at the door.** A question setting (`settings.askAtDoor`, offered in
+  the question builder while the event takes walk-ins). Only those questions
+  are asked at the desk and on the door form; required ones must be answered,
+  the others are skipped.
+- **Add walk-in** at the signed-in desk (CHECK_IN), the PIN door station (only
+  with **Door station can add walk-ins**) and the mobile app: a name, an
+  optional email and the Ask at the door questions. Under the `Event` row lock
+  the event is re-read and the confirmed places counted (crew excluded); the
+  person is registered (`RSVP.isWalkIn`), confirmed and checked in in the same
+  transaction (live ticket update and `registration.created`/`checkin.created`
+  webhooks after commit) and, with an email, sent the usual ticket email.
+  Walk-ins use any free place up to the capacity, including places held for
+  the door. A full event answers **Full** with the count; **Add over capacity**
+  is offered to organisation `events.manage`/`guests.manage` holders and
+  `MANAGE_REGISTRATIONS` collaborators (and to a station with **Door station
+  can add walk-ins when full**), recorded as `EVENT_WALK_IN_CAPACITY_OVERRIDE`.
+  An email that already holds a registration is refused ("search for them to
+  check them in"). A walk-in without an email gets a random `walkin:` attendee
+  key. Undoing the check-in of a walk-in added at the desk removes it, as for
+  pass walk-ins. Walk-ins need a connection; nothing is queued offline.
+- **Door registration QR** (`EventDoorRegistration`, `lib/doorRegistrationKey.ts`).
+  **Create door registration QR** makes `/:orgSlug/:eventSlug/door?k={key}`
+  with a 256-bit key shown once (with **Download QR code (PNG)** and **Copy
+  link**) and stored only as a SHA-256 digest; **Replace link** stops the old QR
+  at once and **Turn off** deletes it. It works from **Opens (minutes before
+  the start)** (60 by default, 0 to 1,440) until the event ends, while the
+  event is published with its page released and takes walk-ins, also after
+  online registration closed. A guest enters a name, an optional email and
+  the Ask at the door answers; while there is a free place they get a
+  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in).
+  Without an email their ticket page opens, to show at the desk; with an email
+  the ticket is only emailed and the page says so, whatever the address (an
+  address already registered for the event is sent its existing ticket and
+  nothing new is made). Before the window, after the end or when full, the
+  page says so; a rush that can't get a turn asks them to try again.
+  Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
+  are a plain 404. Undoing such a guest's check-in keeps the registration.
+- **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`
+  ([Mobile API](MOBILE_API.md)).
+- **Adoption** (super admin): **Walk-ins outside a group** and **Door
+  registration QR**.
+- Audit: `EVENT_ENTRY_MODE_UPDATED`, `EVENT_STATION_WALK_INS_UPDATED`,
+  `EVENT_WALK_IN_CAPACITY_OVERRIDE`, `EVENT_WALK_IN_REMOVED`,
+  `EVENT_DOOR_REGISTRATION_LINK_CREATED` (whether replaced),
+  `EVENT_DOOR_REGISTRATION_WINDOW_UPDATED` and
+  `EVENT_DOOR_REGISTRATION_LINK_TURNED_OFF`; never a key or ticket.
+- Not included: team events, children, offline walk-ins.
+
 ## Wallet passes
 
 Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
@@ -313,7 +381,18 @@ Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Supe
 - Confirmed guests see **Share that you're going** on their ticket page: an "I'm going to …" card in the same three sizes, post text and a link tagged only `utm_source=attendee&utm_medium=social` (no campaign, so nothing identifies the guest). The image never contains the QR code or ticket, and shows the guest's name only when they tick **Show my name** (a name they gave, never one made from their email address).
 - Images are served by `GET /api/share-kit/{speaker|sponsor}/:id?format=` (public; only published speakers and sponsors of published, released, non-invite-only events whose kits are on; every other case is the same empty 404) and `GET /api/ticket/:token/share-card?format=` (the guest's card; private, `no-store`, `no-referrer`). Renders are cached per process by a hash of everything drawn, and only renders that miss the cache count against the per-IP `ogImage` limit.
 - Kits are off by default. Organisers with **Edit details** turn them on for an event (**Offer share kits**) and choose the background: ink, the event colour, light, or the event's cover image under a dark scrim (`EventPage.shareKitsEnabled`, `EventPage.shareKitBackground`; audited as `EVENT_SHARE_KITS_UPDATED`). While kits are off (the default) the images do not work and guests see no share option, so an organisation that never turns them on sees no change.
-- Kits are not emailed yet: speakers and sponsors have no email address until the speaker portal and sponsor contacts. `shareKitEmailRecipient` in `lib/shareKits.ts` is the hook for an organiser-pressed send once they do.
+- Sponsors' kits can be emailed to their [sponsor portal](#sponsor-portal) contacts (**Event page → Sponsors → Email share kit**, organiser-pressed). Speakers' kits are not emailed yet: speakers have no email address until the speaker portal. `shareKitEmailRecipient` in `lib/shareKits.ts` decides who a kit goes to.
+
+## Sponsor portal
+
+Details in [Sponsor portal](SPONSOR_PORTAL.md); roadmap 6.2, part 1.
+
+- **Event page → Sponsors** (new sub-tab; event grant **Sponsors**, `MANAGE_SPONSORS`, which owners and admins hold through their role) lists every sponsor with its portal contacts, a profile change waiting for approval and its progress on each deliverable, plus the event's **Deliverables** checklist. Sponsors are still added and published in **Page & programme**.
+- **Contacts.** Organisers add people at a sponsor by name and email (up to 10 per sponsor) and press **Invite to portal**, which emails a private link to `/sponsor/:token` (256-bit token stored only as a SHA-256 digest). **Send new link** retires the old one, **Turn off link** stops it at once, and links stop working 90 days after the event ends. Each contact shows **Not invited**, **Invited**, **Opened the portal** or **Link turned off**.
+- **Profile changes.** In the portal a contact proposes a new logo, description and website; nothing public changes until an organiser approves. Organisers see the current and proposed profile side by side and **Approve** or **Decline** with a note the sponsor sees. A newer proposal replaces a waiting one.
+- **Deliverables.** An organiser-defined checklist per event with an optional due date (a day in the event's time zone), optional tiers (empty means every sponsor) and an optional file requirement, for example "Banner logo, vector, by 10 January". Contacts send each item with a note and a file (PDF, AI, EPS, SVG, PNG, JPEG, WebP, GIF or ZIP up to 5 MB, checked by its bytes and stored privately). Organisers download files (always as an attachment), **Mark done** (also without a submission), **Ask for changes** with a note, or **Reopen**. Overdue items are flagged on both sides.
+- **Share kit.** The portal shows the sponsor's share kit once it can be served, and organisers can email it to every contact.
+- Both emails (`sponsor-portal-invite`, `sponsor-share-kit`) are sent only when an organiser presses a button and can be designed in **Settings → Email templates**. Super admin → Adoption counts organisations that invited a sponsor contact (**Sponsor portal**). An organisation that never adds a contact sees no change.
 
 ## Calendar feeds
 

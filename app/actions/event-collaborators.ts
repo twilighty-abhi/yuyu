@@ -23,10 +23,11 @@ const permissions = z
 const targetFields = z.object({ organisationSlug: z.string().min(1), eventId: z.string().min(1).optional(), eventSeriesId: z.string().min(1).optional() });
 const target = targetFields.refine((v) => Boolean(v.eventId) !== Boolean(v.eventSeriesId));
 /**
- * Judging (docs/HACKATHON.md) and volunteer shifts (docs/VOLUNTEER_SHIFTS.md)
- * are one-off-event only: a series grant can never carry JUDGE or MANAGE_VOLUNTEERS.
+ * Judging (docs/HACKATHON.md), volunteer shifts (docs/VOLUNTEER_SHIFTS.md) and
+ * the sponsor portal (docs/SPONSOR_PORTAL.md) are one-off-event only: a series
+ * grant can never carry JUDGE, MANAGE_VOLUNTEERS or MANAGE_SPONSORS.
  */
-const EVENT_ONLY_PERMISSIONS: readonly EventPermission[] = [EventPermission.JUDGE, EventPermission.MANAGE_VOLUNTEERS];
+const EVENT_ONLY_PERMISSIONS: readonly EventPermission[] = [EventPermission.JUDGE, EventPermission.MANAGE_VOLUNTEERS, EventPermission.MANAGE_SPONSORS];
 const judgeOnlyOnEvents = (v: { eventSeriesId?: string; permissions: EventPermission[] }) => !(v.eventSeriesId && v.permissions.some((permission) => EVENT_ONLY_PERMISSIONS.includes(permission)));
 const inviteSchema = targetFields
   .extend({ email: z.string().trim().email(), permissions })

@@ -25,6 +25,10 @@ enum EventPermission {
   /// Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift board, crew
   /// assignments, shift check-in, hours and shift emails. One-off events only.
   MANAGE_VOLUNTEERS
+  /// The sponsor portal (docs/SPONSOR_PORTAL.md): sponsor contacts and their
+  /// portal links, profile change approval, deliverables and share kit emails.
+  /// One-off events only. Web only: the mobile API never lists it.
+  MANAGE_SPONSORS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -70,6 +74,20 @@ enum SponsorTier {
   SILVER
   PARTNER
   COMMUNITY_PARTNER
+}
+
+/// A sponsor's proposed profile change (docs/SPONSOR_PORTAL.md).
+enum SponsorRevisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Where one sponsor is on one deliverable (docs/SPONSOR_PORTAL.md).
+enum SponsorDeliverableStatus {
+  SUBMITTED
+  ACCEPTED
+  CHANGES_REQUESTED
 }
 
 enum EventPrivacyType {
@@ -271,6 +289,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 
@@ -623,10 +643,12 @@ model Event {
   /// When a new check-in day starts, in minutes after local midnight in the
   /// event's time zone (240 = 04:00). A CHECK constraint keeps it in 0..720.
   checkInDayStartMinute               Int                @default(240)
-  /// Grouped events only (docs/EVENT_GROUPS.md, "Walk-in entry"): whether a
-  /// pass holder can be added at the door by a scan. REGISTRATION_ONLY (the
-  /// default, and the only mode used outside a group) never adds anyone by
-  /// scan; WALK_IN takes no online registration; BOTH takes both.
+  /// How people get in (docs/EVENT_GROUPS.md, "Walk-in entry", and
+  /// docs/FEATURES.md, "On-the-spot registration"). REGISTRATION_ONLY (the
+  /// default) adds nobody at the door; WALK_IN takes no online registration;
+  /// BOTH takes both. Grouped events add pass holders by a scan; individual
+  /// events outside a group add walk-ins at the desk and through the door
+  /// registration link. Team events stay REGISTRATION_ONLY.
   entryMode                           EventEntryMode     @default(REGISTRATION_ONLY)
   /// BOTH only: places held back from online registration for the door.
   /// A CHECK keeps it in 1..1000000 and null outside BOTH.
@@ -667,6 +689,7 @@ model Event {
   sessions            EventSession[]
   speakers            EventSpeaker[]
   sponsors            EventSponsor[]
+  sponsorDeliverables EventSponsorDeliverable[]
   venue               EventVenue?
   faqs                EventFaq[]
   resources           EventResource[]
@@ -694,6 +717,8 @@ model Event {
   badgeDesign         EventBadgeDesign?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
+  /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
+  doorRegistration    EventDoorRegistration?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -1335,9 +1360,113 @@ model EventSponsor {
   visibility  ContentVisibility @default(DRAFT)
   sortOrder   Int               @default(0)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contacts    EventSponsorContact[]
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
 
   @@index([eventId, tier, sortOrder])
+}
+
+/// A person at a sponsor who may use the sponsor portal (docs/SPONSOR_PORTAL.md).
+/// Organisers add contacts by hand; a contact is not an account. The portal
+/// link token is 256 random bits, emailed once, and stored only as its
+/// SHA-256 digest: null until the first invitation and after access is
+/// turned off, replaced by every new invitation.
+model EventSponsorContact {
+  id              String    @id @default(cuid())
+  sponsorId       String
+  name            String
+  /// Lower case.
+  email           String
+  portalTokenHash String?   @unique
+  invitedAt       DateTime?
+  lastOpenedAt    DateTime?
+  createdAt       DateTime  @default(now())
+
+  sponsor     EventSponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@unique([sponsorId, email])
+}
+
+/// A profile change a sponsor sent through the portal. Nothing on the public
+/// page changes until an organiser approves it; at most one is PENDING per
+/// sponsor (partial unique index `EventSponsorRevision_one_pending`), and a
+/// newer submission replaces it.
+model EventSponsorRevision {
+  id                   String                @id @default(cuid())
+  sponsorId            String
+  status               SponsorRevisionStatus @default(PENDING)
+  logoUrl              String?
+  description          String                @default("")
+  websiteUrl           String?
+  submittedByContactId String?
+  submittedAt          DateTime              @default(now())
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                @default("")
+
+  sponsor     EventSponsor         @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact? @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                @relation("SponsorRevisionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([sponsorId, submittedAt])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
+}
+
+/// One item on an event's sponsor checklist, such as "Banner logo, vector".
+/// `tiers` empty means every sponsor; otherwise only sponsors in those tiers.
+model EventSponsorDeliverable {
+  id           String        @id @default(cuid())
+  eventId      String
+  title        String
+  description  String        @default("")
+  /// A calendar date in the event's time zone ("by 10 January").
+  dueOn        DateTime?     @db.Date
+  requiresFile Boolean       @default(false)
+  tiers        SponsorTier[] @default([])
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@index([eventId, sortOrder])
+}
+
+/// One sponsor's progress on one deliverable: what they sent (a note and an
+/// optional file in private storage) and the organiser's review. The file is
+/// never public: organisers download it through an authorised route.
+model EventSponsorDeliverableSubmission {
+  id                   String                   @id @default(cuid())
+  deliverableId        String
+  sponsorId            String
+  status               SponsorDeliverableStatus
+  note                 String                   @default("")
+  /// Private storage key (`organisations/<id>/sponsor-files/<uuid>`), never a URL.
+  fileKey              String?
+  fileName             String?
+  fileType             String?
+  fileSize             Int?
+  submittedByContactId String?
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                   @default("")
+  updatedAt            DateTime                 @updatedAt
+
+  deliverable EventSponsorDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  sponsor     EventSponsor            @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact?    @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                   @relation("SponsorSubmissionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([deliverableId, sponsorId])
+  @@index([sponsorId])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
 }
 
 model EventFaq {
@@ -1420,10 +1549,17 @@ model RSVP {
   /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
   /// booking can share the contact's email. One RSVP per pass per event.
   passId                 String?
-  /// Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry").
-  /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
-  /// check-in deletes it, which frees the place.
+  /// Added at the door: by a pass scan (docs/EVENT_GROUPS.md, "Walk-in
+  /// entry"), at the desk, or through the door registration link of an event
+  /// outside a group (docs/FEATURES.md, "On-the-spot registration"). Never
+  /// crew or a child (RSVP_walk_in_shape). Undoing the only check-in of one
+  /// added at the desk deletes it, which frees the place.
   isWalkIn               Boolean    @default(false)
+  /// A walk-in who registered on their own phone through the door
+  /// registration link and shows the ticket at the desk. Always a walk-in
+  /// outside a group (RSVP_door_registration_shape); undoing its check-in
+  /// keeps the registration.
+  registeredAtDoor       Boolean    @default(false)
   /// A guest's own sign-up on a public form (no account, not added by an
   /// organiser, not a pass or crew registration). Counted per event and hour
   /// to spread confirmation emails of a flooded event (lib/outbox.ts).
@@ -2626,4 +2762,23 @@ model PersonalCalendarFeed {
   lastUsedAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// The door registration link of an individual event outside a group
+/// (docs/FEATURES.md, "On-the-spot registration"): guests at the venue scan a
+/// QR (`/{org}/{event}/door?k=...`) and register on their phone, from
+/// `opensMinutesBefore` before the start until the end, places permitting.
+/// The row exists only while a link is on; turning it off deletes it.
+model EventDoorRegistration {
+  eventId            String   @id
+  /// Hex SHA-256 of the link key (lib/doorRegistrationKey.ts). The raw key
+  /// is shown once; never log, audit or return it. A CHECK keeps the shape.
+  keyHash            String   @unique
+  /// Minutes before the start that the link starts working. CHECK 0..1440.
+  opensMinutesBefore Int      @default(60)
+  keyCreatedAt       DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }

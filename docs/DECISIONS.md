@@ -60,6 +60,47 @@ Choices made while building it, where the roadmap left them open:
 
 Revisit if a provider is found that sends mailbox-specific refusals without
 enhanced codes in volume, or if instances need per-organisation thresholds.
+
+## 2026-12-25: The agent email template reference is generated where it lists code values and tested where it teaches
+
+Roadmap item 8.1 ([agent reference](agents/email-templates.md)), built as the
+roadmap describes it (the plan as accepted by the owner, open questions taking
+the recommended option). Decisions this work relies on:
+
+- **Generated tables, checked prose.** The kind, value, allowlist and limit
+  tables are written by `npm run docs:agents` from `lib/emailTemplates`
+  between `<!-- BEGIN:generated:… -->` markers, and
+  `tests/unit/agent-email-template-guide.test.ts` fails when they differ, so
+  the guide cannot drift from the catalogue. The prose rules are hand-written
+  but each worked example (one per kind family, the layout, the complete
+  invitation with and without `{{unsubscribeUrl}}`, and ten mistakes) carries a
+  visible **Check:** line with the result it must get, and the test runs every
+  one through `checkEmailTemplate` and renders the passing ones.
+- **The allowlist moved to its own pure module.** The generator runs under
+  plain Node, which cannot load `sanitize.ts` (`server-only`, the sanitiser
+  libraries). `lib/emailTemplates/allowlist.ts` now holds the tag, attribute
+  and `<meta name>` lists unchanged, `sanitize.ts` imports them, and the guide
+  is built from the same values. The rendered subject length (240) became the
+  named constant `RENDERED_SUBJECT_MAX` for the same reason. No behaviour
+  changed; the existing template suites pass unchanged.
+- **Scripts load the TypeScript directly.** `scripts/lib/load-typescript.mjs`
+  uses Node's type stripping (Node 22.18+, as `brand:generate` already needs)
+  with a resolve hook for extensionless relative imports and an empty
+  `server-only`, as the unit tests do. No new dependency (no `tsx`), and the
+  app build is unaffected.
+- **A local checker, not a new endpoint.** `npm run email-template:check`
+  runs the real check and the real renderer on a local file with sample values
+  and sends nothing. An HTTP or MCP validator is left to roadmap 8.2, which
+  plans a `validate_email_template` tool with its own authentication, scopes
+  and rate limits.
+- **Agents never make a template live.** The guide says an agent's output is a
+  draft an owner or admin saves in the app; nothing here changes who may save
+  templates.
+- **Generic.** The guide and examples use the catalogue's sample organisation
+  and `example.org` addresses only. No schema change, no new personal data, no
+  new permission, email kind or route; nothing for the super-admin Adoption
+  page to count.
+
 ## 2026-12-25: On-the-spot registration reuses the walk-in rules, keeps overrides with registration managers, and stores the door key as a digest
 
 Roadmap item 5.1 ([Features](FEATURES.md#on-the-spot-registration)). Decisions this work relies on:
@@ -139,6 +180,7 @@ deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
   share kit emails ever become automatic or go to many sponsors at once. The
   kinds are listed in `OUTBOX_KINDS_ADDED_AFTER_1_1` (roadmap rule 5), not the
   1.0 list.
+
 ## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
 
 Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this

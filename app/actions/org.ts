@@ -40,6 +40,9 @@ export type ActionResult<T = void> =
  * - HAS_CHILDREN: cancelling or removing a parent's registration that has children, without confirming the whole family (docs/FEATURES.md).
  * - JUDGING_CLOSED, INCOMPLETE_SCORES, NOT_VISIBLE: judge-side refusals (JudgingRefusalCode in lib/core/judging.ts).
  * - NOT_REGISTERED: a valid event-group pass scanned at an event of its group it isn't registered for.
+ * - INSUFFICIENT_SCOPE: a machine API client actor without the scope a core mutation needs (lib/core/actor.ts).
+ * - CONFIRMATION_EMAIL_LIMIT: a machine API client asked for more registration emails today than its cap allows.
+ * - DRAFT_ONLY: a machine API client tried to make or edit an event that is not a draft; publishing is its own call.
  */
 export type ActionErrorCode =
   | "TEAM_REQUIRED"
@@ -51,7 +54,10 @@ export type ActionErrorCode =
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"
-  | "NOT_REGISTERED";
+  | "NOT_REGISTERED"
+  | "INSUFFICIENT_SCOPE"
+  | "CONFIRMATION_EMAIL_LIMIT"
+  | "DRAFT_ONLY";
 
 export async function createOrganisation(
   input: unknown,

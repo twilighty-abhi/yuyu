@@ -73,6 +73,8 @@ export type FeatureRow = {
   organisations: number;
   /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
   recent: number | null;
+  /** For organisation features, what `recent` counts when not new items ("new" by default). */
+  recentLabel?: string;
 };
 
 export type AdoptionData = {
@@ -132,7 +134,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -148,6 +150,10 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
+    // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
+    // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
+    prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
+    prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -157,6 +163,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([

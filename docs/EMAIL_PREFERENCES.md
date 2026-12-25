@@ -24,7 +24,7 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test` | Never; no unsubscribe link or header |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice` | Never; no unsubscribe link or header |
 | `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule`, `crew-shift-change` | Per event, or for the whole organisation |
 | `org_announcements` | none yet (new events from an organisation you follow, roadmap 3.3) | Per organisation only |
 

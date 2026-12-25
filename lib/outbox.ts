@@ -19,12 +19,14 @@ import { sendEmailVerificationEmail } from "@/lib/email/emailVerification";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { isMfaLockoutSurface, sendMfaLockoutNoticeEmail, type MfaLockoutSurface } from "@/lib/email/securityNotice";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
-import { reportOpsAlert } from "@/lib/opsAlerts";
+import { logOpsError, reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
+import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
 import { calendarUid } from "@/lib/calendarInvite";
 
@@ -396,6 +398,17 @@ export async function enqueueEmailVerification(
 /** Tells an account owner that second-factor code entry was paused (lib/mfaLockout.ts). No link or code. */
 export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string; surface: MfaLockoutSurface }) {
   return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
+}
+
+/**
+ * Tells an organisation owner that a retention policy will remove guests'
+ * personal details from some events in 14 days (lib/retention/job.ts). Event
+ * titles and dates only; delivery checks the person is still an owner.
+ */
+export async function enqueueRetentionNotice(client: OutboxClient, payload: RetentionNoticePayload) {
+  return client.outboxMessage.create({
+    data: { kind: RETENTION_NOTICE_OUTBOX_KIND, payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId },
+  });
 }
 
 function isBoundedString(value: unknown, max: number): value is string {
@@ -948,7 +961,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1479,6 +1492,32 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           design: isBroadcastDesign(payload.design) ? payload.design : undefined,
           brand: broadcastBrandFor(event),
           messageId: stableMessageId,
+        });
+      } else if (message.kind === RETENTION_NOTICE_OUTBOX_KIND) {
+        const payload = asRetentionNoticePayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        // Only to someone who is still an owner, at the address on their account.
+        const owner = await prisma.membership.findFirst({
+          where: { organisationId: payload.organisationId, userId: payload.userId, role: "OWNER" },
+          select: { user: { select: { email: true } }, organisation: { select: { name: true, slug: true } } },
+        });
+        // A notice that a policy change withdrew, or a resend replaced, is not sent.
+        if (!owner || owner.user.email?.toLowerCase() !== payload.to.toLowerCase() || !(await isRetentionNoticeCurrent(payload.noticeBatch))) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendRetentionNoticeEmail({
+          to: payload.to,
+          organisationName: owner.organisation.name,
+          organisationSlug: owner.organisation.slug,
+          items: payload.items,
+          more: payload.more,
+          messageId: stableMessageId,
+        });
+        // The 14 days before any removal start now (lib/retention/notices.ts). Never fail a sent email over this:
+        // an unrecorded delivery only means the notice is sent again later.
+        await markRetentionNoticeDelivered(payload.noticeBatch, new Date()).catch((error) => {
+          logOpsError("[retention] could not record a delivered retention notice", { level: "warning", source: "retention", title: "Retention notice delivery not recorded", error });
         });
       } else if (CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)) {
         // Volunteer shift emails (docs/VOLUNTEER_SHIFTS.md), read fresh at delivery.

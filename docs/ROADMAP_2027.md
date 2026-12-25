@@ -236,21 +236,14 @@ support request, audited.
 
 ### 2.3 Retention policies · M
 
-- **Instance** (super-admin): the longest any organisation may keep guests'
-  personal details after an event ends, and the audit-log retention (at least
-  one year).
-- **Organisation** (owner): "Remove guests' personal details *N* months after
-  an event ends": off (default), 3, 6, 12, 24 or 36 months. Separate settings
-  for registration answers and feedback free text, which may go sooner.
-  An event may set a shorter period, never longer.
-- A daily scheduler job anonymises through the registry in batches, with an
-  operational heartbeat. Aggregates (daily stats, status history, analytics)
-  stay.
-- The event dashboard says "Personal details will be removed on 3 June 2027".
-  Owners get one email 14 days before an event's first removal.
-- Certificates stop working once the name is gone; the setting says so.
-
-**Branch** `feat/retention-policies`.
+**Shipped** (`feat/retention-policies`): see
+[Retention policies](RETENTION.md) and [Features](FEATURES.md). Off by
+default (open question 10, recommended option accepted). Owners choose a
+period for guests' personal details, with registration answers and feedback
+free text optionally sooner; one event can go sooner; the super-admin can cap
+every organisation and limit the audit log. A daily job emails owners 14 days
+before any removal and anonymises through the registry's `policy` handlers in
+batches, including event groups and series dates.
 
 ---
 
@@ -749,4 +742,5 @@ Answer these before starting the phase named. Each answer goes into
    catch-all or plus-addressed mailbox available, or will production move to a
    provider with webhooks?
 10. **Retention default (2.3)**: off until an owner turns it on (recommended),
-    or 24 months by default for new organisations?
+    or 24 months by default for new organisations? *Answered: off
+    (recommended option accepted by the owner, 2026-12-25).*

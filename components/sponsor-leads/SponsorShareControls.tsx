@@ -40,8 +40,10 @@ export function SponsorShareControls(props: {
   const { sponsorName, organiserName, target, ticketToken, holder, open } = props;
   const [lead, setLead] = useState<ShareLead | null>(props.lead);
   const [editing, setEditing] = useState(Boolean(props.expanded) && !props.lead);
-  const [shareName, setShareName] = useState(props.lead?.shareName ?? Boolean(holder.name));
-  const [shareEmail, setShareEmail] = useState(props.lead?.shareEmail ?? true);
+  // Nothing is ticked until the guest ticks it: sharing with a sponsor needs
+  // an active choice, never a pre-ticked box (docs/SPONSOR_PORTAL.md, "Leads").
+  const [shareName, setShareName] = useState(props.lead?.shareName ?? false);
+  const [shareEmail, setShareEmail] = useState(props.lead?.shareEmail ?? false);
   const [error, setError] = useState<string | null>(null);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [pending, startTransition] = useTransition();
@@ -81,6 +83,8 @@ export function SponsorShareControls(props: {
         return;
       }
       update(null);
+      setShareName(false);
+      setShareEmail(false);
       setEditing(false);
     });
   }

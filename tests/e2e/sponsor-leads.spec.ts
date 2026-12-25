@@ -157,7 +157,10 @@ test("a guest shares only their email from their ticket page", async ({ browser 
     await waitForHydration(page, "button:has-text('Share with Acme Robotics')");
     await section.getByRole("button", { name: "Share with Acme Robotics" }).click();
     await expect(section.getByText("f•••@example.test")).toBeVisible();
-    await section.getByRole("checkbox", { name: /My name/ }).click();
+    await expect(section.getByRole("checkbox", { name: /My name/ })).not.toBeChecked();
+    await expect(section.getByRole("checkbox", { name: /My email address/ })).not.toBeChecked();
+    await expect(section.getByRole("button", { name: "Choose what to share" })).toBeDisabled();
+    await section.getByRole("checkbox", { name: /My email address/ }).click();
     await section.getByRole("button", { name: "Share your email" }).click();
     await expect(section.getByText(/Email shared with Acme Robotics on/)).toBeVisible();
     const lead = await prisma.sponsorLead.findFirstOrThrow({ where: { sponsorId, rsvp: { checkInToken: firstTicket } } });
@@ -179,6 +182,10 @@ test("a guest scans the booth QR on the phone they registered with and shares bo
     await expect(page.getByText("Bo Second")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("s•••@example.test")).toBeVisible();
     await expect(page.getByText("Acme Robotics will see what you tick here", { exact: false })).toBeVisible();
+    await waitForHydration(page, "button:has-text('Choose what to share')");
+    await expect(page.getByRole("button", { name: "Choose what to share" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: /My name/ }).click();
+    await page.getByRole("checkbox", { name: /My email address/ }).click();
     await page.getByRole("button", { name: "Share your name and email" }).click();
     await expect(page.getByText(/Name and email shared with Acme Robotics on/)).toBeVisible();
     expect(await prisma.sponsorLead.count({ where: { sponsorId } })).toBe(2);

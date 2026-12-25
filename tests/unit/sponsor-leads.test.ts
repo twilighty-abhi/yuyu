@@ -181,7 +181,11 @@ describe("/sponsor/booth/:code page", () => {
     expect(html).toContain("Ada Lovelace");
     expect(html).toContain("ada@example.test");
     expect(html).toContain("Acme Robotics will see what you tick here");
-    expect(html).toContain("Share your name and email");
+    // Nothing is pre-ticked: the guest must choose before anything can be shared.
+    expect(html.match(/role="checkbox"/g)).toHaveLength(2);
+    expect(html).not.toContain('aria-checked="true"');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Choose what to share/);
+    expect(html).not.toContain("Share your name and email");
     expect(mocks.boothStateForUser).toHaveBeenCalledWith("user_1", expect.objectContaining({ sponsor: expect.objectContaining({ id: "sp_1" }) }));
   });
 

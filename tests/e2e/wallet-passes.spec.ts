@@ -69,7 +69,8 @@ test.beforeAll(async () => {
       location: "Riverside Library",
       status: EventStatus.PUBLISHED,
       privacyType: EventPrivacyType.PUBLIC,
-      page: { create: { isPublished: true } },
+      description: "A meetup about phone wallets.",
+      page: { create: { isPublished: true, aboutHtml: "<p>A meetup about phone wallets.</p>" } },
     },
   });
   eventId = event.id;

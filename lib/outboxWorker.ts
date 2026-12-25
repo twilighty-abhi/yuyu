@@ -8,7 +8,7 @@ import {
 } from "@/lib/operationalHeartbeat";
 import { purgeExpiredOperationalData } from "@/lib/retention";
 import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
-import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
+import { flushFormAnalytics, flushGroupFormAnalytics } from "@/lib/formAnalytics/flush";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
@@ -138,8 +138,10 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     const pageVisits = await flushPageAnalytics();
     // Registration form counters (lib/formAnalytics/flush.ts) never fail the pass either.
     const formFunnel = await flushFormAnalytics();
+    // And event group forms' counters, into their own tables (docs/EVENT_GROUPS.md).
+    const groupFormFunnel = await flushGroupFormAnalytics();
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel };
+    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel, groupFormFunnel };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

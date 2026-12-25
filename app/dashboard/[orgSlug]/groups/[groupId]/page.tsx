@@ -22,6 +22,8 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { PageVisitsCard } from "@/components/analytics/PageVisitsCard";
 import { loadGroupPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
+import { GroupFormFunnelCard } from "@/components/analytics/FormFunnelCard";
+import { GroupFieldDropOffCard } from "@/components/analytics/FieldDropOffCard";
 
 export const metadata: Metadata = { title: "Manage event group", robots: { index: false, follow: false } };
 
@@ -35,11 +37,12 @@ export default async function EventGroupPage({ params }: Props) {
   const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
+  const now = new Date();
   const [candidates, personalData, visits, countingOn] = await Promise.all([
     listGroupCandidates(organisation.id),
     getGroupPersonalDataStatus(organisation.id, group.id),
     // Page visits (docs/EVENT_GROUPS.md): owners and admins only, as this whole page is.
-    loadGroupPageVisits(group.id, new Date()),
+    loadGroupPageVisits(group.id, now),
     isPageAnalyticsEnabled(),
   ]);
   if (!personalData) notFound();
@@ -134,6 +137,9 @@ export default async function EventGroupPage({ params }: Props) {
       />
 
       <GroupAnalyticsSection organisationId={organisation.id} organisationSlug={organisation.slug} groupId={group.id} />
+      {/* Registration form counting (docs/EVENT_GROUPS.md): owners and admins only, as this whole page is. */}
+      <GroupFormFunnelCard groupId={group.id} now={now} />
+      <GroupFieldDropOffCard groupId={group.id} now={now} />
 
       <section aria-labelledby="group-questions-title" className="flex flex-col gap-3">
         <div>

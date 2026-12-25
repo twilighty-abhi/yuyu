@@ -7,9 +7,10 @@ import { FORM_BUILTINS, FORM_STEPS, OTHER_FIELD_KEY, emptyFormCounts, type FormB
 
 /*
  * Registration form numbers for the event Analytics tab (and, through
- * loadOrgFormFunnel, organisation analytics). The caller has already resolved
- * the event (or the organisation's events) and checked the viewer may see
- * registration numbers. Only daily counts per event and per question key are
+ * loadOrgFormFunnel, organisation analytics), and for an event group's own
+ * form (loadGroupFormFunnel, loadGroupFieldDropOff). The caller has already
+ * resolved the event, group or organisation's events and checked the viewer
+ * may see registration numbers. Only daily counts per event and per question key are
  * stored, so only counts can come out: no answer, name or address.
  */
 
@@ -68,6 +69,10 @@ export const BUILTIN_LABELS: Record<FormBuiltin, string> = {
   seeker: "Looking for a team",
   children: "Children",
   consent: "Guardian consent",
+  events: "Event choice",
+  minor: "Minor or adult",
+  guardian: "Guardian details",
+  phone: "Parent's phone",
 };
 
 function percent(part: number, whole: number) {
@@ -169,11 +174,22 @@ export function rankDropOff(
   return result;
 }
 
+/** Only the UTC days of the range, or every day without one. */
+function dayWhere(range: FormRange | undefined) {
+  return range ? { day: { gte: new Date(`${utcDay(range.from)}T00:00:00Z`), lte: new Date(`${utcDay(range.to)}T00:00:00Z`) } } : {};
+}
+
 function where(eventIds: string[], range: FormRange | undefined) {
-  return { eventId: { in: eventIds }, ...(range ? { day: { gte: new Date(`${utcDay(range.from)}T00:00:00Z`), lte: new Date(`${utcDay(range.to)}T00:00:00Z`) } } : {}) };
+  return { eventId: { in: eventIds }, ...dayWhere(range) };
+}
+
+/** The days of the daily chart, as a Prisma filter. */
+function chartWhere(days: string[]) {
+  return { day: { gte: new Date(`${days[0]}T00:00:00Z`), lte: new Date(`${days[days.length - 1]}T00:00:00Z`) } };
 }
 
 const SUM_SELECT = Object.fromEntries(FORM_STEPS.map((step) => [step, true])) as Record<(typeof FORM_STEPS)[number], true>;
+const DAY_SUM_SELECT = { opened: true, started: true, registered: true, abandoned: true } as const;
 
 function toCounts(sum: Partial<Record<(typeof FORM_STEPS)[number], number | null>>): FormCounts {
   const counts = emptyFormCounts();
@@ -181,21 +197,32 @@ function toCounts(sum: Partial<Record<(typeof FORM_STEPS)[number], number | null
   return counts;
 }
 
-async function loadFunnel(eventIds: string[], now: Date, range?: FormRange): Promise<FormFunnel | null> {
-  if (eventIds.length === 0) return null;
-  const days = chartDays(range, now);
-  const chartWhere = { eventId: { in: eventIds }, day: { gte: new Date(`${days[0]}T00:00:00Z`), lte: new Date(`${days[days.length - 1]}T00:00:00Z`) } };
-  const [totals, daily, views] = await Promise.all([
-    prisma.eventFormDailyStat.aggregate({ where: where(eventIds, range), _sum: SUM_SELECT, _count: { _all: true } }),
-    prisma.eventFormDailyStat.groupBy({ by: ["day"], where: chartWhere, _sum: { opened: true, started: true, registered: true, abandoned: true } }),
-    prisma.eventPageDailyStat.aggregate({ where: where(eventIds, range), _sum: { views: true } }),
-  ]);
+type DaySums = { day: Date; _sum: Partial<Record<"opened" | "started" | "registered" | "abandoned", number | null>> };
+
+/** The funnel from one scope's summed counters, daily sums and page views; null before anything was counted. */
+function assembleFunnel(
+  totals: { _sum: Partial<Record<(typeof FORM_STEPS)[number], number | null>>; _count: { _all: number } },
+  daily: DaySums[],
+  views: number | null | undefined,
+  days: string[],
+): FormFunnel | null {
   if (totals._count._all === 0) return null;
   const filled = fillFormDays(
     daily.map((row) => ({ day: row.day, opened: row._sum.opened ?? 0, started: row._sum.started ?? 0, registered: row._sum.registered ?? 0, abandoned: row._sum.abandoned ?? 0 })),
     days,
   );
-  return funnelFromTotals(toCounts(totals._sum), views._sum.views ?? 0, filled);
+  return funnelFromTotals(toCounts(totals._sum), views ?? 0, filled);
+}
+
+async function loadFunnel(eventIds: string[], now: Date, range?: FormRange): Promise<FormFunnel | null> {
+  if (eventIds.length === 0) return null;
+  const days = chartDays(range, now);
+  const [totals, daily, views] = await Promise.all([
+    prisma.eventFormDailyStat.aggregate({ where: where(eventIds, range), _sum: SUM_SELECT, _count: { _all: true } }),
+    prisma.eventFormDailyStat.groupBy({ by: ["day"], where: { eventId: { in: eventIds }, ...chartWhere(days) }, _sum: DAY_SUM_SELECT }),
+    prisma.eventPageDailyStat.aggregate({ where: where(eventIds, range), _sum: { views: true } }),
+  ]);
+  return assembleFunnel(totals, daily, views._sum.views, days);
 }
 
 /**
@@ -209,6 +236,36 @@ export async function loadEventFieldDropOff(eventId: string, abandoned: number, 
   const [rows, questions] = await Promise.all([
     prisma.eventFormFieldDailyStat.groupBy({ by: ["fieldKey"], where: where([eventId], range), _sum: { lastTouched: true, furthest: true, blocked: true } }),
     prisma.eventRegistrationField.findMany({ where: { form: { eventId } }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { key: true, label: true } }),
+  ]);
+  return rankDropOff(
+    rows.map((row) => ({ fieldKey: row.fieldKey, lastTouched: row._sum.lastTouched ?? 0, furthest: row._sum.furthest ?? 0, blocked: row._sum.blocked ?? 0 })),
+    questions,
+    abandoned,
+  );
+}
+
+/**
+ * One event group's registration form funnel (docs/EVENT_GROUPS.md,
+ * "Registration form"), from EventGroupFormDailyStat, with page views of the
+ * group's own page (EventGroupPageDailyStat); null before anything was
+ * counted. Without a range: all time, with the chart over the last 30 days.
+ * The caller has already checked the viewer may see the group's analytics.
+ */
+export const loadGroupFormFunnel = cache(async (groupId: string, now: Date, range?: FormRange): Promise<FormFunnel | null> => {
+  const days = chartDays(range, now);
+  const [totals, daily, views] = await Promise.all([
+    prisma.eventGroupFormDailyStat.aggregate({ where: { groupId, ...dayWhere(range) }, _sum: SUM_SELECT, _count: { _all: true } }),
+    prisma.eventGroupFormDailyStat.groupBy({ by: ["day"], where: { groupId, ...chartWhere(days) }, _sum: DAY_SUM_SELECT }),
+    prisma.eventGroupPageDailyStat.aggregate({ where: { groupId, ...dayWhere(range) }, _sum: { views: true } }),
+  ]);
+  return assembleFunnel(totals, daily, views._sum.views, days);
+});
+
+/** Where people who left an event group's form stopped: built-ins, then the group's questions in their display order (see rankDropOff). */
+export async function loadGroupFieldDropOff(groupId: string, abandoned: number, range?: FormRange): Promise<FieldDropOff[]> {
+  const [rows, questions] = await Promise.all([
+    prisma.eventGroupFormFieldDailyStat.groupBy({ by: ["fieldKey"], where: { groupId, ...dayWhere(range) }, _sum: { lastTouched: true, furthest: true, blocked: true } }),
+    prisma.eventGroupField.findMany({ where: { groupId }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { key: true, label: true } }),
   ]);
   return rankDropOff(
     rows.map((row) => ({ fieldKey: row.fieldKey, lastTouched: row._sum.lastTouched ?? 0, furthest: row._sum.furthest ?? 0, blocked: row._sum.blocked ?? 0 })),

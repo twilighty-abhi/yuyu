@@ -13,8 +13,16 @@ import { FORM_STEPS, emptyFormCounts, type FieldDelta, type FormCounts, type For
  * report subtracts what it added. There is no visitor hash or salt here.
  */
 
+/**
+ * Whose form the counters belong to: an event's own registration form, or an
+ * event group's form (docs/EVENT_GROUPS.md, "Registration form"). Each scope
+ * has its own store, with its own Redis keys, so ids never mix.
+ */
+export type FormScope = "event" | "group";
+
 export type PendingFormPair = {
   day: string;
+  /** The event id, or in the "group" store the event group id. */
   eventId: string;
   /** Signed changes since the last pass. */
   counts: FormCounts;
@@ -32,14 +40,17 @@ export type FormCounterStore = {
 
 /** Counters outlive a missed scheduler pass by far, then expire. */
 const COUNTER_TTL_SECONDS = 3 * 24 * 3600;
-const PREFIX = "yuyu:fa:";
-const DIRTY = `${PREFIX}dirty`;
+const PREFIXES: Record<FormScope, string> = { event: "yuyu:fa:", group: "yuyu:fga:" };
 const FIELD_PARTS = ["l", "x", "b"] as const;
 
-const key = {
-  counts: (day: string, eventId: string) => `${PREFIX}c:${day}:${eventId}`,
-  fields: (day: string, eventId: string) => `${PREFIX}f:${day}:${eventId}`,
-};
+function redisKeys(scope: FormScope) {
+  const prefix = PREFIXES[scope];
+  return {
+    dirty: `${prefix}dirty`,
+    counts: (day: string, eventId: string) => `${prefix}c:${day}:${eventId}`,
+    fields: (day: string, eventId: string) => `${prefix}f:${day}:${eventId}`,
+  };
+}
 
 /** A signed whole number from Redis, 0 for anything else. */
 export const toSignedInt = (value: string | undefined) => {
@@ -66,7 +77,9 @@ export function parseFieldHash(hash: Record<string, string>): Map<string, FieldD
   return fields;
 }
 
-function redisStore(client: Redis): FormCounterStore {
+function redisStore(client: Redis, scope: FormScope = "event"): FormCounterStore {
+  const key = redisKeys(scope);
+  const DIRTY = key.dirty;
   const run = async (multi: ReturnType<Redis["multi"]>) => {
     const replies = await multi.exec();
     const failed = replies?.find(([error]) => error)?.[0];
@@ -140,27 +153,36 @@ export function memoryStore(state: Map<string, PendingFormPair> = new Map()): Fo
 }
 
 // On globalThis: route handlers and the scheduler can load separate copies of
-// this module in one process, and they must share one store.
-const STORE_KEY = Symbol.for("yuyu.formAnalyticsStore");
+// this module in one process, and they must share one store per scope.
+const STORE_KEYS: Record<FormScope, symbol> = { event: Symbol.for("yuyu.formAnalyticsStore"), group: Symbol.for("yuyu.groupFormAnalyticsStore") };
+const CLIENT_KEY = Symbol.for("yuyu.formAnalyticsRedis");
 
-export function formCounterStore(): FormCounterStore {
-  const scope = globalThis as typeof globalThis & { [STORE_KEY]?: FormCounterStore };
-  if (!scope[STORE_KEY]) {
+type StoreHolder = typeof globalThis & { [key: symbol]: unknown };
+
+/** The counter store of one scope: events' forms (the default) or event groups' forms. */
+export function formCounterStore(scope: FormScope = "event"): FormCounterStore {
+  const holder = globalThis as StoreHolder;
+  const storeKey = STORE_KEYS[scope];
+  if (!holder[storeKey]) {
     const url = process.env.REDIS_URL?.trim();
     if (url && /^rediss?:\/\//i.test(url)) {
-      const client = new Redis(url, REDIS_FAIL_FAST_OPTIONS);
-      client.on("error", () => console.warn("[formAnalytics] Redis client error"));
-      scope[STORE_KEY] = redisStore(client);
+      // One connection for both scopes.
+      if (!holder[CLIENT_KEY]) {
+        const client = new Redis(url, REDIS_FAIL_FAST_OPTIONS);
+        client.on("error", () => console.warn("[formAnalytics] Redis client error"));
+        holder[CLIENT_KEY] = client;
+      }
+      holder[storeKey] = redisStore(holder[CLIENT_KEY] as Redis, scope);
     } else {
-      scope[STORE_KEY] = memoryStore();
+      holder[storeKey] = memoryStore();
     }
   }
-  return scope[STORE_KEY]!;
+  return holder[storeKey] as FormCounterStore;
 }
 
-/** Tests only: replace the process's store. */
-export function setFormCounterStoreForTests(store: FormCounterStore | null) {
-  const scope = globalThis as typeof globalThis & { [STORE_KEY]?: FormCounterStore };
-  if (store) scope[STORE_KEY] = store;
-  else delete scope[STORE_KEY];
+/** Tests only: replace the process's store of one scope (events' by default). */
+export function setFormCounterStoreForTests(store: FormCounterStore | null, scope: FormScope = "event") {
+  const holder = globalThis as StoreHolder;
+  if (store) holder[STORE_KEYS[scope]] = store;
+  else delete holder[STORE_KEYS[scope]];
 }

@@ -10,13 +10,15 @@ import {
   formEventBodySchema,
   formEventDelta,
   funnelTarget,
+  groupFormEventBodySchema,
   storedFieldKey,
   wrapperKeyToRef,
   type FormEventBody,
 } from "@/lib/formAnalytics/normalize";
 import { memoryStore, parseFieldHash, toSignedInt } from "@/lib/formAnalytics/store";
-import { formOutcome } from "@/lib/formAnalytics/record";
+import { formOutcome, groupFormOutcome } from "@/lib/formAnalytics/record";
 import { EMAIL_DUPLICATE, EVENT_NOT_OPEN, SIGNED_IN_DUPLICATE } from "@/lib/rsvpCore";
+import { REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
 
 const EVENT = "ckabcdefghijklmnopqrst";
 const live = new Set(["dietary", "__name", "t_shirt"]);
@@ -57,7 +59,7 @@ describe("question references", () => {
     expect(storedFieldKey("q:dietary", live)).toBe("dietary");
     expect(storedFieldKey("q:removed_question", live)).toBeNull();
     expect(storedFieldKey("b:email", live)).toBe("@email");
-    expect(storedFieldKey("b:events", live)).toBeNull();
+    expect(storedFieldKey("b:unknownPart", live)).toBeNull();
     expect(storedFieldKey(undefined, live)).toBeNull();
     // An organiser's question may be called "__name"; it stays a question.
     expect(storedFieldKey("q:__name", live)).toBe("__name");
@@ -72,6 +74,8 @@ describe("question references", () => {
     expect(wrapperKeyToRef("child-3", keys)).toBe("b:children");
     expect(wrapperKeyToRef("child-k9", keys)).toBe("b:children");
     expect(wrapperKeyToRef("__childConsent", keys)).toBe("b:consent");
+    // The event group form's guardian consent wrapper.
+    expect(wrapperKeyToRef("__consent", keys)).toBe("b:consent");
     expect(wrapperKeyToRef("__seekerHeadline", keys)).toBe("b:seeker");
     expect(wrapperKeyToRef("__seekerSkills", keys)).toBe("b:seeker");
     expect(wrapperKeyToRef("__team", keys)).toBe("b:team");
@@ -172,5 +176,77 @@ describe("counting registration requests", () => {
     expect(formOutcome({ ok: false, error: "Invalid input.", fieldErrors: { name: ["x"] } })).toBe("refusedInvalid");
     expect(formOutcome({ ok: false, error: "Answer the question." })).toBe("refusedInvalid");
     expect(formOutcome({ ok: false, error: "Could not save your RSVP." })).toBe("refusedOther");
+  });
+});
+
+describe("the event group form body", () => {
+  const GROUP = "ckzyxwvutsrqponmlkjihg";
+  const parseGroup = (body: unknown) => groupFormEventBodySchema.safeParse(body);
+
+  it("accepts the same steps with the group id in `g`", () => {
+    expect(parseGroup({ g: GROUP, k: "open" }).success).toBe(true);
+    expect(parseGroup({ g: GROUP, k: "start" }).success).toBe(true);
+    expect(parseGroup({ g: GROUP, k: "blocked", v: ["q:t_shirt", "b:events", "b:children", "b:phone"], n: true }).success).toBe(true);
+    expect(parseGroup({ g: GROUP, k: "abandon", l: "b:guardian", x: "b:minor" }).success).toBe(true);
+    expect(parseGroup({ g: GROUP, k: "resume", p: { l: "b:events" } }).success).toBe(true);
+  });
+
+  it("refuses an event id, both ids, extra fields and anything that could carry text", () => {
+    expect(parseGroup({ e: GROUP, k: "open" }).success).toBe(false);
+    expect(parseGroup({ g: GROUP, e: GROUP, k: "open" }).success).toBe(false);
+    expect(formEventBodySchema.safeParse({ g: GROUP, e: GROUP, k: "open" }).success).toBe(false);
+    expect(formEventBodySchema.safeParse({ g: GROUP, k: "open" }).success).toBe(false);
+    expect(parseGroup({ g: GROUP, k: "open", name: "Ada" }).success).toBe(false);
+    expect(parseGroup({ g: GROUP, k: "blocked", v: ["Ada Lovelace"] }).success).toBe(false);
+    expect(parseGroup({ g: GROUP, k: "blocked", v: ["q:child name"] }).success).toBe(false);
+    expect(parseGroup({ g: "Not An Id", k: "open" }).success).toBe(false);
+    expect(parseGroup({ g: GROUP, k: "resume" }).success).toBe(false);
+  });
+
+  it("knows the group form's built-in codes", () => {
+    for (const code of ["events", "minor", "guardian", "phone", "children", "consent", "name", "email"]) expect(storedFieldKey(`b:${code}`, live)).toBe(`@${code}`);
+    expect(wrapperKeyToRef("__events", new Set())).toBe("b:events");
+    expect(wrapperKeyToRef("__minor", new Set())).toBe("b:minor");
+    expect(wrapperKeyToRef("__guardianName", new Set())).toBe("b:guardian");
+    expect(wrapperKeyToRef("__guardianPhone", new Set())).toBe("b:guardian");
+    expect(wrapperKeyToRef("__parentPhone", new Set())).toBe("b:phone");
+    expect(wrapperKeyToRef("__age", new Set())).toBe("b:children");
+  });
+
+  it("maps every built-in inside a child's part to the one shared b:children, and keeps question keys", () => {
+    const keys = new Set(["t_shirt", "__name"]);
+    const child = { child: true };
+    expect(wrapperKeyToRef("__name", new Set(), child)).toBe("b:children");
+    expect(wrapperKeyToRef("__age", keys, child)).toBe("b:children");
+    expect(wrapperKeyToRef("__events", keys, child)).toBe("b:children");
+    expect(wrapperKeyToRef("child-2", keys, child)).toBe("b:children");
+    expect(wrapperKeyToRef("__anythingElse", keys, child)).toBe("b:children");
+    // A group question asked of the child keeps its key, never a per-child one.
+    expect(wrapperKeyToRef("t_shirt", keys, child)).toBe("q:t_shirt");
+    expect(wrapperKeyToRef("__name", keys, child)).toBe("q:__name");
+    expect(wrapperKeyToRef("unknown", keys, child)).toBeNull();
+    expect(wrapperKeyToRef(null, keys, child)).toBeNull();
+  });
+
+  it("adds a group step with the same rules as an event step", () => {
+    const body = groupFormEventBodySchema.parse({ g: GROUP, k: "blocked", v: ["b:events", "q:t_shirt", "q:gone"], n: true });
+    const delta = formEventDelta(body, live);
+    expect(delta.counts).toEqual({ blocked: 1 });
+    expect(Object.fromEntries(delta.fields)).toEqual({ "@events": { l: 0, x: 0, b: 1 }, t_shirt: { l: 0, x: 0, b: 1 } });
+  });
+});
+
+describe("counting event group booking requests", () => {
+  it("counts a new booking and an existing one apart, and sorts refusals by reason", () => {
+    expect(groupFormOutcome({ ok: true, data: { kind: "created", viewToken: "v", passes: [], waitlisted: [] } })).toBe("registered");
+    expect(groupFormOutcome({ ok: true, data: { kind: "existing", linkSent: false } })).toBe("existing");
+    expect(groupFormOutcome({ ok: false, error: "Registration for “Robot workshop” has closed." })).toBe("refusedClosed");
+    expect(groupFormOutcome({ ok: false, error: "“Open stage” needs no registration: come along and show your pass at the door." })).toBe("refusedClosed");
+    expect(groupFormOutcome({ ok: false, error: "One of the chosen events is no longer available. Refresh the page and try again." })).toBe("refusedClosed");
+    expect(groupFormOutcome({ ok: false, error: "One of the chosen events is not part of this group. Refresh the page and try again." })).toBe("refusedClosed");
+    expect(groupFormOutcome({ ok: false, error: "Event group not found." })).toBe("refusedOther");
+    expect(groupFormOutcome({ ok: false, error: REGISTRATION_BUSY_MESSAGE })).toBe("refusedOther");
+    expect(groupFormOutcome({ ok: false, error: "Enter a valid email address." })).toBe("refusedInvalid");
+    expect(groupFormOutcome({ ok: false, error: "Agree to registering your children before you register." })).toBe("refusedInvalid");
   });
 });

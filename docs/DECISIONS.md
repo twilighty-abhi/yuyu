@@ -4,6 +4,24 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Event group forms are counted on the group, one count per booking request
+
+Grouped events register only through the group's form, so their own
+**Registration form** and **Where people stop** cards stayed empty. The group
+form is counted with the event form's rules (question keys and fixed codes
+only, no cookie, Do Not Track, owners and admins never counted, the same
+super-admin switch) into its own tables (`EventGroupFormDailyStat`,
+`EventGroupFormFieldDailyStat`) rather than spread over the group's events,
+for the same reason as group page visits: one booking can cover several
+events. **A booking request counts once**, however many people or events it
+holds, and **"already registered" is counted apart from new bookings**, so
+repeat requests never make the completion rate look higher than it is.
+Every child's part of the form shares one "Children" entry, so the number of
+children never becomes a separate question row. The tracking data is taken
+off before the booking is checked, so counting can never block or change a
+registration. Revisit if organisers ask for per-event form numbers; that
+would need a new counter, not a split of this one.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

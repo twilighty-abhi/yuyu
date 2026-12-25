@@ -192,7 +192,7 @@ async function requireOrgMemberForEvent(
   };
 }
 
-function attendeeLabel(r: {
+export function attendeeLabel(r: {
   user: { name: string | null; email: string | null } | null;
   guestName?: string | null;
   guestEmail: string | null;

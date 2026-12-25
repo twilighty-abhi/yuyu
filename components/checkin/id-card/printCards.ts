@@ -1,6 +1,11 @@
 "use client";
 
 import {
+  badgeSheetLayout,
+  badgeSlot,
+  type BadgeSheetLayout,
+} from "@/lib/badgePrint";
+import {
   badgeLabelPt,
   fitTextSizePt,
   ID_CARD_LINE_HEIGHT,
@@ -47,34 +52,17 @@ function detailsHtml(fields: PrintableField[], settings: IdCardPrintSettings) {
   return `<dl class="details ${settings.elementBold.details ? "is-bold" : "is-regular"}" style="${textStyle(settings, "details")}">${rows}</dl>`;
 }
 
-/**
- * Open a print window with one card sized exactly to the paper. Returns false
- * when the window is blocked. The QR is generated locally; nothing leaves the
- * browser. Black and white only, for laser and thermal printers.
- */
-export async function printCard(params: { settings: IdCardPrintSettings; attendee: IdCardAttendee; organisationLogoUrl: string | null }) {
-  const { attendee, organisationLogoUrl } = params;
-  const settings = withMergeFields(params.settings, attendee);
-  const printWindow = window.open("", "_blank");
-  if (!printWindow) return false;
-  printWindow.opener = null;
+type PrintableBadge = { settings: IdCardPrintSettings; attendee: IdCardAttendee; qrDataUrl: string; logoUrl: string | null };
 
-  let qrDataUrl: string;
-  try {
-    const QRCode = await import("qrcode");
-    qrDataUrl = await QRCode.toDataURL(attendee.checkInQrToken, { width: 360, margin: 0, color: { dark: "#000000", light: "#FFFFFF" } });
-  } catch {
-    printWindow.close();
-    return false;
-  }
-
+/** The inside of one card: the same rules, frame, band and boxes as the on-screen card (BadgeCanvas). */
+function cardMarkup({ settings: designSettings, attendee, qrDataUrl, logoUrl }: PrintableBadge) {
+  const settings = withMergeFields(designSettings, attendee);
   const name = escapeHtml(attendee.displayName);
   const email = settings.showEmail && attendee.email
     ? `<p class="email" style="${textStyle(settings, "email")}">${escapeHtml(attendee.email)}</p>`
     : "";
-  const logoUrl = settings.showLogo ? safeLogoUrl(organisationLogoUrl) : null;
   const logo = logoUrl
-    ? `<img id="badge-logo" class="logo" style="${position(settings, "logo")}width:${settings.elementSizes.logo}mm;height:${settings.elementSizes.logo}mm;" src="${escapeHtml(logoUrl)}" alt="">`
+    ? `<img class="logo" style="${position(settings, "logo")}width:${settings.elementSizes.logo}mm;height:${settings.elementSizes.logo}mm;" src="${escapeHtml(logoUrl)}" alt="">`
     : "";
   const decor = idCardTemplateDecor(settings.template, settings.widthMm, settings.heightMm);
   const label = settings.showBadgeLabel && settings.badgeLabel.trim()
@@ -90,7 +78,12 @@ export async function printCard(params: { settings: IdCardPrintSettings; attende
     ? `<div class="top" style="${textStyle(settings, "header")}">${label}${heading}</div>`
     : "";
   const frame = decor.frame ? '<span class="frame" aria-hidden="true"></span>' : "";
-  // Same rules, frame and band as the on-screen card (BadgeCanvas).
+  return `${frame}${header}${logo}<p class="name" style="${textStyle(settings, "name", nameSizePt(settings, attendee.displayName))}">${name}</p>${email}${detailsHtml(printableFields(settings, attendee), settings)}<div class="qr-block" style="${position(settings, "qr")}"><img class="qr" src="${escapeHtml(qrDataUrl)}" alt="Check-in QR code"></div>${footer}`;
+}
+
+/** Card styles shared by every badge in a print window (the design is the same for all). */
+function cardCss(settings: IdCardPrintSettings) {
+  const decor = idCardTemplateDecor(settings.template, settings.widthMm, settings.heightMm);
   const templateCss = [
     decor.frame ? `.frame { position: absolute; inset: ${decor.frame.insetMm}mm; border: ${decor.frame.ruleMm}mm solid #000; border-radius: ${decor.frame.radiusMm}mm; }` : "",
     decor.headerRule ? `.top { padding-bottom: ${decor.headerRule.gapMm}mm; border-bottom: ${decor.headerRule.ruleMm}mm solid #000; }` : "",
@@ -98,13 +91,7 @@ export async function printCard(params: { settings: IdCardPrintSettings; attende
     decor.band ? `.top { padding: ${decor.band.padYMm}mm ${decor.band.padXMm}mm; background: #000; color: #fff; border-radius: ${decor.band.radiusMm}mm; } .top, .top * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }` : "",
     decor.nameUppercase ? ".name { text-transform: uppercase; }" : "",
   ].filter(Boolean).join("\n  ");
-
-  printWindow.document.write(`<!doctype html>
-<html><head><meta charset="utf-8"><title>${name} badge</title><style>
-  @page { size: ${settings.widthMm}mm ${settings.heightMm}mm; margin: 0; }
-  * { box-sizing: border-box; -webkit-print-color-adjust: economy; print-color-adjust: economy; }
-  html, body { width: ${settings.widthMm}mm; height: ${settings.heightMm}mm; margin: 0; }
-  body { color: #000; font-family: Inter, Arial, Helvetica, sans-serif; line-height: ${ID_CARD_LINE_HEIGHT.body}; }
+  return `body { color: #000; font-family: Inter, Arial, Helvetica, sans-serif; line-height: ${ID_CARD_LINE_HEIGHT.body}; }
   .card { width: 100%; height: 100%; position: relative; background: #fff; overflow: hidden; }
   .top, .name, .email, .details, .footer { position: absolute; z-index: 1; margin: 0; }
   .logo { position: absolute; z-index: 2; border-radius: 3mm; object-fit: contain; background: #fff; padding: 1mm; filter: grayscale(1) contrast(1.8); }
@@ -119,21 +106,56 @@ export async function printCard(params: { settings: IdCardPrintSettings; attende
   .details dd { text-align: right; overflow-wrap: anywhere; }
   .qr-block { position: absolute; z-index: 2; background: #fff; padding: 1mm; }
   .qr { width: ${settings.elementSizes.qr}mm; height: ${settings.elementSizes.qr}mm; display: block; image-rendering: pixelated; }
-  ${templateCss}
-</style></head><body><main class="card ${settings.template}">${frame}${header}${logo}<p class="name" style="${textStyle(settings, "name", nameSizePt(settings, attendee.displayName))}">${name}</p>${email}${detailsHtml(printableFields(settings, attendee), settings)}<div class="qr-block" style="${position(settings, "qr")}"><img id="badge-qr" class="qr" src="${escapeHtml(qrDataUrl)}" alt="Check-in QR code"></div>${footer}</main></body></html>`);
-  printWindow.document.close();
-  printWindow.focus();
+  ${templateCss}`;
+}
 
+/**
+ * A whole print document: pages of the layout's size, each badge in its
+ * slot, crop marks along the cuts. One page per badge for `single`, where
+ * the page is the badge (exactly what the desk has always printed).
+ */
+export function badgeDocumentHtml(params: { settings: IdCardPrintSettings; badges: PrintableBadge[]; layout: BadgeSheetLayout; title: string }) {
+  const { settings, badges, layout } = params;
+  const pages: string[][] = [];
+  badges.forEach((badge, index) => {
+    const slot = badgeSlot(layout, index);
+    (pages[slot.page] ??= []).push(`<div class="slot" style="left:${slot.xMm}mm;top:${slot.yMm}mm;"><main class="card ${settings.template}">${cardMarkup(badge)}</main></div>`);
+  });
+  const marks = layout.cropMarks
+    .map((mark) => (mark.x1 === mark.x2
+      ? `<span class="crop v" style="left:${mark.x1}mm;top:${mark.y1}mm;height:${Math.round((mark.y2 - mark.y1) * 100) / 100}mm"></span>`
+      : `<span class="crop h" style="left:${mark.x1}mm;top:${mark.y1}mm;width:${Math.round((mark.x2 - mark.x1) * 100) / 100}mm"></span>`))
+    .join("");
+  const body = pages.map((slots) => `<section class="page">${slots.join("")}${marks}</section>`).join("");
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>${escapeHtml(params.title)}</title><style>
+  @page { size: ${layout.pageWidthMm}mm ${layout.pageHeightMm}mm; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: economy; print-color-adjust: economy; }
+  html, body { margin: 0; padding: 0; }
+  .page { position: relative; width: ${layout.pageWidthMm}mm; height: ${layout.pageHeightMm}mm; overflow: hidden; background: #fff; break-after: page; page-break-after: always; }
+  .page:last-child { break-after: auto; page-break-after: auto; }
+  .slot { position: absolute; width: ${layout.badgeWidthMm}mm; height: ${layout.badgeHeightMm}mm; }
+  .crop { position: absolute; border-color: #000; border-style: solid; border-width: 0; }
+  .crop.v { width: 0; border-left-width: 0.2mm; margin-left: -0.1mm; }
+  .crop.h { height: 0; border-top-width: 0.2mm; margin-top: -0.1mm; }
+  ${cardCss(settings)}
+</style></head><body>${body}</body></html>`;
+}
+
+async function qrDataUrls(values: string[]) {
+  const QRCode = await import("qrcode");
+  return Promise.all(values.map((value) => QRCode.toDataURL(value, { width: 360, margin: 0, color: { dark: "#000000", light: "#FFFFFF" } })));
+}
+
+/** Print once every image (logo, QR codes) has loaded, or after a timeout. */
+function printWhenImagesLoad(printWindow: Window, timeoutMs: number) {
   let printed = false;
   const triggerPrint = () => {
     if (printed) return;
     printed = true;
     printWindow.print();
   };
-  const images = ["badge-logo", "badge-qr"]
-    .map((id) => printWindow.document.getElementById(id) as HTMLImageElement | null)
-    .filter((image): image is HTMLImageElement => Boolean(image));
-  const remaining = images.filter((image) => !image.complete);
+  const remaining = Array.from(printWindow.document.images).filter((image) => !image.complete);
   if (remaining.length === 0) window.setTimeout(triggerPrint, 100);
   else {
     let left = remaining.length;
@@ -145,7 +167,75 @@ export async function printCard(params: { settings: IdCardPrintSettings; attende
       image.addEventListener("load", finish, { once: true });
       image.addEventListener("error", finish, { once: true });
     });
-    window.setTimeout(triggerPrint, 1500);
+    window.setTimeout(triggerPrint, timeoutMs);
   }
+}
+
+/**
+ * Open an empty print window now, inside the click, so pop-up blockers allow
+ * it, before anything slower happens. Null when the window is blocked.
+ */
+export function openBadgePrintWindow(message = "Preparing badges…") {
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) return null;
+  printWindow.opener = null;
+  printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(message)}</title></head><body style="font-family: Arial, Helvetica, sans-serif; padding: 24px;"><p>${escapeHtml(message)}</p></body></html>`);
+  printWindow.document.close();
+  return printWindow;
+}
+
+/**
+ * Draw badges into an open print window and print them. The QR codes are
+ * generated locally; nothing leaves the browser. Black and white only, for
+ * laser and thermal printers. False when the badges could not be drawn (the
+ * window is then closed).
+ */
+export async function printBadges(params: {
+  printWindow: Window;
+  settings: IdCardPrintSettings;
+  attendees: IdCardAttendee[];
+  organisationLogoUrl: string | null;
+  layout: BadgeSheetLayout;
+  title: string;
+}) {
+  const { printWindow, settings, attendees } = params;
+  let codes: string[];
+  try {
+    codes = await qrDataUrls(attendees.map((attendee) => attendee.checkInQrToken));
+  } catch {
+    printWindow.close();
+    return false;
+  }
+  if (printWindow.closed) return false;
+  const logoUrl = settings.showLogo ? safeLogoUrl(params.organisationLogoUrl) : null;
+  const badges = attendees.map((attendee, index) => ({ settings, attendee, qrDataUrl: codes[index], logoUrl }));
+  printWindow.document.open();
+  printWindow.document.write(badgeDocumentHtml({ settings, badges, layout: params.layout, title: params.title }));
+  printWindow.document.close();
+  printWindow.focus();
+  printWhenImagesLoad(printWindow, attendees.length > 1 ? 4000 : 1500);
   return true;
+}
+
+/**
+ * Open a print window with one card sized exactly to the paper. Returns false
+ * when the window is blocked.
+ */
+export async function printCard(params: { settings: IdCardPrintSettings; attendee: IdCardAttendee; organisationLogoUrl: string | null }) {
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) return false;
+  printWindow.opener = null;
+  const layout = badgeSheetLayout("single", params.settings.widthMm, params.settings.heightMm);
+  if (!layout) {
+    printWindow.close();
+    return false;
+  }
+  return printBadges({
+    printWindow,
+    settings: params.settings,
+    attendees: [params.attendee],
+    organisationLogoUrl: params.organisationLogoUrl,
+    layout,
+    title: `${params.attendee.displayName} badge`,
+  });
 }

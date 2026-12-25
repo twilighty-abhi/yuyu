@@ -161,6 +161,7 @@ export const helpSections = [
       { slug: "check-in/on-the-spot-registration", title: "On-the-spot registration", summary: "Add walk-ins at the desk, or let them register at the door with a QR code." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
+      { slug: "check-in/bulk-badges", title: "Printing badges in bulk", summary: "Print many badges at once on badge stock or A4 and Letter sheets, and reprint by print run." },
     ],
   },
   {

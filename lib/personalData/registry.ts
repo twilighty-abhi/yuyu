@@ -528,6 +528,21 @@ export const personalDataRegistry = {
     "Event settings: badge layout and organiser text, never guest data.",
     "The design stays; the last editor is cleared.",
   ),
+  BadgePrint: actorLink(
+    "Who printed a run of an event's badges, and when.",
+    ["printedByUserId"],
+    "The event's own print records; the run holds no guest data itself.",
+    "The run stays; the person who printed it is cleared.",
+  ),
+  BadgePrintItem: {
+    personal: true,
+    about: "That a registration's badge was in a print run.",
+    fields: ["rsvpId"],
+    exportForUser: { excluded: "An organiser's print record (whose badge was printed when), not the guest's own data; it holds no name, answer or QR value." },
+    deleteForUser: { action: "anonymise", note: "Rows stay with the registration, which is anonymised." },
+    anonymise: { action: "keep", reason: "The print record stays; the registration it points at no longer names anyone." },
+    retention: EVENT_LIFETIME,
+  },
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
   PersonalCalendarFeed: {
     personal: true,

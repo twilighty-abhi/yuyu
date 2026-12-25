@@ -248,6 +248,7 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
 
@@ -651,6 +652,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  badgePrints         BadgePrint[]
   /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
   doorRegistration    EventDoorRegistration?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
@@ -1367,6 +1369,7 @@ model RSVP {
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
+  badgePrintItems    BadgePrintItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
@@ -2389,6 +2392,47 @@ model EventBadgeDesign {
 
   event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
   updatedBy User? @relation("EventBadgeDesignUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+}
+
+/// One bulk badge print run (docs/FEATURES.md, "Bulk badge printing"): who
+/// printed which registrations' badges, and when, for reprints and the "Not
+/// printed yet" filter. The run never stores a ticket token: the browser
+/// fetches each batch's badges (with their QR values) from the server while
+/// the run is open to the person who started it (lib/core/badgePrints.ts).
+model BadgePrint {
+  id              String   @id @default(cuid())
+  eventId         String
+  /// The person who printed; cleared when their account is deleted (audit has the history).
+  printedByUserId String?
+  /// Badges in the run (1 to 5,000; `BadgePrint_badge_count_range`).
+  badgeCount      Int
+  /// `single` (one badge per page), `a4` or `letter` (several per sheet with
+  /// crop marks); `BadgePrint_known_layout`.
+  layout          String
+  /// `firstName`, `lastName`, `team` or `registration`; `BadgePrint_known_sort`.
+  sort            String
+  createdAt       DateTime @default(now())
+
+  event     Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  printedBy User?            @relation("BadgePrintPrintedBy", fields: [printedByUserId], references: [id], onDelete: SetNull)
+  items     BadgePrintItem[]
+
+  @@index([eventId, createdAt])
+}
+
+/// One registration's badge in a print run, at its place in the run's order.
+model BadgePrintItem {
+  badgePrintId String
+  rsvpId       String
+  /// 0-based place in the run; the browser prints the run in batches by place.
+  position     Int
+
+  badgePrint BadgePrint @relation(fields: [badgePrintId], references: [id], onDelete: Cascade)
+  rsvp       RSVP       @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+
+  @@id([badgePrintId, position])
+  @@unique([badgePrintId, rsvpId])
+  @@index([rsvpId])
 }
 
 /// Visits to one event group's public page (/{orgSlug}/g/{groupSlug}) on one

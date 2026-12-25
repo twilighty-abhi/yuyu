@@ -133,8 +133,8 @@ field, constraint, or cascade from a component alone.
   lock.
 - Event publication is one switch: `Event.status = PUBLISHED` and
   `EventPage.isPublished` change together in one transaction (`createEvent`,
-  `updateEvent`, and `publishEvent` in `app/actions/event.ts`; `publishEvent`
-  creates a missing page row released). Never set one without the other;
+  `updateEvent`, and `publishEvent`, whose cores are in `lib/core/events.ts`;
+  `publishEvent` creates a missing page row released). Never set one without the other;
   public pages, RSVP (`lib/rsvpCore.ts`), and short links require both.
 - Event short codes resolve only for published events with a released
   website, and unknown, unreleased, and rate-limited codes share the
@@ -281,7 +281,11 @@ field, constraint, or cascade from a component alone.
   `markIntegrationRowsDirtyLater`; mark new edit paths too.
 - Machine API clients are tenant-bound bearer identities, not Auth.js users.
   Require explicit scopes, resolve the tenant solely from the credential, use
-  explicit DTOs/selects, and never log or persist a raw credential.
+  explicit DTOs/selects, and never log or persist a raw credential. Core
+  mutations take a `CoreActor` (`lib/core/actor.ts`): keep `...ForUser`
+  wrappers unchanged, authorise an API client by its organisation plus one
+  write scope (never a membership), audit it as `actorApiClientId`, and never
+  hand it a ticket or pass code.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

@@ -518,6 +518,7 @@ model ApiClient {
   scopes       ApiClientScope[]
   credentials  ApiCredential[]
   auditEvents  AuditEvent[]     @relation("AuditActorApiClient")
+  checkIns     CheckInEvent[]   @relation("CheckInActorApiClient")
 
   @@index([organisationId, status])
 }
@@ -1260,11 +1261,11 @@ model EventSession {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
-  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
-  speakers  EventSessionSpeaker[]
-  resources EventResource[]
-  proposal  SpeakerProposal?
+  event       Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  track       EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
+  speakers    EventSessionSpeaker[]
+  resources   EventResource[]
+  proposal    SpeakerProposal?
   /// Registrations that starred this session (personal agenda).
   agendaItems AgendaItem[]
   /// Session check-in: this session's check-in list, when tracking is on.
@@ -2209,26 +2210,30 @@ model AuditEvent {
 /// Immutable record of every check-in and undo operation, including offline
 /// synchronisation. `RSVP.checkedInAt` remains the current projection.
 model CheckInEvent {
-  id          String    @id @default(cuid())
-  rsvpId      String?
-  actorUserId String?
-  action      String
-  source      String
-  occurredAt  DateTime  @default(now())
+  id               String    @id @default(cuid())
+  rsvpId           String?
+  actorUserId      String?
+  /// A machine API client that checked in or undid (source "api"); null for every other source.
+  actorApiClientId String?
+  action           String
+  source           String
+  occurredAt       DateTime  @default(now())
   /// The operating day of a per-day check-in or its undo; null for a whole-event one.
-  day         DateTime? @db.Date
+  day              DateTime? @db.Date
   /// When the row was written: the database's UTC time at the start of the
   /// writing transaction, set by the column default (never by the app), so an
   /// offline check-in synced late is recorded late even though occurredAt is
   /// the scan time. The machine API check-in feed (lib/api/v1/checkIns.ts)
   /// orders by it. Null on rows written before the column existed.
-  recordedAt  DateTime? @default(dbgenerated("timezone('UTC'::text, now())"))
+  recordedAt       DateTime? @default(dbgenerated("timezone('UTC'::text, now())"))
 
-  rsvp  RSVP? @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
-  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  rsvp           RSVP?      @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
+  actor          User?      @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorApiClient ApiClient? @relation("CheckInActorApiClient", fields: [actorApiClientId], references: [id], onDelete: SetNull)
 
   @@index([rsvpId, occurredAt])
   @@index([actorUserId, occurredAt])
+  @@index([actorApiClientId])
   /// The machine API check-in feed's position range (recordedAt, or occurredAt where it is null).
   @@index([recordedAt, occurredAt])
 }

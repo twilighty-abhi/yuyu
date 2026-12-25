@@ -102,7 +102,8 @@ More placement rules:
 ## 4. Private links (`secretUrl`)
 
 A `secretUrl` value opens one person's ticket, registration, team page,
-booking, answer page, submission page, certificate or email preferences.
+booking, answer page, submission page, certificate, sponsor portal or email
+preferences.
 Anyone holding it can act as that person. That is why:
 
 - It may only be a **whole link destination** or **visible text**. It can
@@ -206,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-17 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+19 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -225,6 +226,8 @@ The check is not enough here; read your draft for it
 | `submission-link` | Submission link | Hackathons and certificates | `{{submitUrl}}` | no | `Your submission link · {{event}}` |
 | `results-published` | Results published | Hackathons and certificates | `{{resultsUrl}}` | yes | `Results are out · {{event}}` |
 | `feedback-certificate` | Certificate link | Hackathons and certificates | `{{certificateUrl}}` | no | `Your certificate · {{event}}` |
+| `sponsor-portal-invite` | Sponsor portal link | Sponsors | `{{portalUrl}}` | no | `Your sponsor portal for {{event}}` |
+| `sponsor-share-kit` | Sponsor share kit | Sponsors | `{{kitLink}}` | no | `Your share kit for {{event}}` |
 | `crew-shift-schedule` | Shift schedule | Crew | `{{shifts}}` | yes | `Your shifts for {{event}}` |
 | `crew-shift-change` | Shift changed | Crew | `{{shift}}` | yes | `Shift changed: {{shiftTitle}} · {{event}}` |
 
@@ -539,6 +542,43 @@ Sent after feedback given with only an email address, with the link to claim a c
 | --- | --- | --- | --- |
 | `{{event}}` | text | The event's title | `Community Tech Meetup` |
 | `{{certificateUrl}}` | secretUrl (private) | The private link to get the certificate | `https://events.example.org/certificates/claim/sample` |
+
+### Sponsors
+
+#### `sponsor-portal-invite`: Sponsor portal link
+
+Sent to a sponsor contact when an organiser invites them to the sponsor portal or sends them a new link.
+
+- Required: `{{portalUrl}}`
+- Default subject: `Your sponsor portal for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{sponsor}}` | text | The sponsor's name as the event page shows it | `Acme Robotics` |
+| `{{portalUrl}}` | secretUrl (private) | The contact's private sponsor portal. Anyone with it can make changes for the sponsor | `https://events.example.org/sponsor/sample` |
+| `{{portalClosesOn}}` | text | The last day the link works (some time after the event ends) | `12 June 2026` |
+
+#### `sponsor-share-kit`: Sponsor share kit
+
+Sent to a sponsor's contacts when an organiser emails them the sponsor's share kit: images, a suggested post and a tracked link.
+
+- Required: `{{kitLink}}`
+- Default subject: `Your share kit for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{sponsor}}` | text | The sponsor's name as the event page shows it | `Acme Robotics` |
+| `{{kitLink}}` | url | The public event page with the sponsor's tracking values, so sign-ups they bring are counted | `https://events.example.org/riverside-makers/community-tech-meetup?utm_source=sponsor&utm_medium=social&utm_campaign=sn-sample` |
+| `{{postText}}` | text | Ready-to-copy post text with the tracked link | `We’re proud to partner with Community Tech Meetup on Saturday, 14 March 2026. Join us, it’s free to register: https://events.example.org/riverside-makers/community-tech-meetup` |
+| `{{squareImageUrl}}` | url | Downloads the 1080 × 1080 image | `https://events.example.org/api/share-kit/sponsor/sample?format=square&download=1` |
+| `{{storyImageUrl}}` | url | Downloads the 1080 × 1920 image | `https://events.example.org/api/share-kit/sponsor/sample?format=story&download=1` |
+| `{{landscapeImageUrl}}` | url | Downloads the 1200 × 627 image | `https://events.example.org/api/share-kit/sponsor/sample?format=landscape&download=1` |
 
 ### Crew
 
@@ -861,6 +901,28 @@ unsubscribe link.
 </table>
 <p style="margin: 0 0 16px;">Your crew ticket always shows your shifts as they are now. Bring it to check in.</p>{{/if}}
 <p style="margin: 16px 0 0;">See you there,<br>{{organisation}}</p>
+```
+
+### Sponsors: `sponsor-portal-invite`
+
+A private portal link as a button and as copyable text, with a warning not to
+forward it and an optional closing date.
+
+**Check:** kind `sponsor-portal-invite` · subject `Your sponsor portal for {{event}}` · expect `ok`
+
+```html
+<p style="margin: 0 0 16px;">{{greeting}}</p>
+<p style="margin: 0 0 16px;">Thank you for sponsoring <strong>{{event}}</strong>. You can review and update the details for <strong>{{sponsor}}</strong> in your sponsor portal.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td bgcolor="{{accentColor}}" style="border-radius: 999px; background-color: {{accentColor}};">
+      <a href="{{portalUrl}}" style="display: inline-block; padding: 14px 26px; font-size: 16px; font-weight: 600; color: {{accentTextColor}}; text-decoration: none;">Open the sponsor portal</a>
+    </td>
+  </tr>
+</table>
+<p style="margin: 0 0 16px;">The link is private: anyone with it can make changes for {{sponsor}}, so don't forward this email.{{#if portalClosesOn}} It works until {{portalClosesOn}}.{{/if}}</p>
+<p style="margin: 0 0 16px; font-size: 13px; color: #6b6a70; overflow-wrap: anywhere;">Or copy this link: <a href="{{portalUrl}}" style="color: #18181B;">{{portalUrl}}</a></p>
+<p style="margin: 16px 0 0;">Thanks,<br>{{organisation}}</p>
 ```
 
 ### Layout

@@ -44,6 +44,16 @@ export const deleteSeriesInvitesToEmail: DeleteForUserHandler = async (client, {
 };
 
 /**
+ * Follows of organisations (docs/FOLLOWERS.md) made with the account's
+ * address, confirmed or not, including those made before signing in. Rows
+ * tied to the account by `userId` also go by the database cascade.
+ */
+export const deleteOrganisationFollowsForAccount: DeleteForUserHandler = async (client, { userId, email }) => {
+  const where: Prisma.OrganisationFollowerWhereInput = email ? { OR: [{ userId }, { email: emailMatch(email) }] } : { userId };
+  return (await client.organisationFollower.deleteMany({ where })).count;
+};
+
+/**
  * Queued and logged email to the account's address (the payload's `to`).
  * A message a worker holds right now (PROCESSING) is left to finish; the
  * outbox retention clean-up removes it later with every other sent row.

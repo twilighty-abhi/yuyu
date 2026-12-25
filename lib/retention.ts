@@ -15,7 +15,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   );
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, unconfirmedFollows] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -50,6 +50,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     prisma.webhookDelivery.deleteMany({
       where: { createdAt: { lt: webhookBefore }, status: { not: WebhookDeliveryStatus.PROCESSING } },
     }),
+    // Follow requests nobody confirmed (docs/FOLLOWERS.md): gone once the link expires.
+    prisma.organisationFollower.deleteMany({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } }),
   ]);
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
@@ -67,6 +69,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     mobileRefreshTokens: mobileRefreshTokens.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
+    unconfirmedFollows: unconfirmedFollows.count,
     orphanUploads,
   };
 }

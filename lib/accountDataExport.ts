@@ -96,6 +96,18 @@ export type AccountExportSource = {
    * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
    * older callers keep working. The key itself is never exported.
    */
+  /**
+   * Organisations the account follows or asked to follow (docs/FOLLOWERS.md):
+   * its own rows and those made with its verified address. Optional so older
+   * callers keep working. The confirmation token is never exported.
+   */
+  organisationFollows?: Array<{
+    email: string;
+    source: string;
+    createdAt: Date;
+    confirmedAt: Date | null;
+    organisation: { name: string };
+  }>;
   emailPreferences?: Array<{
     category: string;
     optedOutAt: Date;
@@ -244,6 +256,15 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         addedAt: collaboration.createdAt.toISOString(),
       }];
     }),
+    // Organisations followed (docs/FOLLOWERS.md); `confirmedAt` is null while
+    // the confirmation email is unanswered.
+    organisationFollows: cap(source.organisationFollows ?? []).map((follow) => ({
+      organisation: follow.organisation.name,
+      email: follow.email,
+      source: follow.source,
+      requestedAt: follow.createdAt.toISOString(),
+      confirmedAt: iso(follow.confirmedAt),
+    })),
     // Which emails this address stopped: "event_messages" for an event (or
     // every event when `event` is null) and "org_announcements".
     emailPreferences: cap(source.emailPreferences ?? []).map((preference) => ({
@@ -259,6 +280,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
       eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      organisationFollows: (source.organisationFollows?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }

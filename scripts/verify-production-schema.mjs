@@ -345,6 +345,33 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
+  // Follow an organisation (20270202140000_organisation_followers).
+  const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,
+    prisma.$queryRaw`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'Event' AND column_name IN ('followersNotifiedAt', 'followersNotifiedCount')
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('OrganisationFollower_known_source', 'OrganisationFollower_email_key_shape', 'OrganisationFollower_token_hash_shape', 'OrganisationFollower_email_trimmed', 'OrganisationFollower_organisationId_fkey', 'OrganisationFollower_userId_fkey')
+    `,
+    prisma.$queryRaw`
+      SELECT indexname FROM pg_indexes
+      WHERE schemaname = 'public' AND indexname IN ('OrganisationFollower_organisationId_email_key', 'OrganisationFollower_confirmTokenHash_key', 'OrganisationFollower_organisationId_confirmedAt_idx', 'OrganisationFollower_organisationId_emailKey_idx')
+    `,
+  ]);
+  const followerColumnNames = new Set(followerEventColumns.map((row) => row.column_name));
+  const followerConstraintNames = new Set(followerConstraints.map((row) => row.conname));
+  const followerIndexNames = new Set(followerIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(followerTables.length > 0 ? [] : ["OrganisationFollower"]),
+    ...["followersNotifiedAt", "followersNotifiedCount"].filter((column) => !followerColumnNames.has(column)).map((column) => `Event.${column}`),
+    ...["OrganisationFollower_known_source", "OrganisationFollower_email_key_shape", "OrganisationFollower_token_hash_shape", "OrganisationFollower_email_trimmed"].filter((name) => !followerConstraintNames.has(name)),
+    ...(followerConstraints.some((row) => row.conname === "OrganisationFollower_organisationId_fkey" && row.confdeltype === "c") ? [] : ["OrganisationFollower_organisationId_fkey:ON DELETE CASCADE"]),
+    ...(followerConstraints.some((row) => row.conname === "OrganisationFollower_userId_fkey" && row.confdeltype === "c") ? [] : ["OrganisationFollower_userId_fkey:ON DELETE CASCADE"]),
+    ...["OrganisationFollower_organisationId_email_key", "OrganisationFollower_confirmTokenHash_key", "OrganisationFollower_organisationId_confirmedAt_idx", "OrganisationFollower_organisationId_emailKey_idx"].filter((name) => !followerIndexNames.has(name)),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

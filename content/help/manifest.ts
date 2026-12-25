@@ -112,6 +112,7 @@ export const helpSections = [
       { slug: "event-page/live-delays", title: "Running late: live delays", summary: "Tell guests about delays on the day without editing every session." },
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
+      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile and send what you need from them." },
     ],
   },
   {

@@ -125,6 +125,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
 | `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
+| `EventSponsorContact` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventSponsorRevision` | excluded (sponsor content) | set null (reviewer) | – | event lifetime |
+| `EventSponsorDeliverableSubmission` | excluded (sponsor material) | set null (reviewer) | – | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
 | `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |
 | `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |

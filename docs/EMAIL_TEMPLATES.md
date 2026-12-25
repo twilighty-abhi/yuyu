@@ -28,6 +28,8 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
+| `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
 
 Not designable: account mail (password reset, email verification, two-step
 lockout notices) and co-organiser invitations, which belong to the instance

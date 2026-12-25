@@ -312,7 +312,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
-**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit waits for their email address from 4.5 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
 
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
@@ -552,6 +552,12 @@ Builds on crew (`docs/CREW.md`).
 **Branch** `feat/volunteer-shifts`.
 
 ### 6.2 Sponsor portal · XL
+
+**Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
+profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
+and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
+[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)). Staff
+passes, lead capture and the sponsor report remain.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.

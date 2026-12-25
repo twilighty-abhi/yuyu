@@ -4,6 +4,66 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Sponsor portal part 1: contacts are not accounts, links expire, changes wait for approval, files stay private
+
+Roadmap 2027 item 6.2, part 1 ([Sponsor portal](SPONSOR_PORTAL.md)): sponsor
+contacts with a portal link, profile changes that wait for approval,
+deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
+
+- **Sponsor leads are attendee-initiated only** (open question 6;
+  recommended option accepted by the owner). Nothing in this part collects
+  leads; the later `feat/sponsor-leads` part builds on that answer.
+- **Contacts are people an organiser adds, not accounts.** A contact never
+  signs in; the emailed link is the only credential, like crew and
+  attendance links. Because a contact is not linked to an account, the
+  personal export leaves contacts out and account deletion does nothing to
+  them (the same answer as speaker profiles); the organiser removes a
+  contact, and it goes with its sponsor or event. Revisit when the speaker
+  portal (4.5) links verified accounts to profiles: sponsor contacts could
+  then do the same.
+- **Portal links stop 90 days after the event ends** (safest generic
+  choice; the roadmap is silent). Bearer links that never expire are the
+  riskier default, and the later sponsor report needs some weeks after the
+  event. The event's status does not close the portal: organisers often
+  collect logos before an event is published, and they can turn any link
+  off at once.
+- **A proposed change stores the logo only when a new one was sent.** The
+  description and website are copied as a whole on approval; a null logo
+  means "keep the current logo", so approving never undoes a logo an
+  organiser changed meanwhile. **A newer proposal replaces a pending one by
+  deleting it and creating a new row** under the sponsor row lock, so an
+  organiser can only approve content they have seen (the old id answers
+  "already reviewed or replaced"); approval itself is a compare-and-set
+  from `PENDING`.
+- **`MANAGE_SPONSORS` is a separate grant from `EDIT_DETAILS`.** Adding,
+  editing and publishing sponsors on the page stays `EDIT_DETAILS`, as
+  before; the portal (contacts, links, approvals, deliverables, share kit
+  emails) needs `MANAGE_SPONSORS`, so an organiser can hand sponsor
+  relations to someone without giving them the whole page. Approving a
+  change does update the public sponsor profile; that is the point of the
+  grant. Like `JUDGE` it is refused on a series (sponsors belong to one-off
+  events) and is web-only: the mobile DTO enum is unchanged, and the mobile
+  API drops the grant instead of failing to parse it.
+- **Deliverable files are stored as sent, checked by their bytes, and only
+  organisers download them.** Vector logos (SVG, EPS, AI) cannot go through
+  the image re-encoding pipeline, so files are kept as uploaded in private
+  storage with the type read from their first bytes (a short allow-list) and
+  a cleaned name, and are only ever served as an attachment with a sandbox
+  CSP and `nosniff` to `MANAGE_SPONSORS` holders. Contacts do not download
+  files back (they see the name and size), which keeps the public surface
+  to two Server Actions. The 5 MB cap follows the 6 MB Server Action body
+  limit; raising it needs an upload route with its own size and origin
+  checks.
+- **Both emails are organiser-pressed and transactional.** The portal
+  invitation goes to one contact; the share kit to a sponsor's few contacts.
+  Neither is automatic or a bulk audience send, so neither is in
+  `BULK_OUTBOX_KINDS`. Both are re-checked at delivery and dropped when they
+  no longer apply. Email categories (1.2) are not built yet; when they are,
+  both belong with transactional business mail. The kinds are listed in the
+  existing `OUTBOX_KINDS_ADDED_AFTER_1_0`: the successor list named in the
+  roadmap has not been created on this branch yet, and the requeue
+  behaviour is the same.
+
 ## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
 
 Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part

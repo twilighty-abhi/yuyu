@@ -50,6 +50,7 @@ Grants and invites follow changes to the people behind them:
 | `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing and saving the event's shared badge design; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
 | `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), and series schedule items. Despite the name, setting an event Live stays with owners and admins |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
+| `MANAGE_SPONSORS` | The sponsor portal ([Sponsor portal](SPONSOR_PORTAL.md)), shown as **Sponsors** in the grant picker: Event page · Sponsors, sponsor contacts and their portal links, approving or declining sponsors' profile changes (which changes the public sponsor profile), the deliverables checklist, reviewing and downloading what sponsors sent, and emailing share kits. Standalone events only (refused on a series, like `JUDGE`) and web-only (the mobile API ignores it). It satisfies no other check: adding, editing and publishing sponsors in Page & programme stays `EDIT_DETAILS`. The table below has no column for it; it unlocks only the rows marked ⁶ |
 
 ## Event dashboard
 
@@ -88,6 +89,8 @@ Grants and invites follow changes to the people behind them:
 | Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Sponsors: deliverables checklist, contacts, portal invitations and links, profile change approval, deliverable review, Email share kit ([Sponsor portal](SPONSOR_PORTAL.md))⁶ | `lib/core/sponsorPortal.ts` via `eventWebsiteContextForUser`, audited: admin or `MANAGE_SPONSORS` | Yes | — | — | — | — | — | — | — | Yes |
+| Event page · Sponsors: download a sponsor's deliverable file⁶ | `GET /api/events/:eventId/sponsor-files/:submissionId` (`loadSponsorFileForUser`): admin or `MANAGE_SPONSORS`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | Yes |
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |
@@ -173,6 +176,13 @@ override button. `admitWalkIn` re-reads the role and the grant under the
 Event row lock, so an override sent anyway is answered **Full** and nothing
 is created; an allowed override writes `EVENT_WALK_IN_CAPACITY_OVERRIDE` to
 the audit log. The PIN door station keeps its own **…when full** switch.
+
+⁶ `MANAGE_SPONSORS` has no column above: a co-organiser whose only grant
+is `MANAGE_SPONSORS` opens the dashboard, sees the Event page tab with
+**Sponsors** and "no permission" notes on the other sub-tabs, and nothing
+else; **Edit details** alone does not reach the sponsor portal. The
+sponsor's own portal (`/sponsor/:token`) needs no account: the emailed link
+is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to
@@ -390,7 +400,10 @@ for a mobile release. Mobile collaborations list standalone-event grants only.
 `judge` mirrors `canJudge` (OWNER/ADMIN or `JUDGE`) on events with submissions
 switched on; the mobile judging routes resolve judges with the web's
 `resolveJudgeContext`, and a `JUDGE`-only collaborator reaches nothing else
-(organiser routes answer `NOT_FOUND`). The mobile Teams view and whole-team
+(organiser routes answer `NOT_FOUND`). `MANAGE_SPONSORS` is web-only too:
+`GET /me` leaves it out of collaborations, and a collaborator whose grants
+are all web-only (`JUDGE`, `MANAGE_SPONSORS`) sees no organiser event
+(`hasMobileGrant`). The mobile Teams view and whole-team
 actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`
 flag).

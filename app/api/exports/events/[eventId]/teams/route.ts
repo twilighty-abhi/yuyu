@@ -3,6 +3,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { ORGANISER_TEAMS_EXPORT_BATCH_SIZE, listEventTeamsForOrganiser, resolveOrganiserEvent } from "@/lib/core/teams";
 import { csvStreamResponse, exportFilename, exportFilterNames, exportNotFound } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
+import { canExportEventGuests } from "@/lib/eventAccess";
 import { TEAM_EXPORT_HEADER, parseTeamExportSearchParams, teamExportRow } from "@/lib/teamExport";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +16,8 @@ type RouteContext = { params: Promise<{ eventId: string }> };
  * current status filter and search (`status`, `q`), not only the teams
  * loaded in the browser. Read through the view's own query in bounded
  * keyset batches. The same access as the Teams view and the attendee CSV
- * (`resolveOrganiserEvent`: OWNER/ADMIN or the event's MANAGE_REGISTRATIONS
- * grant); every denial, a non-team event and a malformed parameter are the
+ * (`resolveOrganiserEvent` and `canExportEventGuests`: `exports.attendees` or
+ * the event's MANAGE_REGISTRATIONS grant); every denial, a non-team event and a malformed parameter are the
  * same empty 404. Names and emails, never tokens or answers.
  */
 export async function GET(request: Request, context: RouteContext) {
@@ -36,6 +37,8 @@ export async function GET(request: Request, context: RouteContext) {
   if (!event || event.registrationMode !== "TEAM") return exportNotFound();
   const ctx = await resolveOrganiserEvent(userId, event.organisation.slug, event.id);
   if (!ctx) return exportNotFound();
+  // Downloads also need exports.attendees, or the grant on this event (canExportEventGuests).
+  if (!(await canExportEventGuests({ userId, organisationId: ctx.organisationId, eventId: ctx.eventId }))) return exportNotFound();
 
   await recordAuditEvent({
     action: "TEAM_LIST_EXPORTED",

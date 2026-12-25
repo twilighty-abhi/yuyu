@@ -22,12 +22,13 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
     delete: permissions.canDeleteEvent,
   };
   const anySetting = settings.changeAddress || settings.clone || settings.embed || settings.delete;
-  const [collaborators, pending] = permissions.canManageCollaborators
+  const [collaborators, pending, presets] = permissions.canManageCollaborators
     ? await Promise.all([
         prisma.eventCollaborator.findMany({ where: { eventId: event.id }, include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" } }),
         prisma.eventCollaboratorInvite.findMany({ where: { eventId: event.id, usedAt: null, expiresAt: { gt: ctx.now } }, select: { id: true, email: true, expiresAt: true, permissions: true }, orderBy: { createdAt: "desc" } }),
+        prisma.collaboratorPreset.findMany({ where: { organisationId: organisation.id }, orderBy: { name: "asc" }, select: { id: true, name: true, permissions: true } }),
       ])
-    : [[], []];
+    : [[], [], []];
   return (
     <div className="flex flex-col gap-5">
       {permissions.canManageCollaborators ? (
@@ -38,6 +39,7 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
           now={ctx.now.toISOString()}
           collaborators={collaborators.map((c) => ({ id: c.id, name: c.user.name, email: c.user.email, permissions: c.permissions }))}
           pendingInvites={pending.map((invite) => ({ id: invite.id, email: invite.email, expiresAt: invite.expiresAt.toISOString(), permissions: invite.permissions }))}
+          presets={presets}
         />
       ) : null}
       {judgingCard ? <JudgingSettingsCard scope={judgingCard.scope} settings={judgingCard.settings} now={ctx.now.toISOString()} /> : null}
@@ -45,7 +47,7 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
         <EventManageMore organisationSlug={organisation.slug} event={toEventClientDto(event)} can={settings} />
       ) : null}
       {!permissions.canManageCollaborators && !anySetting && !judgingCard ? (
-        <NoPermission>Only organisation owners and admins can change this event&apos;s settings, co-organisers, or delete it.</NoPermission>
+        <NoPermission>Your role doesn&apos;t include this event&apos;s settings, co-organisers, or deleting it.</NoPermission>
       ) : null}
     </div>
   );

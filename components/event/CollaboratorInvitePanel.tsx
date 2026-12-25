@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FilterChip } from "@/components/ui/choice";
 import { Avatar, Chip } from "@/components/ui/display";
-import { Field, Input } from "@/components/ui/field";
+import { Dropdown, Field, Input } from "@/components/ui/field";
 import {
   createEventCollaboratorInvite,
   cancelEventCollaboratorInvite,
@@ -83,6 +83,7 @@ export function CollaboratorInvitePanel({
   eventId,
   collaborators,
   pendingInvites,
+  presets = [],
   now,
 }: {
   organisationSlug: string;
@@ -90,11 +91,14 @@ export function CollaboratorInvitePanel({
   eventId: string;
   collaborators: Collaborator[];
   pendingInvites: PendingInvite[];
+  /** Co-organiser presets (Settings → Roles): picking one fills in the permissions below. */
+  presets?: Array<{ id: string; name: string; permissions: EventPermission[] }>;
   /** Server time (ISO) so invite expiry text matches between server and browser. */
   now?: string;
 }) {
   const [email, setEmail] = useState("");
   const [selected, setSelected] = useState<EventPermission[]>(["EDIT_DETAILS"]);
+  const [presetId, setPresetId] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editedPermissions, setEditedPermissions] = useState<EventPermission[]>([]);
   const [pending, startTransition] = useTransition();
@@ -243,7 +247,34 @@ export function CollaboratorInvitePanel({
             Send invite
           </Button>
         </div>
-        <PermissionToggles label="What they can do" selected={selected} onChange={setSelected} disabled={pending} />
+        {presets.length > 0 ? (
+          <Field label="Start from a preset" className="max-w-sm">
+            <Dropdown
+              value={presetId}
+              disabled={pending}
+              className="py-2 text-sm"
+              onChange={(event) => {
+                const preset = presets.find((candidate) => candidate.id === event.target.value);
+                setPresetId(event.target.value);
+                if (preset) setSelected(preset.permissions);
+              }}
+            >
+              <option value="">Choose permissions yourself</option>
+              {presets.map((preset) => (
+                <option key={preset.id} value={preset.id}>{preset.name}</option>
+              ))}
+            </Dropdown>
+          </Field>
+        ) : null}
+        <PermissionToggles
+          label="What they can do"
+          selected={selected}
+          onChange={(permissions) => {
+            setSelected(permissions);
+            setPresetId("");
+          }}
+          disabled={pending}
+        />
         {selected.length === 0 ? <p className="text-caption text-ink-muted">Choose at least one permission.</p> : null}
       </form>
 

@@ -16,12 +16,17 @@ would be allowed. `tests/unit/event-capabilities.test.ts` pins this table.
 - **OWNER / ADMIN**: organisation owners and admins. They can do everything on
   this page for every event and series in their organisation.
 - **MEMBER**: an organisation member. Members can open every event dashboard
-  read-only; they act on an event only through a collaborator grant on it.
+  read-only; they act on an event only through a collaborator grant on it, or
+  through their [custom role](#custom-roles): where this page says
+  "OWNER/ADMIN", read "holds the organisation permission the control needs"
+  (`events.manage` stands in for every grant, `guests.manage` for the guest
+  grants; see the catalogue below).
 - **Collaborator (co-organiser)**: a user (usually not a member) holding an
   `EventCollaborator` grant on one standalone event or one series, with one or
   more exact `EventPermission` values. A grant never implies another, and a
   grant never reaches organisation-level operations. Server checks go through
-  `canAccessEvent` (`lib/eventAccess.ts`): OWNER/ADMIN, or the exact grant on
+  `canAccessEvent` (`lib/eventAccess.ts`): an organisation permission that
+  covers the grant (`ORG_PERMISSIONS_COVERING_GRANT`), or the exact grant on
   that event or series. A member who also holds a grant gets the grant.
 
 Grants and invites follow changes to the people behind them:
@@ -34,7 +39,10 @@ Grants and invites follow changes to the people behind them:
   roles end. To keep someone as a non-member co-organiser, invite them again.
 - Removing, demoting to member, or the leaving of an owner or admin also
   deletes the unused organisation invite links and co-organiser invites they
-  created (`lib/memberInviteCleanup.ts`, audited as `invitesRevoked`).
+  created (`lib/memberInviteCleanup.ts`, audited as `invitesRevoked`). A role
+  change or custom role edit deletes only the kind the person can no longer
+  create (`revokeInvitesForLostPermissions`): member links with
+  `members.invite`, co-organiser invites with `events.collaborators`.
 - Revoking a co-organiser or changing their grants deletes the unused invites
   for their email on that event or series; a new invite replaces earlier
   unused ones for the same email and target, and accepting one retires the
@@ -231,124 +239,128 @@ scoped, so data the person may not see is never loaded.
 Organisation-level rules are named once, in `lib/permissionCatalogue.ts`:
 each permission has a stable id, a label and a description, and each
 built-in role is a set of permissions (`BUILT_IN_ROLE_PERMISSIONS`). Checks
-ask `hasOrgPermission(membership, permission)`; the older helpers in
-`lib/permissions.ts` (`canManageEvents`, `canCreateEvent`,
-`canPublishEvents`, `canManageWebhooks`, `canManageEmailTemplates`,
-`canManageMembers`, `canManageApiAccess`, `canDeleteOrg`) are one-line
-wrappers around it. The membership is read from the database for each
-request, so a role change applies at once. Collaborator grants
-(`EventPermission`, above) are a separate per-event model and are not in the
-catalogue; a non-member holds no organisation permission.
+ask `hasOrgPermission(membership, permission)` (or `requireOrgPermission` /
+`guardOrgPermission` for pages) with a membership read by `getMembership`,
+which includes its custom role; the helpers in `lib/permissions.ts`
+(`canManageEvents`, `canCreateEvents`, `canPublishEvents`,
+`canManageWebhooks`, `canManageEmailTemplates`, `canManageMembers`,
+`canManageApiAccess`, `canDeleteOrg`) are one-line wrappers around it. There
+is no role-rank helper: a check names the permission it needs. The
+membership is read from the database for each request, so a role or custom
+role change applies at once. Collaborator grants (`EventPermission`, above)
+are a separate per-event model; a non-member holds no organisation
+permission.
 
-**Custom roles** says whether a future custom role (roadmap item 6.3) may
-include the permission. Owner-only permissions are never grantable, and
-neither is managing co-organisers, because its holder could give themselves
-any grant; so no custom role can reach more than an admin.
-**Checked today by** names the server checks that enforce the permission now.
-Several still call `isOrgAdmin` or `requireOrgRole` directly; those call
-sites move to `hasOrgPermission` when custom roles arrive, and until then the
-catalogue gives exactly the same answer. Every file with such a direct check
-is listed in [Direct organisation role checks](#direct-organisation-role-checks).
+**Custom roles** says whether a [custom role](#custom-roles) may include the
+permission. Owner-only permissions are never grantable, and neither is
+managing co-organisers, because its holder could give themselves any grant;
+so no custom role can reach more than an admin.
+**Checked by** names the server checks that enforce the permission.
 `tests/unit/permission-catalogue.test.ts` pins this table to the catalogue,
-and `tests/integration/permission-catalogue.db.test.ts` checks it against
-the real server checks for every role.
+and `tests/integration/permission-catalogue.db.test.ts` and
+`tests/integration/custom-roles.db.test.ts` check it against the real server
+checks for every built-in role and for custom roles.
 
-| Permission | Label | Owner | Admin | Member | Custom roles | Checked today by |
+| Permission | Label | Owner | Admin | Member | Custom roles | Checked by |
 | --- | --- | --- | --- | --- | --- | --- |
-| `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership`/`requireOrgRole(MEMBER)`, `requireOrgDashboardAccess`; members open every event dashboard read-only (`loadEventDashboard`) |
-| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, `setOrganisationWalletPasses` (`lib/core/organisationWallet.ts`, wallet passes switch), Settings layout `guardOrgRole(ADMIN)` |
+| `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership` (`requireOrgPermission(org.view)`), `requireOrgDashboardAccess`, the Members layout; members open every event dashboard read-only (`loadEventDashboard`). Every custom role includes it |
+| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, the profile form on Settings, `setOrganisationWalletPasses` (`lib/core/organisationWallet.ts`) and the wallet passes card; the Settings segment admits anyone holding one of `ORG_SETTINGS_PERMISSIONS` and each section checks its own |
 | `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
 | `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
-| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`, `uploadEventCoverImage`: `canCreateEvent`; `createEventGroupAction`: `canManageEvents`. Both check `events.manage` for now, because `canCreateEvent` also guards editing, cloning and deleting events |
-| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents`; `canAccessEvent` and `eventCapabilities` (an owner/admin passes every grant check), the same owner/admin bypass in `guardEventPermission` (`lib/dashboardGuards.ts`), the event, check-in and series pages, the live door analytics route and the mobile event context (`lib/mobile/organiser.ts`, whose `isAdmin` flag feeds `eventPermissionsFor` in `lib/mobile/permissions.ts`); `requireOrgRole(ADMIN)` in the registration form, feedback form, certificate and door station actions; `feedbackAccessForUser` (`lib/core/feedbackSettings.ts`, `hasRoleAtLeast(ADMIN)`, also behind the mobile feedback route); walk-in settings `setEntryModeForUser` and `setStationWalkInsForUser` (`lib/core/walkInSettings.ts`); judging saved views (`resolveSavedViewAccess`, `lib/core/savedViews.ts`); `resolveJudgingOrganiser`, and owners/admins as eligible judges (`lib/core/judging.ts`, `lib/core/judgingOps.ts`) |
-| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a non-draft status in `createEvent`/`updateEvent`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction`: `canManageEvents`; "Now and next" display links (`lib/core/nowScreen.ts`): `isOrgAdmin` |
-| `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`: `isOrgAdmin` |
-| `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | `canAccessEvent`/`canManageRegistrationsFor` (`lib/eventAccess.ts`): `isOrgAdmin`, or the event grant; the attendee scope of the dashboard home (`loadAttendeeScope`, `lib/dashboardHome.ts`) and the pending-approval counts in the app shell (`lib/appShell.ts`) |
-| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`: `canManageEvents`; results email: `resolveJudgingOrganiser` |
-| `exports.attendees` | Export guest data | Yes | Yes | — | Grantable | `/api/exports/events/:id/*` routes: `isOrgAdmin`, or `MANAGE_REGISTRATIONS` on that event for the attendee and team files |
-| `analytics.view` | View analytics | Yes | Yes | — | Grantable | Analytics page `requireOrgRole(ADMIN)`, `/api/exports/orgs/:orgSlug/analytics` and the report PDF routes: `isOrgAdmin`; event comparisons: `permissions.isAdmin` |
-| `members.invite` | Invite members | Yes | Yes | — | Grantable | `createOrgInvite`, `revokeOrgInvite`: `isOrgAdmin`; the Members page shows invite links and emails to owners/admins (`isOrgAdmin`) |
-| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember`: `isOrgAdmin`; an admin may remove only someone with the Member role (mirrored in `MemberRoleActions`) |
-| `members.roles` | Change roles | Yes | — | — | Never | `updateMemberRole`: `canManageMembers` and a fresh sign-in; `removeMember` for an admin target; `MemberRoleActions`. Also, for now, the overview's "Invite people" shortcut (`canInvite={canManageMembers(…)}` in the overview page), which belongs under `members.invite` and moves there with custom roles |
-| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; pages `requireOrgRole(ADMIN)`, `guardWebhookEndpoint` |
-| `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; pages `requireOrgRole(OWNER)`; the API access card in Settings (`role === "OWNER"`) |
-| `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; pages `requireOrgRole(ADMIN)` |
+| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`: `canCreateEvents`; `createEventGroupAction` (with `events.manage`); `cloneEvent` (with `events.manage`); `uploadEventCoverImage` (`events.create` or `events.manage`); the create buttons on the dashboard home and overview |
+| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents` (`updateEvent`, `deleteEvent`, `updateEventSlug`, series edits, event groups, short links, passes); stands in for every co-organiser grant on every event (`ORG_PERMISSIONS_COVERING_GRANT` in `canAccessEvent`, `guardEventPermission`, `eventCapabilities`, the check-in and series pages, the live door analytics route and the mobile event context); `requireOrgPermission(events.manage)` in the registration form, feedback form, certificate and door station actions and the event group pages; `feedbackAccessForUser` (web and mobile); walk-in settings (`lib/core/walkInSettings.ts`); judging (`resolveJudgingOrganiser`, `resolveJudgeContext`, judge eligibility via `membershipsHoldingWhere`) and judging saved views |
+| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a status change in `createEvent`/`updateEvent`/`createEventSeries`/`updateEventSeriesMeta`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction` (with `events.manage`); "Now and next" display links (`lib/core/nowScreen.ts`, the schedule page), never a grant |
+| `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`; co-organiser presets (`lib/core/organisationRoles.ts`) |
+| `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | Stands in for `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS` and `CHECK_IN` on every event and series (`canAccessEvent`, `canManageRegistrationsFor`, walk-in desk admission); the attendee scope of the dashboard home and overview (`buildAttendeeScope`) and the pending-approval counts (`lib/appShell.ts`, `lib/dashboardHome.ts`) |
+| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`; results emails (`publishJudgingResults` when the email switch is on, `sendResultsAnnouncement`) |
+| `exports.attendees` | Export guest data | Yes | Yes | — | Grantable | `/api/exports/events/:id/attendees` and `/teams` (`canExportEventGuests`: this permission or the real `MANAGE_REGISTRATIONS` grant on that event), `/feedback`, `/judging` |
+| `analytics.view` | View analytics | Yes | Yes | — | Grantable | Analytics layout and page `requireOrgPermission(analytics.view)`, `/api/exports/orgs/:orgSlug/analytics`, the report PDF routes, event comparisons (`canCompareEvents`) and `canDownloadReports` |
+| `members.invite` | Invite members | Yes | Yes | — | Grantable | `createOrgInvite`, `revokeOrgInvite`; emails and invite links on the Members page; the overview's "Invite people" shortcut |
+| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember` with the target rules in `lib/memberRemoval.ts` (mirrored on the Members page) |
+| `members.roles` | Change roles | Yes | — | — | Never | `updateMemberRole` (`setMemberRole`): `canManageMembers` and a fresh sign-in; Settings → Roles (`lib/core/organisationRoles.ts`, a fresh sign-in); a custom role on an invite link |
+| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; webhook pages `requireOrgPermission(webhooks.manage)`, the list layout and `guardWebhookEndpoint` |
+| `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; API pages and layout `requireOrgPermission(api.manage)`; the API access card in Settings |
+| `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; email template pages and the list layout `requireOrgPermission(emailTemplates.manage)` |
 
 Target rules stay next to the check and are not permissions: nobody removes
-or changes the owner, an admin removes only members, and invite links always
-create members.
+or changes the owner, an admin removes anyone with the Member role, a custom
+role holding `members.remove` removes only plain members (no active custom
+role), invite links always create members, and custom roles are for the
+Member role only.
+
+## Custom roles
+
+An owner can define custom roles in **Settings → Roles**
+(`app/dashboard/[orgSlug]/settings/roles`, `lib/core/organisationRoles.ts`).
+A custom role (`OrganisationRole`) is a name, a description and a list of
+grantable catalogue permissions.
+
+- **Members only.** A custom role applies to a membership with the Member
+  role (`Membership.customRoleId`, a CHECK enforces the pairing). Its holder
+  has `org.view` plus the role's permissions. Owners and admins keep their
+  fixed sets; making someone an admin clears their custom role.
+- **No escalation.** `grantable: false` permissions (owner-only ones and
+  `events.collaborators`) are refused when a role is saved and ignored if
+  they are ever stored, so a custom role never reaches more than an admin.
+  `orgPermissionsFor` also ignores unknown ids, an archived role, and a role
+  of another organisation.
+- **Who manages them.** Creating, editing, archiving and restoring roles, and
+  assigning them, need `members.roles` (the owner) and a sign-in within the
+  last 10 minutes. Editing shows who gains or loses what, and the save is
+  refused if the role changed since the editor opened (`expectedUpdatedAt`).
+  Assigning a role on the Members page shows the same diff for that person.
+- **Archiving** returns every holder to the plain Member role at once and
+  takes the role off unused invite links; restoring gives it back to nobody.
+  Active role names are unique per organisation, ignoring case.
+- **Invites.** The owner may pick a custom role for an invite link; the
+  newcomer joins with it if it is still active when they accept.
+  Anyone with `members.invite` can create plain Member links.
+- **Applies at once.** Permissions are read per request on the web and in
+  the mobile API (`eventPermissionsFor` takes the same permission set), so a
+  change reaches the next request. Losing `members.invite` or
+  `events.collaborators` (a role edit, archive or reassignment) deletes the
+  unused invites the person created that need it.
+- **Event grants.** `events.manage` stands in for every co-organiser grant
+  on every event, and `guests.manage` for `MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS` and `CHECK_IN` (`ORG_PERMISSIONS_COVERING_GRANT`).
+  CSV downloads still need `exports.attendees` or the real grant.
+- **Audited.** `ORGANISATION_ROLE_CREATED`, `_UPDATED` (gained and lost
+  permission ids, holder count), `_ARCHIVED`, `_RESTORED`, and
+  `MEMBERSHIP_ROLE_CHANGED` (role, custom role id, gained and lost ids). No
+  names or emails in metadata.
+
+**Co-organiser presets** (`CollaboratorPreset`) are saved sets of event
+grants, managed by anyone with `events.collaborators` on the same page and
+offered as **Start from a preset** in the co-organiser invite form. Picking
+one only fills in the form: grants never link back to a preset, so editing
+or deleting it changes nobody's access (audited as
+`COLLABORATOR_PRESET_CREATED`, `_UPDATED`, `_DELETED`).
 
 ## Direct organisation role checks
 
 Files that still test the organisation role directly (`isOrgAdmin`,
 `requireOrgRole`, `guardOrgRole`, `hasRoleAtLeast`, a literal
 `role === "OWNER"`/`"ADMIN"` comparison, or a `role: { in: ["OWNER", "ADMIN"] }`
-query) instead of asking `hasOrgPermission`. This is the migration checklist
-for custom roles (6.3): each one moves to the permission named here.
+query) instead of asking `hasOrgPermission`. Since custom roles, every
+permission check goes through the catalogue, so every file left here is a
+display label or a target rule (**none**).
 `tests/unit/permission-catalogue.test.ts` scans `app/`, `components/` and
-`lib/` and fails when a file with a direct check is missing from this list
-or a listed file no longer has one. **none** marks a display label, a
-target rule or the helpers themselves, which need no permission.
+`lib/` and fails when a file with a direct check is missing from this list,
+a listed file no longer has one, or a listed file enforces a permission.
 
 | File | Permission | What it checks |
 | --- | --- | --- |
 | `app/actions/account-organisations.ts` | none | Target rule: the only owner cannot leave |
-| `app/actions/certificate.ts` | `events.manage` | Certificate settings, `requireOrgRole(ADMIN)` |
-| `app/actions/checkin-station.ts` | `events.manage` | Door station, `requireOrgRole(ADMIN)` |
-| `app/actions/event-collaborators.ts` | `events.collaborators` | Co-organiser invites and grants |
-| `app/actions/feedback-form.ts` | `events.manage` | Feedback form and reading responses |
-| `app/actions/media.ts` | `org.settings` | Organisation logo upload |
-| `app/actions/membership.ts` | `members.remove`, `members.roles` | Removing members; the target rules for owners and admins |
-| `app/actions/org-invites.ts` | `members.invite` | Creating and revoking invite links |
-| `app/actions/org.ts` | `org.settings` | Editing the organisation profile |
-| `app/actions/registration-form.ts` | `events.manage` | Registration form, `requireOrgRole(ADMIN)` |
-| `app/api/events/[eventId]/analytics/live/route.ts` | `events.manage` | Owner/admin bypass of the grant lookup |
-| `app/api/exports/events/[eventId]/attendees/route.ts` | `exports.attendees` | Attendee, email and team CSV files |
-| `app/api/exports/events/[eventId]/feedback/route.ts` | `exports.attendees` | Feedback CSV |
-| `app/api/exports/orgs/[orgSlug]/analytics/route.ts` | `analytics.view` | Organisation analytics CSV |
-| `app/api/reports/event/[eventId]/route.ts` | `analytics.view` | Event report PDF |
-| `app/api/reports/instance/[instanceId]/route.ts` | `analytics.view` | Occurrence report PDF |
-| `app/dashboard/[orgSlug]/(overview)/page.tsx` | `org.settings` | Settings link on the overview |
-| `app/dashboard/[orgSlug]/analytics/layout.tsx` | `analytics.view` | `guardOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/analytics/page.tsx` | `analytics.view` | `requireOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/event/[eventId]/check-in/page.tsx` | `events.manage` | Owner/admin bypass of the `CHECK_IN` grant |
-| `app/dashboard/[orgSlug]/event/[eventId]/schedule/page.tsx` | `events.publish` | "Now and next" display link controls (owners and admins only) |
-| `app/dashboard/[orgSlug]/groups/[groupId]/page.tsx` | `events.manage` | Event group page |
-| `app/dashboard/[orgSlug]/groups/page.tsx` | `events.manage` | Event groups list |
-| `app/dashboard/[orgSlug]/members/layout.tsx` | `org.view` | `guardOrgRole(MEMBER)` |
-| `app/dashboard/[orgSlug]/members/page.tsx` | `members.invite` | Emails and invite links on the Members page |
-| `app/dashboard/[orgSlug]/series/[seriesId]/page.tsx` | `events.manage` | Owner/admin bypass of the series grant |
-| `app/dashboard/[orgSlug]/settings/(general)/page.tsx` | `org.settings`, `api.manage` | Settings page; the API access card |
-| `app/dashboard/[orgSlug]/settings/api/layout.tsx` | `api.manage` | `guardOrgRole(OWNER)` |
-| `app/dashboard/[orgSlug]/settings/api/page.tsx` | `api.manage` | `requireOrgRole(OWNER)` |
-| `app/dashboard/[orgSlug]/settings/email-templates/(list)/page.tsx` | `emailTemplates.manage` | `requireOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/settings/email-templates/[kind]/page.tsx` | `emailTemplates.manage` | `requireOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/settings/layout.tsx` | `org.settings` | `guardOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/settings/webhooks/(list)/page.tsx` | `webhooks.manage` | `requireOrgRole(ADMIN)` |
-| `app/dashboard/[orgSlug]/settings/webhooks/[endpointId]/page.tsx` | `webhooks.manage` | `requireOrgRole(ADMIN)` |
 | `app/join/org/[token]/page.tsx` | none | Display: "as an Admin" wording |
 | `app/super-admin/orgs/[orgId]/page.tsx` | none | Display: role chip |
 | `app/super-admin/users/[userId]/page.tsx` | none | Display: role chip |
 | `components/account/organisations/data.ts` | none | Target rule: the only owner cannot leave |
-| `components/chrome/AppShell.tsx` | `events.manage`, `analytics.view`, `org.settings` | Event groups, Analytics and Settings menu items |
-| `components/members/MemberRoleActions.tsx` | `members.remove`, `members.roles` | Role and remove buttons |
+| `components/members/MemberRoleActions.tsx` | none | Display: the current choice in the role menu; the owner's row is never editable |
 | `components/members/memberSummary.ts` | none | Display: the "admins" filter |
-| `lib/appShell.ts` | `guests.manage` | Pending-approval counts |
-| `lib/core/feedbackSettings.ts` | `events.manage` | `feedbackAccessForUser`, web and mobile |
-| `lib/core/judging.ts` | `events.manage` | Owners/admins as eligible judges |
-| `lib/core/judgingOps.ts` | `events.manage` | Owners/admins as eligible judges |
-| `lib/core/nowScreen.ts` | `events.publish` | `createDisplayLink`, `revokeDisplayLink`: owners and admins only, never a grant |
-| `lib/core/savedViews.ts` | `events.manage` | Judging saved views |
-| `lib/core/walkInSettings.ts` | `events.manage` | `setEntryModeForUser`, `setStationWalkInsForUser` |
-| `lib/dashboardGuards.ts` | `events.manage`, `webhooks.manage` | `guardEventPermission` bypass, `guardWebhookEndpoint`; defines `guardOrgRole` |
-| `lib/dashboardHome.ts` | `events.manage`, `guests.manage`, `org.settings` | Drafts and management links, attendee scope and pending approvals, logo setup step; also a role label |
-| `lib/eventAccess.ts` | `guests.manage`, `events.manage` | `canAccessEvent` owner/admin bypass |
-| `lib/eventDashboard/capabilities.ts` | `events.manage` | `eventCapabilities` |
-| `lib/eventDashboard/context.ts` | `events.manage` | Owner/admin bypass of the grant lookup |
+| `lib/core/organisationRoles.ts` | none | Target rules: the owner's role never changes, custom roles are for members |
+| `lib/dashboardHome.ts` | none | Display: the role label on organisation cards |
 | `lib/help/access.ts` | none | Which help articles to show |
-| `lib/judgingAccess.ts` | `events.manage` | `resolveJudgingOrganiser`, judging access |
-| `lib/mobile/organiser.ts` | `events.manage` | Mobile event context and event list; `isAdmin` feeds `lib/mobile/permissions.ts` |
-| `lib/permissions.ts` | none | Defines the role helpers |
+| `lib/memberRemoval.ts` | none | Target rules: who may remove whom |
 
 ## Organisation-level screens
 
@@ -384,14 +396,17 @@ co-organise on `/dashboard/:orgSlug`.
 `checkIn` and `schedule` match the web (`CHECK_IN`, `PUBLISH_AND_SCHEDULE`;
 reading the programme is open to every organiser of the event, while setting
 a live delay needs `schedule`);
-`sendEmails`, `manageFeedback` and `manageRegistrationWindow` are admin-only on
-both. `manageRegistrations` is still admin-only in the mobile contract, while
-the web guest list and the shared RSVP cores now also accept the
-`MANAGE_REGISTRATIONS` grant. The flag only hides controls: a mobile client
+`sendEmails` (`guests.email`), `manageFeedback` (`events.manage`) and
+`manageRegistrationWindow` (`events.publish`) follow the same organisation
+permissions as the web, custom roles included: `eventPermissionsFor` takes
+the caller's `orgPermissionsFor` set. `manageRegistrations` follows the
+organisation permissions that cover `MANAGE_REGISTRATIONS` (`events.manage`,
+`guests.manage`) but not the per-event grant, while the web guest list and
+the shared RSVP cores also accept the `MANAGE_REGISTRATIONS` grant. The flag only hides controls: a mobile client
 that calls a guest action for a collaborator with that grant gets the same
 result as the web. Aligning the flag is a mobile contract change and is left
 for a mobile release. Mobile collaborations list standalone-event grants only.
-`judge` mirrors `canJudge` (OWNER/ADMIN or `JUDGE`) on events with submissions
+`judge` mirrors `canJudge` (`events.manage` or `JUDGE`) on events with submissions
 switched on; the mobile judging routes resolve judges with the web's
 `resolveJudgeContext`, and a `JUDGE`-only collaborator reaches nothing else
 (organiser routes answer `NOT_FOUND`). The mobile Teams view and whole-team

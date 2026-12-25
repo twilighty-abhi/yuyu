@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { createStationPin, decryptStationPin, encryptStationPin, hashStationPin, isStationExpired, STATION_EXPIRED_MESSAGE } from "@/lib/checkInStation";
 import { recordAuditEvent } from "@/lib/audit";
@@ -18,7 +18,7 @@ const schema = z.object({
 async function resolve(input: unknown) {
   const parsed = schema.safeParse(input);
   if (!parsed.success) return { ok: false as const, error: "Invalid station settings." };
-  const { organisation, userId } = await requireOrgRole(parsed.data.organisationSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(parsed.data.organisationSlug, "events.manage");
   if (!(await hasRecentAuthentication())) return { ok: false as const, error: "For security, sign in again before managing the venue station PIN.", reauthRequired: true };
   if (await isActionRateLimited("action", userId)) return { ok: false as const, error: "Too many requests. Please try again shortly." };
   const event = await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: organisation.id }, select: { id: true, slug: true, endDateTime: true, checkInStationPinEncrypted: true } });

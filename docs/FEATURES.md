@@ -28,7 +28,8 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 - Multiple organisations per user.
 - `OWNER`, `ADMIN`, and `MEMBER` roles.
-- An organisation permission catalogue (`lib/permissionCatalogue.ts`): every organisation-level rule is a named permission with a label and description, and the three roles are fixed sets of them, ready for custom roles. It changes nothing people can do today. See [Permissions](PERMISSIONS.md#organisation-permission-catalogue).
+- An organisation permission catalogue (`lib/permissionCatalogue.ts`): every organisation-level rule is a named permission with a label and description, and the three roles are fixed sets of them. Every server check asks it. See [Permissions](PERMISSIONS.md#organisation-permission-catalogue).
+- Custom roles (**Settings → Roles**, owner only): named sets of grantable catalogue permissions for members, such as a comms volunteer who emails guests or a door manager who checks people in at every event. A role never reaches more than an admin; editing shows who gains or loses what, archiving returns holders to Member, and the owner assigns roles on the Members page or picks one for an invite link. Co-organiser presets (owners and admins) are saved sets of event grants offered in the co-organiser invite form. Changes apply on the next request, on the web and in the mobile API. See [Permissions](PERMISSIONS.md#custom-roles).
 - Organisation profile, slug, description, and logo management.
 - Member role changes and removals with owner-protection rules.
 - Expiring, revocable organisation invitation links.
@@ -65,7 +66,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 - `/:orgSlug/:eventSlug/now` is a read-only screen for venue TVs and monitors (standalone events): the clock in the event's time zone, what runs now in each programme track with a progress bar, what is next (with the minutes until it starts), and live delays (a session that runs over shows **Running 15 min over** and stays on until it really ends; later sessions show how late they start and their planned time). `?track=` (a track's name or id) and `?room=` (a track's name) narrow it, ignoring case and repeatable; in Yuyu a track is the room, stage or stream, so both match tracks ([Decisions](DECISIONS.md)). Only published sessions and published speakers' names are shown.
 - It follows the event page's visibility (`resolvePublicEventAccess`): live public and approval-required events for anyone, invite-only events for invited signed-in guests, and previews for organisers who can edit the page or programme. Drafts, hidden, cancelled and unreleased events are not found.
-- Events that aren't public can use a **display link** (`/display/:token`), created, replaced and turned off by organisation owners and admins on the dashboard schedule page. The token is 256 random bits shown once and stored only as a SHA-256 digest (`EventNowScreen.displayTokenHash`); a link opens the screen without signing in, whatever the event's privacy, but only while the event is live. Replacing or turning it off makes screens using it say "This screen is no longer available" at their next update.
+- Events that aren't public can use a **display link** (`/display/:token`), created, replaced and turned off on the dashboard schedule page by members holding `events.publish` (owners, admins and custom roles that can publish events; never a co-organiser grant). The token is 256 random bits shown once and stored only as a SHA-256 digest (`EventNowScreen.displayTokenHash`); a link opens the screen without signing in, whatever the event's privacy, but only while the event is live. Replacing or turning it off makes screens using it say "This screen is no longer available" at their next update.
 - An optional one-line **notice** (up to 200 characters) shown on every screen, set by owners, admins and `PUBLISH_AND_SCHEDULE` co-organisers on the same page.
 - The screen polls `GET /api/now/:orgSlug/:eventSlug` (or `/api/display/:token`) every 30 seconds with `If-None-Match`; an unchanged programme costs a `304`. Answers hold programme fields only (event title, time zone and dates, the notice, tracks and their running and upcoming sessions with titles, types, speaker names and live times), are never stored by caches, and are rate limited per address (`nowScreen`, 240 a minute). Between polls the screen moves on by itself, uses the server's clock rather than the device's, keeps showing the last programme with a note when the server can't be reached, offers a **Full screen** button, and keeps the display awake with the Screen Wake Lock API where the browser allows. It renders no page-visit beacon, so screens are never counted as visits.
 
@@ -331,6 +332,22 @@ Roadmap 3.2. Nothing to turn on: every public event and programme gets these aut
 - Public sitemap and crawler controls; ticket and administrative paths are not intended for indexing.
 - Installable web app named "Yuyu" (`app/manifest.ts`, start URL `/dashboard`).
 - Missing pages return a real HTTP 404 with the "lost ticket" not-found page.
+
+### Structured data for search engines
+
+Public pages that search engines may index carry [schema.org](https://schema.org) JSON-LD in a `<script type="application/ld+json">` block (`lib/structuredData.ts`, rendered by `components/seo/JsonLd.tsx` with the request's CSP nonce and `<`, `>`, `&`, U+2028 and U+2029 written as JSON escapes). There is no setting: it follows the event's existing **Who can find it?** choice, so an organisation that keeps events unlisted sees no change.
+
+| Page | JSON-LD |
+| --- | --- |
+| Event page `/:orgSlug/:eventSlug` | `Event`: `name`, `url`, `startDate`/`endDate` with the event time zone's offset, `eventStatus` (`EventScheduled`, or `EventCancelled` for a cancelled event if one is ever public), `eventAttendanceMode` and `location` (`Place` with the venue text and a safe map link, or `VirtualLocation` pointing at the event page), `image` (the uploaded cover only), plain-text `description` (up to 1,000 characters; the About text while the **About** section is on, else only the page's 160-character meta description), `organizer` (`Organization` with its page), `isAccessibleForFree: true`, `offers` (price 0, `InStock` or `SoldOut` when every place is taken, linking to the group page for a grouped event; left out when the page offers no way to register: sign-ups closed, the event ended, a walk-in-only grouped event, or a group page that isn't published), `performer` (published speakers, while the page's **Speakers** section is on) and, for an event in a published group, `superEvent` |
+| Session page `/:orgSlug/:eventSlug/sessions/:sessionSlug` | `Event` with the effective (delayed) times, the session's published speakers as `performer` and the event as `superEvent` |
+| Event group page `/:orgSlug/g/:groupSlug` | `Event` with the listed events that may be indexed on their own as `subEvent` (at most 100); attendance mode is mixed only when the group has both online and in-person parts; no offer when no listed event takes registration |
+| Series date `/:orgSlug/i/:instanceId` | `Event` with an `EventSeries` as `superEvent`; no location is claimed because a series has none, and a past date has no offer |
+| Organisation page `/:orgSlug` | `Organization`: name, page, uploaded logo, description |
+
+- **Only where indexing is allowed.** Event and session pages use `shouldIndexPublicEvent` (live and listed: **Everyone**, or **Approval required** with public listing) and need a released website; series dates need a live public series; group pages need the group to be published. Hidden-link, unlisted approval, invite-only, draft, offline and cancelled pages, and an organiser's preview of an unpublished group, emit nothing.
+- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows; the public group page shows "Online" for such an event).
+- The super-admin **Adoption** page counts organisations with events **Listed for search engines**.
 
 ## Administration and operations
 

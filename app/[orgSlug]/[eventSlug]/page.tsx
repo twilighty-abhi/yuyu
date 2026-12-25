@@ -23,6 +23,9 @@ import { groupPagePath } from "@/lib/passPaths";
 import { addToCalendarLinks, publicEventLocation } from "@/lib/calendarLinks";
 import { eventCalendarPath, programmeFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { EVENT_META_DESCRIPTION_MAX, eventJsonLd, eventPageDescriptionSource, eventPageEmitsStructuredData, eventPageTakesRegistration } from "@/lib/structuredData";
+import { richTextSummarySource } from "@/lib/structuredDataPages";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 
@@ -51,7 +54,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     event.privacyType === EventPrivacyType.INVITE_ONLY
   )
     return { title: "Event", robots: { index: false, follow: false } };
-  const description = event.description.slice(0, 160) || event.title;
+  const description = event.description.slice(0, EVENT_META_DESCRIPTION_MAX) || event.title;
   return {
     title: event.title,
     description,
@@ -190,8 +193,57 @@ export default async function EventPage({ params }: Props) {
     event.status === "PUBLISHED" && release?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && sessions.length > 0
       ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
       : null;
+  const sections = normalizeSections(page?.sections);
+  const registrationFull = event.capacity != null && confirmed >= event.capacity;
+  const ended = event.endDateTime <= new Date();
+  const signUpsClosed = isRegistrationClosed(event);
+  const registrationOpen =
+    event.status === "PUBLISHED" &&
+    !ended &&
+    // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
+    !event.eventGroupId &&
+    !signUpsClosed;
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // only where search engines may index the page, and only what it shows.
+  const structuredData = eventPageEmitsStructuredData({
+    indexable: shouldIndexPublicEvent(event.status, event.privacyType, event.listedPublicly),
+    websiteReleased: release?.isPublished === true,
+  })
+    ? eventJsonLd(await getRequestOrigin(), { name: org.name, slug: org.slug }, {
+        title: event.title,
+        slug: event.slug,
+        // The About text only while the page shows that section; else only
+        // the page's meta description.
+        description: eventPageDescriptionSource({
+          aboutSectionVisible: sections.some((section) => section.type === EventPageSectionType.ABOUT && section.isVisible),
+          aboutText: page?.aboutHtml ? richTextSummarySource(page.aboutHtml) : null,
+          description: event.description,
+        }),
+        status: event.status,
+        start: event.startDateTime,
+        end: event.endDateTime,
+        timezone: event.timezone,
+        coverImageUrl: event.coverImageUrl,
+        place: { isOnline: event.isOnline, location: event.location, mapLinkUrl: event.mapLinkUrl },
+        full: registrationFull,
+        // No offer when the page has no way to register (closed, ended, or a group page that isn't published).
+        registrationOpen: eventPageTakesRegistration({
+          published: event.status === "PUBLISHED",
+          ended,
+          registrationClosed: signUpsClosed,
+          grouped: Boolean(event.eventGroupId),
+          groupPagePublished: group != null,
+          walkInOnly: event.entryMode === "WALK_IN",
+        }),
+        registrationPath: group ? groupPagePath(org.slug, group.slug) : null,
+        group,
+        // Speakers are listed only while the page's Speakers section is on.
+        performers: sections.some((section) => section.type === EventPageSectionType.SPEAKERS && section.isVisible) ? speakers : [],
+      })
+    : null;
   return (
     <>
+      <JsonLd data={structuredData} />
       {countVisit ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <EventWebsiteShell
         orgSlug={org.slug}
@@ -218,7 +270,7 @@ export default async function EventPage({ params }: Props) {
             : plainTextToSafeHtml(event.description),
           // The same rule as Event page → Sections in the dashboard: a section
           // with no saved row (a new event has none) is on, except Crew.
-          sections: normalizeSections(page?.sections),
+          sections,
         }}
         highlights={highlights}
         sessions={effectiveEventProgram(sessions).map((session) => ({
@@ -257,14 +309,8 @@ export default async function EventPage({ params }: Props) {
         registrationFields={(form?.fields ?? []).map(toFieldDefinition)}
         confirmedCount={event.showRegistrationCount ? confirmed : null}
         crewCount={crewCount}
-        registrationOpen={
-          event.status === "PUBLISHED" &&
-          event.endDateTime > new Date() &&
-          // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
-          !event.eventGroupId &&
-          !isRegistrationClosed(event)
-        }
-        registrationFull={event.capacity != null && confirmed >= event.capacity}
+        registrationOpen={registrationOpen}
+        registrationFull={registrationFull}
         groupEntry={
           group
             ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }

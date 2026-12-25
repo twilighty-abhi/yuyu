@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: (role: string) => role === "OWNER" || role === "ADMIN" }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant };
+});
 vi.mock("@/lib/actionRateLimit", () => ({ isUserRateLimited: mocks.rateLimited }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.eventFind }, eventCollaborator: { findFirst: mocks.grantFind } } }));
 vi.mock("@/lib/eventDashboard/doorOps", () => ({ loadLiveDoor: mocks.live }));

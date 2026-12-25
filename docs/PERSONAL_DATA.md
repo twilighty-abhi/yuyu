@@ -114,7 +114,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
 | `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
-| `Membership` | `memberships` | cascade | – | while a member |
+| `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent |
 | `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian |
 | `PassAnswer` | in `passBookings` | anonymise | deleted | group removal: deleted |
@@ -164,6 +164,9 @@ follow-up that needs no registry change beyond moving the rule to
 Organisation and event configuration and content (`Organisation`, `Event`,
 `EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
 registration, feedback and group question definitions, `CheckInList`,
+custom roles and co-organiser presets (`OrganisationRole`,
+`CollaboratorPreset`: organiser-written labels and permission ids; who holds
+a role is on `Membership`),
 judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,

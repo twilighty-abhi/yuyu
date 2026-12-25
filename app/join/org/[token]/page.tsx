@@ -19,7 +19,7 @@ export default async function JoinOrganisationPage({ params }: { params: Promise
   const inviteId = await resolveOrganisationInviteId(prisma, token);
   const invite = inviteId ? await prisma.organisationInvite.findUnique({
     where: { id: inviteId },
-    select: { usedAt: true, expiresAt: true, role: true, organisation: { select: { name: true, logoUrl: true } } },
+    select: { usedAt: true, expiresAt: true, role: true, organisation: { select: { name: true, logoUrl: true } }, customRole: { select: { name: true, archivedAt: true } } },
   }) : null;
   if (!invite || invite.usedAt || (invite.expiresAt && invite.expiresAt <= new Date())) {
     return (
@@ -36,7 +36,11 @@ export default async function JoinOrganisationPage({ params }: { params: Promise
         <p className="text-sm text-ink-muted">You’ve been invited to join</p>
         <h1 className="text-h1 wrap-anywhere text-ink">{invite.organisation.name}</h1>
       </div>
-      <Chip size="sm">as {invite.role === "ADMIN" ? "an" : "a"} {roleLabels[invite.role]}</Chip>
+      <Chip size="sm">
+        {invite.role === "MEMBER" && invite.customRole && !invite.customRole.archivedAt
+          ? `as a Member: ${invite.customRole.name}`
+          : `as ${invite.role === "ADMIN" ? "an" : "a"} ${roleLabels[invite.role]}`}
+      </Chip>
       <p className="text-body-ui text-ink-secondary">Accept this single-use invitation to become a member.</p>
       <div className="w-full [&>div]:items-stretch [&_button]:w-full">
         <AcceptInviteButton kind="organisation" token={token} />

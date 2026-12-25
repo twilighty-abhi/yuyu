@@ -32,7 +32,8 @@ type Props = {
 /**
  * "Now and next" screen settings on the dashboard schedule page
  * (docs/FEATURES.md). The notice needs the programme permission; the display
- * link is for owners and admins only. Both are checked again on the server.
+ * link needs `events.publish` (owners and admins, or a custom role holding
+ * it). Both are checked again on the server.
  */
 export function NowScreenSettings({ organisationSlug, eventId, screenPath, trackNames, notice, eventPagePublic, canManageLink, linkCreatedAt, timeZone }: Props) {
   const router = useRouter();

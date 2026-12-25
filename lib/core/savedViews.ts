@@ -5,7 +5,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import type { EventDashboardPermissions } from "@/lib/eventDashboard/context";
 import {
   SAVED_VIEW_SURFACES,
@@ -67,7 +67,8 @@ export async function resolveSavedViewAccess(userId: string, organisationSlug: s
   const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, registrationMode: true } });
   if (!event) return null;
   const membership = await getMembership(userId, org.id);
-  const isAdmin = Boolean(membership && isOrgAdmin(membership.role));
+  // events.manage: judging surfaces, and deleting a shared view someone else saved.
+  const isAdmin = hasOrgPermission(membership, "events.manage");
   let allowed: boolean;
   switch (surface) {
     case "GUESTS_PEOPLE":

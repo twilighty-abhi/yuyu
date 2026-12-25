@@ -59,6 +59,7 @@ describe("event browser DTO", () => {
       checkInStationPinHash: "bcrypt-secret",
       checkInStationPinEncrypted: "encrypted-secret",
       checkInStationSecretVersion: 7,
+      calendarSequence: 4,
       createdAt: new Date("2034-01-01T00:00:00Z"),
       rsvps: [{ checkInToken: "ticket-secret" }],
     } as Event & { rsvps: Array<{ checkInToken: string }> };
@@ -78,5 +79,6 @@ describe("event browser DTO", () => {
     expect(serialized).not.toContain("reviewsPerProject");
     expect(serialized).not.toContain("scoreNormalization");
     expect(serialized).not.toContain("attendanceCheckReleaseOnDecline");
+    expect(serialized).not.toContain("calendarSequence");
   });
 });

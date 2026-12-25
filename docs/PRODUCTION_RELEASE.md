@@ -1035,3 +1035,21 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+
+### `20270201080000_share_kits`
+
+- **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT true` and
+  `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
+  `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
+  No enum values, no new tables, no existing value changes.
+- **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
+  catalogue only (no table rewrite) under a brief ACCESS EXCLUSIVE lock on
+  `EventPage`. The CHECK is added `NOT VALID` and then validated, which scans
+  `EventPage` under SHARE UPDATE EXCLUSIVE and does not block page reads or
+  writes.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working; share kit routes simply do not exist
+  there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT
+  "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
+  DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).

@@ -2390,6 +2390,14 @@ model InstanceSetting {
   /// Audit log entries older than this many months are deleted daily. Null
   /// keeps them (the default). CHECK: at least 12, in the offered periods.
   auditLogRetentionMonths     Int?
+  /// The instance's Notion app for organisations' Notion sync
+  /// (docs/INTEGRATIONS.md, "Notion"). The client ID is not a secret; the
+  /// client secret is write-only AES-GCM ciphertext
+  /// (lib/instanceConfigSecrets.ts). Without both, organisations can still
+  /// connect with an internal integration token; "Connect with Notion" is
+  /// hidden.
+  notionClientId              String?
+  notionClientSecretEncrypted String?
   updatedAt                   DateTime  @updatedAt
 }
 

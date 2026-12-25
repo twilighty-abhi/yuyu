@@ -221,7 +221,7 @@ export function formatFileSize(bytes: number): string {
 
 /* ---------- Validators ---------- */
 
-const plainText = (max: number) =>
+export const plainText = (max: number) =>
   z
     .string()
     .max(max * 2)
@@ -248,7 +248,7 @@ export const sponsorEventTarget = z.object({
   eventId: z.string().trim().min(1).max(64),
 });
 
-const recordId = z.string().trim().min(1).max(64);
+export const recordId = z.string().trim().min(1).max(64);
 
 export const addSponsorContactSchema = sponsorEventTarget
   .extend({

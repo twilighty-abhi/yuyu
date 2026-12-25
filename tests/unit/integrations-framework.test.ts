@@ -155,19 +155,21 @@ describe("integration adapters and errors", () => {
     expect(describeIntegrationFailure(timeout)).toEqual({ kind: "transient", message: "The service did not answer in time" });
   });
 
-  it("ships no provider adapter in the framework; tests may swap one in", () => {
+  it("ships the Notion adapter; tests may swap one in", () => {
     expect(INTEGRATION_PROVIDERS).toEqual(["GOOGLE_SHEETS", "NOTION"]);
     for (const provider of INTEGRATION_PROVIDERS) {
-      expect(integrationAdapterFor(provider)).toBeNull();
       expect(INTEGRATION_PROVIDER_LABELS[provider].label).toBeTruthy();
     }
+    expect(integrationAdapterFor("NOTION")?.provider).toBe("NOTION");
     expect(isIntegrationProvider("NOTION")).toBe(true);
     expect(isIntegrationProvider("DROPBOX")).toBe(false);
     const fake = createFakeIntegrationAdapter({ provider: "NOTION" });
     setIntegrationAdapterForTests("NOTION", fake.adapter);
     expect(integrationAdapterFor("NOTION")).toBe(fake.adapter);
     setIntegrationAdapterForTests("NOTION", null);
-    expect(integrationAdapterFor("NOTION")).toBeNull();
+    // Removing the override falls back to the adapter this build ships.
+    expect(integrationAdapterFor("NOTION")).not.toBe(fake.adapter);
+    expect(integrationAdapterFor("NOTION")?.provider).toBe("NOTION");
   });
 
   it("backs off 1, 2, 5, 10, 30 minutes, then hourly", () => {

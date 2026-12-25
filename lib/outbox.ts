@@ -701,6 +701,7 @@ async function getCurrentRsvp(checkInToken: string) {
     select: {
       status: true,
       isCrew: true,
+      sponsor: { select: { name: true } },
       guestName: true,
       id: true,
       attendeeKey: true,
@@ -1221,8 +1222,8 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         const children = await familyTickets(payload.children, payload.to, (status) => status !== RsvpStatus.REJECTED, rsvp);
         const { children: _childTokens, ...ticket } = payload;
         void _childTokens;
-        // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now.
-        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, messageId: stableMessageId, organisationId: message.organisationId, ...(children.length > 0 ? { children } : {}) });
+        // Read from the row, not the payload: a ticket turned into (or out of) a crew ticket after queueing is worded as it is now; a sponsor staff pass names its sponsor.
+        await sendRSVPConfirmation({ ...ticket, recipientName: greetingName(rsvp), calendarEvent: calendarEvent(rsvp), crew: rsvp?.isCrew === true, staffPassSponsor: rsvp?.sponsor?.name ?? null, messageId: stableMessageId, organisationId: message.organisationId, ...(children.length > 0 ? { children } : {}) });
       } else if (message.kind === "rsvp-status") {
         const payload = asRsvpStatusPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

@@ -35,6 +35,7 @@ for the preview) and the value each one cannot work without:
 | `proposal-received` | `proposal-received` ([Call for speakers](SPEAKER_CALL.md#the-receipt)) | `manageUrl` (the private link, or the call page for a signed-in speaker; `privateLink` says which) |
 | `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
 | `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
+| `sponsor-staff-pass` | `rsvp-confirmation` for a sponsor staff pass ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)) | `ticketUrl` |
 | `crew-shift-schedule` | `crew-shift-schedule` ([Volunteer shifts](VOLUNTEER_SHIFTS.md), **Send shift schedule**) | `shifts` (the shift list block) |
 | `crew-shift-change` | `crew-shift-change` (a shift saved with **Email the crew on this shift**) | `shift` (the shift details block) |
 

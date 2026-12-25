@@ -34,7 +34,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Permissions](PERMISSIONS.md) | Event and series dashboard matrix: every control, its server check, and what owners, admins, members and each co-organiser grant see |
 | [Machine API v1](API.md) | Server-to-server authentication, scopes, contracts, and credential lifecycle, with an [OpenAPI 3.1 spec](api-v1.openapi.yaml) and [fixtures](api-v1-fixtures/) |
 | [Organisation webhooks](WEBHOOKS.md) | Outgoing signed webhooks: event types, payloads, signature verification, retries, auto-disable, and SSRF rules |
-| [Integrations](INTEGRATIONS.md) | Design contract for Google Sheets and Notion sync: connections and encrypted credentials, columns, what triggers a sync, the worker, quotas and failures, Resync and disconnect, and writing a provider adapter |
+| [Integrations](INTEGRATIONS.md) | Design contract for Google Sheets and Notion sync: connections and encrypted credentials, columns, what triggers a sync, the worker, quotas and failures, Resync and disconnect, and writing a provider adapter; the Notion provider (connecting, the instance's Notion app, what is written) |
 | [Mobile API v1](MOBILE_API.md) | User-authenticated API for the Yuyu mobile apps (Android and iOS), with an [OpenAPI 3.1 spec](mobile-api.openapi.yaml) and [fixtures](mobile-api-fixtures/) |
 | [Testing](TESTING.md) | Test suites, CI checks, coverage, and release verification |
 | [Performance](PERFORMANCE.md) | Large-event load test: data set, query measurements, indexes, and the before/after results |

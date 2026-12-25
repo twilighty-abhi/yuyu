@@ -5,18 +5,16 @@ import { enqueueRsvpStatusNotification, enqueueTeamCreated } from "@/lib/outbox"
 import { generateTeamManageToken } from "@/lib/teamToken";
 import { emitWebhookEvent, type RsvpWebhookSnapshot, type WebhookEmission } from "@/lib/webhooks/emit";
 import { withRsvpChangeReason } from "@/lib/rsvpStatusHistory";
+import { takesCapacity } from "@/lib/registrationKinds";
+
+/** Capacity counts leave out crew tickets and sponsor staff passes (lib/registrationKinds.ts). */
+export { guestRegistration, takesCapacity } from "@/lib/registrationKinds";
 
 /**
  * Registration-unit helpers for TEAM events (docs/TEAMS.md). Every function
  * here takes a transaction client and assumes the caller already holds the
  * Event row lock (`SELECT ... FOR UPDATE`), so unit counts cannot race.
  */
-
-/**
- * Spread into every RSVP count compared with a capacity: crew tickets
- * (docs/CREW.md) count in headcounts but never take an attendee place.
- */
-export const takesCapacity = { isCrew: false } as const satisfies Prisma.RSVPWhereInput;
 
 /** Confirmed units: confirmed teams plus confirmed solo RSVPs (no team, not crew). */
 export async function countConfirmedUnits(tx: Prisma.TransactionClient, eventId: string): Promise<number> {

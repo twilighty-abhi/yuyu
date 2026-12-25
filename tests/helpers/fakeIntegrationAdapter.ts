@@ -1,5 +1,5 @@
 import type { IntegrationProvider } from "@prisma/client";
-import { IntegrationProviderError, type IntegrationAdapter, type IntegrationColumn, type IntegrationErrorKind } from "@/lib/integrations/adapter";
+import { IntegrationPartialWriteError, IntegrationProviderError, type IntegrationAdapter, type IntegrationColumn, type IntegrationErrorKind } from "@/lib/integrations/adapter";
 import type { IntegrationCredentials } from "@/lib/integrations/credentials";
 
 /**
@@ -19,6 +19,8 @@ export type FakeIntegrationAdapter = {
   revoked: string[];
   /** Make the next call of `op` (or every call, with `times: Infinity`) throw this kind of error. */
   failNext(op: FakeOperation, kind: IntegrationErrorKind, options?: { times?: number; retryAfterMs?: number; message?: string }): void;
+  /** Make the next upsert write its first `written` rows, then fail with this kind (IntegrationPartialWriteError). */
+  failPartwayNext(kind: IntegrationErrorKind, written: number): void;
   /** Throw an error that is not an IntegrationProviderError (a bug, a network library error). */
   crashNext(op: FakeOperation): void;
   /** Delete a target, as if its owner deleted the spreadsheet. */
@@ -43,6 +45,7 @@ export function createFakeIntegrationAdapter(options: {
   const revoked: string[] = [];
   const failures = new Map<FakeOperation, { kind: IntegrationErrorKind | "crash"; times: number; retryAfterMs?: number; message?: string }>();
   let nextId = 1;
+  let partway: { kind: IntegrationErrorKind; written: number } | null = null;
 
   const maybeFail = (op: FakeOperation) => {
     const failure = failures.get(op);
@@ -96,11 +99,15 @@ export function createFakeIntegrationAdapter(options: {
       if (options.upsertGate) await options.upsertGate(signal);
       maybeFail("upsertRows");
       const found = target(targetId);
-      return rows.map((row) => {
+      const failure = partway;
+      partway = null;
+      const written = (failure ? rows.slice(0, failure.written) : rows).map((row) => {
         const externalId = row.externalId && found.rows.has(row.externalId) ? row.externalId : `row-${nextId++}`;
         found.rows.set(externalId, Object.fromEntries(columns.map((column) => [column.key, row.values[column.key] ?? ""])));
         return { rowKey: row.rowKey, externalId };
       });
+      if (failure) throw new IntegrationPartialWriteError(written, new IntegrationProviderError(failure.kind, `Fake ${failure.kind}`));
+      return written;
     },
     async deleteRows({ credentials, targetId, externalIds }) {
       record("deleteRows", credentials, externalIds.length);
@@ -122,6 +129,9 @@ export function createFakeIntegrationAdapter(options: {
     revoked,
     failNext(op, kind, failOptions = {}) {
       failures.set(op, { kind, times: failOptions.times ?? 1, retryAfterMs: failOptions.retryAfterMs, message: failOptions.message });
+    },
+    failPartwayNext(kind, written) {
+      partway = { kind, written };
     },
     crashNext(op) {
       failures.set(op, { kind: "crash", times: 1 });

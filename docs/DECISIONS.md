@@ -64,6 +64,43 @@ deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
   roadmap has not been created on this branch yet, and the requeue
   behaviour is the same.
 
+## 2026-12-25: "Now and next" screen: tracks are the rooms, display links are owner/admin only
+
+Roadmap item 4.3 ([Features](FEATURES.md#now-and-next-screen)). Choices
+the plan left open or that the code forced:
+
+- **`?room=` matches tracks.** The plan asks for `?track=` and `?room=`
+  filters, but sessions have no room: in Yuyu a programme track *is* the
+  room, stage or stream (the schedule editor and `/help` say so), and venue
+  rooms are a separate, unlinked list on the venue section. Rather than add a
+  session-to-room link (a schema and editor change outside this item, and
+  one that 4.2's room mode may want to design), `?room=` matches a track's
+  name and `?track=` its name or id, ignoring case; several values show every
+  matching track. Revisit if sessions gain a real room.
+- **Display links are for owners and admins only.** A display link shows the
+  programme of an event that isn't public to anyone holding it, which is
+  closer to setting an event Live (owners and admins) than to editing the
+  programme. The notice is programme content, so `PUBLISH_AND_SCHEDULE`
+  co-organisers may set it. The check still tests the role directly, so it is
+  listed under `events.publish` in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks)
+  and moves to `hasOrgPermission` with custom roles (item 6.3).
+- **Display links work only while the event is live**, whatever its privacy,
+  and are shown once and stored as a SHA-256 digest (roadmap rule 7); a lost
+  link is replaced, not recovered.
+- **A session that runs over stays "now" until it really ends.** A live delay
+  is how late a session finishes; the programme page keeps that session's
+  own times and moves only later ones, but a venue screen would otherwise say
+  nothing is on while the overrunning talk is still going.
+- **One generic table** (`EventNowScreen`, created on first use) rather than
+  columns on `Event`, so events that never use the screen carry nothing and
+  the migration takes no lock on event rows beyond the foreign key.
+- No other roadmap open question applies to this item (recommended option
+  accepted by the owner for the rest). It sends no email, holds no personal
+  data (`EventNowScreen` is registered as not personal in the
+  [personal data registry](PERSONAL_DATA.md)) and adds no catalogue
+  permission.
+
 ## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
 
 Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part

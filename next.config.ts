@@ -132,6 +132,16 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // "Now and next" display links (docs/FEATURES.md) carry their token in
+      // the path, on the screen and on the JSON it polls.
+      {
+        source: "/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their
       // view or manage token in the path.
       {

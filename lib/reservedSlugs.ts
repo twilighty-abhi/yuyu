@@ -27,6 +27,7 @@ export const APP_ROUTE_SEGMENTS = [
   "crew",
   "dashboard",
   "discover",
+  "display",
   "embed",
   "features",
   "help",

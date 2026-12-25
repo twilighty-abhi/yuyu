@@ -1103,6 +1103,36 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270201141300_event_now_screen`
+
+- **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
+  the table `EventNowScreen` (primary key `eventId`, unique
+  `displayTokenHash`, CHECKs `EventNowScreen_notice_length`,
+  `_notice_single_line` and `_display_token_shape`), with an `ON DELETE
+  CASCADE` foreign key to `Event`. No enum changes and no existing row
+  changes; rows appear only when an organiser sets a notice or a display link.
+- **Locks.** The table is empty; adding the foreign key takes a brief SHARE
+  ROW EXCLUSIVE lock on `Event` (reads go on; writes wait for the catalogue
+  change only).
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: `/now` and `/display/` are not found while it runs
+  and come back, with the saved notice and display link, after the
+  roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
+  are lost and must be created again).
+- **Before deploying.** The new `/display/{token}` route takes over the
+  path `/display/…`: an organisation whose slug is exactly `display` loses
+  its event pages there (they answer "not found"); its `/display` home page
+  keeps working. New slugs can't be `display` any more, but check existing
+  data first. Organisers can't change a slug themselves, so if a row comes
+  back, agree a new slug with the organisation's owner and rename it before
+  deploying (links that used the old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'display';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
+  ```
+
 ### `20270204020000_sponsor_portal`
 
 - **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md), part 1: the
@@ -1152,4 +1182,15 @@ if they really are invalid. A cleared image simply disappears from its page.
   once no row uses it). This deletes contacts, proposed changes,
   deliverables and the records of sent files; delete the objects under
   `organisations/*/sponsor-files/` as well.
+- **Before deploying.** The new `/sponsor/{token}` route takes over the
+  path `/sponsor/…`: an organisation whose slug is exactly `sponsor` loses
+  its event pages there (they answer "not found"); its `/sponsor` home page
+  keeps working. New slugs can't be `sponsor` any more, but check existing
+  data first and, if a row comes back, agree a new slug with the
+  organisation's owner and rename it before deploying:
 
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'sponsor';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
+  ```

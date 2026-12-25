@@ -97,12 +97,13 @@ describe("leaveOrganisation", () => {
 
   it("blocks the sole owner, checking ownership under the organisation lock", async () => {
     mocks.membershipFindUnique.mockResolvedValue({ id: "membership_1", role: "OWNER" });
-    mocks.membershipCount.mockResolvedValue(1);
+    mocks.membershipCount.mockResolvedValue(0);
     const result = await leaveOrganisation({ organisationSlug: "acme" });
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("delete it in its settings") });
     expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.membershipCount.mock.invocationCallOrder[0]!);
-    expect(mocks.membershipCount).toHaveBeenCalledWith({ where: { organisationId: "org_1", role: "OWNER" } });
+    // Other owners only, and not those whose account deletion is pending (they are leaving too).
+    expect(mocks.membershipCount).toHaveBeenCalledWith({ where: { organisationId: "org_1", role: "OWNER", userId: { not: "user_1" }, user: { deleteScheduledAt: null } } });
     expect(mocks.membershipDeleteMany).not.toHaveBeenCalled();
     expect(mocks.audit).not.toHaveBeenCalled();
   });
@@ -116,7 +117,7 @@ describe("leaveOrganisation", () => {
 
   it("lets a co-owner leave when another owner remains", async () => {
     mocks.membershipFindUnique.mockResolvedValue({ id: "membership_1", role: "OWNER" });
-    mocks.membershipCount.mockResolvedValue(2);
+    mocks.membershipCount.mockResolvedValue(1);
     await expect(leaveOrganisation({ organisationSlug: "acme" })).resolves.toEqual({ ok: true });
     expect(mocks.membershipDeleteMany).toHaveBeenCalledTimes(1);
   });

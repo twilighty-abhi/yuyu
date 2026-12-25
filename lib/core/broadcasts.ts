@@ -24,6 +24,7 @@ import { broadcastHtmlToText, renderBroadcastHtml, renderBroadcastTemplate, samp
 import { buildBroadcastEmail } from "@/lib/email";
 import { enqueueEventBroadcastRecipients, enqueueEventBroadcastTest } from "@/lib/outbox";
 import { startOutboxWorker } from "@/lib/outboxWorker";
+import { optedOutAddresses } from "@/lib/email/preferences";
 
 type BroadcastContext =
   | { ok: false; error: string }
@@ -50,7 +51,14 @@ function cleanBody(body: string): { ok: true; body: string } | { ok: false; erro
   return { ok: true, body: sanitized };
 }
 
-export async function countBroadcastRecipientsForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ count: number }>> {
+/**
+ * How many people the audience reaches (`count`, one per address), and how
+ * many of them unsubscribed from this event's emails (`unsubscribed`): the
+ * worker skips those at delivery unless the send is marked as an essential
+ * notice (docs/EMAIL_PREFERENCES.md). Both are guidance for the confirmation
+ * step; the send recounts in its transaction and the worker checks again.
+ */
+export async function countBroadcastRecipientsForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<{ count: number; unsubscribed: number }>> {
   const userId = actorUserId;
   if (!userId) return { ok: false, error: "You must be signed in." };
   const parsed = broadcastAudienceSchema.safeParse(input);
@@ -60,7 +68,8 @@ export async function countBroadcastRecipientsForUser(actorUserId: string | null
   if (!context.ok) return { ok: false, error: context.error };
 
   const recipients = await resolveBroadcastRecipients(prisma, context.event.id, parsed.data);
-  return { ok: true, data: { count: recipients.length } };
+  const unsubscribed = await optedOutAddresses(prisma, { organisationId: context.org.id, eventId: context.event.id, category: "event_messages", addresses: recipients.map((recipient) => recipient.email) });
+  return { ok: true, data: { count: recipients.length, unsubscribed: unsubscribed.size } };
 }
 
 /** The exact email a recipient would receive, rendered with example values for the dashboard preview. */

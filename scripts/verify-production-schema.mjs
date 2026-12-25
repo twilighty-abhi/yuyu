@@ -164,6 +164,8 @@ try {
     ...["certificateTemplate", "certificateRequiresCheckIn"].filter((column) => !certificateFormColumns.some((row) => row.column_name === column)).map((column) => `EventFeedbackForm.${column}`),
     ...["fileData", "key"].filter((column) => !columnNames.has(column)),
     ...["mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaFailedAttempts", "mfaLastFailedAt"].filter((column) => !userColumnNames.has(column)),
+    // Account deletion and email change (20270207200300_account_deletion).
+    ...["deleteRequestedAt", "deleteScheduledAt", "deleteAttemptedAt", "pendingEmail"].filter((column) => !userColumnNames.has(column)).map((column) => `User.${column}`),
     ...["rsvpId", "certificateToken", "certificateTemplate"].filter((column) => !nullableFeedbackColumns.has(column)),
     ...["fieldKey", "fieldLabel", "fieldType"].filter((column) => !feedbackAnswerColumnNames.has(column)),
     ...["fieldId"].filter((column) => !nullableFeedbackAnswerColumns.has(column)),
@@ -185,7 +187,7 @@ try {
     ...["appleWalletPassTypeId", "appleWalletTeamId", "appleWalletKeysEncrypted", "appleWalletCertExpiresAt", "googleWalletIssuerId", "googleWalletAccountEmail", "googleWalletKeyEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     ...["Event_venue_coordinates"].filter((name) => !constraintNames.has(name)),
     ...(organisationColumnNames.has("walletPassesEnabled") ? [] : ["Organisation.walletPassesEnabled"]),
-    // Notion sync: the instance's Notion app (20270207180000_notion_integration).
+    // Notion sync: the instance's Notion app (20270207200400_notion_integration).
     ...["notionClientId", "notionClientSecretEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Instance branding (20261228000000_instance_branding).
     ...["instanceName", "instanceLogoKey", "instanceHomePath"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
@@ -339,6 +341,12 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
+  // Machine API check-in feed (20270207200100_check_in_recorded_at): the column and its database-side default.
+  const checkInRecordedAt = await prisma.$queryRaw`
+    SELECT column_default FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'recordedAt'
+  `;
+  if (checkInRecordedAt.length === 0 || !checkInRecordedAt[0].column_default) missing.push("CheckInEvent.recordedAt");
   // Share kit background CHECK (20270201120500_share_kits).
   const shareKitConstraints = await prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'EventPage_share_kit_background_known' AND convalidated`;
   if (shareKitConstraints.length === 0) missing.push("EventPage_share_kit_background_known");
@@ -396,7 +404,7 @@ try {
     "IntegrationSync_failures_nonnegative",
     "IntegrationSyncRow_version_positive",
     "IntegrationQuotaWindow_used_nonnegative",
-    // Notion sync (20270207180000_notion_integration): the adapter's target state.
+    // Notion sync (20270207200400_notion_integration): the adapter's target state.
     "IntegrationSync_target_state_length",
   ];
   const [integrationTables, integrationConstraints, integrationIndexes] = await Promise.all([

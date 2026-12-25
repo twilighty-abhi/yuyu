@@ -17,6 +17,7 @@ import { AnalyticsPanel } from "@/components/event-dashboard/panels/AnalyticsPan
 import { SettingsPanel } from "@/components/event-dashboard/panels/SettingsPanel";
 import { JudgingPanel } from "@/components/event-dashboard/panels/JudgingPanel";
 import { JudgeWorkspace } from "@/components/event-dashboard/judging/JudgeWorkspace";
+import { ProposalReviewCard } from "@/components/proposal-review/ProposalReviewCard";
 import { loadEventDashboard } from "@/lib/eventDashboard/context";
 import { eventUsesJudging } from "@/lib/eventDashboard/judging";
 import { loadCapacityUsed, loadRsvpStatusCounts } from "@/lib/eventDashboard/data";
@@ -57,8 +58,10 @@ export default async function EventManagePage({ params, searchParams }: Props) {
   const { organisation, event, permissions } = ctx;
 
   // A JUDGE-only collaborator sees the judging workspace and nothing else:
-  // no tabs, header stats, page link, or check-in (docs/HACKATHON.md).
-  if (permissions.isJudgeOnly) {
+  // no tabs, header stats, page link, or check-in (docs/HACKATHON.md). A
+  // REVIEW_PROPOSALS-only collaborator (perhaps also a judge) sees the same
+  // bare page with the proposal review link (docs/SPEAKER_CALL.md).
+  if (permissions.isJudgeOnly || permissions.isReviewerOnly) {
     return (
       <div className="flex flex-col gap-6">
         <EventManageHeader
@@ -74,7 +77,8 @@ export default async function EventManagePage({ params, searchParams }: Props) {
             accentColor: event.page?.accentColor,
           }}
         />
-        <JudgeWorkspace ctx={ctx} />
+        {permissions.canReviewProposals ? <ProposalReviewCard userId={ctx.userId} organisationSlug={organisation.slug} eventId={event.id} /> : null}
+        {permissions.isJudgeOnly ? <JudgeWorkspace ctx={ctx} /> : null}
       </div>
     );
   }
@@ -159,6 +163,9 @@ export default async function EventManagePage({ params, searchParams }: Props) {
       {event.eventGroupId ? (
         <EventGroupNotice organisationId={organisation.id} organisationSlug={organisation.slug} eventId={event.id} canManageGroups={permissions.canEditRegistrationForm} />
       ) : null}
+
+      {/* Reviewers who don't run the call; owners and admins reach review from the call's page. */}
+      {permissions.canReviewProposals && !permissions.isAdmin ? <ProposalReviewCard userId={ctx.userId} organisationSlug={organisation.slug} eventId={event.id} /> : null}
 
       {permissions.canManageRegistrations ? (
         <RetentionNotice organisationId={organisation.id} eventId={event.id} timezone={event.timezone} now={ctx.now} />

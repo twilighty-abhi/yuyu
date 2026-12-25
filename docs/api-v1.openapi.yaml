@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Machine API
-  version: "1.1.0"
+  version: "1.2.0"
   summary: Tenant-bound, read-only REST API for an organisation's own backend services.
   description: |
     Machine-readable contract for `/api/v1`. The prose guide is
@@ -24,11 +24,19 @@ info:
     `eventGroup`. A client that rejects unknown fields must accept the two
     new `Event` fields.
 
+    1.2.0 adds reads that return personal data, each behind its own scope:
+    registrations in every status (`registrations:read`), with contact
+    details (`participants:contact:read`), answers by question key and the
+    question list (`participants:answers:read`) and attendance
+    (`participants:attendance:read`) when asked for with `include`; and
+    check-in changes since a cursor (`checkins:read`).
+
     Every response is JSON with `Cache-Control: no-store`. Success bodies
     are `{ "data": ... }`, with `pagination` on collections. Failure:
-    `ErrorEnvelope`. The API never returns email addresses, user ids,
-    registration answers, written feedback, or ticket, check-in,
-    certificate or other link tokens.
+    `ErrorEnvelope`. Email addresses and registration answers are returned
+    only to clients granted `participants:contact:read` or
+    `participants:answers:read`. The API never returns user ids, written
+    feedback, or ticket, check-in, certificate or other link tokens.
 servers:
   - url: "{baseUrl}"
     variables:
@@ -40,6 +48,8 @@ security:
 tags:
   - name: Events
   - name: Participants
+  - name: Registrations
+  - name: Check-ins
   - name: Series
   - name: Programme
   - name: Teams
@@ -102,6 +112,98 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ParticipantListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations:
+    get:
+      tags: [Registrations]
+      operationId: listRegistrations
+      summary: List registrations
+      description: |
+        Scope `registrations:read`. Registrations in every status (or the one
+        `status` names), newest first. `include` adds optional parts, each with
+        its own scope: `attendance` (`participants:attendance:read`), `contact`
+        (`participants:contact:read`), `answers` (`participants:answers:read`).
+        Asking for a part without its scope is refused with
+        `403 INSUFFICIENT_SCOPE`.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/RegistrationStatus" }
+        - $ref: "#/components/parameters/RegistrationInclude"
+      responses:
+        "200":
+          description: A page of registrations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registrations/{registrationId}:
+    get:
+      tags: [Registrations]
+      operationId: getRegistration
+      summary: Read a registration
+      description: "Scope `registrations:read`. `include` works as on the list, with the same scopes."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - name: registrationId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - $ref: "#/components/parameters/RegistrationInclude"
+      responses:
+        "200":
+          description: The registration.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/registration-fields:
+    get:
+      tags: [Registrations]
+      operationId: listRegistrationFields
+      summary: List registration questions
+      description: "Scope `participants:answers:read`. The event's registration questions in form order, keyed like `answers`. An event without a form answers an empty list."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: The questions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegistrationFieldListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/check-ins:
+    get:
+      tags: [Check-ins]
+      operationId: listCheckInChanges
+      summary: Check-in changes since a cursor
+      description: |
+        Scope `checkins:read`. Check-ins, undos and removed registrations,
+        oldest first, in the order Yuyu recorded them. A change appears about
+        a minute after it is recorded, so a client that follows the cursor
+        never misses one. `pagination.nextCursor` is always set: store it and
+        send it back as `cursor`, even after an empty page. Without a cursor
+        the feed starts at the beginning, or at `since`.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - name: cursor
+          in: query
+          description: "`pagination.nextCursor` from the previous call, unchanged."
+          schema: { type: string, minLength: 1, maxLength: 1024 }
+        - name: since
+          in: query
+          description: Start at changes recorded at or after this instant. Not with `cursor`.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: A page of changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckInChangeListResponse" }
         default: { $ref: "#/components/responses/Error" }
   /api/v1/events/{eventId}/sessions:
     get:
@@ -248,6 +350,11 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    RegistrationInclude:
+      name: include
+      in: query
+      description: "Comma-separated optional parts, each once: `attendance`, `contact`, `answers`. Each needs its own scope."
+      schema: { type: string, maxLength: 64, pattern: "^(attendance|contact|answers)(,(attendance|contact|answers)){0,2}$" }
     Cursor:
       name: cursor
       in: query
@@ -369,6 +476,113 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Participant" } }
         pagination: { $ref: "#/components/schemas/Pagination" }
+    RegistrationContact:
+      type: object
+      additionalProperties: false
+      required: [email, guardianName, guardianEmail]
+      properties:
+        email: { type: [string, "null"], description: The address the registration was made with; null when there is none or it was anonymised. }
+        guardianName: { type: [string, "null"], description: For a child a parent registered, the parent's name as they registered. }
+        guardianEmail: { type: [string, "null"], description: For a child a parent registered, the parent's email as they registered. }
+    AnswerValue:
+      description: Text, a choice or a date (YYYY-MM-DD) as a string; several choices as a list of strings; a number; a checkbox as a boolean.
+      oneOf:
+        - type: string
+        - type: array
+          items: { type: string }
+        - type: number
+        - type: boolean
+    Registration:
+      type: object
+      additionalProperties: false
+      required: [id, status, displayName, registeredAt, teamId, isCrew, isWalkIn, isChild, guardianRegistrationId]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        displayName: { type: string }
+        registeredAt: { type: string, format: date-time }
+        teamId: { type: [string, "null"] }
+        isCrew: { type: boolean }
+        isWalkIn: { type: boolean }
+        isChild: { type: boolean, description: A child registered by a parent in the same form. }
+        guardianRegistrationId: { type: [string, "null"], description: "For a child, the parent's registration; null once it is removed." }
+        checkedInAt:
+          type: [string, "null"]
+          format: date-time
+          description: Only with `include=attendance`.
+        dayCheckIns:
+          type: array
+          description: Only with `include=attendance`, and only for events with per-day check-in.
+          items: { $ref: "#/components/schemas/DayCheckIn" }
+        contact:
+          $ref: "#/components/schemas/RegistrationContact"
+          description: Only with `include=contact`.
+        answers:
+          type: object
+          description: Only with `include=answers`. Answers by question key; unanswered questions are left out.
+          additionalProperties: { $ref: "#/components/schemas/AnswerValue" }
+    RegistrationResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/Registration" }
+    RegistrationListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Registration" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    RegistrationField:
+      type: object
+      additionalProperties: false
+      required: [key, label, type, required, options, allowOther, helpText]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        type: { $ref: "#/components/schemas/QuestionType" }
+        required: { type: boolean }
+        options:
+          type: [array, "null"]
+          description: Choice questions only, in order.
+          items: { type: string }
+        allowOther: { type: boolean, description: A choice question that accepts a typed-in answer. }
+        helpText: { type: string }
+    RegistrationFieldListResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/RegistrationField" } }
+    CheckInChange:
+      type: object
+      additionalProperties: false
+      required: [id, type, registrationId, occurredAt, recordedAt, day, source]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [CHECKED_IN, CHECK_IN_UNDONE, REGISTRATION_REMOVED] }
+        registrationId: { type: string }
+        occurredAt: { type: string, format: date-time, description: When it happened; an offline device can sync a check-in later. }
+        recordedAt: { type: string, format: date-time, description: When Yuyu recorded it; the feed is in this order. }
+        day:
+          type: [string, "null"]
+          pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+          description: The event day of a per-day check-in or its undo.
+        source: { type: [string, "null"], description: "online, offline-sync, venue-station, mobile-scan or mobile-manual (more may be added); null for a removal." }
+    CheckInChangeListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/CheckInChange" } }
+        pagination:
+          type: object
+          additionalProperties: false
+          required: [nextCursor, hasMore]
+          properties:
+            nextCursor: { type: string, description: Always set; send it back to continue. }
+            hasMore: { type: boolean, description: More changes are ready now. }
     Track:
       type: object
       additionalProperties: false

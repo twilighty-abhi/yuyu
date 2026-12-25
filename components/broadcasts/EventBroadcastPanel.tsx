@@ -148,7 +148,7 @@ export function EventBroadcastPanel(props: {
   const [attendance, setAttendance] = useState<BroadcastAttendanceFilter>(initial.attendance);
   const [subject, setSubject] = useState(initial.subject);
   const [body, setBody] = useState(initial.body);
-  const [countState, setCountState] = useState<{ key: string; count: number; error: string | null }>({ key: "", count: 0, error: null });
+  const [countState, setCountState] = useState<{ key: string; count: number; unsubscribed: number; error: string | null }>({ key: "", count: 0, unsubscribed: 0, error: null });
   const [preview, setPreview] = useState<{ key: string; subject: string; html: string; error: string | null }>({ key: "", subject: "", html: "", error: null });
   const [previewWidth, setPreviewWidth] = useState<"desktop" | "mobile">("desktop");
   const [design, setDesign] = useState<BroadcastDesignId>(initial.design);
@@ -214,6 +214,8 @@ export function EventBroadcastPanel(props: {
   const countReady = statuses.length === 0 || countState.key === audienceKey;
   const recipientCount: number | null = statuses.length === 0 ? 0 : countReady ? countState.count : null;
   const countError = countReady ? countState.error : null;
+  // Of those, guests who unsubscribed from this event's emails: the worker skips them (docs/EMAIL_PREFERENCES.md).
+  const unsubscribedCount = statuses.length === 0 || !countReady ? 0 : countState.unsubscribed;
 
   const previewKey = `${design}\u0000${subject}\u0000${body}`;
   const previewReady = preview.key === previewKey;
@@ -233,8 +235,8 @@ export function EventBroadcastPanel(props: {
       const result = await countBroadcastRecipients({ organisationSlug, eventId, statuses, attendance });
       if (cancelled) return;
       setCountState(result.ok
-        ? { key: audienceKey, count: result.data?.count ?? 0, error: null }
-        : { key: audienceKey, count: 0, error: result.error });
+        ? { key: audienceKey, count: result.data?.count ?? 0, unsubscribed: result.data?.unsubscribed ?? 0, error: null }
+        : { key: audienceKey, count: 0, unsubscribed: 0, error: result.error });
     }, 350);
     return () => {
       cancelled = true;
@@ -683,6 +685,7 @@ export function EventBroadcastPanel(props: {
       <SendConfirmDialog
         open={confirmOpen}
         recipientCount={recipientCount ?? 0}
+        unsubscribedCount={unsubscribedCount}
         audienceText={audienceText}
         subject={(previewReady && preview.subject) || subject}
         onCancel={() => setConfirmOpen(false)}

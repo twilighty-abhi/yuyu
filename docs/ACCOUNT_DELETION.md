@@ -1,0 +1,197 @@
+# Account deletion and email change
+
+[Documentation index](README.md) · [Personal data registry](PERSONAL_DATA.md) · [Security](SECURITY.md) · [Roadmap 2027](ROADMAP_2027.md)
+
+Design contract for self-service account deletion and changing the account
+email (roadmap item 2.2, signed-in accounts). Deleting the details of guests
+who never had an account (`/my-data`) is a separate pull request.
+
+Code: `lib/core/accountDeletion.ts`, `lib/core/accountEmail.ts`,
+`lib/accountLifecycleMail.ts` (outbox kinds), `lib/email/accountLifecycle.ts`
+(wording), `app/actions/account-deletion.ts`, `app/actions/account-email.ts`.
+
+## Asking for deletion
+
+**Account → Security → Delete account** (`/account/security/delete`).
+
+1. **Sign in again.** The action needs a sign-in within the last 10 minutes
+   (`hasRecentAuthentication`, password or Google); otherwise it answers
+   `reauthRequired` and the page links to `/login?callbackUrl=…`. With
+   two-step verification on, an authenticator or recovery code is also
+   required, counted with the account's other second-factor attempts
+   (`lib/mfaLockout.ts`, surface `delete_account`). A used recovery code is
+   removed and audited as `MFA_RECOVERY_CODE_USED`.
+2. **Blockers** (`checkAccountDeletion`), listed with links:
+   - **Sole owner of an organisation with other members.** Owners whose own
+     deletion is pending do not count. Yuyu has no ownership hand-over screen
+     yet, so the way out is removing the other members or deleting the
+     organisation from its settings. See [Decisions](DECISIONS.md).
+   - **Sole member of an organisation.** Not a blocker: the page lists the
+     organisation, and the person types its exact name to delete it with the
+     account. It is deleted **straight away**, audited as
+     `ORGANISATION_DELETED` (`context: account_deletion`), and is not restored
+     by Keep my account.
+   - **An open judging review**: a review the person started and has not
+     submitted, on an event whose judging is open, while they can still judge
+     there (a member of the organisation or a co-organiser of the event).
+     Submitting it, or an organiser removing them as a judge, clears it.
+3. **Confirmation.** One transaction locks the `User` row, then every
+   organisation the person owns (id order), re-checks the blockers under those
+   locks, deletes confirmed organisations, sets `deleteRequestedAt` and
+   `deleteScheduledAt` (now + 7 days), increments `sessionVersion`, deletes web
+   sessions, revokes app sessions, ends the personal calendar feed link
+   (`revokeUserBoundCredentials`, shared with Sign out everywhere and email
+   change), clears a pending email change, stores the
+   Keep my account link digest, queues the `account-deletion-scheduled` email
+   and audits `ACCOUNT_DELETION_REQUESTED` (source, organisations deleted,
+   deletion time). Two co-owners asking at once serialise on the organisation
+   lock, so the second sees the first as leaving and is refused.
+
+Sign-in stops at once and stays stopped while a deletion is pending:
+password sign-in answers `account_deletion_pending` only after a correct
+password and second factor (the mobile app gets `INVALID_REQUEST` with the
+same explanation); Google sign-in redirects to
+`/login?error=account_deletion_pending`; the JWT callback and
+`issueMobileSession` refuse a pending account whatever the path. Push devices,
+followers and agenda items do not exist yet; when they ship they register in
+the personal data registry and go with the account.
+
+While pending, nothing else changes: registrations, tickets, memberships and
+organisations stay as they are. Leaving an organisation does not count a
+pending co-owner as an owner either.
+
+## Keep my account
+
+The email links to `/keep-account?token=…`. The token is 32 random bytes as
+hex, stored only as its SHA-256 digest in `VerificationToken`
+(`keep-account:<userId>`) with `expires` equal to the deletion time; it is
+never logged, audited or put in an error. Opening the page changes nothing (a
+mail scanner following the link cannot cancel anything); the **Keep my
+account** button runs `keepAccount`, which consumes the link once, clears the
+deletion fields under the `User` row lock and audits `ACCOUNT_DELETION_CANCELLED`
+(`source: link`). The person then signs in as usual. The page is `no-store`,
+`noindex` and `no-referrer`, and the action is rate limited per client address
+and per link.
+
+The queued email is re-checked at delivery: it goes only while that same
+deletion is still pending, to the account's own address.
+
+## Deletion (scheduler)
+
+Each outbox scheduler pass (`runOutboxScheduler`, every minute) calls
+`processDueAccountDeletions`, which takes up to 5 accounts whose
+`deleteScheduledAt` has passed (indexed) and runs `deleteAccountNow` for each.
+Before each attempt it records `deleteAttemptedAt` (which also stops two
+replicas working on one account in the same pass). An account that fails, or
+has to wait because an organisation would be left without an owner, is tried
+again only 30 minutes later (`ACCOUNT_DELETION_RETRY_MS`), after accounts not
+yet tried, so a few stuck accounts never hold up the others or re-run their
+long transaction every minute. It never throws; a failure is reported as an
+operational alert. Keep my account stops working at the deletion time, so it never
+races a running deletion; super-admin cancellation is refused from then on too.
+
+`deleteAccountNow`:
+
+1. **Owner check.** If the person is now the sole owner of an organisation
+   with other members (it cannot happen through the app), the deletion waits,
+   an alert is raised and Super admin → Deletions shows it as waiting.
+2. **Upcoming registrations** (event or series date not ended, not checked
+   in, not declined) are cancelled one by one through
+   `cancelRsvpForUser` (`lib/core/rsvpCancel.ts`), so the waitlist, team
+   handover, family and event-group rules apply; children registered with a
+   parent go with the parent; an event-group main entry is retried after its
+   activities. This covers the account's own registrations, the registrations
+   of event-group bookings it made, and (when the account email is verified)
+   registrations made with the same address while signed out.
+3. **Crew places** on upcoming events are removed through `removeCrewMember`,
+   audited `CREW_MEMBER_REMOVED` (`reason: account_deleted`), and each owner
+   and admin of the organisation gets a `crew-removed-notice` email naming the
+   event and the crew role, never the person.
+4. **One transaction**, under the `User` row lock (re-checked: still pending
+   and due), then the event groups, events and series dates involved, in that
+   order and id order: everything left (past registrations, ones that could
+   not be cancelled) is anonymised with `anonymiseRegistrations`, the
+   account's bookings with `anonymiseBookings`, the rows no foreign key
+   reaches are deleted with `deleteForUser`, `ACCOUNT_DELETED` is audited
+   (counts only, no actor), and the `User` row is deleted. Its cascades and
+   set-nulls remove memberships, sessions, accounts, MFA, saved views,
+   drafts, co-organiser grants, judge assignments, scores and reviews, and
+   clear the person from audit and check-in records ("Removed account").
+5. The profile photo is released at once (otherwise the hourly sweep does it).
+
+Email preferences (opt-outs keyed by an HMAC of the address) stay, so the
+person does not start getting those emails again. Event counts, analytics and
+status history stay correct because anonymised registrations keep their rows.
+
+Judge scores and reviews are still deleted with the account, as before this
+change: results count only reviews by someone who can still judge the event,
+so a deleted judge's scores stop counting once the account is deleted. The
+roadmap plans to keep them as "Removed account"; that is an open follow-up
+needing the owner's sign-off ([Roadmap 2027](ROADMAP_2027.md), 2.2;
+[Decisions](DECISIONS.md)).
+
+## Super admin
+
+- **Super admin → Deletions** (`/super-admin/deletions`) lists pending
+  deletions soonest first (name, email, asked, deletion time, state) with
+  **Cancel deletion** while the grace period runs.
+- **Super admin → Users → a person → Account deletion → Start deletion**
+  starts one on a support request: the same blockers apply, an organisation
+  the person is the only member of is never deleted by support (refused), the
+  person is signed out and gets the same email with a Keep my account link
+  (worded as started by support), and it is audited with the super admin as
+  actor (`source: support`). A super admin cannot start one for their own
+  account here.
+
+Both need the fresh super-admin step-up and are rate limited per admin.
+
+## Changing your email
+
+**Account → Profile → Email → Change email address.**
+
+1. Needs a sign-in within the last 10 minutes. The new address (trimmed,
+   lower case) becomes `User.pendingEmail`; a one-hour link
+   (`email-change:<userId>`, 256-bit, SHA-256 digest only) goes to it as
+   `email-change-verification`, audited `ACCOUNT_EMAIL_CHANGE_REQUESTED`
+   (no addresses). If another account already uses the address, the answer is
+   the same and nothing is sent, so the form never reveals who has an account.
+   The current address stays the sign-in address until the link is used.
+2. `/confirm-email?token=…` shows a button (opening the page changes
+   nothing). Confirming, under the `User` row lock, swaps the address, marks it
+   verified, increments `sessionVersion` (every issued session carries the old
+   address), deletes web sessions, revokes app sessions, ends the personal
+   calendar feed link (`revokeUserBoundCredentials`), retires reset, MFA
+   setup and verification links, queues `email-changed-notice` to the old
+   address with the new one masked (`p•••@example.org`), and audits
+   `ACCOUNT_EMAIL_CHANGED`. A link is single use; an address taken meanwhile
+   is refused.
+3. **Cancel change** clears the pending address and its link; a queued link
+   email for a cancelled or replaced change is dropped at delivery.
+
+## Email kinds
+
+All `essential` (`lib/email/categories.ts`) and in
+`OUTBOX_KINDS_ADDED_AFTER_1_1`:
+
+| Kind | To | Notes |
+| --- | --- | --- |
+| `account-deletion-scheduled` | the account | Keep my account link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery |
+| `email-change-verification` | the new address | One-hour link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery |
+| `email-changed-notice` | the old address | No link |
+| `crew-removed-notice` | organisation owners and admins | Event and role only; sent only while the recipient is still an owner or admin |
+
+## Tests
+
+- `tests/integration/account-deletion.db.test.ts`: blockers, typed-name
+  organisation deletion, two co-owners racing, MFA and recovery codes,
+  sign-in refused while pending, keep link digest/single use/expiry, support
+  start and cancel, the scheduled deletion (cancel with waitlist promotion,
+  crew removal and notice, anonymised past and signed-out registrations,
+  nobody else touched, audit actor cleared, opt-outs kept), and the
+  owner-safety wait.
+- `tests/integration/account-email-change.db.test.ts`: link digest, same
+  answer for a taken address, confirm once, sign-out everywhere, masked
+  notice, race for the address, dropped email for a cancelled change.
+- `tests/unit/account-lifecycle-mail.test.ts`: wording, escaping, masking,
+  payload checks and categories.
+- `tests/e2e/account-deletion.spec.ts`: the browser flows.

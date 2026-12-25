@@ -6,6 +6,7 @@ import { AccountPasswordForm } from "@/components/account/AccountPasswordForm";
 import { SignInMethodsCard } from "@/components/security/SignInMethodsCard";
 import { SecurityActivityCard } from "@/components/security/SecurityActivityCard";
 import { SignOutEverywhereCard } from "@/components/security/SignOutEverywhereCard";
+import { DeleteAccountCard } from "@/components/account/DeleteAccountCard";
 import { SECURITY_ACTIVITY_ACTIONS, SECURITY_ACTIVITY_LIMIT, securityActivityLabel } from "@/lib/accountSecurity";
 
 export const metadata: Metadata = { title: "Account security" };
@@ -38,6 +39,7 @@ export default async function AccountSecurityPage() {
         items={activity.map((event) => ({ id: event.id, label: securityActivityLabel(event.action), at: event.createdAt.toISOString() }))}
       />
       <SignOutEverywhereCard />
+      <DeleteAccountCard />
     </div>
   );
 }

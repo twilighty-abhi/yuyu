@@ -13,13 +13,16 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { retireCollaboratorInvites } from "@/lib/memberInviteCleanup";
+import { avoidsReservedEventGrants } from "@/lib/permissionCatalogue";
 import type { ActionResult } from "./org";
 
 const permissions = z
   .array(z.nativeEnum(EventPermission))
   .min(1)
   .max(Object.keys(EventPermission).length)
-  .refine((values) => new Set(values).size === values.length, "Each permission can be granted once.");
+  .refine((values) => new Set(values).size === values.length, "Each permission can be granted once.")
+  // Reserved grants (REVIEW_PROPOSALS until proposal review ships) are never assignable.
+  .refine(avoidsReservedEventGrants, "That permission is not available yet.");
 const targetFields = z.object({ organisationSlug: z.string().min(1), eventId: z.string().min(1).optional(), eventSeriesId: z.string().min(1).optional() });
 const target = targetFields.refine((v) => Boolean(v.eventId) !== Boolean(v.eventSeriesId));
 /** Judging is one-off-event only (docs/HACKATHON.md): a series grant can never carry JUDGE. */

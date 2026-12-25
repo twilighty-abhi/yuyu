@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   collaborators: vi.fn(),
   passBookings: vi.fn(),
   emailPreferences: vi.fn(),
+  speakerProposals: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -26,6 +27,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   eventCollaborator: { findMany: mocks.collaborators },
   passBooking: { findMany: mocks.passBookings },
   emailPreference: { findMany: mocks.emailPreferences },
+  speakerProposal: { findMany: mocks.speakerProposals },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";
@@ -259,6 +261,7 @@ describe("account data export route", () => {
     mocks.collaborators.mockResolvedValue([]);
     mocks.passBookings.mockResolvedValue([]);
     mocks.emailPreferences.mockResolvedValue([]);
+    mocks.speakerProposals.mockResolvedValue([]);
   });
 
   it("requires a signed-in user and reads nothing otherwise", async () => {
@@ -283,6 +286,8 @@ describe("account data export route", () => {
     mocks.user.mockResolvedValue({ name: "Ada", email: "Ada@Example.test", emailVerified: new Date("2030-01-01T00:00:00Z"), createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
     expect((await GET()).status).toBe(200);
     expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { contactEmail: "ada@example.test" }] });
+    // Call-for-speakers proposals sent to the verified address are the person's too.
+    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { submitterEmail: "ada@example.test" }] });
   });
 
   it("queries only the session user's rows and returns an audited, private attachment", async () => {
@@ -303,6 +308,10 @@ describe("account data export route", () => {
     // Pass secrets are never selected.
     const bookingSelect = JSON.stringify(mocks.passBookings.mock.calls[0][0].select);
     for (const key of ["manageTokenHash", "scanCode", "viewToken"]) expect(bookingSelect).not.toContain(key);
+    // An unverified address may be someone else's: proposals by account only, never the link digest or reviews.
+    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    const proposalSelect = JSON.stringify(mocks.speakerProposals.mock.calls[0][0].select);
+    for (const key of ["manageTokenHash", "reviews"]) expect(proposalSelect).not.toContain(key);
 
     // Explicit selects never request secret columns.
     expect(mocks.user.mock.calls[0][0].select).not.toHaveProperty("passwordHash");

@@ -160,6 +160,37 @@ export async function loadEmailPreferences(client: PersonalDataClient, { user }:
 }
 
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
+/**
+ * Call-for-speakers proposals (docs/SPEAKER_CALL.md) sent while signed in,
+ * or to the account's verified email (an unverified address may be someone
+ * else's). Never the manage token digest, and never reviews.
+ */
+export async function loadSpeakerProposals(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["speakerProposals"]>> {
+  // Proposal emails are stored lower-cased (lib/speakerCall.ts).
+  const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  return client.speakerProposal.findMany({
+    where: verified ? { OR: [{ userId }, { submitterEmail: verified }] } : { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: {
+      title: true,
+      abstract: true,
+      details: true,
+      level: true,
+      status: true,
+      submitterName: true,
+      submitterEmail: true,
+      submittedAt: true,
+      withdrawnAt: true,
+      createdAt: true,
+      format: { select: { name: true } },
+      call: { select: { event: { select: { title: true, organisation: { select: { name: true } } } } } },
+      speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true }, take: 10 },
+      answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
+    },
+  });
+}
+
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
   signInProviders: true,
@@ -169,4 +200,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   passBookings: true,
   collaborations: true,
   emailPreferences: true,
+  speakerProposals: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

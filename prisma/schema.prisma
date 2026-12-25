@@ -2378,6 +2378,10 @@ model InstanceSetting {
   /// updates): the PassKit web service, APNs pushes and Google object patches.
   /// Off until a super admin turns it on.
   walletLiveUpdatesEnabled    Boolean   @default(false)
+  /// Google Sheets sync (docs/INTEGRATIONS.md, "Google Sheets"): lets
+  /// organisation admins connect Google accounts through the instance Google
+  /// client with the drive.file scope. Off until a super admin turns it on.
+  googleSheetsSyncEnabled     Boolean   @default(false)
   /// Daily bounce and complaint rates that raise an operational alert
   /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
   /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.

@@ -138,6 +138,8 @@ describe("organisation slug changes", () => {
       .map((file) => `${dir}/${file.split("\\").join("/")}`)
       .filter((file) => /\.tsx?$/.test(file))
       .filter((file) => /organisation\.(?:create|createMany|update|updateMany|upsert)\(/.test(readFileSync(join(root, file), "utf8"))));
-    expect(writers).toEqual(["app/actions/org.ts"]);
+    // lib/core/retention.ts writes only the retention policy columns (docs/RETENTION.md), never a slug.
+    expect(writers).toEqual(["app/actions/org.ts", "lib/core/retention.ts"]);
+    expect(readFileSync(join(root, "lib/core/retention.ts"), "utf8")).not.toMatch(/\bslug\b/i);
   });
 });

@@ -24,6 +24,7 @@ import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sen
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -391,6 +392,17 @@ export async function enqueueEmailVerification(
 /** Tells an account owner that second-factor code entry was paused (lib/mfaLockout.ts). No link or code. */
 export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { to: string; surface: MfaLockoutSurface }) {
   return client.outboxMessage.create({ data: { kind: "mfa-lockout-notice", payload: payload as Prisma.InputJsonValue } });
+}
+
+/**
+ * Tells an organisation owner that a retention policy will remove guests'
+ * personal details from some events in 14 days (lib/retention/job.ts). Event
+ * titles and dates only; delivery checks the person is still an owner.
+ */
+export async function enqueueRetentionNotice(client: OutboxClient, payload: RetentionNoticePayload) {
+  return client.outboxMessage.create({
+    data: { kind: RETENTION_NOTICE_OUTBOX_KIND, payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId },
+  });
 }
 
 function isBoundedString(value: unknown, max: number): value is string {
@@ -914,13 +926,21 @@ async function dueMessages(take: number) {
  * failed count the way requeueFailedOutboxMessages does.
  */
 export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
+/**
+ * Kinds added after the 1.1 release (roadmap 2027, docs/ROADMAP_2027.md
+ * rule 5): a 1.1 worker fails them permanently in the same way, and this
+ * release requeues them once like the list above. Add each new roadmap kind
+ * here, with its category in lib/email/categories.ts. Never list a kind
+ * that already existed in 1.1.
+ */
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
   await prisma.outboxMessage.updateMany({
     where: {
       status: OutboxStatus.FAILED,
-      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0] },
+      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0, ...OUTBOX_KINDS_ADDED_AFTER_1_1] },
       attempts: 1,
       lastError: "PermanentOutboxError",
       createdAt: { gte: new Date(Date.now() - OLDER_RELEASE_REQUEUE_WINDOW_MS) },
@@ -1401,6 +1421,26 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           organisationName: event.organisation.name,
           design: isBroadcastDesign(payload.design) ? payload.design : undefined,
           brand: broadcastBrandFor(event),
+          messageId: stableMessageId,
+        });
+      } else if (message.kind === RETENTION_NOTICE_OUTBOX_KIND) {
+        const payload = asRetentionNoticePayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        // Only to someone who is still an owner, at the address on their account.
+        const owner = await prisma.membership.findFirst({
+          where: { organisationId: payload.organisationId, userId: payload.userId, role: "OWNER" },
+          select: { user: { select: { email: true } }, organisation: { select: { name: true, slug: true } } },
+        });
+        if (!owner || owner.user.email?.toLowerCase() !== payload.to.toLowerCase()) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendRetentionNoticeEmail({
+          to: payload.to,
+          organisationName: owner.organisation.name,
+          organisationSlug: owner.organisation.slug,
+          items: payload.items,
+          more: payload.more,
           messageId: stableMessageId,
         });
       } else if (message.kind === "email-template-test") {

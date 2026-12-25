@@ -387,7 +387,8 @@ export default async function TicketPage({ params }: Props) {
   // that account signed in; withdrawing is always offered.
   let sponsorSection: ReactNode = null;
   const sponsorLeads = rsvp.eventId && rsvp.event && rsvp.status !== "REJECTED" ? await loadTicketSponsorLeads({ id: rsvp.id, eventId: rsvp.eventId }) : null;
-  if (sponsorLeads && rsvp.event) {
+  // A ticket that can never share (waitlisted, a child's) shows the section only to withdraw an earlier share.
+  if (sponsorLeads && rsvp.event && (ticketCanShare(rsvp) || sponsorLeads.leads.length > 0)) {
     const identity = holderIdentity(rsvp);
     const leadViewerId = rsvp.userId ? (session ?? (await auth()))?.user?.id ?? null : null;
     const blockedReason = !ticketCanShare(rsvp) || !identity.email

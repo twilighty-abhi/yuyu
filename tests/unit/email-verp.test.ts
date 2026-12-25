@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import nodemailer, { type SendMailOptions } from "nodemailer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isVerpOutboxId, outboxIdFromMessageId, outboxIdFromVerpAddress, parseBounceAddress, verpAddress } from "@/lib/email/verp";
-import { verpEnvelopePlugin } from "@/lib/email/transporter";
+import { addVerpSenderFallback, clearVerpSenderRefusal, isEnvelopeSenderRefusal, isVerpSenderRefused, VERP_SENDER_REFUSED_MS, verpEnvelopePlugin } from "@/lib/email/transporter";
+
+const alerts = vi.hoisted(() => ({ report: vi.fn() }));
+vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: alerts.report }));
 
 /*
  * VERP envelope senders for the bounce mailbox (docs/EMAIL_BOUNCES.md,
@@ -113,5 +116,82 @@ describe("the envelope plugin", () => {
   it("leaves other mail, such as the super-admin test email, with the plain envelope sender", async () => {
     expect((await send({})).envelope).toEqual({ from: "events@example.org", to: ["guest@example.net"] });
     expect((await send({ messageId: "<other@example.org>" })).envelope).toEqual({ from: "events@example.org", to: ["guest@example.net"] });
+  });
+});
+
+describe("a mail server that refuses the VERP envelope sender", () => {
+  const base = parseBounceAddress("bounces@mail.example.org")!;
+  const refusal = () => Object.assign(new Error("Mail command failed: 553 5.7.1 Sender address rejected"), { code: "EENVELOPE", command: "MAIL FROM", responseCode: 553 });
+
+  beforeEach(() => {
+    clearVerpSenderRefusal();
+    alerts.report.mockClear();
+  });
+  afterEach(() => {
+    clearVerpSenderRefusal();
+    vi.useRealTimers();
+  });
+
+  /** A transport whose server refuses some envelope senders at MAIL FROM, recording every attempt. */
+  function fakeServer(refuses: (from: string) => boolean) {
+    const attempts: string[] = [];
+    const transport = nodemailer.createTransport({
+      name: "fake",
+      version: "1",
+      send(mail: { message: { getEnvelope(): { from: string; to: string[] } } }, callback: (error: Error | null, info?: unknown) => void) {
+        const envelope = mail.message.getEnvelope();
+        attempts.push(envelope.from);
+        if (refuses(envelope.from)) callback(refusal());
+        else callback(null, { envelope, accepted: envelope.to, rejected: [] });
+      },
+    } as unknown as Parameters<typeof nodemailer.createTransport>[0]);
+    transport.use("compile", verpEnvelopePlugin(base));
+    addVerpSenderFallback(transport, base);
+    const send = (message: SendMailOptions = {}) => transport.sendMail({ from: "Example Events <events@example.org>", to: "guest@example.net", subject: "Hi", text: "Hello", messageId: `<yuyu-${OUTBOX_ID}@outbox.invalid>`, ...message });
+    return { attempts, send };
+  }
+
+  it("recognises a MAIL FROM refusal and nothing else", () => {
+    expect(isEnvelopeSenderRefusal(refusal())).toBe(true);
+    expect(isEnvelopeSenderRefusal(Object.assign(new Error("x"), { code: "EENVELOPE", command: "RCPT TO" }))).toBe(false);
+    expect(isEnvelopeSenderRefusal(Object.assign(new Error("x"), { code: "EMESSAGE", command: "MAIL FROM" }))).toBe(false);
+    expect(isEnvelopeSenderRefusal(null)).toBe(false);
+  });
+
+  it("sends the message again with the plain sender, alerts once and keeps the plain sender for a while", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const server = fakeServer((from) => from.includes("+"));
+    await expect(server.send()).resolves.toMatchObject({ envelope: { from: "events@example.org" } });
+    expect(server.attempts).toEqual([verpAddress(base, OUTBOX_ID), "events@example.org"]);
+    expect(isVerpSenderRefused(base)).toBe(true);
+    expect(alerts.report).toHaveBeenCalledTimes(1);
+    expect(alerts.report).toHaveBeenCalledWith(expect.objectContaining({ level: "warning", source: "email", context: { responseCode: 553 } }));
+    expect(JSON.stringify(alerts.report.mock.calls)).not.toContain("@");
+
+    // The next message goes straight out with the plain sender: one attempt, no alert.
+    await server.send({ messageId: "<yuyu-cm5x8k2p90000abcdqrstuvwy@outbox.invalid>" });
+    expect(server.attempts.slice(2)).toEqual(["events@example.org"]);
+    expect(alerts.report).toHaveBeenCalledTimes(1);
+
+    // After the back-off, VERP is tried again.
+    vi.setSystemTime(Date.now() + VERP_SENDER_REFUSED_MS + 1);
+    expect(isVerpSenderRefused(base)).toBe(false);
+    await server.send();
+    expect(server.attempts.slice(3)).toEqual([verpAddress(base, OUTBOX_ID), "events@example.org"]);
+  });
+
+  it("fails as usual when the plain sender is refused too, without marking VERP as refused", async () => {
+    const server = fakeServer(() => true);
+    await expect(server.send()).rejects.toMatchObject({ code: "EENVELOPE", command: "MAIL FROM" });
+    expect(server.attempts).toHaveLength(2);
+    expect(isVerpSenderRefused(base)).toBe(false);
+    expect(alerts.report).not.toHaveBeenCalled();
+  });
+
+  it("never retries mail that did not use the VERP sender, or a refusal of something else", async () => {
+    const plainRefused = fakeServer(() => true);
+    await expect(plainRefused.send({ messageId: "<other@example.org>" })).rejects.toMatchObject({ code: "EENVELOPE" });
+    expect(plainRefused.attempts).toEqual(["events@example.org"]);
+    expect(isVerpSenderRefused(base)).toBe(false);
   });
 });

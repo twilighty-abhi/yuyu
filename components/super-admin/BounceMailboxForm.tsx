@@ -6,6 +6,7 @@ import { CheckboxField } from "@/components/ui/choice";
 import { Callout, Card, SettingsRow } from "@/components/ui/display";
 import { Field, Input, PasswordInput } from "@/components/ui/field";
 import { checkBounceMailboxNow, saveBounceMailboxSettings } from "@/app/actions/email-bounce-mailbox";
+import { sendInstanceTestEmail } from "@/app/actions/instance-settings";
 
 /*
  * Super admin → Email → Bounce mailbox (docs/EMAIL_BOUNCES.md, source 2).
@@ -43,6 +44,7 @@ export function BounceMailboxForm({ initial }: { initial: BounceMailboxFormValue
   const [status, setStatus] = useState<Status>(null);
   const [pending, startTransition] = useTransition();
   const [checking, startCheck] = useTransition();
+  const [testing, startTest] = useTransition();
   const set = <K extends keyof BounceMailboxFormValues>(key: K, value: BounceMailboxFormValues[K]) => setValues((current) => ({ ...current, [key]: value }));
 
   const keepsPassword = values.hasPassword && destination(values) === savedDestination;
@@ -83,6 +85,16 @@ export function BounceMailboxForm({ initial }: { initial: BounceMailboxFormValue
       const read = result.data?.read ?? 0;
       const recorded = result.data?.recorded ?? 0;
       setStatus({ tone: "success", text: `Connected. Read ${read} new message${read === 1 ? "" : "s"}; recorded ${recorded} bounce${recorded === 1 ? "" : "s"} or complaint${recorded === 1 ? "" : "s"}.` });
+    });
+  }
+
+  function sendTest() {
+    startTest(async () => {
+      setStatus(null);
+      const result = await sendInstanceTestEmail();
+      setStatus(result.ok
+        ? { tone: "success", text: result.data?.bounceEnvelope ? "Test email sent to your super-admin address. The mail server accepted the bounce mailbox's envelope sender." : "Test email sent to your super-admin address. Turn the bounce mailbox on and save to test its envelope sender." }
+        : { tone: "danger", text: result.error ?? "The test email could not be sent." });
     });
   }
 
@@ -132,9 +144,10 @@ export function BounceMailboxForm({ initial }: { initial: BounceMailboxFormValue
       </Card>
       <div className="flex flex-wrap gap-3">
         <Button type="submit" variant="primary" loading={pending}>Save bounce mailbox</Button>
+        <Button type="button" onClick={sendTest} loading={testing} disabled={pending}>Send test email</Button>
         <Button type="button" onClick={check} loading={checking} disabled={pending}>Check now</Button>
       </div>
-      <p className="text-caption text-ink-muted">Check now reads the saved mailbox straight away. Save changes first.</p>
+      <p className="text-caption text-ink-muted">Send test email sends to your super-admin address with the bounce mailbox&apos;s envelope sender, so you see straight away whether your mail server accepts it. Check now reads the saved mailbox straight away. Save changes first.</p>
     </form>
   );
 }

@@ -52,14 +52,17 @@ Many mail services, including Gmail and most hosted relays, accept every message
 
 <Steps>
 
-1. Pick a **bounce address** on a domain your mail server is allowed to send for (its SPF record covers the server), for example `bounces@mail.example.org`. Its mailbox must accept plus-addressing (`bounces+anything@…` arrives in the same mailbox) or be a catch-all. Keep it to 24 characters before the @, without a `+`.
+1. Pick a **bounce address** on a domain your mail server is allowed to send for (its SPF record covers the server), for example `bounces@mail.example.org`. Use your sender address's domain or a subdomain of it (`mail.example.org` when you send as `events@example.org`): otherwise DMARC can only pass through DKIM, not SPF. Its mailbox must accept plus-addressing (`bounces+anything@…` arrives in the same mailbox) or be a catch-all. Keep it to 24 characters before the @, without a `+`.
 2. On **Email**, under **Bounce mailbox**, enter the address and the mailbox's IMAP host, port (empty for 993 with **Use implicit TLS**, or 143), username, password and folder (empty for INBOX).
 3. Tick **Read bounces from this mailbox** and choose **Save bounce mailbox**.
-4. Choose **Check now**. It reads the mailbox straight away and says how many new messages it found and how many bounces or complaints it recorded, or what went wrong (wrong password, can't connect, no such folder).
+4. Choose **Send test email**. It goes to your super-admin address with the bounce mailbox's return address, so you find out straight away if your mail server refuses it. Many authenticated services only let an account send as its own addresses: if the test says the server refused the envelope sender, let the account send as the bounce address (and its plus-addresses), pick another bounce address, or turn the mailbox off.
+5. Choose **Check now**. It reads the mailbox straight away and says how many new messages it found and how many bounces or complaints it recorded, or what went wrong (wrong password, can't connect, no such folder).
 
 </Steps>
 
-While it's on, every email goes out with its own return address, such as `bounces+<message id>.<code>@mail.example.org`, which only Yuyu can make. People still see your usual sender address. When a report comes back to it, Yuyu knows exactly which email and which guest it's about, and records a hard bounce, a soft bounce or a complaint by the rules above. A bounce only counts when it's about the address Yuyu sent to, not an address it was forwarded to.
+While it's on, every email goes out with its own return address, such as `bounces+<message id>.<code>@mail.example.org`, which only Yuyu can make. People still see your usual sender address. When a report comes back to it, Yuyu knows exactly which email and which guest it's about, and records a hard bounce, a soft bounce or a complaint by the rules above. A bounce only counts when it's about the address Yuyu sent to, not an address it was forwarded to or that an alias expanded to.
+
+If your mail server starts refusing the return address anyway, email doesn't stop: Yuyu sends each refused email again straight away with your usual return address, keeps doing so for an hour, and sends one alert. Bounces of those emails can't be matched. After the hour it tries the bounce mailbox's return address again, so once you've fixed the cause, **Send test email** to confirm it.
 
 Yuyu reads the mailbox about once a minute, without marking anything as read. It starts with the newest message, so older mail is never looked at, and it skips anything that isn't a report about one of its own emails. Reports it recorded are deleted from the mailbox unless you untick **Delete reports once recorded**. Reports are never stored in Yuyu or shown to anyone. The password can't be read back: leave it blank to keep it, and enter it again if you change the host, port, TLS setting or username.
 

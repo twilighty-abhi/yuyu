@@ -38,10 +38,14 @@ Choices made while building it, where the roadmap or the code left them open:
   24 characters before the @ to stay within the 64-character local-part limit.
   The plus delimiter is fixed (`+`); a catch-all mailbox also works.
 - **A bounce counts only when its failed recipient is the message's
-  recipient.** The DSN's Final-Recipient or Original-Recipient must have the
-  same email key as the send record. A failure further down a forwarding chain
-  or alias is about another mailbox and must not silence the address Yuyu
-  sent to. A report without either field is ignored. Complaints are not
+  recipient.** Each failed recipient group of the DSN is about its
+  Final-Recipient (its Original-Recipient only when the group has no
+  Final-Recipient at all), and only groups whose address has the send
+  record's email key count; the verdict is the hardest of those groups alone.
+  In an alias or forwarding expansion the Final-Recipient is the mailbox that
+  failed and the Original-Recipient the address Yuyu sent to, so that failure
+  is about another mailbox and must not silence the address Yuyu sent to. A
+  group without either address is ignored. Complaints are not
   checked this way: feedback loops usually redact the recipient, and the mac
   already ties the report to the message.
 - **Only `Action: failed` with a mailbox code counts, by the SMTP rules**
@@ -71,6 +75,15 @@ Choices made while building it, where the roadmap or the code left them open:
   fixed category (`auth`, `tls`, `connection`, `mailbox`,
   `password_unreadable`, `other`), never the server's text, and raises one
   warning alert when a working mailbox starts failing, not one a minute.
+- **A refused VERP sender falls back to the plain sender instead of
+  stopping email.** Many authenticated relays refuse a MAIL FROM the account
+  may not send as, which would otherwise use up every outbox message's
+  attempts. A VERP send refused at MAIL FROM is sent again at once with the
+  plain sender; when that works, the process keeps the plain sender for an
+  hour and raises one warning alert. The super-admin's test email uses a VERP
+  sender (for a made-up id) while the mailbox is on, so the refusal shows up
+  there before outbox mail relies on it. The bounce domain should be the From
+  domain or a subdomain of it, so SPF aligns for DMARC.
 - **IMAP follows the SMTP transport rules**: verified TLS 1.2 or later in
   production (implicit TLS, or STARTTLS required), with the same two
   relaxations (`scripts/transport-relaxations.mjs`); the password is kept only

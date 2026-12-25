@@ -89,8 +89,11 @@ sender (SMTP `MAIL FROM`, which becomes `Return-Path`)
 built from the super-admin's bounce address `<local>@<domain>`
 (`lib/email/verp.ts`; a Nodemailer plugin in `lib/email/transporter.ts` sets
 it for messages whose Message-ID is the outbox's own). The From header and the
-recipient do not change; other mail, such as the super-admin's test email,
-keeps the plain sender.
+recipient do not change; other mail keeps the plain sender. The super-admin's
+**Send test email** (Super admin → Settings, and the same button in the
+bounce mailbox panel) uses a VERP sender too while the mailbox is on, built
+for a made-up id that names no outbox message, so a mail server that refuses
+VERP senders shows up there at once.
 
 - The **mac** is an HMAC-SHA256 of the outbox id under its own HKDF subkey of
   `MFA_ENCRYPTION_KEY` (`yuyu-bounce-verp-v1`), 64 bits in lower-case base32.
@@ -101,12 +104,26 @@ keeps the plain sender.
   `+`, the 25-character outbox id, `.` and 13 for the mac.
 - The bounce address needs a mailbox that accepts plus-addressing (or a
   catch-all) and, for deliverability, a domain whose SPF allows the mail
-  server. With a hosted relay such as Gmail SMTP, try the signed-in
+  server. Its domain should be the From address's domain or a subdomain of
+  it (`mail.example.org` for `events@example.org`): DMARC passes on SPF only
+  when the envelope sender's domain aligns with the From domain. With
+  another domain, DMARC then rests on DKIM alone. With a hosted relay such as Gmail SMTP, try the signed-in
   account's own address as the base, since providers usually accept that
   account's plus-addresses as the envelope sender, and confirm it: email an
   address that does not exist on a domain you control, then use **Check
   now**. A provider that rewrites the envelope sender returns no tag, so its
   reports are not matched (use its webhooks, part 3).
+- **A refused VERP sender never stops email.** Many authenticated relays
+  refuse a `MAIL FROM` the account may not send as. When the mail server
+  refuses the VERP sender of an outbox message (`EENVELOPE` at `MAIL FROM`),
+  the transport (`addVerpSenderFallback`) sends that message again at once
+  with the plain sender, so it keeps its attempts. If that works, the
+  process uses the plain sender for an hour (reports about those messages
+  are not matched) and one warning alert goes out; a successful test email
+  with the VERP sender lifts the hour early, but only in the process that
+  sent it (the outbox worker may be another one). If the plain
+  sender is refused too, the failure is not about VERP and the message fails
+  as usual.
 
 ### Send records
 
@@ -141,8 +158,9 @@ finishes on its own under its lease):
   of the folder's UIDVALIDITY: VERP tags only exist on mail sent while the
   mailbox is on, and the mailbox may also be someone's inbox.
 - A report that was recorded, or had been already, is deleted from the
-  mailbox when **Delete reports once recorded** is on (the default). Nothing
-  else in the mailbox is changed.
+  mailbox when **Delete reports once recorded** is on (the default), also
+  when a later message in the same poll fails (best effort), since the
+  position has moved past it. Nothing else in the mailbox is changed.
 - A failure is kept as a category (`auth`, `tls`, `connection`, `mailbox`,
   `password_unreadable`, `other`), never the server's reply. The first
   failure after a working poll raises one operational alert (`warning`,
@@ -156,8 +174,10 @@ parse the message with `postal-mime` under tight limits (16 levels, 64 parts,
 256 KiB of headers, one level of attached messages) and never throw:
 
 - **DSN** (`message/delivery-status` or `message/global-delivery-status`):
-  per recipient, the `Action`, the `Status` and the `Final-Recipient` and
-  `Original-Recipient` addresses. Only `Action: failed` counts, classified by
+  per recipient group, the `Action`, the `Status` and the `Final-Recipient`
+  and `Original-Recipient` addresses. `reportOutcome` keeps each failed group
+  with its own verdict and the mailbox it is about (see Recording). Only
+  `Action: failed` counts, classified by
   the SMTP rules above (`classifyEnhancedStatus`): hard for `5.1.1` and the
   rest of that list, soft for a full or unavailable mailbox. `delayed` is a
   warning (the server is still trying) and is ignored; so are policy codes.
@@ -177,9 +197,15 @@ parse the message with `postal-mime` under tight limits (16 levels, 64 parts,
 record and records with the source `BOUNCE_MAILBOX` through the same rules as
 the other sources:
 
-- **Bounce**: only when one of the report's failed recipients has the
-  record's email key. A failure further down a forwarding chain or an alias is
-  about another mailbox, and must not silence the address Yuyu sent to.
+- **Bounce**: only from the report's failed recipient groups that are about
+  the record's recipient: the group's `Final-Recipient` has the record's
+  email key (its `Original-Recipient` is used only when the group has no
+  `Final-Recipient` at all). In an alias or forwarding expansion the
+  `Final-Recipient` is the mailbox that failed and the `Original-Recipient`
+  the address Yuyu sent to, so that failure is about another mailbox and must
+  not silence the address Yuyu sent to (`recipient_mismatch`). The verdict
+  (hard or soft) is the hardest of the matching groups only
+  (`bounceVerdictFor`), never that of a group about another mailbox.
 - **Hard bounce**: claims `hardBouncedAt` with a conditional update and, in
   the same transaction, adds the `HARD_BOUNCE` suppression and the day's
   hard-bounce count, and on a broadcast moves one recipient from delivered to
@@ -350,7 +376,9 @@ message's organisation only. Essential kinds never ask.
   and recorded reports the last read found; the settings form (the password
   is write-only: a blank field keeps the saved one only while the host, port,
   TLS setting and username stay the same; an unreadable saved password is
-  flagged); **Save bounce mailbox** and **Check now**, which reads the saved
+  flagged); **Save bounce mailbox**, **Send test email** (the Settings test
+  email, with the VERP sender while the mailbox is on, so a refusal shows up
+  before outbox mail relies on it) and **Check now**, which reads the saved
   mailbox at once and reports the counts or the failure in fixed words.
 - The **Failed** tile says how many of the failed messages were hard bounces.
 

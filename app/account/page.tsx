@@ -12,7 +12,7 @@ export default async function AccountPage() {
   const session = await requireAuth();
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: session.user.id },
-    select: { name: true, email: true, image: true, profileImageUrl: true, emailVerified: true, passwordHash: true },
+    select: { name: true, email: true, image: true, profileImageUrl: true, emailVerified: true, passwordHash: true, pendingEmail: true },
   });
 
   return (
@@ -29,6 +29,7 @@ export default async function AccountPage() {
         verified={Boolean(user.emailVerified)}
         // Resending only applies to password accounts (see resendEmailVerification); only a boolean leaves the server.
         canResend={Boolean(user.passwordHash)}
+        pendingEmail={user.pendingEmail}
       />
       <AccountAppearanceCard />
     </div>

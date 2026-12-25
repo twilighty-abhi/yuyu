@@ -10,7 +10,7 @@ const SITE_PREFIXES = ["/about", "/features", "/discover", "/search", "/help", "
 /** Pages that render their own complete chrome (app shell, kiosk, embed, split sign-in, printable passes, venue display links). */
 const OWN_CHROME_PREFIXES = ["/dashboard", "/account", "/super-admin", "/embed/", "/login", "/pass/print/", "/display/"];
 /** Auth flows: minimal header with the logo only. */
-const AUTH_PREFIXES = ["/reset-password", "/verify-email", "/super-admin-mfa"];
+const AUTH_PREFIXES = ["/reset-password", "/verify-email", "/confirm-email", "/keep-account", "/super-admin-mfa"];
 
 /** "/x" matches "/x" and "/x/..."; "/x/" matches only "/x/..." (a section with sub-pages). */
 function matches(pathname: string, prefixes: string[]) {

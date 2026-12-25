@@ -141,6 +141,9 @@ test("a visitor stars in the browser, keeps the stars from their ticket, and see
   await expect(starred.getByRole("listitem")).toHaveCount(2);
   await expect(starred.getByText(/Clashes with/)).toHaveCount(0);
 
+  // The star buttons update at once; wait for the server to save the unstar before reloading.
+  const rsvpWhere = { rsvp: { is: { checkInToken: anonymousTicket } } };
+  await expect.poll(() => prisma.agendaItem.count({ where: rsvpWhere })).toBe(2);
   await page.reload();
   await expect(page.getByTestId("agenda-panel").getByRole("list", { name: "Starred sessions" }).getByRole("listitem")).toHaveCount(2);
   await expect(page.getByTestId("agenda-panel").getByText(/starred .* in this browser/)).toHaveCount(0);

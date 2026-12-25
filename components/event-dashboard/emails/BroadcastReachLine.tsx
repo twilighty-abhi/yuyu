@@ -13,6 +13,7 @@ export function BroadcastReachLine({ reach }: { reach: BroadcastReach | null | u
   return (
     <div className="mt-0.5 flex flex-col gap-0.5 text-[13px]" data-testid="broadcast-reach">
       <p className="font-semibold tabular-nums text-ink-secondary">{deliveryLine(reach)}</p>
+      {reach.bounced > 0 ? <p className="text-ink-muted">Bounced: the address does not exist or no longer takes mail. Those guests are marked “Email bouncing” in Guests; correct the address with Edit.</p> : null}
       {reach.failed > 0 ? <p className="text-ink-muted">Failed: the mail server refused the message after every retry.</p> : null}
       {reach.skipped > 0 ? <p className="text-ink-muted">Skipped: cancelled, left the audience or changed address before it went out.</p> : null}
       <p className="tabular-nums text-ink-muted">{visitsLine(reach)}</p>

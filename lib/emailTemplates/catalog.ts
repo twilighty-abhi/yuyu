@@ -27,6 +27,7 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "submission-link",
   "results-published",
   "feedback-certificate",
+  "proposal-received",
   "sponsor-portal-invite",
   "sponsor-share-kit",
   "sponsor-staff-pass",
@@ -56,9 +57,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew" | "Call for speakers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew", "Call for speakers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -325,6 +326,21 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     required: [],
     defaultSubject: "Submission received · {{event}}",
     variables: [event, { name: "projectTitle", label: "Project title", description: "The submitted project's title", type: "text", sample: "Bin Buddy" }, teamName, eventUrl],
+  },
+  {
+    id: "proposal-received",
+    label: "Proposal received",
+    group: "Call for speakers",
+    description: "Sent to the speaker when they send a proposal to the event's call for speakers.",
+    required: ["manageUrl"],
+    defaultSubject: "Proposal received · {{event}}",
+    variables: [
+      event,
+      { name: "proposalTitle", label: "Proposal title", description: "The title of the proposal", type: "text", sample: "Repairing everyday electronics" },
+      { name: "formatName", label: "Format", description: "The format the speaker chose (for example Talk); empty when the call has none", type: "text", sample: "Talk" },
+      { name: "manageUrl", label: "Proposal link", description: "Where the speaker edits or withdraws the proposal while the call is open: their private link, or the call page when they sent it signed in", type: "secretUrl", sample: `${SAMPLE_BASE}/proposal/sample` },
+      { name: "privateLink", label: "Private link", description: "On when the proposal link is private (the speaker sent it without signing in)", type: "flag", sample: true },
+    ],
   },
   {
     id: "submission-link",

@@ -30,6 +30,7 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `proposal-received` | `proposal-received` ([Call for speakers](SPEAKER_CALL.md#the-receipt)) | `manageUrl` (the private link, or the call page for a signed-in speaker; `privateLink` says which) |
 | `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
 | `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
 | `sponsor-staff-pass` | `rsvp-confirmation` for a sponsor staff pass ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)) | `ticketUrl` |

@@ -59,6 +59,121 @@ questions take the recommended option). The work relies on these choices:
   before migrations already on `feat/roadmap-2027` and fails
   `scripts/check-migration-order.mjs`; the migration is
   `20270206040000_sponsor_staff_passes` instead.
+## 2026-12-25: Call for speakers, part 1: owners run it, proposals are locked per call, `REVIEW_PROPOSALS` is reserved
+
+Roadmap item 4.4, first pull request (`feat/speaker-call`; [Call for
+speakers](SPEAKER_CALL.md)). It relies on no open question directly; the
+owner accepted the recommended options for the others (questions 1 to 10,
+recommended option accepted by the owner, 2026-12-25), and question 5
+(confirmed speakers get tickets outside capacity like crew) applies to part 3
+and the speaker portal, not here. Choices made where the plan left room or
+the code differed:
+
+- **The whole data model ships now.** All seven tables, including
+  `ProposalReview` and the `eventSpeakerId`/`eventSessionId` links, are in
+  this migration so the review and decision PRs need no schema change; the
+  unused columns are documented and empty.
+- **Owners and admins only.** "Owners and admins run the call" maps to
+  `events.manage` (custom roles holding it too); no co-organiser grant,
+  including `EDIT_DETAILS` and `PUBLISH_AND_SCHEDULE`, reaches it, because a
+  call collects people's personal data and emails them.
+- **`REVIEW_PROPOSALS` is added but reserved.** The enum value, its
+  catalogue mapping (`events.manage` covers it), its rollback note and its
+  `docs/PERMISSIONS.md` row are here, but nothing can assign it until the
+  review workspace exists: a reviewer-only collaborator would otherwise land
+  on a dashboard with nothing to do. It is isolated like `JUDGE` from day
+  one, so no organiser surface ever treats it as a grant.
+- **Signed in or by email, nothing in between.** A signed-in speaker's
+  proposal uses the account's email (a typed one is ignored) and is managed
+  on the call page; a proposal sent signed out gets the `/proposal/:token`
+  link, and only its digest is stored. A signed-in speaker also sees
+  proposals sent to their *verified* address, which is the way back for a
+  lost link without a new "send my link again" email kind.
+- **The per-person limit counts the account and the address** and every
+  status but a withdrawal, under the `SpeakerCall` row lock.
+- **Withdrawing outlives the call; editing doesn't.** Edits need the call to
+  be open; withdrawing a submitted proposal is allowed until a decision.
+- **Formats in use are archived, not deleted,** and an open call keeps at
+  least one; a call with proposals can't go back to a draft.
+- **Account deletion removes the person's own proposals, as the export
+  defines them:** those sent signed in, and those sent signed out to the
+  account's *verified* address. An unverified address matches nothing, so an
+  account holding an unverified copy of someone's address can't delete their
+  proposals; this keeps deletion, export and "Your proposals" on one proof.
+- **The receipt is essential mail** (`proposal-received`): the person just
+  submitted, as rule 6 allows; it is the only email in part 1. Co-speakers'
+  addresses are stored but never emailed yet.
+- **The call page is never indexed.** It follows the event page's visibility
+  but is `noindex`, since it is a working page for invited speakers rather
+  than event content.
+- **Migration name.** The build plan reserved `20270203020000` for this item,
+  but CI requires a new migration to sort after every migration already on
+  the base branch (`scripts/check-migration-order.mjs`), and
+  `20270204100000_custom_roles`, `20270204120000_calendar_feeds` and
+  `20270204120100_badge_print_runs` had landed first, so it is
+  `20270205020000_speaker_call`.
+
+Revisit when proposal review ships (make `REVIEW_PROPOSALS` assignable and
+add the reviewer workspace), if organisers ask for co-organisers to run
+calls (that would be a new grant, not a reuse of `EDIT_DETAILS`), or if a
+lost-link email turns out to be needed.
+
+## 2026-12-25: Bounces: enhanced status codes only, hard bounces never retried, rates per UTC day
+
+Roadmap item 1.3, part 1 ([Bounce handling](EMAIL_BOUNCES.md)). Decisions it
+relies on:
+
+- **All three bounce sources are built; production's choice is the owner's
+  configuration later** (open question 9, owner decision 2026-12-25). This
+  part builds the SMTP source and the shared recorder the other two call.
+- The remaining roadmap rules (hard bounce instance-wide with essential mail
+  still attempted, three soft bounces in seven days suppress for seven days,
+  complaints per organisation, a typed-in lookup, alerts at 0.3% complaints
+  or 5% bounces in a day) are taken as written (recommended options accepted
+  by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap left them open:
+
+- **Only the RFC 3463 enhanced status code decides**, in a reply to
+  `RCPT TO` or `DATA`. A bare `550` is also how servers refuse spam and
+  policy violations, and reading the reply's wording would be guesswork in
+  every language and server; a false hard bounce silently stops someone's
+  mail. A refusal without an enhanced code stays an ordinary failure. Hard:
+  `5.1.1`, `5.1.2`, `5.1.3`, `5.1.6`, `5.1.10`, `5.2.1`; soft: `4.2.1`,
+  `4.2.2`, `5.2.2` (mailbox full is temporary even when sent as 5xx).
+- **A hard bounce finishes the message at once** (it used to be retried up to
+  eight times over hours) and is kept failed with `Hard bounce (<code>)` only;
+  the super-admin retry leaves it alone, and it counts in the broadcast's new
+  `bouncedCount`, not `failedCount`. No per-message alert: a dead address is
+  the recipient's problem, and the daily rate alert is the operational signal.
+  Soft bounces are retried as before, also without per-message alerts.
+- **Suppressed recipients count as skipped** on a broadcast, like opt-outs:
+  nothing was sent to them.
+- **Rates are hard bounces / sent and complaints / sent per UTC day**, where
+  sent includes messages refused as a hard bounce (both reached a verdict).
+  Soft bounces are shown but not in the rate. An alert needs at least 100
+  emails in the day from that scope (the instance or one organisation), so a
+  handful of emails cannot raise one; it fires once per scope and day, at
+  level `error` so it reaches channels that leave out warnings. The two
+  thresholds are instance settings (defaults 5% and 0.3%); the minimum is
+  fixed.
+- **Sent counts are tallied per worker batch** and written once at its end,
+  never per message; a crash mid-batch loses a few counts (rates read
+  slightly high), never mail.
+- **The organiser's marker covers hard and active soft bounces only.**
+  Complaints are about one organisation and already work like an
+  unsubscribe (1.2 part 2 marks those); manual suppressions are an operator's
+  decision about a person, not a fact about the address. The marker is
+  instance-wide (a dead mailbox is dead for everyone) and says nothing else.
+- **A super-admin can also suppress an address by hand** (`MANUAL`), for a
+  person who asks the operator to stop all non-essential mail; removal of a
+  bounce suppression forgets the address's soft bounces so the count starts
+  over.
+- **Suppressions are in the personal export and survive account deletion**,
+  like opt-outs: they are about the mailbox, keyed by an HMAC.
+
+Revisit if a provider is found that sends mailbox-specific refusals without
+enhanced codes in volume, or if instances need per-organisation thresholds.
 
 ## 2026-12-25: The agent email template reference is generated where it lists code values and tested where it teaches
 

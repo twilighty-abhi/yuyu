@@ -126,7 +126,7 @@ export function bounceMailboxErrorCategory(error: unknown): BounceMailboxErrorCa
   if (!error || typeof error !== "object") return "other";
   const value = error as Record<string, unknown>;
   if (value.authenticationFailed === true) return "auth";
-  if (value.tlsFailed === true || (typeof value.code === "string" && /^(ERR_TLS|CERT_|UNABLE_TO_VERIFY|DEPTH_ZERO|SELF_SIGNED)/.test(value.code))) return "tls";
+  if (value.tlsFailed === true || (typeof value.code === "string" && /^(ERR_TLS|ERR_SSL|CERT_|UNABLE_TO_|DEPTH_ZERO|SELF_SIGNED|HOSTNAME_MISMATCH)/.test(value.code))) return "tls";
   if (value.mailboxMissing === true || value.serverResponseCode === "NONEXISTENT") return "mailbox";
   if (typeof value.code === "string" && ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN", "NoConnection", "ConnectionTimeout", "GreetingTimeout", "UpgradeTimeout", "ClosedAfterConnectTLS", "ClosedAfterConnectText", "EConnectionClosed"].includes(value.code)) return "connection";
   return "other";

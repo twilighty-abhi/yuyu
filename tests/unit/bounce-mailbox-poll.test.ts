@@ -122,6 +122,9 @@ describe("error categories", () => {
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { authenticationFailed: true }))).toBe("auth");
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { tlsFailed: true }))).toBe("tls");
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }))).toBe("tls");
+    // What Node reports for a TLS connection to a plain-text IMAP port.
+    expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" }))).toBe("tls");
+    expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { code: "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" }))).toBe("tls");
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { mailboxMissing: true }))).toBe("mailbox");
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { serverResponseCode: "NONEXISTENT" }))).toBe("mailbox");
     expect(bounceMailboxErrorCategory(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toBe("connection");

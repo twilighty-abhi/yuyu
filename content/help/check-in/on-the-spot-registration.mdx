@@ -1,0 +1,73 @@
+Some people turn up without registering. For an event outside an event group you can add them at the desk, or put up a QR code at the entrance so they register on their own phone, while there are places.
+
+It's off unless you turn it on. Team registration events can't take walk-ins. Events in an event group let people in by scanning their pass instead: see [Walk-ins at the door](/help/check-in/walk-ins).
+
+## Turning on walk-ins
+
+<Steps>
+
+1. Open the event and choose the **Check-in** tab.
+2. In **Check-in settings**, pick **Walk-in only** or **Registration and walk-in** under **Entry**.
+3. For **Registration and walk-in**, optionally enter **Places held for walk-ins** and select **Save places**.
+
+</Steps>
+
+| Entry | Online registration | At the door |
+| --- | --- | --- |
+| **Registration only** (default) | Yes | Only people who registered can check in. |
+| **Walk-in only** | No. The event page says "No online registration – register at the door when you arrive". | Add walk-in at the desk, and the door registration QR. |
+| **Registration and walk-in** | Yes, up to the capacity minus the places held for walk-ins | Add walk-in at the desk, and the door registration QR. |
+
+Walk-ins can use any free place up to the event's capacity, including the places held for them and places online registration left empty. With no capacity there is no limit.
+
+<Callout kind="permission">Only owners and admins of the organisation (and roles that manage every event) choose the entry, the places held for walk-ins, the door registration QR and what the door station may do, because these change who can register and how many places are free.</Callout>
+
+## Questions at the door
+
+Your registration form may have many questions; at the door you usually want one or two. Open **Event page → Registration form**, edit a question and tick **Ask at the door**. Only those questions are asked when someone is added at the desk or registers through the door QR; the others are skipped. **Ask at the door** shows only while the event takes walk-ins.
+
+## Add walk-in at the desk
+
+<Steps>
+
+1. On the check-in desk, select **Add walk-in** under **Walk-ins**.
+2. Enter their name. The email is optional: with one, they also get their ticket by email.
+3. Answer the questions marked **Ask at the door**, then select **Add and check in**.
+
+</Steps>
+
+The person is registered, confirmed and checked in at once, and their badge prints if badge printing is on.
+
+- **When the event is full**, the desk says so with the count, and nobody is added. Organisation owners and admins, and co-organisers who can manage registrations, can select **Add over capacity**; every override is recorded in the audit log. Door staff who can only check guests in can add walk-ins while there is room.
+- **An email that is already registered** isn't added twice: search for the person and check them in instead.
+- **Undo** on a walk-in added at the desk removes the registration again, so the place is free.
+
+Places are counted on the server at the moment each person is added, so several desks can add walk-ins at once without letting in more people than there are places. The Yuyu app has **Add walk-in** too.
+
+## The door registration QR
+
+<Steps>
+
+1. In **Check-in settings**, select **Create door registration QR**.
+2. Select **Download QR code (PNG)** and print it for the entrance. The link is shown only once, so download or copy it now.
+3. Optionally change **Opens (minutes before the start)**. It's 60 minutes unless you change it.
+
+</Steps>
+
+From that time until the event ends, guests who scan the QR register on their phone with their name, an optional email and the questions marked **Ask at the door**. This works even after online registration has closed, as long as there are places. They then see their ticket on screen: they show it at the desk and you scan it as usual. When the event is full, or before the link opens or after the event, the page says so and nobody is added.
+
+- **Replace link** makes a new QR code; the old one stops working at once. **Turn off** stops it. People who already registered keep their tickets.
+- Undoing the check-in of someone who registered through the QR keeps their registration.
+- The page doesn't register an email that is already registered for the event, or that belongs to a Yuyu account: it asks the person to leave the email out or to ask at the desk.
+
+## The door station
+
+Volunteers on the [door station](/help/check-in/door-station) see **Add walk-in** only when an owner or admin turns on **Door station can add walk-ins**. **Door station can add walk-ins when full** also lets them add people over capacity; leave it off to keep the limit firm.
+
+## Good to know
+
+- Walk-ins need a connection. When the desk is [offline](/help/check-in/offline), **Add walk-in** is unavailable. People who registered still check in offline as usual.
+- Children, teams and offline walk-ins aren't part of this: add each person separately.
+- Walk-ins appear in the guest list and exports like any other registration, marked **Walk-in** in **Guests · People**.
+- Registrations through the door QR share the public form's limit per network: about 100 a minute and 1,000 a day from one internet address. A very large event on one venue Wi-Fi can reach it; the page then says so. Guests can use mobile data, or you can add them at the desk.
+- To switch an event with walk-ins to team registration, set **Entry** back to **Registration only** first.

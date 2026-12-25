@@ -557,7 +557,8 @@ and its rollback note.
   `Event.stationCanAdmitWalkIns` and `Event.stationCanOverrideCapacity`
   (both default `false`), and `RSVP.isWalkIn` (default `false`), with the
   CHECK constraints `Event_walk_in_places_range`,
-  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass`. No existing row
+  `Event_walk_in_places_mode` and `RSVP_walk_in_needs_pass` (replaced by
+  `RSVP_walk_in_shape` in `20270204150000_standalone_walk_ins`). No existing row
   changes: every event stays registration only and nobody is added by a scan
   until an organiser picks another entry mode.
 - **Locks.** `ALTER TABLE` on `Event` and `RSVP` takes ACCESS EXCLUSIVE on
@@ -1103,6 +1104,52 @@ if they really are invalid. A cleared image simply disappears from its page.
   COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
+
+### `20270204150000_standalone_walk_ins`
+
+- **What it adds.** On-the-spot registration
+  ([Features](FEATURES.md#on-the-spot-registration)): the
+  `EventDoorRegistration` table (one row per event with a door registration
+  link: key SHA-256 digest with a 64-hex CHECK and a unique index, minutes
+  before the start it opens with a 0–1,440 CHECK, creation times;
+  `ON DELETE CASCADE` to `Event`), `RSVP.registeredAtDoor BOOLEAN NOT NULL
+  DEFAULT false`, and a relaxed walk-in rule: `RSVP_walk_in_needs_pass` (a
+  walk-in is always a pass registration) is dropped and replaced by
+  `RSVP_walk_in_shape` (a pass registration, or an event registration that is
+  not crew and not a child) plus `RSVP_door_registration_shape`
+  (`registeredAtDoor` only on a walk-in without a pass). Both new CHECKs are
+  added `NOT VALID` and deliberately not validated: every existing row
+  satisfies them already, and validating inside the migration's transaction
+  would scan `RSVP` under ACCESS EXCLUSIVE. It also resets the walk-in
+  settings (`entryMode`, `walkInPlaces`, both station switches) of events
+  outside a group that kept them after leaving one; until now they were
+  ignored there, and from this release they would apply. No enum values.
+- **Locks.** The `UPDATE` takes row locks on those few events only. `ADD
+  COLUMN` with a constant default and the CHECK changes take ACCESS
+  EXCLUSIVE on `RSVP` until the file commits, without a rewrite or a scan.
+  The foreign key takes SHARE ROW EXCLUSIVE on `Event` while it validates the
+  new, empty table. All of it is sub-second; run it outside doors-open hours
+  like every migration that touches `RSVP`.
+- **Mixed releases.** The previous release never reads the table or the
+  column and keeps refusing walk-in settings outside a group. Its
+  `effectiveEntryMode` ignores the entry mode of events outside a group, so
+  while both releases run an event with walk-ins on this release looks
+  registration only to the old one (online registration stays open there,
+  and its desks don't offer Add walk-in). Turn walk-ins on outside a group
+  only after every replica runs this release.
+- **Rollback.** An image-only rollback is safe as above. To remove the schema:
+  set walk-ins back to registration only on events outside a group first
+  (`UPDATE "Event" SET "entryMode" = 'REGISTRATION_ONLY', "walkInPlaces" = NULL,
+  "stationCanAdmitWalkIns" = false, "stationCanOverrideCapacity" = false WHERE
+  "eventGroupId" IS NULL;`), then `DROP TABLE "EventDoorRegistration"; ALTER
+  TABLE "RSVP" DROP CONSTRAINT "RSVP_door_registration_shape", DROP
+  CONSTRAINT "RSVP_walk_in_shape", DROP COLUMN "registeredAtDoor";`.
+  Restoring `RSVP_walk_in_needs_pass` (`CHECK (NOT "isWalkIn" OR "passId" IS
+  NOT NULL)`) fails while walk-ins outside a group exist: clear their
+  `isWalkIn` flag first (`UPDATE "RSVP" SET "isWalkIn" = false WHERE
+  "isWalkIn" AND "passId" IS NULL;`; they stay ordinary registrations).
+- **Check.** `npm run db:verify` reports the table, its CHECKs, the unique
+  index, the cascading foreign key, the column and both walk-in CHECKs.
 
 ### `20270204120000_calendar_feeds`
 

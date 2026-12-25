@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { AccountExportSource } from "@/lib/accountDataExport";
+import type { RetentionStage, RetentionTargetKind } from "@/lib/retention/policy";
 
 /**
  * Types for the personal data registry (lib/personalData/registry.ts,
@@ -94,7 +95,7 @@ export type AnonymiseRule =
 /**
  * A retention scope. `eventGroup` is the organiser's "Remove personal
  * details" after an event group ends (lib/core/groupPersonalData.ts).
- * Organisation retention policies (roadmap 2.3) add their own scope.
+ * Organisation retention policies (roadmap 2.3) use `policy` handlers below.
  */
 export type RetentionScope = { kind: "eventGroup"; groupId: string };
 
@@ -110,9 +111,28 @@ export type RetentionHandler = {
   run: (client: PersonalDataClient, scope: RetentionScope) => Promise<number>;
 };
 
+/**
+ * One step of an organisation retention policy (docs/RETENTION.md): remove
+ * one part (`stage`) of the guests' personal details of one event, event
+ * group or series date (`target`, by id). Removes at most `limit` rows and
+ * returns how many it changed, so the job can work in short transactions;
+ * idempotent, returning 0 once nothing is left. The caller holds the
+ * target's row lock, checks the policy, and audits.
+ */
+export type PolicyRetentionHandler = {
+  target: RetentionTargetKind;
+  stage: RetentionStage;
+  run: (client: PersonalDataClient, targetId: string, limit: number, now: Date) => Promise<number>;
+};
+
 export type RetentionRule =
   /** Removed by these scoped handlers. */
-  | { action: "remove"; eventGroup?: RetentionHandler; note: string }
+  | { action: "remove"; eventGroup?: RetentionHandler; policy?: readonly PolicyRetentionHandler[]; note: string }
+  /**
+   * Removed through its registration's or booking's `anonymise` rule when a
+   * retention policy anonymises the guests (the `guests` stage).
+   */
+  | { action: "anonymised"; note: string }
   /** Short-lived rows that an existing clean-up job deletes (lib/retention.ts and friends). */
   | { action: "expires"; note: string }
   /** Kept for as long as the parent (event, organisation, account) exists; the reason says why. */

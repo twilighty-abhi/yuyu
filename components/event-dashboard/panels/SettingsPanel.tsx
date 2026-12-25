@@ -6,6 +6,9 @@ import { EventManageMore } from "@/components/dashboard/EventManageMore";
 import { loadJudgingSettingsCard } from "@/lib/eventDashboard/judging";
 import { JudgingSettingsCard } from "./JudgingPanelSetup";
 import { NoPermission } from "./shared";
+import { EventRetentionCard } from "@/components/event-dashboard/EventRetentionCard";
+import { loadRetentionSettings } from "@/lib/retention/settings";
+import { organisationGuestMonths } from "@/lib/retention/policy";
 
 /**
  * `judgingInUse`: whether the dashboard shows the Judging tab. While it does
@@ -22,6 +25,8 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
     delete: permissions.canDeleteEvent,
   };
   const anySetting = settings.changeAddress || settings.clone || settings.embed || settings.delete;
+  // An event's shorter retention period (docs/RETENTION.md): events.manage (owners, admins, or a custom role with it); grouped events follow their group.
+  const retention = permissions.canEditEventDetails && !event.eventGroupId ? await loadRetentionSettings(organisation.id) : null;
   const [collaborators, pending, presets] = permissions.canManageCollaborators
     ? await Promise.all([
         prisma.eventCollaborator.findMany({ where: { eventId: event.id }, include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" } }),
@@ -42,11 +47,14 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
           presets={presets}
         />
       ) : null}
+      {retention ? (
+        <EventRetentionCard organisationSlug={organisation.slug} eventId={event.id} initialMonths={event.retentionMonths} organisationMonths={organisationGuestMonths(retention)} />
+      ) : null}
       {judgingCard ? <JudgingSettingsCard scope={judgingCard.scope} settings={judgingCard.settings} now={ctx.now.toISOString()} /> : null}
       {anySetting ? (
         <EventManageMore organisationSlug={organisation.slug} event={toEventClientDto(event)} can={settings} />
       ) : null}
-      {!permissions.canManageCollaborators && !anySetting && !judgingCard ? (
+      {!permissions.canManageCollaborators && !anySetting && !judgingCard && !retention ? (
         <NoPermission>Your role doesn&apos;t include this event&apos;s settings, co-organisers, or deleting it.</NoPermission>
       ) : null}
     </div>

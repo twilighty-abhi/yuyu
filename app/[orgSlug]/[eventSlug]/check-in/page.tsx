@@ -7,7 +7,8 @@ import { CheckInStationUnlock } from "@/components/checkin/CheckInStationUnlock"
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { loadCheckInStats, stationCheckInDay } from "@/lib/checkInDayState";
 import type { Metadata } from "next";
-import { allowsWalkIns } from "@/lib/walkInRules";
+import { allowsWalkIns, takesStandaloneWalkIns } from "@/lib/walkInRules";
+import { loadDoorQuestions } from "@/lib/core/standaloneWalkIns";
 import { maskRecentRowsForStation } from "@/lib/stationPrivacy";
 import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
 
@@ -33,7 +34,7 @@ export default async function VenueCheckInStationPage({ params }: Props) {
     prisma.eventRegistrationForm.findUnique({ where: { eventId: event.id }, select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } } }),
     loadSharedBadgeDesign(event, event.organisation.name),
   ]);
-  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={maskRecentRowsForStation(recent.rows)} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} stationCanOverride={event.stationCanOverrideCapacity} sharedBadgeDesign={sharedBadgeDesign} /></StationFrame>;
+  return <StationFrame><EventCheckInClient stationMode eventSlug={event.slug} organisationSlug={event.organisation.slug} organisationName={event.organisation.name} organisationLogoUrl={event.organisation.logoUrl} eventId={event.id} eventTitle={event.title} registrationFields={form?.fields ?? []} teamEvent={event.registrationMode === "TEAM"} stats={{ confirmed: stats.confirmed, checkedIn: stats.checkedIn, ...(day ? { checkedInAnyDay: stats.checkedInAnyDay } : {}) }} checkInDay={day} todayCheckInDate={day?.date} recent={maskRecentRowsForStation(recent.rows)} recentNextCursor={recent.nextCursor} attendeeExportHref={null} capacity={event.capacity} walkIns={event.eventGroupId && allowsWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity } : null} standaloneWalkIns={takesStandaloneWalkIns(event) && event.stationCanAdmitWalkIns ? { canOverride: event.stationCanOverrideCapacity, questions: await loadDoorQuestions(event.id) } : null} stationCanOverride={event.stationCanOverrideCapacity} sharedBadgeDesign={sharedBadgeDesign} /></StationFrame>;
 }
 
 /** The kiosk has no site chrome (components/chrome/OrganiserChrome.tsx), so the page brings its own gutter. */

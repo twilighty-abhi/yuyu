@@ -608,10 +608,10 @@ event belongs to. Cloning a grouped event makes an ordinary, ungrouped copy.
 | `EventGroupPageDailyStat`, `EventGroupTrafficSource` | Daily [page visit](#page-visits) totals for the group page, and entry views and bookings per source. Cascade from the group. Migration `20270111000000_event_group_page_analytics`. |
 | `PassAnswer` | An answer to a group question: booking, field, and `passId` for "each person" questions (null for "once per booking"). Same typed value columns as `RsvpAnswer`. |
 | `RSVP.passId` | The pass a registration belongs to, or null. `ON DELETE NO ACTION`: a pass is removed only after its registrations are cancelled. Unique with `eventId`. |
-| `Event.entryMode` | `REGISTRATION_ONLY` (default), `WALK_IN` or `BOTH`; see [Walk-in entry](#walk-in-entry). Ignored outside a group. |
+| `Event.entryMode` | `REGISTRATION_ONLY` (default), `WALK_IN` or `BOTH`; see [Walk-in entry](#walk-in-entry). Outside a group it applies to individual events through Add walk-in and the door link ([On-the-spot registration](FEATURES.md#on-the-spot-registration)); an event leaving a group goes back to the default. |
 | `Event.walkInPlaces` | `BOTH` only: places held back from online registration (1–1,000,000), or null. |
 | `Event.stationCanAdmitWalkIns`, `Event.stationCanOverrideCapacity` | What the PIN door station may do with walk-ins; both default to false. |
-| `RSVP.isWalkIn` | Added at the door by a pass scan; default false. Always a pass registration. |
+| `RSVP.isWalkIn` | Added at the door; default false. In a group, always a pass registration added by a scan; outside a group, added at the desk or through the door link ([On-the-spot registration](FEATURES.md#on-the-spot-registration)). |
 
 Migration `20261222000000_event_groups` is additive. CHECK constraints:
 `EventGroup_max_people_range` (1–20), `EventGroup_minor_age_range` (1–25),
@@ -643,7 +643,10 @@ enum, the four `Event` columns and `RSVP.isWalkIn`, with CHECK constraints
 `Event_walk_in_places_mode` (only in `BOTH`) and `RSVP_walk_in_needs_pass`
 (a walk-in is always a pass registration, so the pass attendee key and the
 no-crew rule above apply to it too). Every existing event stays
-`REGISTRATION_ONLY`.
+`REGISTRATION_ONLY`. `20270204150000_standalone_walk_ins` replaced
+`RSVP_walk_in_needs_pass` with `RSVP_walk_in_shape` (a pass registration, or
+a registration on an event outside a group that is not crew and not a child),
+for [on-the-spot registration](FEATURES.md#on-the-spot-registration).
 
 ## Locking
 
@@ -1067,6 +1070,12 @@ anything. The privacy page's optional children's section (super-admin
 settings, see [Configuration](CONFIGURATION.md#privacy-page)) describes this
 step to the people registering.
 
+
+An organisation [retention policy](RETENTION.md) goes further, on a
+schedule: after the chosen period it anonymises each booking (contact, the
+people on it, ages, guardian details and answers) and its pass registrations
+through the personal data registry, counting from the group's end. Events in a
+group follow the group and cannot set their own shorter period.
 ## Group analytics
 
 The group's dashboard page (`/dashboard/:orgSlug/groups/:groupId`, owners and

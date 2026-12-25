@@ -12,6 +12,7 @@ import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
 import { runRetentionPolicies } from "@/lib/retention/job";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
+import { runWalletUpdates, type WalletUpdateResult } from "@/lib/wallet/updates";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
 import { pollBounceMailbox } from "@/lib/email/bounceMailbox";
 import { createSendBudget, getEmailSendRate, redisSendCounter, sendSpacingMs, type SendCounter } from "@/lib/email/sendRate";
@@ -91,10 +92,11 @@ type OutboxWorkerState = {
   running?: boolean;
   timer?: ReturnType<typeof setInterval>;
   webhookTimer?: ReturnType<typeof setInterval>;
+  walletTimer?: ReturnType<typeof setInterval>;
 };
 
 function workerState() {
-  return globalThis as typeof globalThis & { __yuyuOutboxWorker?: OutboxWorkerState; __yuyuWebhookPass?: Promise<WebhookPassResult> };
+  return globalThis as typeof globalThis & { __yuyuOutboxWorker?: OutboxWorkerState; __yuyuWebhookPass?: Promise<WebhookPassResult>; __yuyuWalletPass?: Promise<WalletUpdateResult> };
 }
 
 type WebhookPassResult = { delivered: number; failed: number };
@@ -136,15 +138,37 @@ function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /**
+ * One wallet pass update pass (lib/wallet/updates.ts), never more than one at
+ * a time in this process. It never throws and does nothing unless the super
+ * admin turned live updates on. Like webhooks it runs beside the email
+ * drain: Apple and Google can be slow and must never delay email.
+ */
+export function runWalletUpdatePass(): Promise<WalletUpdateResult> {
+  const runtime = workerState();
+  if (runtime.__yuyuWalletPass) return runtime.__yuyuWalletPass;
+  const pass = runWalletUpdates()
+    .catch((error: unknown): WalletUpdateResult => {
+      logOpsError("[wallet] update pass failed", { level: "error", source: "wallet", title: "Wallet pass update pass failed", error });
+      return { checked: 0, changed: 0, pushed: 0, patched: 0, failed: 0 };
+    })
+    .finally(() => {
+      runtime.__yuyuWalletPass = undefined;
+    });
+  runtime.__yuyuWalletPass = pass;
+  return pass;
+}
+
+/**
  * Runs one complete delivery/retention pass and records its operational
  * state. `POST /api/internal/outbox` runs webhooks in the same call (beside
  * the email drain); the in-process worker gives webhooks their own timer.
  */
-export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
+export async function runOutboxScheduler(options: { webhooks?: boolean; wallet?: boolean } = {}) {
   // Heartbeat persistence is observability, not part of the delivery commit.
   // A heartbeat-table issue must not stop otherwise healthy queue processing.
   await recordOutboxSchedulerStarted().catch(() => undefined);
   const webhookPass = options.webhooks === false ? null : runWebhookPass();
+  const walletPass = options.wallet === false ? null : runWalletUpdatePass();
   // The bounce mailbox (docs/EMAIL_BOUNCES.md, source 2) is read beside the
   // email drain, at most once a minute by one replica; it never throws. A
   // slow IMAP server never holds the pass past BOUNCE_MAILBOX_WAIT_MS: the
@@ -155,6 +179,8 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     const result = await drainOutbox();
     // Organisation webhooks never fail the email pass.
     const webhooks = webhookPass ? await webhookPass : undefined;
+    // Wallet pass updates never fail the email pass either.
+    const wallet = walletPass ? await walletPass : undefined;
     const bounceMailbox = await settleWithin(bounceMailboxPoll, BOUNCE_MAILBOX_WAIT_MS - (Date.now() - passStarted));
     const purged = await purgeExpiredOperationalData();
     // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
@@ -164,7 +190,7 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     // Retention policies (lib/retention/job.ts): daily work, one read when done; never fails the pass.
     const retention = await runRetentionPolicies().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), ...(bounceMailbox && bounceMailbox.status !== "disabled" ? { bounceMailbox } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(wallet ? { wallet } : {}), ...(bounceMailbox && bounceMailbox.status !== "disabled" ? { bounceMailbox } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;
@@ -174,7 +200,8 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
 /**
  * Start one polling worker per Node.js process. Queue row claims make this safe
  * across replicas; the singleton guard avoids duplicate timers during dev HMR.
- * Email and webhooks have separate timers, so neither waits for the other.
+ * Email, webhooks and wallet pass updates have separate timers, so none waits
+ * for another.
  */
 export function startOutboxWorker() {
   const runtime = workerState();
@@ -187,7 +214,7 @@ export function startOutboxWorker() {
     if (state.running) return;
     state.running = true;
     try {
-      await runOutboxScheduler({ webhooks: false });
+      await runOutboxScheduler({ webhooks: false, wallet: false });
     } catch (error) {
       // Failure metadata is persisted separately without exception text.
       logOpsError("[outbox worker] scheduler run failed", { level: "error", source: "outbox worker", title: "Scheduler run failed", error });
@@ -198,6 +225,7 @@ export function startOutboxWorker() {
 
   void tick();
   void runWebhookPass();
+  void runWalletUpdatePass();
   state.timer = setInterval(() => {
     void tick();
   }, OUTBOX_WORKER_INTERVAL_MS);
@@ -206,4 +234,8 @@ export function startOutboxWorker() {
     void runWebhookPass();
   }, OUTBOX_WORKER_INTERVAL_MS);
   state.webhookTimer.unref?.();
+  state.walletTimer = setInterval(() => {
+    void runWalletUpdatePass();
+  }, OUTBOX_WORKER_INTERVAL_MS);
+  state.walletTimer.unref?.();
 }

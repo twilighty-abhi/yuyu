@@ -53,6 +53,20 @@ export const deleteRsvpAnswers: AnonymiseHandler = async (client, rsvpIds) =>
 export const deleteAttendanceChecks: AnonymiseHandler = async (client, rsvpIds) =>
   (await client.attendanceCheck.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;
 
+/**
+ * Live wallet passes (docs/WALLET_PASSES.md) of the registrations, and of the
+ * event-group passes those registrations belong to, are deleted with their
+ * authentication-token digests and device registrations: Yuyu stops updating
+ * the copy on the guest's phone.
+ */
+export const deleteWalletPasses: AnonymiseHandler = async (client, rsvpIds) => {
+  const list = ids(rsvpIds);
+  const passIds = (await client.rSVP.findMany({ where: { id: { in: list }, passId: { not: null } }, select: { passId: true } }))
+    .map((row) => row.passId)
+    .filter((value): value is string => Boolean(value));
+  return (await client.walletPass.deleteMany({ where: { OR: [{ rsvpId: { in: list } }, ...(passIds.length > 0 ? [{ passId: { in: ids(passIds) } }] : [])] } })).count;
+};
+
 /** "Looking for a team" listings (headline and skills) are deleted. */
 export const deleteSeekerProfiles: AnonymiseHandler = async (client, rsvpIds) =>
   (await client.teamSeekerProfile.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;

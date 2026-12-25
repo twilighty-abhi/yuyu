@@ -325,6 +325,47 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /api/mobile/v1/me/following:
+    get:
+      tags: [Me]
+      summary: Organisations the caller follows
+      description: |
+        Confirmed follows of the account (docs/FOLLOWERS.md): its own, and
+        any made with its verified email address. Names and logos only.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowingResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/following/{orgSlug}:
+    put:
+      tags: [Me]
+      summary: Follow an organisation
+      description: |
+        Idempotent. An account with a verified email address follows at
+        once (`following`); otherwise a confirmation link is emailed to the
+        account's address and nothing changes until it is opened
+        (`confirmation_sent`). Following removes an earlier unsubscribe from
+        the organisation's announcements. Rate limited per user.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FollowResultResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Stop following an organisation
+      description: Idempotent; succeeds when the caller did not follow it.
+      parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/mobile/v1/public/discover:
     get:
       tags: [Public]
@@ -2284,6 +2325,30 @@ components:
         registrationClosedReason: { type: [string, "null"], description: UI-safe reason when registration is closed. }
         registrationManuallyClosed: { type: boolean }
     RegistrationStateResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/RegistrationState" } } }
+    Following:
+      type: object
+      additionalProperties: false
+      required: [organisations]
+      properties:
+        organisations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [slug, name, logoUrl, followingSince]
+            properties:
+              slug: { type: string }
+              name: { type: string }
+              logoUrl: { type: [string, "null"], format: uri }
+              followingSince: { type: string, format: date-time }
+    FollowResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [following, confirmation_sent] }
+    FollowingResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Following" } } }
+    FollowResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/FollowResult" } } }
     MyTeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/MyTeamResult" } } }
     AgendaResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Agenda" } } }
     TeamListResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/TeamList" } } }

@@ -59,6 +59,8 @@ describe("event browser DTO", () => {
       emailEntrantsOnResults: true,
       emailSubmissionReceipts: true,
       attendanceCheckReleaseOnDecline: true,
+      followersNotifiedAt: new Date("2034-01-02T00:00:00Z"),
+      followersNotifiedCount: 42,
       shortCode: null,
       checkInStationPinHash: "bcrypt-secret",
       checkInStationPinEncrypted: "encrypted-secret",
@@ -83,6 +85,7 @@ describe("event browser DTO", () => {
     expect(serialized).not.toContain("reviewsPerProject");
     expect(serialized).not.toContain("scoreNormalization");
     expect(serialized).not.toContain("attendanceCheckReleaseOnDecline");
+    expect(serialized).not.toContain("followersNotified");
     expect(serialized).not.toContain("calendarSequence");
   });
 });

@@ -36,14 +36,24 @@ import { isOrganisationUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { announceEventToFollowersForUser } from "@/lib/core/followers";
+import { startOutboxWorker } from "@/lib/outboxWorker";
 
 const MAX_COVER_IMAGE_BYTES = 5 * 1024 * 1024;
 const publishEventSchema = z
   .object({
     organisationSlug: z.string().trim().min(1).max(120),
     eventSlug: z.string().trim().min(1).max(64),
+    /**
+     * The organiser ticked "Email N followers about this event" in the
+     * publish dialog (docs/FOLLOWERS.md). Never on by default; the
+     * announcement has its own permission and once-per-event check.
+     */
+    notifyFollowers: z.boolean().optional(),
   })
   .strict();
+
+export type PublishEventResult = { followersQueued?: number; followersError?: string };
 
 export async function uploadEventCoverImage(
   formData: FormData,
@@ -742,7 +752,7 @@ export async function cloneEvent(
   }
 }
 
-export async function publishEvent(input: unknown): Promise<ActionResult> {
+export async function publishEvent(input: unknown): Promise<ActionResult<PublishEventResult>> {
   const session = await auth();
   if (!session?.user?.id) {
     return { ok: false, error: "You must be signed in." };
@@ -804,5 +814,13 @@ export async function publishEvent(input: unknown): Promise<ActionResult> {
   }
 
   revalidateEventPaths(org.slug, event.slug, event.id);
+
+  // The event is live now; telling followers is a separate step that may be
+  // refused (no followers, not listed, no permission) without undoing it.
+  if (parsed.data.notifyFollowers) {
+    const announced = await announceEventToFollowersForUser(session.user.id, { organisationSlug: org.slug, eventId: event.id });
+    if (announced.ok) startOutboxWorker();
+    return { ok: true, data: announced.ok ? { followersQueued: announced.data?.queued ?? 0 } : { followersError: announced.error } };
+  }
   return { ok: true };
 }

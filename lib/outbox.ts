@@ -32,6 +32,8 @@ import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastErr
 import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
 import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
+import { announcementStillDeliverable, followConfirmPath, hashFollowToken, isFollowTokenShape } from "@/lib/followers/rules";
+import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
 import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
 import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
@@ -422,6 +424,45 @@ export async function enqueueMfaLockoutNotice(client: OutboxClient, payload: { t
 }
 
 /**
+ * Follow an organisation (docs/FOLLOWERS.md). `follower-confirm` carries the
+ * raw confirmation token (a capability, deleted after delivery); delivery
+ * drops it when the link was replaced, used or expired since.
+ * `follower-new-event` carries only the address and the event: the event's
+ * details, and whether the person still follows, are read at send time.
+ */
+export type FollowerConfirmPayload = { to: string; token: string; organisationId: string };
+export type FollowerNewEventPayload = { to: string; eventId: string };
+
+export async function enqueueFollowerConfirm(client: OutboxClient, payload: FollowerConfirmPayload) {
+  return client.outboxMessage.create({ data: { kind: "follower-confirm", payload: payload as Prisma.InputJsonValue, organisationId: payload.organisationId } });
+}
+
+const FOLLOWER_ENQUEUE_CHUNK = 1000;
+
+export async function enqueueFollowerNewEvent(client: OutboxClient, organisationId: string, payloads: FollowerNewEventPayload[]) {
+  let count = 0;
+  for (let index = 0; index < payloads.length; index += FOLLOWER_ENQUEUE_CHUNK) {
+    const chunk = payloads.slice(index, index + FOLLOWER_ENQUEUE_CHUNK);
+    count += (await client.outboxMessage.createMany({
+      data: chunk.map((payload) => ({ kind: "follower-new-event", payload: payload as Prisma.InputJsonValue, organisationId })),
+    })).count;
+  }
+  return { count };
+}
+
+function asFollowerConfirmPayload(value: Prisma.JsonValue): FollowerConfirmPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  return isEmail(p.to) && isFollowTokenShape(p.token) && isBoundedString(p.organisationId, 64) ? (p as FollowerConfirmPayload) : null;
+}
+
+function asFollowerNewEventPayload(value: Prisma.JsonValue): FollowerNewEventPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  return isEmail(p.to) && isBoundedString(p.eventId, 64) ? (p as FollowerNewEventPayload) : null;
+}
+
+/**
  * Tells an organisation owner that a retention policy will remove guests'
  * personal details from some events in 14 days (lib/retention/job.ts). Event
  * titles and dates only; delivery checks the person is still an owner.
@@ -459,7 +500,7 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
-  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND].includes(kind)) return true;
+  if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND, "follower-confirm"].includes(kind)) return true;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const fields = payload as Record<string, unknown>;
   if (kind === "rsvp-status") return typeof fields.checkInToken === "string";
@@ -925,7 +966,7 @@ export async function requeueFailedOutboxMessages(since: Date): Promise<number> 
  * one click). They wait behind every other kind, so a large send never delays
  * a password reset, verification, ticket, or team email queued after it.
  */
-export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite", CREW_SHIFT_SCHEDULE_KIND];
+export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite", CREW_SHIFT_SCHEDULE_KIND, "follower-new-event"];
 
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
@@ -962,6 +1003,7 @@ async function dueMessages(take: number) {
     WHEN "kind" = 'rsvp-confirmation' AND ("payload"->>'guestInitiated') = 'true' THEN 2
     WHEN "kind" = 'registration-sign-in' THEN 2
     WHEN "kind" = 'feedback-certificate' THEN 2
+    WHEN "kind" = 'follower-confirm' THEN 2
     ELSE 1 END`;
   // Within a turn, the organisation served least recently goes first
   // (DeliveryTurn, lib/deliveryTurn.ts), so with more organisations than one
@@ -1004,7 +1046,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, "proposal-received"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1622,6 +1664,75 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           design: isBroadcastDesign(payload.design) ? payload.design : undefined,
           brand: broadcastBrandFor(event),
           messageId: stableMessageId,
+        });
+      } else if (message.kind === "follower-confirm") {
+        const payload = asFollowerConfirmPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const follow = await prisma.organisationFollower.findUnique({
+          where: { confirmTokenHash: hashFollowToken(payload.token) },
+          select: { email: true, confirmedAt: true, confirmExpiresAt: true, organisation: { select: { name: true, slug: true } } },
+        });
+        // Replaced by a newer link, already confirmed, expired or unfollowed: never send a stale link.
+        if (!follow || follow.confirmedAt || !follow.confirmExpiresAt || follow.confirmExpiresAt <= new Date() || follow.email !== payload.to) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendFollowerConfirmEmail({
+          to: payload.to,
+          organisationName: follow.organisation.name,
+          organisationPath: `/${follow.organisation.slug}`,
+          confirmPath: followConfirmPath(payload.token),
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+        });
+      } else if (message.kind === "follower-new-event") {
+        const payload = asFollowerNewEventPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const event = await prisma.event.findUnique({
+          where: { id: payload.eventId },
+          select: {
+            title: true,
+            slug: true,
+            status: true,
+            privacyType: true,
+            listedPublicly: true,
+            startDateTime: true,
+            endDateTime: true,
+            timezone: true,
+            location: true,
+            isOnline: true,
+            organisationId: true,
+            page: { select: { isPublished: true } },
+            organisation: { select: { name: true, slug: true } },
+          },
+        });
+        // The event was taken offline, made private, cancelled or has ended
+        // since; or the person stopped following: drop it.
+        const stillFollowing = event
+          ? (await prisma.organisationFollower.count({ where: { organisationId: event.organisationId, email: payload.to, confirmedAt: { not: null } } })) > 0
+          : false;
+        if (!event || !stillFollowing || !announcementStillDeliverable({ ...event, pageReleased: event.page?.isPublished ?? null })) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: event.organisationId });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendFollowerNewEventEmail({
+          to: payload.to,
+          organisationName: event.organisation.name,
+          organisationPath: `/${event.organisation.slug}`,
+          eventTitle: event.title,
+          eventPath: `/${event.organisation.slug}/${event.slug}`,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: event.isOnline ? "Online" : event.location,
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === RETENTION_NOTICE_OUTBOX_KIND) {
         const payload = asRetentionNoticePayload(message.payload);

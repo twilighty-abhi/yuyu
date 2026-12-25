@@ -104,6 +104,8 @@ const fixtures: Array<[file: string, component: string, zod: z.ZodType]> = [
   ["error-team-member.json", "ErrorEnvelope", dto.errorEnvelopeSchema],
   ["my-team.json", "MyTeamResponse", dto.successEnvelope(dto.myTeamResultDtoSchema)],
   ["agenda.json", "AgendaResponse", dto.successEnvelope(dto.agendaDtoSchema)],
+  ["following.json", "FollowingResponse", dto.successEnvelope(dto.followingDtoSchema)],
+  ["follow-result.json", "FollowResultResponse", dto.successEnvelope(dto.followResultDtoSchema)],
   ["teams.json", "TeamListResponse", dto.successEnvelope(dto.teamListDtoSchema)],
   ["team.json", "TeamResponse", dto.successEnvelope(dto.organiserTeamSchema)],
   ["judge-submissions.json", "JudgeSubmissionListResponse", dto.successEnvelope(dto.judgeSubmissionListDtoSchema)],

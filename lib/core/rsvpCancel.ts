@@ -15,6 +15,9 @@ import { emitWebhookEvent, type RsvpWebhookSnapshot } from "@/lib/webhooks/emit"
 import { competitionRecordRemovalRefusalTx } from "@/lib/core/submissionLifecycle";
 import { cancelActivitiesFirstMessage, mainEntryCancelBlockTx } from "@/lib/core/passMainEntry";
 
+/** A staff pass is removed by the sponsor that named the person, or by the organisers. */
+export const STAFF_PASS_CANCEL_ERROR = "This is a staff pass from a sponsor. Ask the sponsor or the organisers to remove it.";
+
 export const DECLINED_REGISTRATION = "This registration was declined by the organiser, so it can't be cancelled here.";
 
 const cancelRsvpSchema = z
@@ -135,6 +138,8 @@ export async function cancelRsvpForUser(
   }
   // A crew ticket belongs to the crew list (docs/CREW.md), which organisers manage.
   if (rsvp.isCrew) return { ok: false, error: "You're on this event's crew. Ask an organiser to remove you from the crew." };
+  // A sponsor staff pass belongs to the sponsor's staff list (docs/SPONSOR_PORTAL.md).
+  if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_CANCEL_ERROR };
 
   const cancellation = await prisma.$transaction(async (tx): Promise<
     | { error: string; code?: "HAS_CHILDREN" }

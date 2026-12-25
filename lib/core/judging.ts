@@ -12,6 +12,7 @@ import {
   SubmissionStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { sqlUtcTimestamp, SQL_UTC_NOW } from "@/lib/sqlTimestamp";
 import { flattenZodErrors } from "@/app/actions/utils";
 import type { ActionErrorCode } from "@/app/actions/org";
@@ -301,7 +302,7 @@ export async function resolveEntrantByTeamManageToken(rawToken: string): Promise
 export async function resolveEntrantForUser(userId: string, eventId: string): Promise<EntrantAuth | null> {
   if (!isId(userId) || !isId(eventId)) return null;
   // Crew tickets (docs/CREW.md) run the event; they never enter a project.
-  const rsvp = await prisma.rSVP.findFirst({ where: { eventId, userId, isCrew: false }, select: { id: true, teamId: true } });
+  const rsvp = await prisma.rSVP.findFirst({ where: { eventId, userId, ...guestRegistration }, select: { id: true, teamId: true } });
   if (!rsvp) return null;
   return rsvp.teamId
     ? { kind: "team-member", eventId, teamId: rsvp.teamId, userId }
@@ -364,7 +365,7 @@ async function lockedEntrant(tx: Prisma.TransactionClient, auth: EntrantAuth): P
       id: auth.rsvpId,
       eventId: auth.eventId,
       teamId: null,
-      isCrew: false,
+      ...guestRegistration,
       ...(auth.kind === "solo-owner" ? { userId: auth.userId } : { submissionLink: { is: { tokenHash: auth.tokenHash } } }),
     },
     select: { id: true, status: true, ...personSelect },
@@ -564,7 +565,7 @@ export async function requestSubmissionLink(holder: { rsvpId: string; eventId: s
       const event = await lockEventShared(tx, holder.eventId);
       if (!event?.submissionsEnabled || event.status !== EventStatus.PUBLISHED) return fail("This event is not taking project submissions.");
       const rsvp = await tx.rSVP.findFirst({
-        where: { id: holder.rsvpId, eventId: event.id, isCrew: false },
+        where: { id: holder.rsvpId, eventId: event.id, ...guestRegistration },
         select: { id: true, teamId: true, status: true, ...personSelect, submissionLink: { select: { createdAt: true } } },
       });
       if (!rsvp) return fail(NOT_FOUND);

@@ -46,6 +46,8 @@ Read the relevant page in `docs/` before changing an unfamiliar product area:
 - `docs/TESTING.md` for the appropriate verification level.
 - `docs/TEAMS.md` and `docs/HACKATHON.md` for team registration, judging and
   results; `docs/EVENT_GROUPS.md` for event groups; `docs/PRODUCTION_RELEASE.md` for the release and upgrade runbook.
+- `docs/agents/` for references written for agents, such as
+  `docs/agents/email-templates.md` when drafting organisation email templates.
 
 `prisma/schema.prisma` is authoritative for data model details. Do not infer a
 field, constraint, or cascade from a component alone.

@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Node.js 22.12 or newer (22.18 or newer to run `npm run brand:generate`, which executes a TypeScript script directly)
+- Node.js 22.12 or newer (22.18 or newer to run `npm run brand:generate`, `npm run docs:agents` and `npm run email-template:check`, which execute TypeScript directly)
 - npm
 - Docker and Docker Compose for local PostgreSQL
 
@@ -52,6 +52,8 @@ npm run lint
 npx tsc --noEmit
 npm run test:unit
 ```
+
+After changing the email template catalogue (`lib/emailTemplates/catalog.ts`), the sanitiser's allowlist or a template limit, run `npm run docs:agents` to regenerate the tables in [the agent email template reference](agents/email-templates.md). `npm run email-template:check -- <kind> <file.html>` checks a template draft with the same code the app runs on save.
 
 Next.js 16 behavior may differ from older versions. Before changing framework APIs or conventions, read the applicable guide under `node_modules/next/dist/docs/` as required by `AGENTS.md`.
 

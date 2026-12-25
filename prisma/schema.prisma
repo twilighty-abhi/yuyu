@@ -334,12 +334,20 @@ model VerificationToken {
 }
 
 model Organisation {
-  id          String   @id @default(cuid())
-  name        String
-  slug        String   @unique
-  description String   @default("")
-  logoUrl     String?
-  createdAt   DateTime @default(now())
+  id                          String   @id @default(cuid())
+  name                        String
+  slug                        String   @unique
+  description                 String   @default("")
+  logoUrl                     String?
+  /// Retention policy (docs/RETENTION.md), owner only. Months after an
+  /// event ends before guests' personal details are removed; null is off
+  /// (the default). CHECKs keep each in its list of offered periods.
+  retentionGuestMonths        Int?
+  /// Registration answers may go sooner than the rest; null follows the above.
+  retentionAnswerMonths       Int?
+  /// Free-text and contact answers to feedback; null keeps them.
+  retentionFeedbackTextMonths Int?
+  createdAt                   DateTime @default(now())
 
   memberships       Membership[]
   invites           OrganisationInvite[]
@@ -353,6 +361,7 @@ model Organisation {
   savedViews        SavedView[]
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
+  retentionStates   RetentionState[]
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -547,6 +556,10 @@ model Event {
   allowChildren                       Boolean            @default(false)
   /// Most children one parent may register in one go. CHECK keeps it in 1..10.
   maxChildrenPerRegistration          Int                @default(3)
+  /// A shorter retention period for this event only (docs/RETENTION.md), in
+  /// months after it ends; never longer than the organisation's. Null
+  /// follows the organisation. CHECK keeps it in the offered periods.
+  retentionMonths                     Int?
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -583,6 +596,7 @@ model Event {
   crewJoinLink        EventCrewJoinLink?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  retentionState      RetentionState?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -645,6 +659,7 @@ model EventGroup {
   passes         Pass[]
   pageStats      EventGroupPageDailyStat[]
   trafficSources EventGroupTrafficSource[]
+  retentionState RetentionState?
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -1192,8 +1207,9 @@ model EventInstance {
   endDateTime   DateTime
   createdAt     DateTime @default(now())
 
-  series EventSeries @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
-  rsvps  RSVP[]
+  series         EventSeries     @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
+  rsvps          RSVP[]
+  retentionState RetentionState?
 
   @@index([eventSeriesId, startDateTime])
 }
@@ -1983,6 +1999,13 @@ model InstanceSetting {
   /// Count visits to public event pages without cookies (lib/pageAnalytics).
   /// On by default; turning it off stops counting at once and keeps what was counted.
   pageAnalyticsEnabled        Boolean   @default(true)
+  /// Retention (docs/RETENTION.md): the longest any organisation may keep
+  /// guests' personal details after an event ends, in months. Null sets no
+  /// limit (the default). CHECK keeps it in the offered periods.
+  retentionMaxGuestMonths     Int?
+  /// Audit log entries older than this many months are deleted daily. Null
+  /// keeps them (the default). CHECK: at least 12, in the offered periods.
+  auditLogRetentionMonths     Int?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2277,4 +2300,32 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// Retention policies (docs/RETENTION.md): the progress of one event, event
+/// group or series date through its organisation's retention policy. Created
+/// when the owners are told its guests' personal details will be removed;
+/// nothing is removed until 14 days after `noticeAt`. Ids and times only.
+/// A CHECK keeps exactly one of the three targets set.
+model RetentionState {
+  id                    String    @id @default(cuid())
+  organisationId        String
+  eventId               String?   @unique
+  eventGroupId          String?   @unique
+  eventInstanceId       String?   @unique
+  /// When the owners' notice was queued.
+  noticeAt              DateTime
+  /// When each part was removed; null until then.
+  answersRemovedAt      DateTime?
+  feedbackTextRemovedAt DateTime?
+  guestsRemovedAt       DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  event         Event?         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventGroup    EventGroup?    @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
+  eventInstance EventInstance? @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
 }

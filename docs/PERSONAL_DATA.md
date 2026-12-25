@@ -125,6 +125,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
 | `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
+| `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
 | `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |
 | `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |
@@ -154,6 +155,8 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
+| `BadgePrint` | excluded | set null (printer) | – | event lifetime |
+| `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
 | `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
 
 "Not yet" marks personal data the export leaves out today; adding it is a

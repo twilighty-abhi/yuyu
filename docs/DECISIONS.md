@@ -45,6 +45,68 @@ Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
   resubscribe an address to announcements; without a follow there is nothing
   to send, so the person follows again from the organisation page.
 
+## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
+
+Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules
+and its recommended answers were accepted by the owner on 2026-12-25
+("recommended option accepted by the owner"); this item needed no open
+question. Choices made here:
+
+- **`MANAGE_VOLUNTEERS` is exact and covers shifts only.** It manages the
+  shift board, assignments, shift check-in from the board, hours, the
+  sign-up switch, shift emails and the hours CSV. It does not add, edit or
+  remove crew members: that issues tickets, emails them, and can turn a
+  guest's registration into a crew ticket (freeing a place), which are
+  guest-list decisions, so Guests → Crew keeps `MANAGE_REGISTRATIONS`. Like
+  every grant, `MANAGE_REGISTRATIONS` does not imply it either. Volunteer
+  coordinators see crew names, emails and crew roles (to tell people apart
+  and contact them) and food preferences only as grouped meal counts.
+- **The desk's Crew shifts mode follows `CHECK_IN`**, the desk's own rule,
+  so door staff can check crew in to shifts without being able to change the
+  rota; the board's own check-in buttons follow `MANAGE_VOLUNTEERS`.
+- **Shift emails may be sent by `MANAGE_VOLUNTEERS`** although emailing
+  guests stays owner/admin only: both go only to the event's crew, carry no
+  free text, are sent only when someone presses **Send shift schedule** or
+  ticks **Email the crew on this shift** (rule 6: no automatic bulk sends),
+  and share a 20-an-hour limit (`crewShiftEmail`). A change to the people
+  needed, or to a shift that has ended, sends nothing.
+- **Organisers may over-assign and double-book; crew may not.** The board
+  warns (coverage "7 of 6", "Clash"), because organisers know when a short
+  overlap is fine. Crew signing themselves up are refused when a shift is
+  full or overlaps one of their shifts, under row locks, so concurrent
+  sign-ups cannot exceed the places. Crew can withdraw only from shifts they
+  signed up for, before they start; organiser assignments stay put.
+- **Shift sign-up is off by default per event**
+  (`Event.crewShiftSignupEnabled`), per rule 1.
+- **Cancelled assignments are kept** (status `CANCELLED`) so the board shows
+  who was taken off or withdrew; they never count. Reassigning revives the
+  row with its times cleared. An organiser's removal is recorded
+  (`removedByOrganiserAt`) and blocks signing back up from the crew ticket,
+  so a self-service sign-up never undoes the organiser's decision.
+- **Withdrawing does not need the sign-up switch.** Turning sign-up off
+  stops new sign-ups only; crew can still drop a shift they chose, before it
+  starts, as the help centre says.
+- **Send shift schedule is deduplicated.** Crew whose schedule from an
+  earlier press is still waiting in the outbox are skipped, and an event may
+  send it 3 times an hour whoever presses, so several coordinators or a
+  double click never email the crew twice.
+- **Hours.** Recorded hours are the organiser's override, else check-in to
+  check-out; a check-in without a check-out counts until the shift's
+  scheduled end. Scheduled hours are shown beside them. Volunteer
+  certificates with `{{hours}}` are left for later, as the roadmap says.
+- **Cross-event safety in the database.** `CrewShiftAssignment` carries
+  `eventId` in both composite foreign keys, so a shift and a crew member of
+  different events can never be paired, beyond the application's scoping.
+- **Web-only for now.** The mobile API leaves `MANAGE_VOLUNTEERS` out of
+  `GET /me` and treats a grant made only of it as no organiser access, like
+  `JUDGE`; shifts in the apps are a later mobile contract change.
+- **Outbox kinds.** `crew-shift-schedule` (in `BULK_OUTBOX_KINDS`) and
+  `crew-shift-change` fill `OUTBOX_KINDS_ADDED_AFTER_1_1` (rule 5; created
+  empty by email preferences, item 1.2). Both are `event_messages`: an
+  organiser sends them to the event's crew, so crew can unsubscribe like any
+  event audience, and an opted-out crew member is dropped at delivery. Payloads hold ids and the address; the crew ticket link
+  is read at delivery and never stored.
+
 ## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
 
 Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:
@@ -433,6 +495,56 @@ The registry records today's behaviour for judge scores (deleted with the
 account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
 schema change in that item. Revisit the classification whenever a table's
 contents change, not only when one is added.
+
+## 2026-12-25: Bulk badge printing prints in the browser, in batches, and keeps no file
+
+Roadmap item 5.2, steps 2 to 4 (recommended option accepted by the owner;
+check-in staff print badges, as the plan says). Choices this relies on:
+
+- **Browser printing, not a server PDF.** The plan offered browser printing in
+  chunks of 200 *or* a `pdf-lib` PDF built in a background job, stored
+  privately and deleted after 24 hours. We built the first option, browser
+  printing, only (the owner accepted the first, recommended option for open
+  choices on 2026-12-25). A
+  badge carries the guest's check-in QR (their ticket), so a server PDF would
+  be a stored file of bearer values that needs private storage, a deletion
+  job and a download link; printing in the browser keeps none of that, uses
+  the exact renderer the desk already prints with (so a bulk badge and a desk
+  badge always match), and still gives organisers a PDF through the browser's
+  own **Save as PDF**. Revisit if organisers need unattended PDFs for a print
+  shop that browsers cannot produce; the run record and batch endpoint would
+  stay as they are.
+- **Batches of 200, runs of at most 5,000.** One print window per 200 badges
+  keeps the window responsive; one run takes at most 5,000 (25 batches) and
+  the rest are next under **Not printed yet**, which continues the same sort.
+- **QR values only per batch, only for the run's starter, only for 24
+  hours.** The page lists names and states, never a QR value. Each batch fetches its
+  badges with their QR values at the moment it prints; another person, even
+  an owner, starts their own audited run (**Print again**) instead of reusing
+  someone else's. Losing check-in access closes the run at once.
+- **The run is the record.** `BadgePrint` (who, when, layout, sort, count) and
+  `BadgePrintItem` (whose badge, at which place) are written when a run
+  starts, which is the step that hands out QR values; the browser cannot tell
+  whether the printer actually printed. One audit row per run
+  (`BADGES_PRINTED`) with counts and filter names; batch fetches are rate
+  limited rather than audited one by one. No ticket token is stored with a
+  run.
+- **"New since the last print run" is "not printed yet".** A registration in
+  no run yet, rather than one created after the latest run's time, so a run
+  that was capped or filtered never hides people who were left out of it.
+  Badges printed one at a time at the desk are not recorded as runs.
+- **Reprint keeps the people and order, not the paper.** **Print again** uses
+  the earlier run's people in its order (and its sort), with the current
+  design and the paper chosen now, leaving out anyone rejected since.
+- **Permissions.** `canAccessEvent` with `CHECK_IN` (owners and admins, or the
+  event grant), the same people who can already print one badge at a time;
+  event grants sit outside the organisation catalogue (roadmap 1.1), so no new
+  catalogue entry or `EventPermission` value is added.
+- **Personal data.** `BadgePrint` is an actor link (the printer is cleared when
+  their account is deleted); `BadgePrintItem` points at a registration and is
+  kept with it when it is anonymised. Neither is in the personal export (an
+  organiser's print record holding no name, answer or QR value); both live and
+  go with their event ([Personal data](PERSONAL_DATA.md)).
 
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 

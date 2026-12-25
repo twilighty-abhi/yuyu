@@ -1,4 +1,4 @@
-import { childTicketsBlock, eventDetailsBlock, passesBlock, walletButtonsBlock } from "./blocks";
+import { childTicketsBlock, crewShiftsBlock, eventDetailsBlock, passesBlock, walletButtonsBlock } from "./blocks";
 import { DEFAULT_TEMPLATE_ACCENT, type TemplateValue, type TemplateValueType } from "./engine";
 
 /*
@@ -29,6 +29,8 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "feedback-certificate",
   "follower-confirm",
   "follower-new-event",
+  "crew-shift-schedule",
+  "crew-shift-change",
 ] as const;
 
 export type EmailTemplateKindId = (typeof EMAIL_TEMPLATE_KIND_IDS)[number];
@@ -53,9 +55,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Followers";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Crew" | "Followers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Followers"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Crew", "Followers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -137,6 +139,16 @@ const walletButtons: TemplateVariableDef = {
   description: "Add to Apple Wallet and Save to Google Wallet buttons for the ticket; empty when this site hasn't set up wallet passes",
   type: "html",
   sample: walletButtonsBlock({ appleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/apple`, googleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/google` }),
+};
+const shiftList: TemplateVariableDef = {
+  name: "shifts",
+  label: "Shift list",
+  description: "A box listing each of the recipient's shifts with its time, role and place",
+  type: "html",
+  sample: crewShiftsBlock([
+    { title: "Registration desk", when: "Sat, Mar 14 · 9:00 AM – 1:00 PM GMT", role: "Welcome team", place: "Main entrance" },
+    { title: "Stage crew", when: "Sat, Mar 14 · 2:00 PM – 5:00 PM GMT", role: "Stage", place: "Hall B" },
+  ]),
 };
 const childrenNotAdded: TemplateVariableDef = {
   name: "childrenNotAdded",
@@ -358,6 +370,39 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     defaultSubject: "New event from {{organisation}}: {{event}}",
     optOut: true,
     variables: [event, eventUrl, startsAt, endsAt, location, eventDetails, UNSUBSCRIBE_URL_VARIABLE],
+  },
+  {
+    id: "crew-shift-schedule",
+    label: "Shift schedule",
+    group: "Crew",
+    description: "Sent to each crew member with shifts when an organiser presses Send shift schedule (docs/VOLUNTEER_SHIFTS.md).",
+    required: ["shifts"],
+    defaultSubject: "Your shifts for {{event}}",
+    optOut: true,
+    variables: [
+      event,
+      shiftList,
+      { name: "shiftCount", label: "Number of shifts", description: "How many shifts the recipient has, as a number", type: "text", sample: "2" },
+      { ...ticketUrl, label: "Crew ticket link", description: "The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text" },
+      UNSUBSCRIBE_URL_VARIABLE,
+    ],
+  },
+  {
+    id: "crew-shift-change",
+    label: "Shift changed",
+    group: "Crew",
+    description: "Sent to the crew on a shift when an organiser changes it and ticks Email the crew on this shift.",
+    required: ["shift"],
+    defaultSubject: "Shift changed: {{shiftTitle}} · {{event}}",
+    optOut: true,
+    variables: [
+      event,
+      { name: "shiftTitle", label: "Shift title", description: "The shift's title as it is now", type: "text", sample: "Registration desk" },
+      { name: "shift", label: "Shift details box", description: "A ready-made box with the shift's time, role and place as they are now", type: "html", sample: crewShiftsBlock([{ title: "Registration desk", when: "Sat, Mar 14 · 9:00 AM – 1:00 PM GMT", role: "Welcome team", place: "Main entrance" }], "Your shift now") },
+      { name: "changes", label: "What changed", description: "The parts that changed, e.g. “time and place”", type: "text", sample: "time and place" },
+      { ...ticketUrl, label: "Crew ticket link", description: "The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text" },
+      UNSUBSCRIBE_URL_VARIABLE,
+    ],
   },
 ];
 

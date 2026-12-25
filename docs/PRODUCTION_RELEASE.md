@@ -1261,3 +1261,73 @@ if they really are invalid. A cleared image simply disappears from its page.
   Nothing is lost: the roles and assignments apply again after the
   roll-forward. Roles archived or changed meanwhile cannot be changed from
   the old release, which has no screen for them.
+
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.
+
+### `20270204130000_volunteer_shifts`
+
+- **What it adds.** [Volunteer shifts](VOLUNTEER_SHIFTS.md): the enum
+  `CrewShiftAssignmentStatus` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), the
+  value `MANAGE_VOLUNTEERS` on `EventPermission`, the boolean
+  `Event.crewShiftSignupEnabled` (`NOT NULL DEFAULT false`, a catalogue-only
+  change with no rewrite), the tables `CrewShift` and `CrewShiftAssignment`
+  (CHECKs `CrewShift_times`, `CrewShift_people_needed`,
+  `CrewShiftAssignment_check_out`, `CrewShiftAssignment_hours_override`,
+  `CrewShiftAssignment_removed`; composite foreign keys that carry
+  `eventId`), and a unique index on
+  `EventCrewMember(id, eventId)`. No backfill. New outbox kinds
+  `crew-shift-schedule` and `crew-shift-change` (in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so this release requeues them once if an
+  older worker failed them; both are opt-out-able `event_messages`).
+- **Locks.** The enum value takes a brief lock on the type. `ALTER TABLE
+  "Event"` takes ACCESS EXCLUSIVE until commit (no scan or rewrite).
+  `CREATE UNIQUE INDEX` on `EventCrewMember` takes SHARE while it builds, so
+  crew edits wait for a moment. The new tables start empty. Run it outside
+  doors-open hours like any migration that touches `Event`.
+- **Rollback.** The previous release cannot read an `EventCollaborator` row
+  whose permissions include `MANAGE_VOLUNTEERS` (its Prisma client fails on
+  the unknown enum value, so that co-organiser's dashboards throw). Before an
+  image-only rollback, check:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  ```
+
+  When it is 0, an image-only rollback is safe: the older release ignores
+  the shift tables and the new column, and its outbox worker fails any
+  queued shift email (requeued once after the roll-forward). Otherwise
+  remove the grant first, accepting that those co-organisers lose shift
+  access:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_VOLUNTEERS']::"EventPermission"[];
+  UPDATE "EventCollaborator"
+  SET permissions = array_remove(permissions, 'MANAGE_VOLUNTEERS'::"EventPermission")
+  WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  To remove the schema entirely (this deletes every shift and assignment):
+  `DROP TABLE "CrewShiftAssignment"; DROP TABLE "CrewShift"; DROP TYPE
+  "CrewShiftAssignmentStatus"; DROP INDEX "EventCrewMember_id_eventId_key";
+  ALTER TABLE "Event" DROP COLUMN "crewShiftSignupEnabled";`. PostgreSQL
+  cannot drop an enum value, so `MANAGE_VOLUNTEERS` stays in the type
+  (unused once the grants are removed).

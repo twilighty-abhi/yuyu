@@ -64,6 +64,9 @@ export const OUTBOX_KIND_CATEGORIES = {
   "results-published": "event_messages",
   // Sent by an organiser to an organisation's followers (roadmap 3.3).
   "follower-new-event": "org_announcements",
+  // Volunteer shift emails an organiser sends to an event's crew (docs/VOLUNTEER_SHIFTS.md).
+  "crew-shift-schedule": "event_messages",
+  "crew-shift-change": "event_messages",
 } as const satisfies Record<string, EmailCategory>;
 
 export type OutboxKind = keyof typeof OUTBOX_KIND_CATEGORIES;

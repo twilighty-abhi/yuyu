@@ -19,7 +19,7 @@ const context = { organisation: "Riverside Makers", organisationUrl: "https://ev
 describe("{{unsubscribeUrl}} in templates", () => {
   it("is offered by the layout and exactly the emails people can opt out of", () => {
     const optOut = EMAIL_TEMPLATE_KINDS.filter((kind) => kind.optOut).map((kind) => kind.id).sort();
-    expect(optOut).toEqual(["attendance-check", "event-invite", "follower-new-event", "results-published"]);
+    expect(optOut).toEqual(["attendance-check", "crew-shift-change", "crew-shift-schedule", "event-invite", "follower-new-event", "results-published"]);
     expect(offersUnsubscribe(EMAIL_LAYOUT_KIND)).toBe(true);
     for (const kind of EMAIL_TEMPLATE_KINDS) {
       const variable = variablesFor(kind.id).find((entry) => entry.name === "unsubscribeUrl");

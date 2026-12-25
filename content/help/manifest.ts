@@ -146,6 +146,7 @@ export const helpSections = [
       { slug: "guests/emailing-guests", title: "Emailing your guests", summary: "Templates, placeholders, designs, drafts, tests and sending." },
       { slug: "guests/attendance-confirmation", title: "Attendance confirmation", summary: "Ask confirmed guests if they're still coming, and free places when they can't." },
       { slug: "guests/event-crew", title: "Event crew", summary: "Give your organising team crew tickets, a sign-up link and an optional Crew section." },
+      { slug: "guests/volunteer-shifts", title: "Volunteer shifts", summary: "Plan crew shifts, see what still needs people, check crew in to shifts and track hours." },
       { slug: "guests/automatic-emails", title: "Automatic emails", summary: "The emails Yuyu sends for you, and when." },
     ],
   },
@@ -162,6 +163,7 @@ export const helpSections = [
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
       { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
+      { slug: "check-in/bulk-badges", title: "Printing badges in bulk", summary: "Print many badges at once on badge stock or A4 and Letter sheets, and reprint by print run." },
     ],
   },
   {

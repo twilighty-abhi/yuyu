@@ -35,6 +35,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
   { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
   { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): at least one shift planned.
+  { key: "volunteerShifts", label: "Volunteer shifts", group: "Organising", where: { crewShifts: { some: {} } } },
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
@@ -56,6 +58,7 @@ export const EVENT_FEATURES: EventFeature[] = [
   // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
   { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
   { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
+  { key: "badgePrint", label: "Bulk badge printing", group: "On the day", where: { badgePrints: { some: {} } } },
   { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },

@@ -55,8 +55,9 @@ Grants and invites follow changes to the people behind them:
 | `EDIT_DETAILS` | Event page content: page settings (tagline, logo, accent, sections, about), highlights, speakers, sponsors, resources, FAQs, venue, and their uploads; creating, renaming, reordering, archiving and restoring custom check-in lists |
 | `MANAGE_REGISTRATIONS` | The guest list: approve, decline, give a waitlist place, add a guest, edit and remove (with undo) registrations, the attendee CSV, registration numbers in the header, Overview and Analytics |
 | `MANAGE_INVITATIONS` | The event's (or series') invite list: add and remove invited emails |
-| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing and saving the event's shared badge design; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
+| `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing, saving the event's shared badge design and printing badges in bulk (each badge carries the guest's check-in QR); checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
 | `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
+| `MANAGE_VOLUNTEERS` | Volunteer shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): the Guests · Shifts board, adding, editing and deleting shifts, putting crew on shifts and taking them off, shift check-in, check-out and hours from the board, the crew sign-up switch, **Send shift schedule**, shift-change emails and the hours CSV. It reads crew names, emails and crew roles (and food preferences as grouped counts) but does not add, edit or remove crew members (`MANAGE_REGISTRATIONS`). Standalone events only, never on a series; not in the mobile API yet. Not a column in the matrix below: its rows say where it applies⁶ |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
 
 ## Event dashboard
@@ -90,6 +91,8 @@ Grants and invites follow changes to the people behind them:
 | Guests · People: undo check-in | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | — | — | — | Yes |
 | Guests · Teams (TEAM events): list, approve, decline, give spot, rename, move member, delete and undo | `app/actions/team-admin.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Crew ([Event crew](CREW.md)): list and food summary, add, edit, show/hide, reorder, remove, photo upload, sign-up link create/rotate/disable | `app/actions/crew.ts` via `resolveOrganiserEvent` (`lib/core/teams.ts`): `canManageRegistrationsFor` | Yes | — | — | Yes | — | — | — | — | Yes |
+| Guests · Shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): board, add/edit/delete shifts, assign and take off crew, check in/out and hours from the board, sign-up switch, **Send shift schedule** (with the shift-change email on save), **CSV** (`GET /api/exports/events/:id/crew-hours`) | `lib/core/crewShifts.ts` `resolveVolunteerEvent(…, "manage")` via `app/actions/crew-shifts.ts`: `MANAGE_VOLUNTEERS`⁶ | Yes | — | — | — | — | — | — | — | Yes |
+| Check-in desk: **Crew shifts** (`?mode=shifts`; scan or search crew, check in to the current shift, check out, undo) | `resolveVolunteerEvent(…, "desk")`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Guests · People: Export CSV / Export emails (current filters) | `GET /api/exports/events/:id/attendees`, `…/attendee-emails`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Teams: Export CSV (current filters) | `GET /api/exports/events/:id/teams` via `resolveOrganiserEvent`: admin or `MANAGE_REGISTRATIONS` | Yes | — | — | Yes | — | — | — | — | Yes |
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
@@ -103,6 +106,7 @@ Grants and invites follow changes to the people behind them:
 | Guests · People: **Share attendance link** in a confirmed, non-crew guest's menu (one-off events, before the start)⁴ | `issueAttendanceLinkForUser` in `lib/core/attendanceCheck.ts`: admin (`canManageEvents`, the same rule as sending) | Yes | — | — | — | — | — | — | — | — |
 | Check-in: desk, counts, ID cards | `lib/core/checkin.ts`: `CHECK_IN` | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk: badge designer **Save for all desks** (the event's shared badge design; the PIN station only reads it) | `saveBadgeDesignForUser` in `lib/core/badgeDesigns.ts`: `CHECK_IN`, `badgeDesign` rate limit, version check, audited (`BADGE_DESIGN_SAVED`) | Yes | — | — | — | — | Yes | — | — | Yes |
+| Check-in desk: **Print badges in bulk** (`…/check-in/badges`: start a print run, print its batches, **Print again**) | `createBadgePrintRunForUser` and `loadBadgePrintBatchForUser` in `lib/core/badgePrints.ts`: `CHECK_IN`, `badgePrintRun`/`badgePrintBatch` rate limits, a run's batches only for the person who started it within 24 hours, audited (`BADGES_PRINTED`) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk (events in a group that take walk-ins): **Add walk-in**, confirm a waitlisted pass while there is room; fast scan's walk-in admission | `admitWalkIn` in `lib/core/walkInEntry.ts` via `lib/core/checkin.ts`: `CHECK_IN` (the PIN station only with the switches below) | Yes | — | — | — | — | Yes | — | — | Yes |
 | Check-in desk (events in a group that take walk-ins): **Add over capacity** when the event is full (audited) | `admitWalkIn` in `lib/core/walkInEntry.ts`, re-checked under the Event row lock: `CHECK_IN` to reach the desk **and** admin or `MANAGE_REGISTRATIONS`⁵ (the PIN station only with **…when full**) | Yes | — | — | —⁵ | — | —⁵ | — | — | Yes |
 | Check-in desk (events in a group): **Check in all** for one booking | `checkInBookingForUser` in `lib/core/checkin.ts`: `CHECK_IN`. The PIN door station's `checkInBooking` action needs the station proof and a scanned code instead (no account), and the offline desk queues one ordinary check-in per person | Yes | — | — | — | — | Yes | — | — | Yes |
@@ -136,6 +140,7 @@ Grants and invites follow changes to the people behind them:
 | Schedule page: "Now and next" notice | `setNowScreenNotice` (`lib/core/nowScreen.ts`): `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
 | Schedule page: "Now and next" display link (create, replace, turn off) | `createDisplayLink`/`revokeDisplayLink` (`lib/core/nowScreen.ts`): admin only, never a grant | Yes | 404 | 404 | 404 | 404 | 404 | — | 404 | — |
 | Check-in page (`…/check-in`) | page and check-in actions: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
+| Print badges page (`…/check-in/badges`) | check-in layout guard and page: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
 | Judging tab: shown | page render; `canJudge` or `canManageJudging`, and the event uses judging (`eventUsesJudging`) | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: workspace (submissions to judge, scores, private review, Score next project) | `lib/judgingAccess.ts` `resolveJudgeContext`, `lib/core/judging.ts` (`nextSubmissionForJudge` uses the list's visibility query): admin or `JUDGE`; conflict-of-interest entries hidden | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: settings, window, rubric, assignments, judging status, Hackathon emails switches | `resolveJudgingOrganiser`: admin (`canManageJudging`) | Yes | — | — | — | — | — | — | — | — |
@@ -183,6 +188,16 @@ override button. `admitWalkIn` re-reads the role and the grant under the
 Event row lock, so an override sent anyway is answered **Full** and nothing
 is created; an allowed override writes `EVENT_WALK_IN_CAPACITY_OVERRIDE` to
 the audit log. The PIN door station keeps its own **…when full** switch.
+
+⁶ `MANAGE_VOLUNTEERS` is the only grant that reaches the Guests · Shifts
+rows (with organisation owners and admins); no other grant, and no member
+role, does. A co-organiser whose only grant is `MANAGE_VOLUNTEERS` sees the
+Guests tab open on Shifts, and "You do not have permission" on People, Crew
+and Invites. Shift emails go to the crew only (never guests) and only by
+hand, which is why this grant may send them while emailing guests stays
+owner/admin only (footnote 4). The desk's Crew shifts mode follows
+`CHECK_IN`, the desk's own rule, so door staff can check crew in to shifts
+without managing them.
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to
@@ -410,7 +425,10 @@ for a mobile release. Mobile collaborations list standalone-event grants only.
 `judge` mirrors `canJudge` (`events.manage` or `JUDGE`) on events with submissions
 switched on; the mobile judging routes resolve judges with the web's
 `resolveJudgeContext`, and a `JUDGE`-only collaborator reaches nothing else
-(organiser routes answer `NOT_FOUND`). The mobile Teams view and whole-team
+(organiser routes answer `NOT_FOUND`). `MANAGE_VOLUNTEERS` is web-only like
+`JUDGE`: `GET /me` leaves it out of collaborations, and a grant made only of
+web-only permissions opens no organiser route (`hasMobileOrganiserPermission`).
+The mobile Teams view and whole-team
 actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`
 flag).

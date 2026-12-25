@@ -14,6 +14,8 @@ export type EventClientDto = Omit<Event,
   | "entryMode" | "walkInPlaces" | "stationCanAdmitWalkIns" | "stationCanOverrideCapacity"
   // The follower announcement has its own card on the Emails tab (docs/FOLLOWERS.md).
   | "followersNotifiedAt" | "followersNotifiedCount"
+  // Volunteer shift settings live on Guests → Shifts (lib/core/crewShifts.ts).
+  | "crewShiftSignupEnabled"
   // Written by a database trigger for calendar feeds only (lib/calendarFeeds.ts).
   | "calendarSequence"
 >;

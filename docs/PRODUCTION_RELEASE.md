@@ -1223,9 +1223,9 @@ if they really are invalid. A cleared image simply disappears from its page.
   `User`, `EventSpeaker` and `EventSession` (reads go on; writes to those
   tables wait for the catalogue change). No registration or check-in table
   is touched.
-- **Ordering.** Named to sort after `20270204120000_calendar_feeds`, the
-  newest migration on the base branch when it was written
-  (`scripts/check-migration-order.mjs`); it depends on none of them.
+- **Ordering.** Named to sort after every migration on the base branch
+  when it was written (`20270204120100_badge_print_runs`,
+  `scripts/check-migration-order.mjs`); it depends on none of them.
 - **Rollback (new enum value).** The previous release's Prisma client cannot
   read `REVIEW_PROPOSALS`. This release never lets anyone assign it (invites,
   grant changes and presets refuse it), so no row should hold it; check
@@ -1286,3 +1286,22 @@ if they really are invalid. A cleared image simply disappears from its page.
   Nothing is lost: the roles and assignments apply again after the
   roll-forward. Roles archived or changed meanwhile cannot be changed from
   the old release, which has no screen for them.
+
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.

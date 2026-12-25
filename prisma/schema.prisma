@@ -334,12 +334,16 @@ model VerificationToken {
 }
 
 model Organisation {
-  id          String   @id @default(cuid())
-  name        String
-  slug        String   @unique
-  description String   @default("")
-  logoUrl     String?
-  createdAt   DateTime @default(now())
+  id                  String   @id @default(cuid())
+  name                String
+  slug                String   @unique
+  description         String   @default("")
+  logoUrl             String?
+  createdAt           DateTime @default(now())
+  /// Show Apple and Google Wallet buttons on this organisation's tickets,
+  /// passes and confirmation emails (docs/WALLET_PASSES.md). Off until an
+  /// owner or admin turns it on; the instance must also hold wallet credentials.
+  walletPassesEnabled Boolean  @default(false)
 
   memberships       Membership[]
   invites           OrganisationInvite[]
@@ -455,6 +459,11 @@ model Event {
   timezone                            String
   location                            String             @default("")
   mapLinkUrl                          String?
+  /// Optional venue coordinates (WGS 84 degrees) for wallet passes
+  /// (docs/WALLET_PASSES.md): Apple Wallet suggests the pass on the lock
+  /// screen near the venue. Both or neither (CHECK Event_venue_coordinates).
+  latitude                            Float?
+  longitude                           Float?
   isOnline                            Boolean            @default(false)
   capacity                            Int?
   status                              EventStatus        @default(DRAFT)
@@ -1989,6 +1998,20 @@ model InstanceSetting {
   /// Count visits to public event pages without cookies (lib/pageAnalytics).
   /// On by default; turning it off stops counting at once and keeps what was counted.
   pageAnalyticsEnabled        Boolean   @default(true)
+  /// Apple and Google Wallet passes (lib/wallet, docs/WALLET_PASSES.md),
+  /// write-only in the browser. Identifiers, the certificate expiry and the
+  /// service account address are not secrets; the signing material is kept
+  /// only as AES-GCM ciphertext (lib/instanceConfigSecrets.ts). Without a
+  /// complete set for a provider, its buttons are not shown.
+  appleWalletPassTypeId       String?
+  appleWalletTeamId           String?
+  /// JSON { certificatePem, keyPem, wwdrPem }, encrypted.
+  appleWalletKeysEncrypted    String?
+  appleWalletCertExpiresAt    DateTime?
+  googleWalletIssuerId        String?
+  googleWalletAccountEmail    String?
+  /// JSON { clientEmail, privateKey }, encrypted.
+  googleWalletKeyEncrypted    String?
   updatedAt                   DateTime  @updatedAt
 }
 

@@ -44,6 +44,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
+  { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
   { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
   { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
@@ -112,7 +114,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, walletOrgs] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -123,6 +125,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.apiClient.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"], where: widerReads }).then((rows) => rows.length),
     prisma.apiClient.count({ where: { ...recentItem, ...widerReads } }),
+    // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
+    prisma.organisation.count({ where: { walletPassesEnabled: true } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -130,6 +134,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
+    { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
   ];
 
   return {

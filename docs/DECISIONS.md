@@ -54,6 +54,54 @@ Choices made here, so they are not loosened by accident:
 Revisit only together with the personal data registry (2.1): a scope that
 returns personal data needs its registry entry first.
 
+## 2026-12-25: Wallet passes v1 are static, opt-in per organisation, and built without new dependencies
+
+Roadmap item 5.3, version 1 ([Wallet passes](WALLET_PASSES.md)). The roadmap
+answers this PR relies on are the plan itself (static first, live updates
+later; credentials write-only and encrypted; confirmed tickets only; one pass
+per child), accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"). Choices made here:
+
+- **Two switches: the instance's credentials and each organisation's
+  opt-in.** A super-admin's Apple or Google Wallet credentials make that
+  wallet possible on the instance; an organisation shows the buttons only
+  after an owner or admin turns on `Organisation.walletPassesEnabled`
+  (default off, `org.settings`). This follows roadmap rule 1 ("an
+  organisation that never turns it on sees no change"), which the roadmap
+  rules accepted by the owner on 2026-12-25 make binding; it is not a new
+  open question. The flag is checked in `ticketWalletEligible`,
+  `groupPassWalletContent` and the confirmation email
+  (`getOrganisationWalletAvailability`).
+- **No new dependency.** The detached CMS signature (`lib/wallet/cms.ts`) and
+  the ZIP writer (`lib/wallet/zip.ts`) are small purpose-built modules on
+  Node's `crypto` and `zlib`; the Google JWT uses the existing `jose`. Libraries
+  such as `passkit-generator` pull in `node-forge` and a ZIP library for one
+  shape of signature and archive. The unit suite checks the signature with
+  OpenSSL (`openssl cms -verify`) where it is installed and with Node's
+  `crypto.verify` everywhere.
+- **Google passes travel inside the save JWT.** Yuyu makes no call to Google
+  in version 1. Because Google keeps the first copy of an id, class and object
+  ids end in a digest of what the pass shows (`passVersion`), so saving again
+  after a change gives a new pass; version 2 replaces this with patching. Ids
+  never contain the QR value.
+- **What is encrypted.** The Apple certificates and key are one encrypted
+  bundle (certificates are public, but keeping the set together means it is
+  always replaced whole); the pass type ID, team ID, certificate expiry,
+  issuer ID and service account address are plain because the settings page
+  shows them. An encrypted key's passphrase is used once to read it and not
+  kept.
+- **Who gets a pass.** Confirmed ordinary tickets of events that aren't
+  cancelled, not yet used at the door unless the event checks guests in each
+  day; event-group passes with at least one confirmed place. Used tickets lose
+  their QR on the ticket page, so they get no pass either.
+- **Plain text buttons.** "Add to Apple Wallet" and "Save to Google Wallet"
+  are ordinary buttons, not Apple's and Google's badge artwork, which comes
+  with its own licence terms; an instance can restyle them later.
+- **Scope kept out of version 1.** Wallet links in the event-group booking
+  email (its pass links open the pass page, which has the buttons), the mobile
+  API, and venue coordinates on event groups (a group pass uses its events'
+  coordinates).
+
 ## 2026-12-25: Share kits are off by default, tracked through page visits, and not emailed yet
 
 Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relies on:

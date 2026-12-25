@@ -32,6 +32,9 @@ import {
 import { TicketSeekerPanel, TicketTeamCard } from "@/components/team/TicketTeamSection";
 import { TicketSubmissionCard, type TicketSubmissionMode } from "@/components/submission/TicketSubmissionCard";
 import { TicketJoinTeamForm } from "@/components/team/JoinTeamWithRegistration";
+import { WalletPassButtons } from "@/components/ticket/WalletPassButtons";
+import { getWalletAvailability } from "@/lib/wallet/settings";
+import { ticketWalletEligible } from "@/lib/wallet/source";
 import { TicketShareKit } from "@/components/share-kit/TicketShareKit";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { shareDateLine } from "@/lib/shareKitData";
@@ -127,13 +130,14 @@ export default async function TicketPage({ params }: Props) {
           registrationMode: true,
           soloPolicy: true,
           status: true,
+          dailyCheckIn: true,
           privacyType: true,
           submissionsEnabled: true,
           feedbackForm: { select: { isOpen: true } },
           page: { select: { accentColor: true, isPublished: true, shareKitsEnabled: true } },
           eventGroupId: true,
           entryMode: true,
-          organisation: { select: { slug: true, name: true } },
+          organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
         },
       },
       eventInstance: {
@@ -144,7 +148,8 @@ export default async function TicketPage({ params }: Props) {
             select: {
               title: true,
               timezone: true,
-              organisation: { select: { slug: true, name: true } },
+              status: true,
+              organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
             },
           },
         },
@@ -208,6 +213,8 @@ export default async function TicketPage({ params }: Props) {
   const isCheckedIn = Boolean(liveCheckedInAt);
 
   const confirmed = rsvp.status === "CONFIRMED";
+  // Wallet passes (docs/WALLET_PASSES.md): the same rule as the wallet routes.
+  const walletAvailability = ticketWalletEligible(rsvp) ? await getWalletAvailability() : null;
   // Crew tickets (docs/CREW.md) are issued and removed by the organisers: no
   // self-cancel (the server refuses it too) and no team joining.
   const isCrew = rsvp.isCrew;
@@ -435,6 +442,16 @@ export default async function TicketPage({ params }: Props) {
             </Button>
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>
+        ) : null}
+
+        {walletAvailability ? (
+          rsvp.event?.dailyCheckIn ? (
+            <WalletPassButtons basePath={`/api/ticket/${rsvp.checkInToken}`} availability={walletAvailability} label={`your ticket for ${title}`} />
+          ) : (
+            <HideAfterLiveCheckIn>
+              <WalletPassButtons basePath={`/api/ticket/${rsvp.checkInToken}`} availability={walletAvailability} label={`your ticket for ${title}`} />
+            </HideAfterLiveCheckIn>
+          )
         ) : null}
 
         {shareKit}

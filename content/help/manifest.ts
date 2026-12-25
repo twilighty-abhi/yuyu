@@ -187,7 +187,7 @@ export const helpSections = [
     description: "For organisation owners and admins: the machine API and outgoing webhooks.",
     access: "org-admin",
     articles: [
-      { slug: "developers/api", title: "The machine API", summary: "Read events and participant rosters from your own systems." },
+      { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
     ],
   },

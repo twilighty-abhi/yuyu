@@ -4,6 +4,52 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
+
+Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
+adds only reads that hold no personal data about registrants, before the
+permission catalogue (1.1) and the personal data registry (2.1): series and
+dates (`series:read`), the published programme (`programme:read`), teams
+(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
+non-personal reads may ship before 1.1 and 2.1 (owner decision). Choices made
+here, so they are not loosened by accident:
+
+- **Ticket and other bearer links are never returned** by the machine API, not
+  even behind a separate scope (open question 8; owner decision). Integrators
+  that send their own messages link to Yuyu's pages instead.
+- **Programme: Published entries only, public fields only.** The roadmap says
+  "sessions and speakers"; the code keeps Draft and Hidden speakers who may
+  not have agreed to be announced, so the API returns exactly what the public
+  website can show (the organiser's Published switch, the public fields, the
+  live programme times computed over published sessions), whatever the
+  event's own status. Speaker profiles are personal data, but the organiser
+  chose to publish them; this is the safest generic reading.
+- **Teams: no members.** Name, status, size and the looking-for-members flag
+  only. A member list joins people to teams and waits for the
+  registration scopes of the next 7.1 part (`registrations:read`), which
+  will go through the personal data registry.
+- **Feedback: counts and numbers, never written answers.** Every question is
+  listed with how many answered; choices get counts per option and
+  typed-in or outdated values are folded into "Other" (as on the Analytics
+  tab and the PDF report); numbers and numeric scales get average, lowest and
+  highest; text, email, phone and date questions report the count only.
+  Responses are never linked to a registration or certificate.
+- **Events say whether they are grouped.** `Event` gains `registrationMode`
+  and `eventGroup` (`{ id, role }` or `null`), so clients know a grouped event
+  registers only through its pass and that registration writes will refuse
+  it with `PASS_REQUIRED`. The fields are additive; a client that rejects
+  unknown fields must accept them (spec version 1.1.0).
+- **Rate limits per route, with a write floor.** `handleMachineApiRequest`
+  takes the route's bucket (`apiRead`, or the so far unused `apiWrite`); any
+  method other than `GET`/`HEAD` always counts against `apiWrite`, so a future
+  write route cannot land in the larger read bucket by mistake.
+- **A machine-readable contract like the mobile one.** `docs/api-v1.openapi.yaml`
+  and `docs/api-v1-fixtures/` are checked against the routes' strict Zod
+  schemas and the route files by `tests/unit/api-v1-contract.test.ts`.
+
+Revisit only together with the registry (2.1) and the permission catalogue
+(1.1): a scope that returns personal data needs its registry entry first.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

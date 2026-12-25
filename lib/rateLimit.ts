@@ -54,6 +54,7 @@ export type Bucket =
   | "formEvent"
   | "ticketStatus"
   | "ticketEvents"
+  | "nowScreen"
   | "shortLink"
   | "mobileAuth"
   | "mobileApi"
@@ -71,6 +72,8 @@ export type Bucket =
   | "report"
   | "certificateDownload"
   | "ticketDownload"
+  | "walletPass"
+  | "walletImage"
   | "ogImage"
   | "certificateMail";
 
@@ -189,6 +192,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },
   ticketEvents: { max: 60, windowMs: 60_000 },
+  // "Now and next" venue screens poll every 30 seconds; many screens at one
+  // venue share a NAT address, so this allows about a hundred per address.
+  nowScreen: { max: 240, windowMs: 60_000 },
   // Public short-link lookups. Kept tight so the code space cannot be scanned.
   shortLink: { max: 30, windowMs: 60_000 },
   // Mobile app token refreshes per IP (one per device every ~15 minutes;
@@ -225,6 +231,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // the limit leaves room for a whole venue behind one Wi-Fi address.
   certificateDownload: { max: 120, windowMs: 60_000 },
   ticketDownload: { max: 120, windowMs: 60_000 },
+  // Wallet passes (docs/WALLET_PASSES.md): each one is signed on request, per
+  // client address; the PNG renditions Google Wallet fetches miss the cache rarely.
+  walletPass: { max: 60, windowMs: 60_000 },
+  walletImage: { max: 120, windowMs: 60_000 },
   ogImage: { max: 60, windowMs: 60_000 },
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).

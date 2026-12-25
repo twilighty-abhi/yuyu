@@ -127,10 +127,26 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // "Now and next" display links (docs/FEATURES.md) carry their token in
+      // the path, on the screen and on the JSON it polls.
+      {
+        source: "/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their
       // view or manage token in the path.
       {
         source: "/pass/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Wallet passes for an event-group pass (docs/WALLET_PASSES.md) carry
+      // the view token in the path, like the pass page.
+      {
+        source: "/api/pass/:viewToken/:path*",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Invitation, password-reset and email-verification links carry their

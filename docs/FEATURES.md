@@ -61,6 +61,14 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Each event can have a public website (`EventPage`) with sections, highlights, venue and rooms, programme tracks and sessions, speakers, sponsors by tier, FAQs, and resources. Content items carry Published, Draft, or Hidden visibility, and only published content appears publicly.
 - Public programme (`/:orgSlug/:eventSlug/schedule`), session pages (`/sessions/:sessionSlug`), and speaker pages (`/speakers/:speakerSlug`), plus a schedule for each recurring occurrence. The live running order shows delays as they are announced.
 
+### Now and next screen
+
+- `/:orgSlug/:eventSlug/now` is a read-only screen for venue TVs and monitors (standalone events): the clock in the event's time zone, what runs now in each programme track with a progress bar, what is next (with the minutes until it starts), and live delays (a session that runs over shows **Running 15 min over** and stays on until it really ends; later sessions show how late they start and their planned time). `?track=` (a track's name or id) and `?room=` (a track's name) narrow it, ignoring case and repeatable; in Yuyu a track is the room, stage or stream, so both match tracks ([Decisions](DECISIONS.md)). Only published sessions and published speakers' names are shown.
+- It follows the event page's visibility (`resolvePublicEventAccess`): live public and approval-required events for anyone, invite-only events for invited signed-in guests, and previews for organisers who can edit the page or programme. Drafts, hidden, cancelled and unreleased events are not found.
+- Events that aren't public can use a **display link** (`/display/:token`), created, replaced and turned off by organisation owners and admins on the dashboard schedule page. The token is 256 random bits shown once and stored only as a SHA-256 digest (`EventNowScreen.displayTokenHash`); a link opens the screen without signing in, whatever the event's privacy, but only while the event is live. Replacing or turning it off makes screens using it say "This screen is no longer available" at their next update.
+- An optional one-line **notice** (up to 200 characters) shown on every screen, set by owners, admins and `PUBLISH_AND_SCHEDULE` co-organisers on the same page.
+- The screen polls `GET /api/now/:orgSlug/:eventSlug` (or `/api/display/:token`) every 30 seconds with `If-None-Match`; an unchanged programme costs a `304`. Answers hold programme fields only (event title, time zone and dates, the notice, tracks and their running and upcoming sessions with titles, types, speaker names and live times), are never stored by caches, and are rate limited per address (`nowScreen`, 240 a minute). Between polls the screen moves on by itself, uses the server's clock rather than the device's, keeps showing the last programme with a note when the server can't be reached, offers a **Full screen** button, and keeps the display awake with the Screen Wake Lock API where the browser allows. It renders no page-visit beacon, so screens are never counted as visits.
+
 ## Recurring series
 
 - RRULE-based event series.
@@ -215,6 +223,15 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## Wallet passes
+
+Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
+
+- **Add to Apple Wallet** and **Save to Google Wallet** on confirmed tickets, event-group passes and the confirmation email (each confirmed child's ticket too, and crew tickets). Waitlisted, pending, declined and used tickets (unless the event checks in each day), cancelled events and group passes without a confirmed place get none.
+- The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. Version 1 is static: guests add it again to pick up changes.
+- Optional **venue coordinates** (latitude and longitude) in the event's Details let Apple Wallet suggest the pass on the lock screen near the venue.
+- Credentials are write-only and encrypted; nothing is stored per guest.
+
 ## Feedback and certificates
 
 - Per-event feedback form with configurable title, thank-you message, open/closed state, and custom questions. Organisers can start from quick pulse, event review, or session-and-speaker-review templates, then tailor the form before opening it.
@@ -256,7 +273,7 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 
 ## Page visits
 
-- Visits to a live event's public page, programme, and speaker and session pages are counted without cookies (`lib/pageAnalytics/*`, on unless the super-admin turns off **Count page visits and registration form use** in Settings). Each of these pages renders `PageVisitBeacon`, which sends `POST /api/visits` with the event id, the referring host name (never the full referring address) and the link's `utm_source`, `utm_medium` and `utm_campaign`; it is not rendered for organisers who can edit the event, and browsers with Do Not Track or Global Privacy Control send nothing.
+- Visits to a live event's public page, programme, and speaker and session pages are counted without cookies (the "Now and next" screen is never counted) (`lib/pageAnalytics/*`, on unless the super-admin turns off **Count page visits and registration form use** in Settings). Each of these pages renders `PageVisitBeacon`, which sends `POST /api/visits` with the event id, the referring host name (never the full referring address) and the link's `utm_source`, `utm_medium` and `utm_campaign`; it is not rendered for organisers who can edit the event, and browsers with Do Not Track or Global Privacy Control send nothing.
 - Only daily totals are kept: `EventPageDailyStat` (views, distinct visitors, views from phones, short-link visits) and `EventTrafficSource` (entry views and registrations per source, medium and campaign, lowercased to `[a-z0-9._-]`, at most 50 sources per event and day, the rest added to "other"). A visitor is counted once a day through a HyperLogLog over a hash of the client address, user agent and event with a random salt that changes every UTC day, lives only in Redis and is never written to the database. Counts go to Redis first (an in-process store without Redis) and the scheduler adds them to PostgreSQL every minute (`flushPageAnalytics` in `runOutboxScheduler`), exactly once across replicas.
 - The first view of an event in a browser tab (on any of those pages) is its entry; later views in the tab (including client-side moves between them, which keep the original referrer) count as views only. The tab remembers how the visit began in `sessionStorage`, and a registration made in that visit sends it with `POST /api/rsvp`, so the new registration is credited to its source (only when a registration was actually created; the source is normalised again on the server). Visits through the event's short link are counted at the redirect.
 - Organiser broadcasts tag their event page and programme links with `utm_source=yuyu`, `utm_medium=email` and the broadcast's campaign, so their visits appear as source `yuyu` and in the email's reach (see the broadcast bullets above).
@@ -309,3 +326,4 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 - Application audit events plus database-triggered fallback audit records for important mutations.
 - Owner-managed, tenant-bound machine API clients with explicit scopes, one-time credentials, expiry, rotation, revocation, and disablement.
 - Versioned machine endpoints for standalone event metadata and minimal confirmed-participant rosters, including attendance filtering and separately scoped check-in timestamps.
+- Machine API reads without personal data, each behind its own scope ([API](API.md)): recurring series and their dates (`series:read`), an event's published sessions and speakers with their public fields and live programme times (`programme:read`), teams with name, status and size but no member details (`teams:read`), and feedback totals per question without written answers (`feedback:read`). Events also report their `registrationMode` and `eventGroup`, so a client can tell that a grouped event registers only through its group's pass. The contract is [`api-v1.openapi.yaml`](api-v1.openapi.yaml) with fixtures in `api-v1-fixtures/`. The **API access** settings page describes each scope.

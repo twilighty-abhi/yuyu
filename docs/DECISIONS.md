@@ -4,6 +4,141 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: "Now and next" screen: tracks are the rooms, display links are owner/admin only
+
+Roadmap item 4.3 ([Features](FEATURES.md#now-and-next-screen)). Choices
+the plan left open or that the code forced:
+
+- **`?room=` matches tracks.** The plan asks for `?track=` and `?room=`
+  filters, but sessions have no room: in Yuyu a programme track *is* the
+  room, stage or stream (the schedule editor and `/help` say so), and venue
+  rooms are a separate, unlinked list on the venue section. Rather than add a
+  session-to-room link (a schema and editor change outside this item, and
+  one that 4.2's room mode may want to design), `?room=` matches a track's
+  name and `?track=` its name or id, ignoring case; several values show every
+  matching track. Revisit if sessions gain a real room.
+- **Display links are for owners and admins only.** A display link shows the
+  programme of an event that isn't public to anyone holding it, which is
+  closer to setting an event Live (owners and admins) than to editing the
+  programme. The notice is programme content, so `PUBLISH_AND_SCHEDULE`
+  co-organisers may set it. The check still tests the role directly, so it is
+  listed under `events.publish` in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks)
+  and moves to `hasOrgPermission` with custom roles (item 6.3).
+- **Display links work only while the event is live**, whatever its privacy,
+  and are shown once and stored as a SHA-256 digest (roadmap rule 7); a lost
+  link is replaced, not recovered.
+- **A session that runs over stays "now" until it really ends.** A live delay
+  is how late a session finishes; the programme page keeps that session's
+  own times and moves only later ones, but a venue screen would otherwise say
+  nothing is on while the overrunning talk is still going.
+- **One generic table** (`EventNowScreen`, created on first use) rather than
+  columns on `Event`, so events that never use the screen carry nothing and
+  the migration takes no lock on event rows beyond the foreign key.
+- No other roadmap open question applies to this item (recommended option
+  accepted by the owner for the rest). It sends no email, holds no personal
+  data (`EventNowScreen` is registered as not personal in the
+  [personal data registry](PERSONAL_DATA.md)) and adds no catalogue
+  permission.
+
+## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
+
+Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
+adds only reads that hold no personal data about registrants: series and
+dates (`series:read`), the published programme (`programme:read`), teams
+(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
+non-personal reads may ship before the personal data registry (2.1) (owner
+decision); reads that return personal data wait for their registry entries.
+Choices made here, so they are not loosened by accident:
+
+- **Machine API scopes stay separate from the organisation permission
+  catalogue (1.1).** A scope limits what one credential can read; it is not a
+  member permission. Creating and revoking credentials stays `api.manage`,
+  which only the owner holds.
+- **Ticket and other bearer links are never returned** by the machine API, not
+  even behind a separate scope (open question 8; owner decision). Integrators
+  that send their own messages link to Yuyu's pages instead.
+- **Programme: Published entries only, public fields only.** The roadmap says
+  "sessions and speakers"; the code keeps Draft and Hidden speakers who may
+  not have agreed to be announced, so the API returns exactly what the public
+  website can show (the organiser's Published switch, the public fields, the
+  live programme times computed over published sessions), whatever the
+  event's own status. Speaker profiles are personal data, but the organiser
+  chose to publish them; this is the safest generic reading.
+- **Teams: no members.** Name, status, size and the looking-for-members flag
+  only. A member list joins people to teams and waits for the
+  registration scopes of the next 7.1 part (`registrations:read`), which
+  will go through the personal data registry.
+- **Feedback: counts and numbers, never written answers.** Every question is
+  listed with how many answered; choices get counts per option and
+  typed-in or outdated values are folded into "Other" (as on the Analytics
+  tab and the PDF report); numbers and numeric scales get average, lowest and
+  highest; text, email, phone and date questions report the count only.
+  Responses are never linked to a registration or certificate.
+- **Events say whether they are grouped.** `Event` gains `registrationMode`
+  and `eventGroup` (`{ id, role }` or `null`), so clients know a grouped event
+  registers only through its pass and that registration writes will refuse
+  it with `PASS_REQUIRED`. The fields are additive; a client that rejects
+  unknown fields must accept them (spec version 1.1.0).
+- **Rate limits per route, with a write floor.** `handleMachineApiRequest`
+  takes the route's bucket (`apiRead`, or the so far unused `apiWrite`); any
+  method other than `GET`/`HEAD` always counts against `apiWrite`, so a future
+  write route cannot land in the larger read bucket by mistake.
+- **A machine-readable contract like the mobile one.** `docs/api-v1.openapi.yaml`
+  and `docs/api-v1-fixtures/` are checked against the routes' strict Zod
+  schemas and the route files by `tests/unit/api-v1-contract.test.ts`.
+
+Revisit only together with the personal data registry (2.1): a scope that
+returns personal data needs its registry entry first.
+
+## 2026-12-25: Wallet passes v1 are static, opt-in per organisation, and built without new dependencies
+
+Roadmap item 5.3, version 1 ([Wallet passes](WALLET_PASSES.md)). The roadmap
+answers this PR relies on are the plan itself (static first, live updates
+later; credentials write-only and encrypted; confirmed tickets only; one pass
+per child), accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"). Choices made here:
+
+- **Two switches: the instance's credentials and each organisation's
+  opt-in.** A super-admin's Apple or Google Wallet credentials make that
+  wallet possible on the instance; an organisation shows the buttons only
+  after an owner or admin turns on `Organisation.walletPassesEnabled`
+  (default off, `org.settings`). This follows roadmap rule 1 ("an
+  organisation that never turns it on sees no change"), which the roadmap
+  rules accepted by the owner on 2026-12-25 make binding; it is not a new
+  open question. The flag is checked in `ticketWalletEligible`,
+  `groupPassWalletContent` and the confirmation email
+  (`getOrganisationWalletAvailability`).
+- **No new dependency.** The detached CMS signature (`lib/wallet/cms.ts`) and
+  the ZIP writer (`lib/wallet/zip.ts`) are small purpose-built modules on
+  Node's `crypto` and `zlib`; the Google JWT uses the existing `jose`. Libraries
+  such as `passkit-generator` pull in `node-forge` and a ZIP library for one
+  shape of signature and archive. The unit suite checks the signature with
+  OpenSSL (`openssl cms -verify`) where it is installed and with Node's
+  `crypto.verify` everywhere.
+- **Google passes travel inside the save JWT.** Yuyu makes no call to Google
+  in version 1. Because Google keeps the first copy of an id, class and object
+  ids end in a digest of what the pass shows (`passVersion`), so saving again
+  after a change gives a new pass; version 2 replaces this with patching. Ids
+  never contain the QR value.
+- **What is encrypted.** The Apple certificates and key are one encrypted
+  bundle (certificates are public, but keeping the set together means it is
+  always replaced whole); the pass type ID, team ID, certificate expiry,
+  issuer ID and service account address are plain because the settings page
+  shows them. An encrypted key's passphrase is used once to read it and not
+  kept.
+- **Who gets a pass.** Confirmed ordinary tickets of events that aren't
+  cancelled, not yet used at the door unless the event checks guests in each
+  day; event-group passes with at least one confirmed place. Used tickets lose
+  their QR on the ticket page, so they get no pass either.
+- **Plain text buttons.** "Add to Apple Wallet" and "Save to Google Wallet"
+  are ordinary buttons, not Apple's and Google's badge artwork, which comes
+  with its own licence terms; an instance can restyle them later.
+- **Scope kept out of version 1.** Wallet links in the event-group booking
+  email (its pass links open the pass page, which has the buttons), the mobile
+  API, and venue coordinates on event groups (a group pass uses its events'
+  coordinates).
+
 ## 2026-12-25: Share kits are off by default, tracked through page visits, and not emailed yet
 
 Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relies on:

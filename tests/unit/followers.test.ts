@@ -161,9 +161,10 @@ describe("follower emails", () => {
 
 describe("publishing", () => {
   it("never emails followers unless the organiser ticks the box", () => {
-    const source = readFileSync(join(process.cwd(), "app/actions/event.ts"), "utf8");
+    // Publish lives in the shared core path (roadmap 7.1); the action wraps it.
+    const source = readFileSync(join(process.cwd(), "lib/core/events.ts"), "utf8");
     expect(source).toContain("notifyFollowers: z.boolean().optional()");
-    expect(source).toContain("if (parsed.data.notifyFollowers)");
+    expect(source).toContain("if (parsed.data.notifyFollowers && actor.kind === \"user\")");
     const button = readFileSync(join(process.cwd(), "components/event/PublishEventButton.tsx"), "utf8");
     expect(button).toContain("useState(false)");
   });

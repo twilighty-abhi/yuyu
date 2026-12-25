@@ -18,7 +18,11 @@ import type { Prisma } from "@prisma/client";
 export const RSVP_CHANGE_REASONS = [
   /** A sign-up: the public form, the mobile app, an organiser's manual add, a pass booking. */
   "register",
-  /** The guest cancelled (their ticket link, account, or the mobile app), or left their team. */
+  /**
+   * The guest cancelled (their ticket link, account, or the mobile app), or
+   * left their team; or an organiser or machine API client cancelled on the
+   * guest's behalf (cancelRegistrationForActor; the audit log names who).
+   */
   "guest-cancel",
   /** Released after the guest answered "No" to "Are you still coming?". */
   "attendance-decline",

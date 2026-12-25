@@ -241,3 +241,22 @@ Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`,
 - Operational health and outbox endpoints retain their separate bearer-secret mechanisms.
 
 Written feedback and machine writes are not part of v1's current contract yet ([Roadmap 2027](ROADMAP_2027.md) 7.1).
+
+## Writes: the core actor (no routes yet)
+
+The write routes are not built. What is built is the layer they will call: the core mutations in `lib/core/*` accept an **actor** (`lib/core/actor.ts`), either a signed-in user (every existing caller, unchanged) or an API client bound to one organisation ([Decisions](DECISIONS.md), 2026-12-25). For an API-client actor:
+
+| Core mutation | Write scope it needs |
+| --- | --- |
+| Organiser-side registration through `reserveRsvp` (`addManualRsvpForActor`) | `registrations:write` |
+| Cancel on the guest's behalf (`cancelRegistrationForActor`), approve, reject, promote from the waitlist | `registrations:manage` |
+| Check in by registration id, undo a check-in | `checkins:write` |
+| Create and edit a draft event | `events:write` |
+| Publish an event | `events:publish` |
+
+- These scopes are listed in `API_WRITE_SCOPES` and **cannot be granted yet**: they are not in `API_SCOPES`, so the settings page does not offer them and a stored client cannot hold one until its route ships.
+- The organisation comes only from the credential. Another organisation's slug answers like an unknown one, and every event and registration is looked up inside the client's organisation.
+- Every change is audited with `actorApiClientId` (never a user), counted against the client's `apiMutation` limit (60 a minute) and fires the usual webhooks. API check-ins and undos go into the door log with source `api` and the client's id, and into the audit log as `CHECK_IN_RECORDED` and `CHECK_IN_UNDONE`.
+- A registration, approval, decline or promotion emails the guest only with `notify` (off by default), at most 200 such emails a day per client (`apiConfirmationEmail`, reserved before the change and given back when nothing was sent); over the cap the change is refused with `CONFIRMATION_EMAIL_LIMIT`. Capacity, waitlist, approval, duplicate and event-group (`PASS_REQUIRED`) rules all hold.
+- Events are created and edited as drafts only (`DRAFT_ONLY` otherwise, re-checked under the event row lock); publishing is its own call.
+- A check-in result never carries the ticket or pass code, whatever the route does with it.

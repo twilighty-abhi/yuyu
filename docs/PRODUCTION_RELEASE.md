@@ -1736,6 +1736,33 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270208040000_api_client_actor`
+
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
+  nullable `CheckInEvent.actorApiClientId` (no default) with the index
+  `CheckInEvent_actorApiClientId_idx` and the foreign key
+  `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET
+  NULL`); the value `'api'` in the `CheckInEvent_known_source` and
+  `RsvpDayCheckIn_known_source` CHECKs (both dropped and re-added with the
+  longer list); and the CHECK `CheckInEvent_api_actor_source` (only an `'api'`
+  row names an API client). No enum values, no backfill, no new outbox kind.
+  No route writes these values yet.
+- **Locks.** `ALTER TABLE "CheckInEvent"` and `ALTER TABLE "RsvpDayCheckIn"`
+  take ACCESS EXCLUSIVE on each until commit. The index build and the three
+  CHECK validations each scan `CheckInEvent` (or `RsvpDayCheckIn`) once under
+  that lock, and the foreign key briefly locks `ApiClient`; nothing is
+  rewritten. Check-ins and undos wait until it commits: quick, but run it
+  outside doors-open hours. On a large instance, pre-build the index first:
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_actorApiClientId_idx"
+  ON "CheckInEvent"("actorApiClientId");` (the migration then skips it).
+- **Rollback.** The previous release ignores the column and never writes
+  `'api'`, so an image-only rollback keeps working. The new CHECK value is not
+  an enum value, so no row stops the previous release from reading the door
+  log; while no write routes exist there are no `'api'` rows. To remove the
+  schema once no `'api'` row exists: `ALTER TABLE "CheckInEvent" DROP
+  CONSTRAINT "CheckInEvent_api_actor_source", DROP CONSTRAINT
+  "CheckInEvent_actorApiClientId_fkey", DROP COLUMN "actorApiClientId";` and
+  re-add both known-source CHECKs without `'api'`.
 
 ### `20270208030000_sponsor_staff_passes`
 

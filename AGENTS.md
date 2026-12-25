@@ -301,7 +301,9 @@ production; `staging` exists but is not touched unless asked.
 
 The developer wiki is a separate, **public** repository,
 `Kunj-Company/yuyu-dev-wiki` (VitePress; Cloudflare builds and deploys it from
-its `main`), normally checked out beside this one at `../yuyu-dev-wiki`. It
+its `main` to https://yuyu-wiki.hi-480.workers.dev/, a fixed address that every instance links to as
+**Developer docs** through `DEVELOPER_DOCS_URL` in `lib/openSource.ts`),
+normally checked out beside this one at `../yuyu-dev-wiki`. It
 explains Yuyu to developers: architecture, one page per feature module with
 key files and invariants, the machine and mobile APIs and webhooks, the design
 system and a live component library, deployment and operations, and the

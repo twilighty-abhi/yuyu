@@ -49,7 +49,8 @@ Never commit a feature directly to `main`; don't touch `staging` or delete
 branches unless asked. See "Branching" in `AGENTS.md`.
 
 Every change also updates the public developer wiki
-(`Kunj-Company/yuyu-dev-wiki`, checked out at `../yuyu-dev-wiki`): edit the
+(`Kunj-Company/yuyu-dev-wiki`, published at https://yuyu-wiki.hi-480.workers.dev/ and
+checked out at `../yuyu-dev-wiki`): edit the
 affected pages in a wiki worktree on a `docs/<short-name>` branch, run its
 `npm run build`, open a wiki pull request linked from the Yuyu pull request,
 and merge it only after the Yuyu change is merged. If no wiki page is affected,

@@ -249,7 +249,6 @@ enum EmailSuppressionReason {
   MANUAL
 }
 
-/// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
 /// Email providers whose signed event webhooks Yuyu reads (docs/EMAIL_BOUNCES.md).
 enum EmailEventProvider {
   SES
@@ -259,6 +258,7 @@ enum EmailEventProvider {
   BREVO
 }
 
+/// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
 enum EmailSuppressionSource {
   /// The mail server refused the recipient while Yuyu was sending.
   SMTP
@@ -296,13 +296,13 @@ model User {
   sessions                     Session[]
   memberships                  Membership[]
   rsvps                        RSVP[]
-  orgInvitesCreated            OrganisationInvite[]        @relation("OrgInviteCreatedBy")
-  orgInvitesUsed               OrganisationInvite[]        @relation("OrgInviteUsedBy")
+  orgInvitesCreated            OrganisationInvite[]                @relation("OrgInviteCreatedBy")
+  orgInvitesUsed               OrganisationInvite[]                @relation("OrgInviteUsedBy")
   auditEvents                  AuditEvent[]
   checkInEvents                CheckInEvent[]
   rsvpDeletionUndos            RsvpDeletionUndo[]
   eventCollaborations          EventCollaborator[]
-  eventCollaboratorInvitesUsed EventCollaboratorInvite[]   @relation("EventCollaboratorInviteUsedBy")
+  eventCollaboratorInvitesUsed EventCollaboratorInvite[]           @relation("EventCollaboratorInviteUsedBy")
   eventBroadcasts              EventBroadcast[]
   broadcastDrafts              EventBroadcastDraft[]
   checkInListRecords           CheckInListRecord[]
@@ -311,17 +311,17 @@ model User {
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
-  webhookEndpointsCreated      WebhookEndpoint[]           @relation("WebhookEndpointCreatedBy")
+  webhookEndpointsCreated      WebhookEndpoint[]                   @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
   dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
-  emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
-  badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  emailTemplatesUpdated        OrganisationEmailTemplate[]         @relation("OrganisationEmailTemplateUpdatedBy")
+  badgeDesignsUpdated          EventBadgeDesign[]                  @relation("EventBadgeDesignUpdatedBy")
   speakerProposals             SpeakerProposal[]
   proposalReviews              ProposalReview[]
-  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]              @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
-  badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
+  badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
 

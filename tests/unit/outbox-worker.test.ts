@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   failure: vi.fn(),
   webhooks: vi.fn(),
+  integrations: vi.fn(),
   pooled: vi.fn(),
   rate: vi.fn(),
 }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/email/sendRate", async (importOriginal) => ({
   redisSendCounter: () => null,
 }));
 vi.mock("@/lib/webhooks/delivery", () => ({ deliverWebhookBatch: mocks.webhooks }));
+vi.mock("@/lib/integrations/worker", () => ({ runIntegrationSyncBatch: mocks.integrations }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
 vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerStarted: mocks.started,
@@ -31,7 +33,7 @@ vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerFailure: mocks.failure,
 }));
 
-import { drainOutbox, OUTBOX_DRAIN_BUDGET_MS, runOutboxScheduler, runWebhookPass } from "@/lib/outboxWorker";
+import { drainOutbox, OUTBOX_DRAIN_BUDGET_MS, runIntegrationPass, runOutboxScheduler, runWebhookPass } from "@/lib/outboxWorker";
 import { DEFAULT_EMAIL_SEND_RATE_PER_MINUTE, resetLocalSendBudget, type SendCounter } from "@/lib/email/sendRate";
 
 describe("outbox scheduler", () => {
@@ -45,6 +47,7 @@ describe("outbox scheduler", () => {
     resetLocalSendBudget();
     mocks.purge.mockResolvedValue({ verificationTokens: 1 });
     mocks.webhooks.mockResolvedValue({ delivered: 1, failed: 0 });
+    mocks.integrations.mockResolvedValue({ synced: 1, failed: 0, written: 3, deleted: 0 });
   });
 
   it("does not make heartbeat observability a delivery dependency", async () => {
@@ -69,6 +72,25 @@ describe("outbox scheduler", () => {
     await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, webhooks: { delivered: 0, failed: 0 } });
     expect(mocks.purge).toHaveBeenCalledTimes(2);
     expect(mocks.failure).not.toHaveBeenCalled();
+  });
+
+  it("runs integration syncs in the same pass without letting them fail it", async () => {
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, integrations: { synced: 1, written: 3 } });
+    mocks.integrations.mockRejectedValue(new Error("integration table unavailable"));
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, integrations: { synced: 0, failed: 0, written: 0, deleted: 0 } });
+    expect(mocks.failure).not.toHaveBeenCalled();
+  });
+
+  it("lets the in-process worker drain email without waiting for integration syncs", async () => {
+    let release!: () => void;
+    mocks.integrations.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ synced: 1, failed: 0, written: 1, deleted: 0 }); }));
+    const slow = runIntegrationPass();
+    await expect(runOutboxScheduler({ webhooks: false, integrations: false })).resolves.toMatchObject({ sent: 2, failed: 0 });
+    // A second caller shares the running pass instead of starting another.
+    const shared = runIntegrationPass();
+    expect(mocks.integrations).toHaveBeenCalledTimes(1);
+    release();
+    await expect(Promise.all([slow, shared])).resolves.toEqual([{ synced: 1, failed: 0, written: 1, deleted: 0 }, { synced: 1, failed: 0, written: 1, deleted: 0 }]);
   });
 
   it("lets the in-process worker drain email without waiting for webhooks", async () => {

@@ -1232,6 +1232,25 @@ if they really are invalid. A cleared image simply disappears from its page.
   roll-forward. Roles archived or changed meanwhile cannot be changed from
   the old release, which has no screen for them.
 
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.
+
 ### `20270204120200_retention_policies`
 
 - **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by

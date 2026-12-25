@@ -470,6 +470,56 @@ account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
 schema change in that item. Revisit the classification whenever a table's
 contents change, not only when one is added.
 
+## 2026-12-25: Bulk badge printing prints in the browser, in batches, and keeps no file
+
+Roadmap item 5.2, steps 2 to 4 (recommended option accepted by the owner;
+check-in staff print badges, as the plan says). Choices this relies on:
+
+- **Browser printing, not a server PDF.** The plan offered browser printing in
+  chunks of 200 *or* a `pdf-lib` PDF built in a background job, stored
+  privately and deleted after 24 hours. We built the first option, browser
+  printing, only (the owner accepted the first, recommended option for open
+  choices on 2026-12-25). A
+  badge carries the guest's check-in QR (their ticket), so a server PDF would
+  be a stored file of bearer values that needs private storage, a deletion
+  job and a download link; printing in the browser keeps none of that, uses
+  the exact renderer the desk already prints with (so a bulk badge and a desk
+  badge always match), and still gives organisers a PDF through the browser's
+  own **Save as PDF**. Revisit if organisers need unattended PDFs for a print
+  shop that browsers cannot produce; the run record and batch endpoint would
+  stay as they are.
+- **Batches of 200, runs of at most 5,000.** One print window per 200 badges
+  keeps the window responsive; one run takes at most 5,000 (25 batches) and
+  the rest are next under **Not printed yet**, which continues the same sort.
+- **QR values only per batch, only for the run's starter, only for 24
+  hours.** The page lists names and states, never a QR value. Each batch fetches its
+  badges with their QR values at the moment it prints; another person, even
+  an owner, starts their own audited run (**Print again**) instead of reusing
+  someone else's. Losing check-in access closes the run at once.
+- **The run is the record.** `BadgePrint` (who, when, layout, sort, count) and
+  `BadgePrintItem` (whose badge, at which place) are written when a run
+  starts, which is the step that hands out QR values; the browser cannot tell
+  whether the printer actually printed. One audit row per run
+  (`BADGES_PRINTED`) with counts and filter names; batch fetches are rate
+  limited rather than audited one by one. No ticket token is stored with a
+  run.
+- **"New since the last print run" is "not printed yet".** A registration in
+  no run yet, rather than one created after the latest run's time, so a run
+  that was capped or filtered never hides people who were left out of it.
+  Badges printed one at a time at the desk are not recorded as runs.
+- **Reprint keeps the people and order, not the paper.** **Print again** uses
+  the earlier run's people in its order (and its sort), with the current
+  design and the paper chosen now, leaving out anyone rejected since.
+- **Permissions.** `canAccessEvent` with `CHECK_IN` (owners and admins, or the
+  event grant), the same people who can already print one badge at a time;
+  event grants sit outside the organisation catalogue (roadmap 1.1), so no new
+  catalogue entry or `EventPermission` value is added.
+- **Personal data.** `BadgePrint` is an actor link (the printer is cleared when
+  their account is deleted); `BadgePrintItem` points at a registration and is
+  kept with it when it is anonymised. Neither is in the personal export (an
+  organiser's print record holding no name, answer or QR value); both live and
+  go with their event ([Personal data](PERSONAL_DATA.md)).
+
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 
 Roadmap item 5.2, step 1, as planned (recommended option accepted by the

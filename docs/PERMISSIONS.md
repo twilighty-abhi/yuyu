@@ -399,6 +399,25 @@ actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`
 flag).
 
+## Machine API clients
+
+A machine API client is not a member and holds no role or event grant. The
+core mutations (`lib/core/actor.ts`) authorise an API-client actor by its
+credential's organisation plus one explicit scope, never through the
+catalogue above ([API](API.md#writes-the-core-actor-no-routes-yet),
+[Decisions](DECISIONS.md), 2026-12-25):
+
+| Core mutation | User actor (unchanged) | API-client actor |
+| --- | --- | --- |
+| Organiser-side registration (`addManualRsvpForActor`) | owner/admin or `MANAGE_REGISTRATIONS` on the event | `registrations:write` |
+| Cancel on the guest's behalf, approve, reject, promote | owner/admin or `MANAGE_REGISTRATIONS` on the event or series | `registrations:manage` |
+| Check in by registration id, undo | owner/admin or `CHECK_IN` on the event | `checkins:write` |
+| Create or edit an event | `events.create` (plus `events.publish` for any status but draft) | `events:write`, drafts only |
+| Publish an event | `events.publish` | `events:publish` |
+
+The write scopes are not grantable until the write routes ship, so no client
+holds one today.
+
 ## Help centre
 
 The guide at `/help` ([Features](FEATURES.md#help-centre)) is not a

@@ -2,7 +2,7 @@ import type { EventGroupRole, EventPrivacyType, EventStatus, GroupQuestionScope,
 
 /*
  * Event-group rules shared by the server (lib/core/eventGroups.ts,
- * app/actions/event.ts) and the organiser screens. Client-safe: no server
+ * lib/core/events.ts) and the organiser screens. Client-safe: no server
  * imports. See docs/EVENT_GROUPS.md.
  */
 

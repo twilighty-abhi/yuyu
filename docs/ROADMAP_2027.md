@@ -595,7 +595,14 @@ Needs 1.1.
 `programme:read`, `teams:read` and `feedback:read`, the event's
 `registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
 machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
-Everything below that is not listed here is still planned.
+**Built (second part):** the core actor the writes need (`lib/core/actor.ts`):
+the registration, cancel, approve, reject, promote, check-in and undo, draft
+event and publish mutations take a user or an API client bound to one
+organisation, authorised by organisation plus the write scopes below (not
+grantable yet), audited with `actorApiClientId`, rate limited per client,
+`notify` off by default and capped, and API check-ins recorded with source
+`api` ([API](API.md#writes-the-core-actor-no-routes-yet), [Decisions](DECISIONS.md)).
+No write routes yet. Everything below that is not listed here is still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

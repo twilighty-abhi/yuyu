@@ -21,6 +21,7 @@ import { ATTENDANCE_REMINDER_INTERVAL_MS } from "@/lib/attendanceCheck";
 import { hashAttendanceToken } from "@/lib/attendanceToken";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
+import { loadFollowerGrowth } from "@/lib/core/followers";
 
 const suffix = randomUUID().replace(/-/g, "");
 let databaseName = "";
@@ -95,5 +96,21 @@ describe("raw SQL timestamps on a non-UTC database", () => {
     await deliverWebhookBatch(100);
     const after = await prisma.webhookDelivery.findUniqueOrThrow({ where: { id: delivery.id } });
     expect(after).toMatchObject({ status: WebhookDeliveryStatus.PENDING, attempts: 0, lockedAt: null });
+  });
+
+  it("buckets follower growth by UTC month and keeps the 12-month window edge in UTC", async () => {
+    // 20:00 UTC on the last day of a month is already the next month in IST.
+    const now = new Date("2035-06-15T12:00:00.000Z");
+    await prisma.organisationFollower.createMany({
+      data: [
+        { organisationId: orgId, email: `tz-f1-${suffix}@example.test`, source: "organisation_page", confirmedAt: new Date("2035-05-31T20:00:00.000Z") },
+        { organisationId: orgId, email: `tz-f2-${suffix}@example.test`, source: "organisation_page", confirmedAt: new Date("2034-06-30T20:00:00.000Z") },
+      ],
+    });
+    const growth = await loadFollowerGrowth(orgId, now);
+    expect(growth.months[0]).toEqual({ month: "2034-07", count: 0 });
+    expect(growth.months.find((row) => row.month === "2035-05")).toEqual({ month: "2035-05", count: 1 });
+    expect(growth.months.find((row) => row.month === "2035-06")).toEqual({ month: "2035-06", count: 0 });
+    expect(growth.months.reduce((sum, row) => sum + row.count, 0)).toBe(1);
   });
 });

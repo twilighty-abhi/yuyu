@@ -15,8 +15,9 @@ export const runtime = "nodejs";
  * token is the authorisation. A token may also come in the body (`token`
  * form field or JSON property) for forms that post here.
  *
- * - Idempotent, and the same 200 answer for every valid token, whatever it
- *   changed; one 400 for anything else. The answer never says whether the
+ * - Idempotent, and the same 200 answer for every valid token of a category,
+ *   whatever it changed (organisation-announcements tokens say the follow
+ *   ended too); one 400 for anything else. The answer never says whether the
  *   address, organisation or event exists.
  * - Rate limited per client address. Mail providers share addresses, so the
  *   bucket is wide, and it counts in memory when Redis is down rather than
@@ -35,6 +36,10 @@ const NO_STORE = { "Cache-Control": "no-store" } as const;
 function json(body: Record<string, unknown>, status: number) {
   return Response.json(body, { status, headers: NO_STORE });
 }
+
+const UNSUBSCRIBED_MESSAGE = "You're unsubscribed. You can change this at any time from the link in the email.";
+// An organisation-announcements opt-out also ends the follow (docs/FOLLOWERS.md).
+const UNFOLLOWED_MESSAGE = "You're unsubscribed and no longer follow this organisation. To get its announcements again, follow it from its page.";
 
 const invalid = () => json({ error: "This unsubscribe link is not valid." }, 400);
 
@@ -63,7 +68,7 @@ export async function POST(request: Request) {
   if (!isUnsubscribeTokenShape(token)) return invalid();
   const result = await unsubscribeWithToken(token);
   if (!result.ok) return invalid();
-  return json({ ok: true, message: "You're unsubscribed. You can change this at any time from the link in the email." }, 200);
+  return json({ ok: true, message: result.endedFollow ? UNFOLLOWED_MESSAGE : UNSUBSCRIBED_MESSAGE }, 200);
 }
 
 /** The public address for redirects: the configured base URL, never a Host header the client chose. */

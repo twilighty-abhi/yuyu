@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   collaborators: vi.fn(),
   passBookings: vi.fn(),
   emailPreferences: vi.fn(),
+  speakerProposals: vi.fn(),
+  emailSuppressions: vi.fn(),
   follows: vi.fn(),
 }));
 
@@ -27,6 +29,8 @@ vi.mock("@/lib/db", () => ({ prisma: {
   eventCollaborator: { findMany: mocks.collaborators },
   passBooking: { findMany: mocks.passBookings },
   emailPreference: { findMany: mocks.emailPreferences },
+  speakerProposal: { findMany: mocks.speakerProposals },
+  emailSuppression: { findMany: mocks.emailSuppressions },
   organisationFollower: { findMany: mocks.follows },
 } }));
 
@@ -125,6 +129,14 @@ describe("account data export shaping", () => {
     });
     expect(data.feedback[0]).toMatchObject({ certificateIssued: true, answers: [{ question: "Rating", answer: 5 }] });
     expect(data.eventCollaborations[0]).toMatchObject({ event: "Engines Meetup", type: "event", permissions: ["CHECK_IN"] });
+  });
+
+  it("caps the suppressions section and flags it as truncated", () => {
+    const row = { reason: "HARD_BOUNCE", createdAt: new Date("2030-01-01T00:00:00Z"), expiresAt: null, organisation: null };
+    const data = buildAccountDataExport({ ...pollutedSource(), emailSuppressions: Array.from({ length: 2001 }, () => row) });
+    expect(data.emailSuppressions).toHaveLength(2000);
+    expect(data.truncated.emailSuppressions).toBe(true);
+    expect(buildAccountDataExport(pollutedSource()).truncated.emailSuppressions).toBe(false);
   });
 
   it("never copies secrets, hashes, or bearer tokens into the file", () => {
@@ -262,6 +274,12 @@ describe("account data export route", () => {
     mocks.passBookings.mockResolvedValue([]);
     mocks.emailPreferences.mockResolvedValue([]);
     mocks.follows.mockResolvedValue([]);
+    mocks.speakerProposals.mockResolvedValue([]);
+    mocks.emailSuppressions.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("requires a signed-in user and reads nothing otherwise", async () => {
@@ -288,6 +306,38 @@ describe("account data export route", () => {
     expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { contactEmail: "ada@example.test" }] });
     // Follows made with the verified address before signing in are the person's too (docs/FOLLOWERS.md).
     expect(mocks.follows.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { email: "ada@example.test" }] });
+    // Call-for-speakers proposals sent to the verified address are the person's too.
+    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { submitterEmail: "ada@example.test" }] });
+  });
+
+  it("exports the verified address's suppressions, found through its email key, when email keys can be made", async () => {
+    vi.stubEnv("MFA_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+    mocks.user.mockResolvedValue({ name: "Ada", email: "Ada@Example.test", emailVerified: new Date("2030-01-01T00:00:00Z"), createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
+    mocks.emailSuppressions.mockResolvedValue([
+      { reason: "COMPLAINT", createdAt: new Date("2030-02-01T00:00:00Z"), expiresAt: null, organisation: { name: "Example Makers" } },
+      { reason: "SOFT_BOUNCE", createdAt: new Date("2030-01-15T00:00:00Z"), expiresAt: new Date("2030-02-15T00:00:00Z"), organisation: null },
+    ]);
+    const response = await GET();
+    expect(response.status).toBe(200);
+    const query = mocks.emailSuppressions.mock.calls[0][0];
+    expect(Object.keys(query.where)).toEqual(["emailKey"]);
+    expect(query.where.emailKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(JSON.stringify(query.select)).not.toContain("emailKey");
+    const body = JSON.parse(await response.text());
+    expect(body.emailSuppressions).toEqual([
+      { reason: "COMPLAINT", organisation: "Example Makers", since: "2030-02-01T00:00:00.000Z", until: null },
+      { reason: "SOFT_BOUNCE", organisation: null, since: "2030-01-15T00:00:00.000Z", until: "2030-02-15T00:00:00.000Z" },
+    ]);
+    expect(body.truncated.emailSuppressions).toBe(false);
+    expect(JSON.stringify(body)).not.toContain(query.where.emailKey);
+  });
+
+  it("reads no suppressions for an unverified address", async () => {
+    vi.stubEnv("MFA_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+    const response = await GET();
+    expect(response.status).toBe(200);
+    expect(mocks.emailSuppressions).not.toHaveBeenCalled();
+    expect(JSON.parse(await response.text()).emailSuppressions).toEqual([]);
   });
 
   it("queries only the session user's rows and returns an audited, private attachment", async () => {
@@ -311,6 +361,10 @@ describe("account data export route", () => {
     // Pass secrets are never selected.
     const bookingSelect = JSON.stringify(mocks.passBookings.mock.calls[0][0].select);
     for (const key of ["manageTokenHash", "scanCode", "viewToken"]) expect(bookingSelect).not.toContain(key);
+    // An unverified address may be someone else's: proposals by account only, never the link digest or reviews.
+    expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    const proposalSelect = JSON.stringify(mocks.speakerProposals.mock.calls[0][0].select);
+    for (const key of ["manageTokenHash", "reviews"]) expect(proposalSelect).not.toContain(key);
 
     // Explicit selects never request secret columns.
     expect(mocks.user.mock.calls[0][0].select).not.toHaveProperty("passwordHash");

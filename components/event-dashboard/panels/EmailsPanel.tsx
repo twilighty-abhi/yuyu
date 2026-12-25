@@ -21,7 +21,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
       where: { eventId: event.id },
       orderBy: { createdAt: "desc" },
       take: 20,
-      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, essentialNotice: true, createdAt: true, createdBy: { select: { name: true } } },
+      select: { id: true, subject: true, body: true, design: true, statuses: true, attendance: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true, bouncedCount: true, essentialNotice: true, createdAt: true, createdBy: { select: { name: true } } },
     }),
     loadRsvpStatusCounts(event.id),
     prisma.event.findUnique({ where: { id: event.id }, select: { coverImageUrl: true, page: { select: { accentColor: true } } } }),

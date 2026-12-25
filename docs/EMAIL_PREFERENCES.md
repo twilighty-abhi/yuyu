@@ -30,7 +30,7 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice`, `sponsor-portal-invite`, `sponsor-share-kit` | Never; no unsubscribe link or header |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `proposal-received`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice`, `sponsor-portal-invite`, `sponsor-share-kit` | Never; no unsubscribe link or header |
 | `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule`, `crew-shift-change` | Per event, or for the whole organisation |
 | `org_announcements` | `follower-new-event` (an organiser telling followers about a new event, [Followers](FOLLOWERS.md)) | Per organisation only; opting out also ends the follow |
 
@@ -147,6 +147,11 @@ out without them rather than with a localhost link. Production has both.
   organisation to an email key would serve no operator.
 
 ## Enforcement
+
+Bounce and complaint suppressions ([Bounce handling](EMAIL_BOUNCES.md)) are
+checked first, in the same call: a suppressed address is dropped like an
+opt-out (a broadcast recipient counts as skipped), and essential mail is
+never checked.
 
 At delivery, not at enqueue (`deliveryPreference` in `lib/email/preferences.ts`,
 called by `deliverOutboxBatchWithCount` in `lib/outbox.ts`), so an opt-out made

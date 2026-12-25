@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   mobileSession: vi.fn(),
   mobileRefreshTokenHistory: vi.fn(),
   webhookDelivery: vi.fn(),
+  emailSoftBounce: vi.fn(),
+  emailSuppression: vi.fn(),
+  emailDeliveryDay: vi.fn(),
   follower: vi.fn(),
   sweep: vi.fn(),
 }));
@@ -29,6 +32,9 @@ vi.mock("@/lib/db", () => ({ prisma: {
   mobileSession: { deleteMany: mocks.mobileSession },
   mobileRefreshTokenHistory: { deleteMany: mocks.mobileRefreshTokenHistory },
   webhookDelivery: { deleteMany: mocks.webhookDelivery },
+  emailSoftBounce: { deleteMany: mocks.emailSoftBounce },
+  emailSuppression: { deleteMany: mocks.emailSuppression },
+  emailDeliveryDay: { deleteMany: mocks.emailDeliveryDay },
   organisationFollower: { deleteMany: mocks.follower },
 } }));
 
@@ -40,7 +46,7 @@ describe("operational retention", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.OUTBOX_RETENTION_DAYS = "30";
-    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.follower]) {
+    for (const mock of [mocks.verification, mocks.session, mocks.orgInvite, mocks.collaboratorInvite, mocks.undo, mocks.outbox, mocks.mobileSession, mocks.mobileRefreshTokenHistory, mocks.webhookDelivery, mocks.emailSoftBounce, mocks.emailSuppression, mocks.emailDeliveryDay, mocks.follower]) {
       mock.mockResolvedValue({ count: 1 });
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
@@ -65,9 +71,14 @@ describe("operational retention", () => {
       mobileRefreshTokens: 1,
       mobileSessions: 1,
       webhookDeliveries: 1,
+      bounceRecords: 3,
       unconfirmedFollows: 1,
       orphanUploads: 2,
     });
+    // Bounce records (docs/EMAIL_BOUNCES.md): soft bounces after seven days, ended soft-bounce suppressions, daily counts after 90 days.
+    expect(mocks.emailSoftBounce).toHaveBeenCalledWith({ where: { occurredAt: { lt: new Date("2030-02-22T00:00:00.000Z") } } });
+    expect(mocks.emailSuppression).toHaveBeenCalledWith({ where: { reason: "SOFT_BOUNCE", expiresAt: { lte: now } } });
+    expect(mocks.emailDeliveryDay).toHaveBeenCalledWith({ where: { day: { lt: new Date("2029-12-01T00:00:00.000Z") } } });
     // Unused uploads are swept in the same pass (hourly inside lib/uploadCleanup.ts).
     expect(mocks.sweep).toHaveBeenCalledWith(now);
     expect(mocks.orgInvite).toHaveBeenCalledWith({ where: { usedAt: null, expiresAt: { lt: now } } });

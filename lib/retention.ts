@@ -1,11 +1,31 @@
 import "server-only";
 
-import { OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
+import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Soft bounces count for seven days (docs/EMAIL_BOUNCES.md). */
+const SOFT_BOUNCE_KEEP_MS = 7 * DAY_MS;
+/** Daily delivery counts back the super-admin Email page's rates (up to 30 days shown). */
+const DELIVERY_DAYS_KEEP = 90;
+
+/**
+ * Bounce records that no longer do anything (docs/EMAIL_BOUNCES.md): soft
+ * bounces older than the seven-day count, soft-bounce suppressions that have
+ * ended, and daily delivery counts older than 90 days. Hard-bounce, complaint
+ * and manual suppressions stay until a super-admin removes them.
+ */
+export async function purgeExpiredBounceRecords(now = new Date()) {
+  const oldestDay = new Date(`${new Date(now.getTime() - DELIVERY_DAYS_KEEP * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const [softBounces, suppressions, deliveryDays] = await prisma.$transaction([
+    prisma.emailSoftBounce.deleteMany({ where: { occurredAt: { lt: new Date(now.getTime() - SOFT_BOUNCE_KEEP_MS) } } }),
+    prisma.emailSuppression.deleteMany({ where: { reason: EmailSuppressionReason.SOFT_BOUNCE, expiresAt: { lte: now } } }),
+    prisma.emailDeliveryDay.deleteMany({ where: { day: { lt: oldestDay } } }),
+  ]);
+  return softBounces.count + suppressions.count + deliveryDays.count;
+}
 
 /** Remove expired operational records without deleting business/audit data. */
 export async function purgeExpiredOperationalData(now = new Date()) {
@@ -53,6 +73,11 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     // Follow requests nobody confirmed (docs/FOLLOWERS.md): gone once the link expires.
     prisma.organisationFollower.deleteMany({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } }),
   ]);
+  // Ended bounce records (never fails the pass).
+  const bounceRecords = await purgeExpiredBounceRecords(now).catch(() => {
+    console.error("[retention] expired bounce records could not be removed");
+    return 0;
+  });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
     console.error("[retention] the unused-upload sweep failed");
@@ -69,6 +94,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     mobileRefreshTokens: mobileRefreshTokens.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
+    bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
     orphanUploads,
   };

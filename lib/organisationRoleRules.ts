@@ -2,6 +2,7 @@ import { EventPermission } from "@prisma/client";
 import { z } from "@/lib/zod";
 import {
   ORG_PERMISSION_CATALOGUE,
+  avoidsReservedEventGrants,
   grantableOrgPermissions,
   isGrantableOrgPermission,
   isOrgPermission,
@@ -84,7 +85,8 @@ const presetPermissions = z
   .array(z.nativeEnum(EventPermission))
   .min(1, "Choose at least one permission.")
   .max(Object.keys(EventPermission).length)
-  .refine((values) => new Set(values).size === values.length, "Each permission can be chosen once.");
+  .refine((values) => new Set(values).size === values.length, "Each permission can be chosen once.")
+  .refine(avoidsReservedEventGrants, "That permission is not available yet.");
 
 const presetName = z.string().trim().min(1, "Give the preset a name.").max(ROLE_NAME_MAX, `Keep the name to ${ROLE_NAME_MAX} characters.`);
 

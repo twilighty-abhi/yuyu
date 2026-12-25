@@ -49,6 +49,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
+  // Call for speakers (docs/SPEAKER_CALL.md): a call that has been opened at least once (a draft alone doesn't count).
+  { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
@@ -165,6 +167,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.organisationFollower.groupBy({ by: ["organisationId"], where: { confirmedAt: { not: null } } }).then((rows) => rows.length),
     prisma.organisationFollower.count({ where: { confirmedAt: { gte: recentSince } } }),
   ]);
+  // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
+  // email hard-bounced in the period, and how many bounces. Daily counts only.
+  const [bounceOrgs, bounceRecent] = await Promise.all([
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
+  ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -173,6 +181,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];

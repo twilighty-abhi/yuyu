@@ -32,6 +32,7 @@ for the preview) and the value each one cannot work without:
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
 | `follower-confirm` | `follower-confirm` ([Followers](FOLLOWERS.md)) | `confirmUrl` |
 | `follower-new-event` | `follower-new-event` ([Followers](FOLLOWERS.md)) | `eventUrl` |
+| `proposal-received` | `proposal-received` ([Call for speakers](SPEAKER_CALL.md#the-receipt)) | `manageUrl` (the private link, or the call page for a signed-in speaker; `privateLink` says which) |
 | `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
 | `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
 | `crew-shift-schedule` | `crew-shift-schedule` ([Volunteer shifts](VOLUNTEER_SHIFTS.md), **Send shift schedule**) | `shifts` (the shift list block) |

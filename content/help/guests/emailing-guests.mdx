@@ -80,7 +80,8 @@ Drafts are private: other organisers never see yours. Your draft is cleared once
 Each email in **Sent before** also shows:
 
 - **Delivered**: messages the mail server accepted.
-- **Failed**: messages the mail server still refused after every retry. This usually means the address doesn't exist.
+- **Bounced**: messages the mail server refused because the address doesn't exist or no longer takes mail. They aren't retried, and the guest is marked **Email bouncing** in the guest list. See [Guests whose email bounces](/help/guests/bouncing-emails).
+- **Failed**: messages the mail server still refused after every retry.
 - **Skipped**: people who cancelled, left the audience you picked, or changed their email address before their message went out. They weren't emailed.
 - **Sending**: messages still waiting in the queue. A large audience takes a few minutes.
 - **Visits and sign-ups from this email's links**: visits to your event page or programme that started from a link in this email, and the registrations made during them. They update every minute.
@@ -107,7 +108,7 @@ Use it only for those changes: every essential notice is recorded in the audit l
 
 - For people who registered through an [event group](/help/events/event-groups), `{{name}}` is the person who made the booking and `{{ticketLink}}` opens their pass, because everyone in a booking shares one email.
 - Only guests who are going get a working ticket link. Everyone else's `{{ticketLink}}` and **View your ticket** button opens the event page.
-- If a guest's status changes before their email is delivered so they no longer match the audience, they're skipped, and counted as **Skipped** under the email. Guests who unsubscribed from your event's emails are skipped and counted the same way, unless the email is an essential notice.
+- If a guest's status changes before their email is delivered so they no longer match the audience, they're skipped, and counted as **Skipped** under the email. Guests who unsubscribed from your event's emails, or whose address bounces, are skipped and counted the same way, unless the email is an essential notice.
 - If you send several emails in a short time, Yuyu asks you to wait before sending another.
 - Some emails go out without you doing anything, such as tickets and approval decisions. See [Automatic emails](/help/guests/automatic-emails).
 - If guests say an email never arrived, see [Common problems](/help/troubleshooting/common-problems).

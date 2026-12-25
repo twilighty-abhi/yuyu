@@ -160,6 +160,54 @@ export async function loadEmailPreferences(client: PersonalDataClient, { user }:
 }
 
 /**
+ * Call-for-speakers proposals (docs/SPEAKER_CALL.md) sent while signed in,
+ * or to the account's verified email (an unverified address may be someone
+ * else's). Never the manage token digest, and never reviews.
+ */
+export async function loadSpeakerProposals(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["speakerProposals"]>> {
+  // Proposal emails are stored lower-cased (lib/speakerCall.ts).
+  const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  return client.speakerProposal.findMany({
+    where: verified ? { OR: [{ userId }, { submitterEmail: verified }] } : { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: {
+      title: true,
+      abstract: true,
+      details: true,
+      level: true,
+      status: true,
+      submitterName: true,
+      submitterEmail: true,
+      submittedAt: true,
+      withdrawnAt: true,
+      createdAt: true,
+      format: { select: { name: true } },
+      call: { select: { event: { select: { title: true, organisation: { select: { name: true } } } } } },
+      speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true }, take: 10 },
+      answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
+    },
+  });
+}
+
+/**
+ * Suppressions of the account's verified address (docs/EMAIL_BOUNCES.md):
+ * why Yuyu stopped sending it non-essential email, found through its email
+ * key like the opt-outs above. Never the key or a bounce message (none is
+ * stored).
+ */
+export async function loadEmailSuppressions(client: PersonalDataClient, { user }: ExportContext): Promise<NonNullable<AccountExportSource["emailSuppressions"]>> {
+  const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  if (!verified || !emailKeysConfigured()) return [];
+  return client.emailSuppression.findMany({
+    where: { emailKey: emailKey(verified) },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { reason: true, createdAt: true, expiresAt: true, organisation: { select: { name: true } } },
+  });
+}
+
+/**
  * Organisations the account follows (docs/FOLLOWERS.md): rows tied to the
  * account, and rows made with its verified address (an unverified address
  * may be someone else's, so it matches only rows tied to the account).
@@ -184,5 +232,7 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   passBookings: true,
   collaborations: true,
   emailPreferences: true,
+  speakerProposals: true,
+  emailSuppressions: true,
   organisationFollows: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

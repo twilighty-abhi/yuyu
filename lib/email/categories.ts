@@ -46,6 +46,7 @@ export const OUTBOX_KIND_CATEGORIES = {
   // Receipts and links the person asked for.
   "submission-received": "essential",
   "submission-link": "essential",
+  "proposal-received": "essential",
   "feedback-certificate": "essential",
   // The confirmation link for a follow the person asked for (double opt-in).
   "follower-confirm": "essential",

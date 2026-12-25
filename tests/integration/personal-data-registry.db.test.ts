@@ -276,6 +276,17 @@ describe("account deletion of rows no foreign key reaches", () => {
       },
     })));
     outboxIds.push(...messages.map((message) => message.id));
+    // Call-for-speakers proposals: Ada's signed-in one goes, and so does one
+    // sent signed out to her verified address, as the export counts it as hers
+    // (docs/SPEAKER_CALL.md). Bob's stays.
+    const call = await prisma.speakerCall.create({ data: { eventId: ids.event, status: "OPEN" } });
+    await prisma.speakerProposal.createMany({
+      data: [
+        { callId: call.id, title: "Ada's talk", submitterName: "Ada", submitterEmail: adaEmail.toLowerCase(), userId: ids.ada, submittedAt: new Date() },
+        { callId: call.id, title: "Sent by email", submitterName: "Ada", submitterEmail: adaEmail.toLowerCase(), submittedAt: new Date() },
+        { callId: call.id, title: "Bob's talk", submitterName: "Bob", submitterEmail: bobEmail.toLowerCase(), userId: ids.bob, submittedAt: new Date() },
+      ],
+    });
     // Follows made with an address before signing in (docs/FOLLOWERS.md); Ada's goes, Bob's stays.
     await prisma.organisationFollower.createMany({
       data: [adaEmail, bobEmail].map((email) => ({ organisationId: ids.org, email: email.toLowerCase(), source: "organisation_page", confirmedAt: new Date() })),
@@ -284,8 +295,9 @@ describe("account deletion of rows no foreign key reaches", () => {
 
   it("deletes the account's tokens, invitations and mail, and nobody else's", async () => {
     const counts = await prisma.$transaction((tx) => deleteForUser(tx, { userId: ids.ada, email: adaEmail }));
-    expect(counts).toEqual({ VerificationToken: 3, EventInvite: 1, EventCollaboratorInvite: 1, SeriesInvite: 1, OutboxMessage: 3, OrganisationFollower: 1 });
+    expect(counts).toEqual({ VerificationToken: 3, EventInvite: 1, EventCollaboratorInvite: 1, SeriesInvite: 1, OutboxMessage: 3, SpeakerProposal: 2, OrganisationFollower: 1 });
     expect(await prisma.organisationFollower.findMany({ where: { organisationId: ids.org }, select: { email: true } })).toEqual([{ email: bobEmail.toLowerCase() }]);
+    expect((await prisma.speakerProposal.findMany({ where: { call: { eventId: ids.event } }, select: { title: true }, orderBy: { title: "asc" } })).map((row) => row.title)).toEqual(["Bob's talk"]);
 
     expect(await prisma.verificationToken.count({ where: { identifier: { in: [`mfa:${ids.ada}`, `email-verification:${ids.ada}`, `reset:${adaEmail}`] } } })).toBe(0);
     expect(await prisma.verificationToken.count({ where: { identifier: { in: [`mfa:${ids.bob}`, `reset:${bobEmail}`] } } })).toBe(2);
@@ -299,7 +311,7 @@ describe("account deletion of rows no foreign key reaches", () => {
 
   it("does nothing by email for an account without one", async () => {
     // Bob's follow was made with his address, not his account, so it stays.
-    expect(await deleteForUser(prisma, { userId: ids.bob, email: null })).toEqual({ VerificationToken: 1, EventInvite: 0, EventCollaboratorInvite: 0, SeriesInvite: 0, OutboxMessage: 0, OrganisationFollower: 0 });
+    expect(await deleteForUser(prisma, { userId: ids.bob, email: null })).toEqual({ VerificationToken: 1, EventInvite: 0, EventCollaboratorInvite: 0, SeriesInvite: 0, OutboxMessage: 0, SpeakerProposal: 1, OrganisationFollower: 0 });
   });
 });
 

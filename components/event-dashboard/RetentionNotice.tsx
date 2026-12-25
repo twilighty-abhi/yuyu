@@ -16,10 +16,11 @@ export async function RetentionNotice({ organisationId, eventId, timezone, now }
   let message: string;
   if (next) {
     const guests = schedule.find((item) => item.stage === "guests" && !item.removedAt);
-    message = next.stage === "guests"
+    // Answers due the same day as everything else need no separate mention.
+    message = next.stage === "guests" || (guests && guests.removeOn.getTime() <= next.removeOn.getTime())
       ? `Personal details will be removed on ${formatDate(next.removeOn, timezone)}.`
       : `${STAGE_LABELS[next.stage]} will be removed on ${formatDate(next.removeOn, timezone)}${guests ? `, other personal details on ${formatDate(guests.removeOn, timezone)}` : ""}.`;
-    message += " Download anything you need before then; certificates stop working once names are removed.";
+    message += guests ? " Download anything you need before then; certificates stop working once names are removed." : " Download anything you need before then.";
   } else if (progress.guestsRemovedAt) {
     message = `Guests' personal details were removed on ${formatDate(progress.guestsRemovedAt, timezone)} under the retention policy. Counts and check-ins are kept.`;
   } else {

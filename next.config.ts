@@ -143,6 +143,12 @@ const nextConfig: NextConfig = {
         source: "/pass/:path*",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Wallet passes for an event-group pass (docs/WALLET_PASSES.md) carry
+      // the view token in the path, like the pass page.
+      {
+        source: "/api/pass/:viewToken/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Invitation, password-reset and email-verification links carry their
       // token in the URL as well.
       {

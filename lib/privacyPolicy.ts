@@ -10,7 +10,7 @@ import { cachedDateTimeFormat } from "@/lib/format/intlCache";
  */
 
 /** Shown as "Last updated" while nothing is saved. */
-export const BASE_PRIVACY_UPDATED = "24 December 2026";
+export const BASE_PRIVACY_UPDATED = "25 December 2026";
 
 export const BASE_PRIVACY_NOTICE =
   "This policy describes how Yuyu handles personal information. Each operator must add its own name, contact details, hosting providers, retention periods and the laws that apply to it, and should have it reviewed by a lawyer. It is not legal advice.";
@@ -67,7 +67,8 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "Service providers and third parties",
     body: [
       "The operator uses providers to run this instance, such as a hosting provider, file storage, a database, a cache used for rate limiting, an email provider and backups. These providers handle information only to provide their service.",
-      "Google. If you sign in with Google, Google shares your basic profile with us. Event pages with a venue show an embedded Google Map, and confirmation emails include an “Add to Google Calendar” link. When these load or are used, Google receives your IP address and the venue or event details under its own privacy policy.",
+      "Google. If you sign in with Google, Google shares your basic profile with us. Event pages with a venue show an embedded Google Map, and confirmation emails include an “Add to Google Calendar” link. When these load or are used, Google receives your IP address and the venue or event details under its own privacy policy. If an organisation offers wallet passes and you choose “Save to Google Wallet”, Google receives your name, the event details and your ticket’s QR code so it can keep the pass in your Google account.",
+      "Apple Wallet. If you choose “Add to Apple Wallet”, the pass file is downloaded to your device and holds your name, the event details and your ticket’s QR code. Apple Wallet keeps it on your device and may sync it through your iCloud account under Apple’s privacy policy.",
       "Gravatar. Your account page may show your Gravatar picture. To do this, your browser sends Gravatar a one-way hash of your email address.",
       "We may also share information where the law requires it, or to protect the safety and rights of people using the service.",
     ],

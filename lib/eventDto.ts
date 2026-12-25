@@ -31,6 +31,8 @@ export function toEventClientDto(event: Event): EventClientDto {
     timezone: event.timezone,
     location: event.location,
     mapLinkUrl: event.mapLinkUrl,
+    latitude: event.latitude,
+    longitude: event.longitude,
     isOnline: event.isOnline,
     capacity: event.capacity,
     status: event.status,

@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import { auth } from "@/lib/auth";
+import { followStateForUser } from "@/lib/core/followers";
 import type { Metadata } from "next";
 import { ContentVisibility, EventPageSectionType, EventPrivacyType, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -170,6 +172,9 @@ export default async function EventPage({ params }: Props) {
       ? prisma.rSVP.count({ where: { eventId: event.id, isCrew: true, status: RsvpStatus.CONFIRMED } })
       : Promise.resolve(null),
   ]);
+  // Follow the organisation (docs/FOLLOWERS.md): not in an organiser's preview.
+  const viewerId = preview ? null : (await auth())?.user?.id ?? null;
+  const follow = preview ? null : { signedIn: Boolean(viewerId), following: viewerId ? (await followStateForUser(viewerId, org.id)) === "following" : false };
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
   // Add to calendar and the programme feed (docs/FEATURES.md, "Calendar
@@ -332,6 +337,7 @@ export default async function EventPage({ params }: Props) {
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,
         }}
+        follow={follow}
       />
     </>
   );

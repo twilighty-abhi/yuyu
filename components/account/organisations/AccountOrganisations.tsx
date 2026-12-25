@@ -6,7 +6,8 @@ import { ROLE_LABELS } from "@/components/members/memberSummary";
 import { Button } from "@/components/ui/button";
 import { Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 import { LeaveOrganisationButton } from "./LeaveOrganisationButton";
-import type { AccountCollaborationRow, AccountInviteRow, AccountMembershipRow, AccountOrganisationsData } from "./data";
+import { UnfollowButton } from "./UnfollowButton";
+import type { AccountCollaborationRow, AccountFollowingRow, AccountInviteRow, AccountMembershipRow, AccountOrganisationsData } from "./data";
 
 const ROLE_TONES = { OWNER: "ink", ADMIN: "warning", MEMBER: "neutral" } as const satisfies Record<MembershipRole, string>;
 
@@ -18,6 +19,7 @@ export function AccountOrganisations({ data }: { data: AccountOrganisationsData 
       <MembershipsCard memberships={data.memberships} />
       <CollaborationsCard collaborations={data.collaborations} />
       <InvitesCard invites={data.invites} />
+      <FollowingCard following={data.following} />
     </div>
   );
 }
@@ -74,6 +76,43 @@ function MembershipsCard({ memberships }: { memberships: AccountMembershipRow[] 
                   organisationName={membership.organisation.name}
                   soleOwner={membership.soleOwner}
                 />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AccountCard>
+  );
+}
+
+function FollowingCard({ following }: { following: AccountFollowingRow[] }) {
+  return (
+    <AccountCard
+      id="account-following"
+      title="Organisations you follow"
+      description="You get an email when they tell their followers about a new event. Organisers see how many people follow them, never who."
+    >
+      {following.length === 0 ? (
+        <p className="text-body-ui text-ink-muted">You don&rsquo;t follow any organisations. Press Follow on an organisation&rsquo;s page to hear about its new events.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {following.map((row) => (
+            <li key={row.organisation.slug} className={rowClasses}>
+              <div className="flex min-w-0 items-center gap-3">
+                <OrgLogo name={row.organisation.name} src={row.organisation.logoUrl} />
+                <div className="min-w-0">
+                  <p className="truncate text-label text-ink">{row.organisation.name}</p>
+                  <p className="truncate text-caption text-ink-muted">{row.sinceLabel}</p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2 pl-[52px] sm:pl-0">
+                <Button asChild size="sm" variant="secondary">
+                  <Link href={`/${row.organisation.slug}`}>
+                    View page
+                    <span className="sr-only"> of {row.organisation.name}</span>
+                  </Link>
+                </Button>
+                <UnfollowButton organisationSlug={row.organisation.slug} organisationName={row.organisation.name} />
               </div>
             </li>
           ))}

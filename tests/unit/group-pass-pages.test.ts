@@ -37,6 +37,7 @@ vi.mock("@/lib/eventDashboard/data", () => ({ loadRsvpStatusCounts: mocks.counts
 vi.mock("@/lib/core/broadcasts", () => ({ loadEventBroadcastDraftForUser: mocks.draft }));
 vi.mock("@/lib/eventDashboard/attendanceCheckCard", () => ({ loadAttendanceCheckCard: mocks.attendanceCard }));
 vi.mock("@/components/broadcasts/EventBroadcastPanel", () => ({ EventBroadcastPanel: () => null }));
+vi.mock("@/lib/core/followers", () => ({ canEmailFollowers: vi.fn(async () => false), loadFollowerAnnouncementState: vi.fn() }));
 vi.mock("@/components/event-dashboard/emails/AttendanceCheckCard", () => ({ AttendanceCheckCard: function AttendanceCheckCard() { return null; } }));
 
 import TicketPage from "@/app/ticket/[token]/page";

@@ -15,6 +15,12 @@ the preferences page at `/email/preferences/:token`, **Account → Email
 preferences**, the skipped count on the broadcast confirmation step, and the
 organiser's "Unsubscribed from event emails" marker and CSV column.
 
+For part 2: opting out of an organisation's announcements (`org_announcements`)
+also ends following that organisation ([Following organisations](FOLLOWERS.md)),
+and resubscribing on the preferences page removes only the opt-out, not the
+ended follow. The page's copy for that category must say it unfollows the
+organisation and that following again happens from the organisation's page.
+
 ## Categories
 
 `lib/email/categories.ts` maps every outbox kind to one category. A unit test
@@ -24,9 +30,9 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `proposal-received`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice`, `sponsor-portal-invite`, `sponsor-share-kit` | Never; no unsubscribe link or header |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `proposal-received`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice`, `sponsor-portal-invite`, `sponsor-share-kit` | Never; no unsubscribe link or header |
 | `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule`, `crew-shift-change` | Per event, or for the whole organisation |
-| `org_announcements` | none yet (new events from an organisation you follow, roadmap 3.3) | Per organisation only |
+| `org_announcements` | `follower-new-event` (an organiser telling followers about a new event, [Followers](FOLLOWERS.md)) | Per organisation only; opting out also ends the follow |
 
 Every kind in `BULK_OUTBOX_KINDS` (an organiser's send to an audience) must be
 opt-out-able; the test checks that too.
@@ -125,7 +131,9 @@ out without them rather than with a localhost link. Production has both.
   organisation's other events; the preferences page offers the
   organisation-wide choice.
 - Idempotent. `200 { ok: true }` for every valid token whether or not anything
-  changed, including an organisation or event deleted since and a scope whose
+  changed (the message differs only by the token's category: an
+  `org_announcements` opt-out also ends following the organisation, see
+  [Following organisations](FOLLOWERS.md), and says so), including an organisation or event deleted since and a scope whose
   event is not in the organisation (nothing is recorded then); `400` with one
   message for anything else. Bodies over 4 KB are refused unread.
 - Rate limited per client address (`emailUnsubscribe`, 120 a minute: mail

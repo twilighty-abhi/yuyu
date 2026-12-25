@@ -320,6 +320,7 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
   CHECK_IN: ["events.manage", "guests.manage"],
   PUBLISH_AND_SCHEDULE: ["events.manage"],
   JUDGE: ["events.manage"],
+  MANAGE_SPONSORS: ["events.manage"],
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
   MANAGE_VOLUNTEERS: ["events.manage"],
 });

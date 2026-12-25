@@ -378,6 +378,25 @@ try {
     ...(integrationConstraints.some((row) => row.conname === "IntegrationSync_eventId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSync_eventId_fkey:ON DELETE CASCADE"]),
     ...["IntegrationSyncRow_syncId_rsvpId_key", "IntegrationSyncRow_rsvpId_idx"].filter((name) => !integrationIndexNames.has(name)),
   );
+  // Sponsor portal (20270204130200_sponsor_portal).
+  const sponsorPortalTables = ["EventSponsorContact", "EventSponsorRevision", "EventSponsorDeliverable", "EventSponsorDeliverableSubmission"];
+  const sponsorPortalConstraintNames = ["EventSponsorContact_token_digest_shape", "EventSponsorContact_email_lower", "EventSponsorRevision_review_shape", "EventSponsorDeliverableSubmission_file_shape"];
+  const sponsorPortalIndexNames = ["EventSponsorContact_portalTokenHash_key", "EventSponsorContact_sponsorId_email_key", "EventSponsorRevision_one_pending", "EventSponsorDeliverableSubmission_deliverableId_sponsorId_key"];
+  const [sponsorTables, sponsorConstraints, sponsorIndexes, sponsorPermission] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${sponsorPortalTables}::text[])`,
+    prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = ANY(${sponsorPortalConstraintNames}::text[]) AND convalidated`,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(${sponsorPortalIndexNames}::text[])`,
+    prisma.$queryRaw`SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'EventPermission' AND e.enumlabel = 'MANAGE_SPONSORS'`,
+  ]);
+  const sponsorTableNames = new Set(sponsorTables.map((row) => row.table_name));
+  const sponsorConstraintSet = new Set(sponsorConstraints.map((row) => row.conname));
+  const sponsorIndexSet = new Set(sponsorIndexes.map((row) => row.indexname));
+  missing.push(
+    ...sponsorPortalTables.filter((table) => !sponsorTableNames.has(table)),
+    ...sponsorPortalConstraintNames.filter((name) => !sponsorConstraintSet.has(name)),
+    ...sponsorPortalIndexNames.filter((name) => !sponsorIndexSet.has(name)),
+    ...(sponsorPermission.length > 0 ? [] : ["EventPermission.MANAGE_SPONSORS"]),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];

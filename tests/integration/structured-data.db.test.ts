@@ -110,6 +110,9 @@ describe("loadIndexableGroupEvents", () => {
     const listed = new Set(group!.events.map((event) => event.id));
     expect(listed.has(ids.hidden)).toBe(true);
     expect(listed.has(ids.ended)).toBe(false);
+    // The page shows "Online" for an online event, never its meeting link.
+    expect(group!.events.find((event) => event.id === ids.online)?.location).toBe("Online");
+    expect(JSON.stringify(group)).not.toContain("private-room");
 
     const subEvents = await loadIndexableGroupEvents(group!.organisationId, group!.id, group!.events.map((event) => event.id));
     const data = groupJsonLd("https://events.example.org", { name: group!.organisationName, slug: group!.organisationSlug }, {

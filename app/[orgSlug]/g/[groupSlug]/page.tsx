@@ -84,8 +84,10 @@ export default async function EventGroupPage({ params }: Props) {
         location: group.location,
         mapLinkUrl: group.mapLinkUrl,
         coverImageUrl: group.coverImageUrl,
-        // Sold out when no listed event has a place left (walk-in-only events never fill online).
-        full: group.events.every((event) => event.full),
+        // Sold out when no event that takes registration has a place left;
+        // no offer at all when the page lists none (walk-in-only events take none online).
+        full: group.events.filter((event) => !event.noRegistration).every((event) => event.full),
+        registrationOpen: group.events.some((event) => !event.noRegistration),
         subEvents: await loadIndexableGroupEvents(group.organisationId, group.id, group.events.map((event) => event.id)),
       })
     : null;

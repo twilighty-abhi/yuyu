@@ -22,7 +22,7 @@ import { normalizeSections } from "@/components/event-dashboard/event-page/summa
 import { groupPagePath } from "@/lib/passPaths";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { eventJsonLd, eventPageEmitsStructuredData } from "@/lib/structuredData";
+import { EVENT_META_DESCRIPTION_MAX, eventJsonLd, eventPageDescriptionSource, eventPageEmitsStructuredData, eventPageTakesRegistration } from "@/lib/structuredData";
 import { richTextSummarySource } from "@/lib/structuredDataPages";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
@@ -52,7 +52,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     event.privacyType === EventPrivacyType.INVITE_ONLY
   )
     return { title: "Event", robots: { index: false, follow: false } };
-  const description = event.description.slice(0, 160) || event.title;
+  const description = event.description.slice(0, EVENT_META_DESCRIPTION_MAX) || event.title;
   return {
     title: event.title,
     description,
@@ -171,6 +171,14 @@ export default async function EventPage({ params }: Props) {
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
   const sections = normalizeSections(page?.sections);
   const registrationFull = event.capacity != null && confirmed >= event.capacity;
+  const ended = event.endDateTime <= new Date();
+  const signUpsClosed = isRegistrationClosed(event);
+  const registrationOpen =
+    event.status === "PUBLISHED" &&
+    !ended &&
+    // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
+    !event.eventGroupId &&
+    !signUpsClosed;
   // Structured data (docs/FEATURES.md, "Structured data for search engines"):
   // only where search engines may index the page, and only what it shows.
   const structuredData = eventPageEmitsStructuredData({
@@ -180,8 +188,13 @@ export default async function EventPage({ params }: Props) {
     ? eventJsonLd(await getRequestOrigin(), { name: org.name, slug: org.slug }, {
         title: event.title,
         slug: event.slug,
-        // The same text as the page's About section: the rich page text, else the event description.
-        description: page?.aboutHtml ? richTextSummarySource(page.aboutHtml) : event.description,
+        // The About text only while the page shows that section; else only
+        // the page's meta description.
+        description: eventPageDescriptionSource({
+          aboutSectionVisible: sections.some((section) => section.type === EventPageSectionType.ABOUT && section.isVisible),
+          aboutText: page?.aboutHtml ? richTextSummarySource(page.aboutHtml) : null,
+          description: event.description,
+        }),
         status: event.status,
         start: event.startDateTime,
         end: event.endDateTime,
@@ -189,6 +202,15 @@ export default async function EventPage({ params }: Props) {
         coverImageUrl: event.coverImageUrl,
         place: { isOnline: event.isOnline, location: event.location, mapLinkUrl: event.mapLinkUrl },
         full: registrationFull,
+        // No offer when the page has no way to register (closed, ended, or a group page that isn't published).
+        registrationOpen: eventPageTakesRegistration({
+          published: event.status === "PUBLISHED",
+          ended,
+          registrationClosed: signUpsClosed,
+          grouped: Boolean(event.eventGroupId),
+          groupPagePublished: group != null,
+          walkInOnly: event.entryMode === "WALK_IN",
+        }),
         registrationPath: group ? groupPagePath(org.slug, group.slug) : null,
         group,
         // Speakers are listed only while the page's Speakers section is on.
@@ -263,13 +285,7 @@ export default async function EventPage({ params }: Props) {
         registrationFields={(form?.fields ?? []).map(toFieldDefinition)}
         confirmedCount={event.showRegistrationCount ? confirmed : null}
         crewCount={crewCount}
-        registrationOpen={
-          event.status === "PUBLISHED" &&
-          event.endDateTime > new Date() &&
-          // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
-          !event.eventGroupId &&
-          !isRegistrationClosed(event)
-        }
+        registrationOpen={registrationOpen}
         registrationFull={registrationFull}
         groupEntry={
           group

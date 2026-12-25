@@ -102,6 +102,8 @@ export default async function InstanceEventPage({ params }: Props) {
         end: instance.endDateTime,
         timezone: series.timezone,
         full,
+        // A past date shows no RSVP form, so it claims no offer.
+        registrationOpen: !isPast,
       })
     : null;
 

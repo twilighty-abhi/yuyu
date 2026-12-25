@@ -6,7 +6,9 @@ import {
   STRUCTURED_SUB_EVENTS_MAX,
   absoluteImageUrl,
   eventJsonLd,
+  eventPageDescriptionSource,
   eventPageEmitsStructuredData,
+  eventPageTakesRegistration,
   groupJsonLd,
   organisationJsonLd,
   plainTextSummary,
@@ -71,6 +73,8 @@ describe("helpers", () => {
     expect(absoluteImageUrl(origin, "/api/uploads/../exports/account")).toBeNull();
     expect(absoluteImageUrl(origin, "javascript:alert(1)")).toBeNull();
     expect(absoluteImageUrl(origin, null)).toBeNull();
+    // A stored host the URL parser refuses is left out instead of failing the page.
+    expect(absoluteImageUrl(origin, "https://bad host/api/uploads/organisations/o/covers/a.webp")).toBeNull();
   });
 
   it("maps cancelled to EventCancelled and everything else to EventScheduled", () => {
@@ -144,9 +148,43 @@ describe("eventJsonLd", () => {
     expect(data.superEvent).toEqual({ "@type": "Event", name: "Festival", url: `${origin}/riverside-coders/g/festival` });
   });
 
+  it("claims no offer when the page has no way to register", () => {
+    const data = eventJsonLd(origin, organisation, baseEvent({ registrationOpen: false }));
+    expect(data).not.toHaveProperty("offers");
+    expect(eventJsonLd(origin, organisation, baseEvent({ registrationOpen: true })).offers).toMatchObject({ availability: "https://schema.org/InStock" });
+  });
+
   it("drops an unsafe map link", () => {
     const data = eventJsonLd(origin, organisation, baseEvent({ place: { isOnline: false, location: "Hall", mapLinkUrl: "javascript:alert(1)" } }));
     expect(data.location).toEqual({ "@type": "Place", name: "Hall", address: "Hall" });
+  });
+});
+
+describe("eventPageTakesRegistration", () => {
+  const open = { published: true, ended: false, registrationClosed: false, grouped: false, groupPagePublished: false, walkInOnly: false };
+
+  it("is true only while the page's own form would take a registration", () => {
+    expect(eventPageTakesRegistration(open)).toBe(true);
+    expect(eventPageTakesRegistration({ ...open, registrationClosed: true })).toBe(false);
+    expect(eventPageTakesRegistration({ ...open, ended: true })).toBe(false);
+    expect(eventPageTakesRegistration({ ...open, published: false })).toBe(false);
+  });
+
+  it("counts a grouped event only while its group page is published and takes registration", () => {
+    expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true })).toBe(true);
+    expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: false })).toBe(false);
+    expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true, walkInOnly: true })).toBe(false);
+    expect(eventPageTakesRegistration({ ...open, grouped: true, groupPagePublished: true, registrationClosed: true })).toBe(false);
+  });
+});
+
+describe("eventPageDescriptionSource", () => {
+  it("uses the About text only while the About section is shown", () => {
+    expect(eventPageDescriptionSource({ aboutSectionVisible: true, aboutText: "Rich about text", description: "Short" })).toBe("Rich about text");
+    expect(eventPageDescriptionSource({ aboutSectionVisible: false, aboutText: "Rich about text", description: "Short" })).toBe("Short");
+    expect(eventPageDescriptionSource({ aboutSectionVisible: true, aboutText: null, description: "Short" })).toBe("Short");
+    // With the section off, only the meta description's 160 characters are used.
+    expect(eventPageDescriptionSource({ aboutSectionVisible: false, aboutText: "Rich", description: "x".repeat(400) })).toBe("x".repeat(160));
   });
 });
 
@@ -203,6 +241,22 @@ describe("seriesDateJsonLd", () => {
       superEvent: { "@type": "EventSeries", name: "Weekly Study Group", organizer: { "@type": "Organization", name: "Riverside Coders", url: `${origin}/riverside-coders` } },
     });
   });
+
+  it("claims no offer for a past date, whose page shows no RSVP form", () => {
+    const data = seriesDateJsonLd(origin, organisation, {
+      instanceId: "inst123",
+      seriesTitle: "Weekly Study Group",
+      description: "",
+      status: EventStatus.PUBLISHED,
+      start: "2026-04-06T17:00:00.000Z",
+      end: "2026-04-06T18:00:00.000Z",
+      timezone: "UTC",
+      full: false,
+      registrationOpen: false,
+    });
+    expect(data).not.toHaveProperty("offers");
+    expect(data.superEvent).toMatchObject({ "@type": "EventSeries" });
+  });
 });
 
 describe("groupJsonLd", () => {
@@ -246,6 +300,10 @@ describe("groupJsonLd", () => {
     expect(groupJsonLd(origin, organisation, { ...group, subEvents: [group.subEvents[0]] }).eventAttendanceMode).toBe("https://schema.org/OfflineEventAttendanceMode");
     const many = Array.from({ length: STRUCTURED_SUB_EVENTS_MAX + 5 }, (_, index) => ({ ...group.subEvents[0], slug: `e-${index}` }));
     expect((groupJsonLd(origin, organisation, { ...group, subEvents: many }).subEvent as unknown[]).length).toBe(STRUCTURED_SUB_EVENTS_MAX);
+  });
+
+  it("claims no offer when the group lists no event that takes registration", () => {
+    expect(groupJsonLd(origin, organisation, { ...group, registrationOpen: false })).not.toHaveProperty("offers");
   });
 
   it("uses a virtual location when the whole group is online", () => {

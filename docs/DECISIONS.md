@@ -32,6 +32,16 @@ the plan was silent or the code differs, the safest generic choice was taken:
   sub-events are capped at 100.
 - **Series dates claim no location**, because a series has no venue or online
   setting of its own.
+- **Offers match the page.** No offer is claimed when the page has no way to
+  register: sign-ups closed, the event or series date over, a walk-in-only
+  grouped event, a grouped event whose group page isn't published, or a group
+  page with no event that takes registration. The description uses the About
+  text only while the **About** section is on, else only the page's
+  160-character meta description.
+- **Group pages show "Online", not the meeting link.** The public group page
+  listed each event's raw location, which for an online event is its meeting
+  link; it now shows "Online" there, so the "never the meeting link" rule
+  holds on every public page.
 - **Bearer links are never included** (ticket, check-in, certificate, pass,
   manage), the same rule the owner confirmed for the machine API (open
   question 8, owner decision 2026-12-25).

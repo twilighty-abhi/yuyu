@@ -61,8 +61,14 @@ export function absoluteUrl(origin: string, path: string): string {
 export function absoluteImageUrl(origin: string, value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   if (!trimmed || !hasPlainUploadPath(trimmed)) return null;
-  const path = trimmed.startsWith("/") ? trimmed : new URL(trimmed).pathname;
-  return absoluteUrl(origin, path);
+  if (trimmed.startsWith("/")) return absoluteUrl(origin, trimmed);
+  // An old or hand-edited value can pass the path check with a host the URL
+  // parser refuses: leave the image out rather than fail the public page.
+  try {
+    return absoluteUrl(origin, new URL(trimmed).pathname);
+  } catch {
+    return null;
+  }
 }
 
 /** A date with the event's own UTC offset, e.g. `2027-03-14T09:00:00+05:30`. */
@@ -115,6 +121,11 @@ export type StructuredEvent = {
   place: StructuredPlace;
   /** True when every place is taken (the page's own "full" rule). Sessions carry no offer. */
   full?: boolean;
+  /**
+   * False when the page offers no way to register (`eventPageTakesRegistration`):
+   * no offer is claimed then. Defaults to true.
+   */
+  registrationOpen?: boolean;
   /** Where registering happens when it isn't the event page (a published group page path). */
   registrationPath?: string | null;
   performers?: readonly StructuredPerformer[];
@@ -203,7 +214,9 @@ export function eventJsonLd(origin: string, organisation: StructuredOrganisation
     ...withDescription(event.description),
     organizer: organizer(origin, organisation),
     isAccessibleForFree: true,
-    offers: offer(event.registrationPath ? absoluteUrl(origin, event.registrationPath) : url, event.full === true),
+    ...(event.registrationOpen === false
+      ? {}
+      : { offers: offer(event.registrationPath ? absoluteUrl(origin, event.registrationPath) : url, event.full === true) }),
     ...performers(origin, organisation.slug, event.slug, event.performers),
     ...(event.group
       ? { superEvent: { "@type": "Event", name: event.group.title, url: absoluteUrl(origin, publicPaths.group(organisation.slug, event.group.slug)) } }
@@ -258,6 +271,8 @@ export type StructuredSeriesDate = {
   end: Date | string;
   timezone: string;
   full: boolean;
+  /** False for a past date, whose page shows no RSVP form: no offer is claimed then. Defaults to true. */
+  registrationOpen?: boolean;
 };
 
 /**
@@ -278,7 +293,7 @@ export function seriesDateJsonLd(origin: string, organisation: StructuredOrganis
     ...withDescription(date.description),
     organizer: organizer(origin, organisation),
     isAccessibleForFree: true,
-    offers: offer(url, date.full),
+    ...(date.registrationOpen === false ? {} : { offers: offer(url, date.full) }),
     superEvent: { "@type": "EventSeries", name: date.seriesTitle, organizer: organizer(origin, organisation) },
   };
 }
@@ -305,6 +320,8 @@ export type StructuredGroup = {
   coverImageUrl?: string | null;
   /** True when no event on the page can take another registration. */
   full: boolean;
+  /** False when the page lists no event that takes registration: no offer is claimed then. Defaults to true. */
+  registrationOpen?: boolean;
   /** Only the group's events that may themselves be indexed (published, released, listed). */
   subEvents: readonly StructuredGroupEvent[];
 };
@@ -341,7 +358,7 @@ export function groupJsonLd(origin: string, organisation: StructuredOrganisation
     ...withDescription(group.description),
     organizer: organizer(origin, organisation),
     isAccessibleForFree: true,
-    offers: offer(url, group.full),
+    ...(group.registrationOpen === false ? {} : { offers: offer(url, group.full) }),
     ...(subEvents.length > 0
       ? {
           subEvent: subEvents.map((event) => {
@@ -382,4 +399,38 @@ export function organisationJsonLd(origin: string, organisation: StructuredOrgan
  */
 export function eventPageEmitsStructuredData(input: { indexable: boolean; websiteReleased: boolean }): boolean {
   return input.indexable && input.websiteReleased;
+}
+
+/**
+ * Whether the event page offers a way to register, so its structured data may
+ * carry an offer. The same rule the page uses for its own form: published, not
+ * ended, sign-ups not closed. A grouped event registers only through its group
+ * page, so it counts only while that page is published and the event is not
+ * walk-in only (shown there as "No registration needed").
+ */
+export function eventPageTakesRegistration(input: {
+  published: boolean;
+  ended: boolean;
+  registrationClosed: boolean;
+  grouped: boolean;
+  groupPagePublished: boolean;
+  walkInOnly: boolean;
+}): boolean {
+  if (!input.published || input.ended || input.registrationClosed) return false;
+  if (!input.grouped) return true;
+  return input.groupPagePublished && !input.walkInOnly;
+}
+
+/** The event page's meta description is the event description cut to this length. */
+export const EVENT_META_DESCRIPTION_MAX = 160;
+
+/**
+ * The text an event page's structured data may describe it with. While the
+ * About section is shown: the text it shows (the rich About text, else the
+ * event description). While it is off: only the meta description the page
+ * already publishes (the event description's first 160 characters).
+ */
+export function eventPageDescriptionSource(input: { aboutSectionVisible: boolean; aboutText: string | null; description: string }): string {
+  if (!input.aboutSectionVisible) return input.description.slice(0, EVENT_META_DESCRIPTION_MAX);
+  return input.aboutText || input.description;
 }

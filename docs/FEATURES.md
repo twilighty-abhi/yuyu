@@ -275,6 +275,8 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 - Public-event discovery with paginated, database-bounded search.
 - Search by event title, tags, and organisation name.
 - Public sitemap and crawler controls; ticket and administrative paths are not intended for indexing.
+- Installable web app named "Yuyu" (`app/manifest.ts`, start URL `/dashboard`).
+- Missing pages return a real HTTP 404 with the "lost ticket" not-found page.
 
 ### Structured data for search engines
 
@@ -282,17 +284,15 @@ Public pages that search engines may index carry [schema.org](https://schema.org
 
 | Page | JSON-LD |
 | --- | --- |
-| Event page `/:orgSlug/:eventSlug` | `Event`: `name`, `url`, `startDate`/`endDate` with the event time zone's offset, `eventStatus` (`EventScheduled`, or `EventCancelled` for a cancelled event if one is ever public), `eventAttendanceMode` and `location` (`Place` with the venue text and a safe map link, or `VirtualLocation` pointing at the event page), `image` (the uploaded cover only), plain-text `description` (up to 1,000 characters), `organizer` (`Organization` with its page), `isAccessibleForFree: true`, `offers` (price 0, `InStock` or `SoldOut` when every place is taken, linking to the group page for a grouped event), `performer` (published speakers, while the page's **Speakers** section is on) and, for an event in a published group, `superEvent` |
+| Event page `/:orgSlug/:eventSlug` | `Event`: `name`, `url`, `startDate`/`endDate` with the event time zone's offset, `eventStatus` (`EventScheduled`, or `EventCancelled` for a cancelled event if one is ever public), `eventAttendanceMode` and `location` (`Place` with the venue text and a safe map link, or `VirtualLocation` pointing at the event page), `image` (the uploaded cover only), plain-text `description` (up to 1,000 characters; the About text while the **About** section is on, else only the page's 160-character meta description), `organizer` (`Organization` with its page), `isAccessibleForFree: true`, `offers` (price 0, `InStock` or `SoldOut` when every place is taken, linking to the group page for a grouped event; left out when the page offers no way to register: sign-ups closed, the event ended, a walk-in-only grouped event, or a group page that isn't published), `performer` (published speakers, while the page's **Speakers** section is on) and, for an event in a published group, `superEvent` |
 | Session page `/:orgSlug/:eventSlug/sessions/:sessionSlug` | `Event` with the effective (delayed) times, the session's published speakers as `performer` and the event as `superEvent` |
-| Event group page `/:orgSlug/g/:groupSlug` | `Event` with the listed events that may be indexed on their own as `subEvent` (at most 100); attendance mode is mixed only when the group has both online and in-person parts |
-| Series date `/:orgSlug/i/:instanceId` | `Event` with an `EventSeries` as `superEvent`; no location is claimed because a series has none |
+| Event group page `/:orgSlug/g/:groupSlug` | `Event` with the listed events that may be indexed on their own as `subEvent` (at most 100); attendance mode is mixed only when the group has both online and in-person parts; no offer when no listed event takes registration |
+| Series date `/:orgSlug/i/:instanceId` | `Event` with an `EventSeries` as `superEvent`; no location is claimed because a series has none, and a past date has no offer |
 | Organisation page `/:orgSlug` | `Organization`: name, page, uploaded logo, description |
 
 - **Only where indexing is allowed.** Event and session pages use `shouldIndexPublicEvent` (live and listed: **Everyone**, or **Approval required** with public listing) and need a released website; series dates need a live public series; group pages need the group to be published. Hidden-link, unlisted approval, invite-only, draft, offline and cancelled pages, and an organiser's preview of an unpublished group, emit nothing.
-- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows).
+- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows; the public group page shows "Online" for such an event).
 - The super-admin **Adoption** page counts organisations with events **Listed for search engines**.
-- Installable web app named "Yuyu" (`app/manifest.ts`, start URL `/dashboard`).
-- Missing pages return a real HTTP 404 with the "lost ticket" not-found page.
 
 ## Administration and operations
 

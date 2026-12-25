@@ -109,9 +109,9 @@ test("a check-in co-organiser prints a filtered run of badges on A4 sheets", asy
   await hydrated(link);
   await link.click();
   await expect(page).toHaveURL(new RegExp(`/dashboard/${orgSlug}/event/${eventId}/check-in/badges$`));
-  await expect(page.getByRole("heading", { name: "Print badges", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Print badges", level: 2 })).toBeVisible();
   await expect(page.getByText("3 people match.")).toBeVisible();
-  const table = page.getByRole("table", { name: "Badges in print order" });
+  const table = page.getByRole("region", { name: "Badges in print order", exact: true }).getByRole("table");
   await expect(table.getByRole("row")).toHaveCount(4);
   // The page lists names: no guest's email reaches it when they gave a name.
   await expect(page.locator("body")).not.toContainText(`guest-0-${suffix}`);
@@ -134,7 +134,8 @@ test("a check-in co-organiser prints a filtered run of badges on A4 sheets", asy
   await expect(popup.locator(".slot")).toHaveCount(2);
   await expect(popup.locator("section.page")).toHaveCount(1);
   await expect(popup.locator(".crop").first()).toBeAttached();
-  await expect(popup.locator(".name")).toHaveText(["Asha Verma", "Bruno Costa"]);
+  // Last-name order: Costa, then Verma.
+  await expect(popup.locator(".name")).toHaveText(["Bruno Costa", "Asha Verma"]);
   // The default A6 badge fits twice on a landscape A4 sheet.
   expect(await popup.content()).toContain("@page { size: 297mm 210mm; margin: 0; }");
   await expect.poll(() => popup.evaluate(() => (window as unknown as { __printed?: number }).__printed ?? 0)).toBe(1);
@@ -145,7 +146,7 @@ test("a check-in co-organiser prints a filtered run of badges on A4 sheets", asy
   expect(await prisma.auditEvent.count({ where: { action: "BADGES_PRINTED", targetId: run.id } })).toBe(1);
 
   // The run is in the history, and nobody matching is left unprinted.
-  await expect(page.getByRole("table", { name: "Print runs" }).getByRole("cell", { name: "You" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Print run history", exact: true }).getByRole("cell", { name: "You", exact: true })).toBeVisible();
   await choose(page, "Printed before", "Not printed yet (new since the last run)");
   await expect(page).toHaveURL(/printed=notPrinted/);
   await expect(page.getByText("0 people match.")).toBeVisible();

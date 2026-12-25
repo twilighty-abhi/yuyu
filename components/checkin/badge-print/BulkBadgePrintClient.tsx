@@ -194,14 +194,14 @@ export function BulkBadgePrintClient(props: {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-h3 text-ink">Print badges</h1>
+        <h2 className="text-h3 text-ink">Print badges</h2>
         <p className="mt-1 text-body-ui text-ink-muted">
           Print name badges for many people at once, before the event or for a late batch. Each badge carries the person&apos;s check-in QR, so treat printed badges and saved PDFs like tickets.
         </p>
       </div>
 
       <Card as="section" aria-labelledby="badge-print-who">
-        <CardHeader title={<span id="badge-print-who">Who to print</span>} description={navigating ? "Updating…" : `${number(total)} ${total === 1 ? "person matches" : "people match"}.`} />
+        <CardHeader titleAs="h3" title={<span id="badge-print-who">Who to print</span>} description={navigating ? "Updating…" : `${number(total)} ${total === 1 ? "person matches" : "people match"}.`} />
         <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Registration status">
             <Dropdown value={view.filter.status} onChange={(event) => setFilter({ status: event.target.value as BadgePrintFilter["status"] })}>
@@ -269,6 +269,7 @@ export function BulkBadgePrintClient(props: {
 
       <Card as="section" aria-labelledby="badge-print-paper">
         <CardHeader
+          titleAs="h3"
           title={<span id="badge-print-paper">Paper and design</span>}
           description={`${settings.widthMm} × ${settings.heightMm} mm badges. Print at 100% (actual size).`}
           action={<Button size="sm" variant="secondary" startIcon={<PenLine />} onClick={() => setDesignerOpen(true)}>Edit design</Button>}
@@ -297,6 +298,7 @@ export function BulkBadgePrintClient(props: {
 
       <Card as="section" aria-labelledby="badge-print-run">
         <CardHeader
+          titleAs="h3"
           title={<span id="badge-print-run">Print</span>}
           description={`Badges print in batches of ${BADGE_PRINT_BATCH_SIZE}, each in its own print window; up to ${number(MAX_BADGES_PER_RUN)} in one print run.`}
         />
@@ -350,7 +352,7 @@ export function BulkBadgePrintClient(props: {
 
       <section aria-labelledby="badge-print-preview" className="flex flex-col gap-3">
         <div>
-          <h2 id="badge-print-preview" className="text-h4 text-ink">In print order</h2>
+          <h3 id="badge-print-preview" className="text-h4 text-ink">In print order</h3>
           {total > BADGE_PRINT_PREVIEW_ROWS ? <p className="text-caption text-ink-muted">The first {BADGE_PRINT_PREVIEW_ROWS} of {number(total)}.</p> : null}
         </div>
         {preview.length === 0 ? (
@@ -388,13 +390,13 @@ export function BulkBadgePrintClient(props: {
 
       <section aria-labelledby="badge-print-history" className="flex flex-col gap-3">
         <div>
-          <h2 id="badge-print-history" className="text-h4 text-ink">Print runs</h2>
+          <h3 id="badge-print-history" className="text-h4 text-ink">Print runs</h3>
           <p className="text-caption text-ink-muted">Who printed which badges and when. <strong>Print again</strong> reprints the same people with the current design and paper.</p>
         </div>
         {runs.length === 0 ? (
           <EmptyState icon={<History />} title="No print runs yet">Runs appear here once someone prints badges from this page.</EmptyState>
         ) : (
-          <Table label="Print runs">
+          <Table label="Print run history">
             <THead>
               <TR>
                 <TH>When</TH>

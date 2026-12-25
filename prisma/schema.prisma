@@ -290,6 +290,16 @@ model User {
   mfaFailedAttempts  Int       @default(0)
   /// Time of the latest counted attempt; the delay before the next one runs from here.
   mfaLastFailedAt    DateTime?
+  /// Self-service account deletion (docs/ACCOUNT_DELETION.md): when it was asked for and when the
+  /// scheduler deletes the account, after the grace period. Both null unless a deletion is pending.
+  deleteRequestedAt  DateTime?
+  deleteScheduledAt  DateTime?
+  /// When the scheduler last tried to delete the account (it retries after a back-off, so a stuck
+  /// account never holds up the others). Null until the first attempt.
+  deleteAttemptedAt  DateTime?
+  /// A new address waiting to be confirmed from the emailed link (lowercase); not the sign-in
+  /// address until then.
+  pendingEmail       String?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]
@@ -326,6 +336,8 @@ model User {
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
+
+  @@index([deleteScheduledAt])
 }
 
 model Account {
@@ -2181,12 +2193,20 @@ model CheckInEvent {
   occurredAt  DateTime  @default(now())
   /// The operating day of a per-day check-in or its undo; null for a whole-event one.
   day         DateTime? @db.Date
+  /// When the row was written: the database's UTC time at the start of the
+  /// writing transaction, set by the column default (never by the app), so an
+  /// offline check-in synced late is recorded late even though occurredAt is
+  /// the scan time. The machine API check-in feed (lib/api/v1/checkIns.ts)
+  /// orders by it. Null on rows written before the column existed.
+  recordedAt  DateTime? @default(dbgenerated("timezone('UTC'::text, now())"))
 
   rsvp  RSVP? @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
   actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([rsvpId, occurredAt])
   @@index([actorUserId, occurredAt])
+  /// The machine API check-in feed's position range (recordedAt, or occurredAt where it is null).
+  @@index([recordedAt, occurredAt])
 }
 
 /// One person's entry check-in on one operating day of an event with

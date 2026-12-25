@@ -47,3 +47,31 @@ export function decodeOrderCursor(value: string | undefined): ApiOrderCursor | n
     return null;
   }
 }
+
+/*
+ * A third cursor shape for the check-in change feed (checkins:read): a
+ * position in recorded-time order. Unlike the collection cursors it is
+ * always returned, and its id may be empty: "everything recorded before
+ * `at`" (lib/api/v1/checkInFeed.ts). Version 3 keeps it apart from both.
+ */
+const feedCursorSchema = z.object({
+  v: z.literal(3),
+  at: z.string().datetime(),
+  id: z.string().max(128),
+}).strict();
+
+export type ApiFeedCursor = { at: Date; id: string };
+
+export function encodeFeedCursor(cursor: ApiFeedCursor) {
+  return Buffer.from(JSON.stringify({ v: 3, at: cursor.at.toISOString(), id: cursor.id })).toString("base64url");
+}
+
+export function decodeFeedCursor(value: string | undefined): ApiFeedCursor | null {
+  if (!value) return null;
+  try {
+    const parsed = feedCursorSchema.parse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+    return { at: new Date(parsed.at), id: parsed.id };
+  } catch {
+    return null;
+  }
+}

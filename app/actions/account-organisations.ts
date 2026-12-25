@@ -56,8 +56,9 @@ export async function leaveOrganisation(input: unknown): Promise<ActionResult> {
     });
     if (!membership) return "not-member" as const;
     if (membership.role === "OWNER") {
-      const owners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER" } });
-      if (owners <= 1) return "sole-owner" as const;
+      // An owner whose account deletion is pending is leaving too (lib/core/accountDeletion.ts).
+      const otherOwners = await tx.membership.count({ where: { organisationId: org.id, role: "OWNER", userId: { not: userId }, user: { deleteScheduledAt: null } } });
+      if (otherOwners < 1) return "sole-owner" as const;
     }
     await lockUserRow(tx, userId);
     // Scoped to the caller's own user id as well as the row id.

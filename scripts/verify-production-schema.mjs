@@ -164,6 +164,8 @@ try {
     ...["certificateTemplate", "certificateRequiresCheckIn"].filter((column) => !certificateFormColumns.some((row) => row.column_name === column)).map((column) => `EventFeedbackForm.${column}`),
     ...["fileData", "key"].filter((column) => !columnNames.has(column)),
     ...["mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaFailedAttempts", "mfaLastFailedAt"].filter((column) => !userColumnNames.has(column)),
+    // Account deletion and email change (20270207200300_account_deletion).
+    ...["deleteRequestedAt", "deleteScheduledAt", "deleteAttemptedAt", "pendingEmail"].filter((column) => !userColumnNames.has(column)).map((column) => `User.${column}`),
     ...["rsvpId", "certificateToken", "certificateTemplate"].filter((column) => !nullableFeedbackColumns.has(column)),
     ...["fieldKey", "fieldLabel", "fieldType"].filter((column) => !feedbackAnswerColumnNames.has(column)),
     ...["fieldId"].filter((column) => !nullableFeedbackAnswerColumns.has(column)),
@@ -337,6 +339,12 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
+  // Machine API check-in feed (20270207200100_check_in_recorded_at): the column and its database-side default.
+  const checkInRecordedAt = await prisma.$queryRaw`
+    SELECT column_default FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'recordedAt'
+  `;
+  if (checkInRecordedAt.length === 0 || !checkInRecordedAt[0].column_default) missing.push("CheckInEvent.recordedAt");
   // Share kit background CHECK (20270201120500_share_kits).
   const shareKitConstraints = await prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'EventPage_share_kit_background_known' AND convalidated`;
   if (shareKitConstraints.length === 0) missing.push("EventPage_share_kit_background_known");

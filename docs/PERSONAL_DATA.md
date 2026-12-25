@@ -3,8 +3,8 @@
 [Documentation index](README.md) · [Security](SECURITY.md) · [Roadmap 2027](ROADMAP_2027.md)
 
 Design contract for how Yuyu knows where personal data lives and what happens
-to it. Roadmap item 2.1; account deletion (2.2) and retention policies (2.3)
-build on it.
+to it. Roadmap item 2.1; account deletion (2.2, [Account deletion](ACCOUNT_DELETION.md))
+and retention policies (2.3) build on it.
 
 ## What it is
 
@@ -45,13 +45,43 @@ order, so a model added to the registry is covered without changing callers:
   locks and the audit.
 - `anonymiseRegistrations(client, rsvpIds, now)` and
   `anonymiseBookings(client, bookingIds, now)`: keep each row for counts and
-  drop the person. Retention policies call them (the `guests` part);
-  account deletion will.
+  drop the person. Account deletion (`lib/core/accountDeletion.ts`) and
+  retention policies (the `guests` part) call them.
 - `deleteForUser(client, { userId, email })`: the rows no foreign key reaches
   (keyed by email, or the user id inside a text column). Run it in the
   transaction that deletes the `User` row; the database then applies the
-  cascades and set-nulls the registry records. Not called from any user
-  action yet.
+  cascades and set-nulls the registry records. Called by account deletion
+  (`deleteAccountNow`).
+
+## Disclosures
+
+Some personal data can leave Yuyu through an integration an organisation set
+up. A personal entry lists each such route in `disclosures`: the channel, the
+scope that must be granted, the columns sent and a note on what is left out
+(`Disclosure` in `lib/personalData/types.ts`). Today the only channel is the
+machine API (`machine-api`, [API](API.md)): an organisation owner creates an
+API client and grants it scopes; nothing is sent until they do.
+
+`tests/unit/personal-data-registry.test.ts` checks that the listed columns
+exist, that no secret column (token, hash, password, encrypted value) is
+listed, and that the scopes named here are exactly `API_PERSONAL_DATA_SCOPES`
+in `lib/api/v1/scopes.ts`, so a new scope that returns personal data cannot
+ship without its registry entry and a row in this table.
+
+| Scope | Models and columns | Left out |
+| --- | --- | --- |
+| `participants:read` | `RSVP.guestName`, `User.name` (confirmed registrations: id, display name, registration time) | email, user id, answers, tokens |
+| `participants:attendance:read` | `RSVP.checkedInAt`, `RsvpDayCheckIn.checkedInAt` | who scanned |
+| `registrations:read` | `RSVP.guestName`, `User.name`, flags from `RSVP.attendeeKey` (every status: id, display name, status, team id, crew, walk-in, child, parent's registration id) | the dedupe key's value, user id, tokens, guardian consent, pass and booking details |
+| `participants:contact:read` | `RSVP.guestEmail`, `User.email`, `RSVP.guardianName`, `RSVP.guardianEmail` | anonymised placeholders (sent as null), guardian consent, booking contact phone |
+| `participants:answers:read` | `RsvpAnswer` values by question key, with the question list | event-group question answers (on the booking) |
+| `checkins:read` | `CheckInEvent.rsvpId` with action, day, source and times; removed registrations' ids | who scanned, tokens |
+| `programme:read` | `EventSpeaker` public fields of published speakers | drafts, hidden speakers |
+| `teams:read` | `Team.name` with status and size | members, leader, join and management links |
+
+Organisation webhooks ([Webhooks](WEBHOOKS.md)) send a registrant's display
+name with ids and times, never contact details, answers or tokens. They are
+not listed as a channel here yet; adding a `webhook` channel is a follow-up.
 
 ## Adding or changing a model
 
@@ -121,7 +151,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Session` | excluded (secret) | cascade | – | expires |
 | `MobileSession` | excluded (credentials) | cascade | – | expires |
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
@@ -148,7 +178,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `SubmissionLink` | excluded (digest) | anonymise | deleted | policy: with registration |
 | `AttendanceCheck` | in `registrations` | anonymise | deleted | policy: with registration |
 | `JudgeAssignment` | excluded | cascade | – | event lifetime |
-| `JudgeScore` | excluded | cascade (2.2 plans "Removed account") | – | event lifetime |
+| `JudgeScore` | excluded | cascade for now (kept as "Removed account" is an open follow-up; see [Decisions](DECISIONS.md)) | – | event lifetime |
 | `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
 | `RsvpDeletionUndo` | excluded | cascade | – | expires |
 | `RsvpAnswer` | in `registrations` | anonymise | deleted | policy answers: deleted |

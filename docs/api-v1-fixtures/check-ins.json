@@ -1,0 +1,41 @@
+{
+  "data": [
+    {
+      "id": "cm0checkin0001",
+      "type": "CHECKED_IN",
+      "registrationId": "cm0registration0001",
+      "occurredAt": "2030-03-01T09:04:00.000Z",
+      "recordedAt": "2030-03-01T09:04:00.120Z",
+      "day": null,
+      "source": "mobile-scan"
+    },
+    {
+      "id": "cm0checkin0002",
+      "type": "CHECKED_IN",
+      "registrationId": "cm0registration0005",
+      "occurredAt": "2030-03-01T08:50:00.000Z",
+      "recordedAt": "2030-03-01T09:10:31.402Z",
+      "day": "2030-03-01",
+      "source": "offline-sync"
+    },
+    {
+      "id": "cm0checkin0003",
+      "type": "CHECK_IN_UNDONE",
+      "registrationId": "cm0registration0005",
+      "occurredAt": "2030-03-01T09:12:00.000Z",
+      "recordedAt": "2030-03-01T09:12:00.000Z",
+      "day": "2030-03-01",
+      "source": "online"
+    },
+    {
+      "id": "6f1c1c8e-3f0e-4b8a-9d2a-0b7c2f1e5a10",
+      "type": "REGISTRATION_REMOVED",
+      "registrationId": "cm0registration0006",
+      "occurredAt": "2030-03-01T09:20:00.000Z",
+      "recordedAt": "2030-03-01T09:20:00.000Z",
+      "day": null,
+      "source": null
+    }
+  ],
+  "pagination": { "nextCursor": "eyJ2IjozLCJhdCI6IjIwMzAtMDMtMDFUMDk6MjE6MDAuMDAwWiIsImlkIjoiIn0", "hasMore": false }
+}

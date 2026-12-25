@@ -35,6 +35,10 @@ const fixtures: Array<[file: string, component: string, zod: z.ZodType]> = [
   ["series-list.json", "SeriesListResponse", dto.seriesListResponseSchema],
   ["series.json", "SeriesResponse", dto.seriesResponseSchema],
   ["series-dates.json", "SeriesDateListResponse", dto.seriesDatesResponseSchema],
+  ["registrations.json", "RegistrationListResponse", dto.registrationsResponseSchema],
+  ["registration.json", "RegistrationResponse", dto.registrationResponseSchema],
+  ["registration-fields.json", "RegistrationFieldListResponse", dto.registrationFieldsResponseSchema],
+  ["check-ins.json", "CheckInChangeListResponse", dto.checkInChangesResponseSchema],
   ["error.json", "ErrorEnvelope", dto.errorEnvelopeSchema],
 ];
 
@@ -84,6 +88,30 @@ describe("machine API contract", () => {
     feedback.data.questions[4]!.answers = ["a written answer"];
     expect(validates("FeedbackSummaryResponse", feedback)).not.toEqual([]);
     expect(dto.feedbackResponseSchema.safeParse(feedback).success).toBe(false);
+
+    const registrations = fixture("registrations.json") as { data: Array<Record<string, unknown>> };
+    registrations.data[0]!.checkInToken = "leak";
+    expect(validates("RegistrationListResponse", registrations)).not.toEqual([]);
+    expect(dto.registrationsResponseSchema.safeParse(registrations).success).toBe(false);
+
+    const withUserId = fixture("registration.json") as { data: Record<string, unknown> };
+    withUserId.data.userId = "user-id";
+    expect(validates("RegistrationResponse", withUserId)).not.toEqual([]);
+    expect(dto.registrationResponseSchema.safeParse(withUserId).success).toBe(false);
+
+    const contact = fixture("registrations.json") as { data: Array<{ contact: Record<string, unknown> }> };
+    contact.data[0]!.contact.guardianConsentAt = "2030-01-01T00:00:00.000Z";
+    expect(validates("RegistrationListResponse", contact)).not.toEqual([]);
+    expect(dto.registrationsResponseSchema.safeParse(contact).success).toBe(false);
+
+    const changes = fixture("check-ins.json") as { data: Array<Record<string, unknown>>; pagination: Record<string, unknown> };
+    changes.data[0]!.actorUserId = "staff-user";
+    expect(validates("CheckInChangeListResponse", changes)).not.toEqual([]);
+    expect(dto.checkInChangesResponseSchema.safeParse(changes).success).toBe(false);
+    const noCursor = fixture("check-ins.json") as { pagination: Record<string, unknown> };
+    noCursor.pagination.nextCursor = null;
+    expect(validates("CheckInChangeListResponse", noCursor)).not.toEqual([]);
+    expect(dto.checkInChangesResponseSchema.safeParse(noCursor).success).toBe(false);
 
     const event = fixture("event.json") as { data: Record<string, unknown> };
     delete event.data.eventGroup;
@@ -156,6 +184,10 @@ describe("machine API contract", () => {
     ["FeedbackSummary", dto.feedbackSummaryDtoSchema],
     ["Series", dto.seriesDtoSchema],
     ["SeriesDate", dto.seriesDateDtoSchema],
+    ["Registration", dto.registrationDtoSchema],
+    ["RegistrationContact", dto.registrationContactDtoSchema],
+    ["RegistrationField", dto.registrationFieldDtoSchema],
+    ["CheckInChange", dto.checkInChangeDtoSchema],
   ];
 
   it.each(parity)("OpenAPI %s has the same fields as the Zod schema", (component, zod) => {

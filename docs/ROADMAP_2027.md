@@ -85,59 +85,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
-**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
-the email key, the token, the headers, `POST /api/email/unsubscribe`,
-enforcement at delivery and `{{unsubscribeUrl}}` are described in
-[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
-is the preferences page, Account → Email preferences, the skipped count on the
-broadcast confirmation and the organiser's marker and CSV column.
-
-**Problem.** Guests can't stop event or organisation emails, and Gmail and
-Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
-push (5.4) need the same preference model.
-
-**Categories** (`lib/email/categories.ts`, every outbox kind mapped; a test
-fails on an unmapped kind):
-
-| Category | Examples | Can opt out? |
-| --- | --- | --- |
-| `essential` | sign-in, password reset, verification, ticket, registration status, event cancelled or moved | No |
-| `event_messages` | organiser broadcasts, attendance confirmation, results announcement, speaker and volunteer messages | Yes, per event or the whole organisation |
-| `org_announcements` | new events from an organisation you follow (3.3) | Yes, per organisation |
-
-**Data.**
-- `EmailPreference`: `emailKey` (HMAC-SHA256 of the normalised address with a
-  domain-separated key from `MFA_ENCRYPTION_KEY`, so the table is not a mailing
-  list), `organisationId`, `eventId` (nullable = whole organisation),
-  `category`, `optedOutAt`. Unique on `(emailKey, organisationId, eventId, category)`.
-- No row per email sent. Unsubscribe links carry a signed, versioned token
-  `{emailKey, organisationId, eventId, category, issuedAt}` that never expires
-  (unsubscribing must always work) and reveals nothing.
-
-**Surfaces.**
-- `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
-  headers on every non-essential email (RFC 8058), pointing at
-  `POST /api/email/unsubscribe` (no login, rate limited, idempotent, answers the
-  same for any valid token).
-- `/email/preferences/:token`: "Stop emails about *this event*", "Stop all
-  emails from *organisation*", re-subscribe. No login; it shows the event and
-  organisation names only.
-- A footer link in every non-essential email. Organisation email templates get
-  a `{{unsubscribeUrl}}` `secretUrl` value; `checkEmailTemplate` warns when a
-  layout leaves it out, and the sender then appends the built-in footer.
-- **Account → Email preferences** for signed-in users (their verified address).
-- Enforcement at delivery time in the outbox worker, not at enqueue: an
-  opted-out recipient is dropped and counted in `EventBroadcast.skippedCount`.
-  The broadcast confirmation step says how many will be skipped.
-- Organisers see an "Unsubscribed from event emails" marker on the guest row
-  and a CSV column. They never see the token, and can't re-subscribe anyone.
-
-**Privacy.** Preferences are in the personal export and survive account
-deletion (an opt-out must outlive the account; it is keyed by HMAC, not the
-address).
-
-**Branch** `feat/email-preferences` (categories and headers), then
-`feat/email-preferences-ui`.
+**Built** on `feat/email-preferences` and `feat/email-preferences-ui`: see
+[Features](FEATURES.md#unsubscribe-and-email-preferences), the design contract
+[Email preferences](EMAIL_PREFERENCES.md) (categories, `EmailPreference`, the
+token, the headers, enforcement, the preferences page, Account → Email
+preferences and what organisers see) and [Decisions](DECISIONS.md)
+(2026-12-25). Later items categorise their email kinds in
+`lib/email/categories.ts` and reuse the email key.
 
 ### 1.3 Bounce and complaint handling · L
 
@@ -209,43 +163,26 @@ from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
 
 ### 2.2 Self-service account deletion · L
 
-**Flow** (Account → Security → **Delete account**):
-1. Re-authenticate (password or Google) and the TOTP code if MFA is on.
-2. **Blockers**, listed with links: sole owner of an organisation that has
-   other members (transfer ownership first); sole owner of an organisation
-   with no other members (offer to delete it too, with the typed-name
-   confirmation); an open judging review (submit or leave).
-3. Confirmation that lists what happens. Sign-in stops at once
-   (`sessionVersion` bump, mobile sessions and push devices revoked), and an
-   email to the address says deletion runs in **7 days** with a **Keep my
-   account** link. A scheduler job deletes after the grace period.
+**Signed-in accounts shipped** (`feat/account-deletion`): see
+[Account deletion](ACCOUNT_DELETION.md) and [Features](FEATURES.md). Deletion,
+the Keep my account link, the super-admin pending deletions list and email
+change are built.
 
-**What deletion does** (through the registry):
-- Upcoming registrations are cancelled through `lib/core/rsvpCancel.ts`, so the
-  waitlist, team handover and family rules apply. Crew tickets are removed and
-  the organisers told. Registrations made with the same verified address while
-  signed out are included.
-- Past registrations are **anonymised**, not deleted: name becomes "Deleted
-  person", the email is replaced with an unusable placeholder, answers, notes
-  and attendance replies are deleted, `userId` cleared. Event counts and
-  analytics stay correct.
-- Audit events keep their rows with the actor cleared ("Removed account", the
-  existing pattern). Judge scores stay, shown as "Removed account".
-- Memberships, sessions, accounts, MFA, saved views, drafts, followers, agenda
-  items and push devices are deleted.
-- Email preferences and suppressions stay (keyed by HMAC).
+Still to build:
+
+**Judge scores as "Removed account"** (open: needs the owner's sign-off).
+The plan below keeps a deleted judge's scores, shown as "Removed account".
+Today they are still deleted with the account (the existing cascade), so they
+stop counting in results once the account is deleted. Keeping them needs a
+nullable judge column and changes to the judging record and progress queries
+([Decisions](DECISIONS.md), 2026-12-25).
 
 **Guests without an account.** `/my-data` takes an email and mails a one-hour
 link (same answer whether or not the address is known) to a page that lists
 that address's registrations and lets the person cancel them or remove their
 details from past ones.
 
-**Correction.** Change the account email with verification of the new address.
-
-**Super-admin.** A list of pending deletions and the ability to start one on a
-support request, audited.
-
-**Branch** `feat/account-deletion`, `feat/guest-data-requests`.
+**Branch** `feat/guest-data-requests`.
 
 ### 2.3 Retention policies · M
 
@@ -371,10 +308,12 @@ and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 
-**Status: part 1 built** (`feat/speaker-call`: the data model, the reserved
-`REVIEW_PROPOSALS` grant, call settings, formats, questions, the public form,
-the manage link and the receipt; see [Call for speakers](SPEAKER_CALL.md)).
-Review and decisions below are still to do.
+**Status: parts 1 and 2 built** (`feat/speaker-call`: the data model, call
+settings, formats, questions, the public form, the manage link and the
+receipt; `feat/proposal-review`: the review list with filters, scores,
+comments and CSV, the assignable `REVIEW_PROPOSALS` grant, the speaker-on
+rule and anonymous review; see [Call for speakers](SPEAKER_CALL.md)).
+Decisions (flow steps 4 to 6) are still to do.
 
 **Data.**
 - `SpeakerCall` (one per event): status (draft, open, closed), `opensAt`,
@@ -559,7 +498,12 @@ passes, lead capture and the sponsor report remain.
 `programme:read`, `teams:read` and `feedback:read`, the event's
 `registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
 machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
-Everything below that is not listed here is still planned.
+**Built (second part, `feat/api-v1-reads-people`):** the reads with personal
+data, `registrations:read`, `participants:contact:read`,
+`participants:answers:read` (with `GET /registration-fields`) and
+`checkins:read` (check-in changes since a cursor), each recorded as a
+disclosure in the personal data registry. Every read in this item is built;
+the writes and their infrastructure below are still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

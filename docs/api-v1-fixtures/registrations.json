@@ -1,0 +1,54 @@
+{
+  "data": [
+    {
+      "id": "cm0registration0003",
+      "status": "WAITLISTED",
+      "displayName": "Robin Example",
+      "registeredAt": "2030-02-03T09:30:00.000Z",
+      "teamId": null,
+      "isCrew": false,
+      "isWalkIn": false,
+      "isChild": false,
+      "guardianRegistrationId": null,
+      "checkedInAt": null,
+      "contact": { "email": "robin@example.test", "guardianName": null, "guardianEmail": null },
+      "answers": {}
+    },
+    {
+      "id": "cm0registration0002",
+      "status": "CONFIRMED",
+      "displayName": "Sam Example",
+      "registeredAt": "2030-02-02T12:00:00.000Z",
+      "teamId": null,
+      "isCrew": false,
+      "isWalkIn": false,
+      "isChild": true,
+      "guardianRegistrationId": "cm0registration0001",
+      "checkedInAt": "2030-03-01T09:05:00.000Z",
+      "contact": { "email": "alex@example.test", "guardianName": "Alex Example", "guardianEmail": "alex@example.test" },
+      "answers": { "tshirt_size": "S" }
+    },
+    {
+      "id": "cm0registration0001",
+      "status": "CONFIRMED",
+      "displayName": "Alex Example",
+      "registeredAt": "2030-02-02T12:00:00.000Z",
+      "teamId": "cm0team0001",
+      "isCrew": false,
+      "isWalkIn": false,
+      "isChild": false,
+      "guardianRegistrationId": null,
+      "checkedInAt": "2030-03-01T09:04:00.000Z",
+      "contact": { "email": "alex@example.test", "guardianName": null, "guardianEmail": null },
+      "answers": {
+        "tshirt_size": "L",
+        "dietary_needs": ["Vegetarian", "No nuts"],
+        "phone": "+441632960000",
+        "first_time": true,
+        "years_making": 4,
+        "arrival_date": "2030-02-28"
+      }
+    }
+  ],
+  "pagination": { "nextCursor": "eyJ2IjoxLCJ0aW1lc3RhbXAiOiIyMDMwLTAyLTAyVDEyOjAwOjAwLjAwMFoiLCJpZCI6ImNtMHJlZ2lzdHJhdGlvbjAwMDEifQ" }
+}

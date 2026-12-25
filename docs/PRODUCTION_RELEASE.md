@@ -1096,3 +1096,40 @@ if they really are invalid. A cleared image simply disappears from its page.
   COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
+
+### `20270204180000_integrations_framework`
+
+- **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
+  roadmap 7.2, first PR): the tables `IntegrationConnection`,
+  `IntegrationSync`, `IntegrationSyncRow` and `IntegrationQuotaWindow`, with
+  CHECKs `IntegrationConnection_account_label_length`,
+  `IntegrationConnection_last_error_length`, `IntegrationSync_columns_count`,
+  `IntegrationSync_last_error_length`, `IntegrationSync_failures_nonnegative`,
+  `IntegrationSyncRow_version_positive` and
+  `IntegrationQuotaWindow_used_nonnegative`; foreign keys to `Organisation`
+  (cascade), `User` (set null), `Event` (cascade) and `RSVP`
+  (`IntegrationSyncRow.rsvpId`, set null, indexed). Three **new enum types**:
+  `IntegrationProvider` (`GOOGLE_SHEETS`, `NOTION`),
+  `IntegrationConnectionStatus` (`ACTIVE`, `NEEDS_RECONNECT`) and
+  `IntegrationSyncStatus` (`ACTIVE`, `ERROR`). No value is added to an existing
+  enum, no existing row changes, and no new outbox kind. `npm run db:verify`
+  checks the tables, the CHECKs, the two row-map indexes and the three
+  foreign-key actions that matter.
+- **Locks.** The tables are empty; adding the foreign keys takes a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation`, `User`, `Event` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+  After the deploy, every registration delete also checks
+  `IntegrationSyncRow` through the `rsvpId` index (an empty index until an
+  organisation adds a sync).
+- **Rollback.** The previous release never reads these tables or enum types,
+  so an image-only rollback keeps working: syncs simply stop while it runs
+  and resume, from the changes marked since, after the roll-forward (changes
+  made while the older image runs are not marked; **Resync** catches them up).
+  The new enum types are only used by the new tables, so no row an older
+  image reads holds one of their values. To remove the schema:
+  `DROP TABLE "IntegrationSyncRow", "IntegrationSync", "IntegrationConnection",
+  "IntegrationQuotaWindow"; DROP TYPE "IntegrationSyncStatus",
+  "IntegrationConnectionStatus", "IntegrationProvider";` (this deletes
+  connected accounts' encrypted credentials and every sync; outside copies are
+  untouched, and grants at the providers stay until revoked there).
+

@@ -152,6 +152,16 @@ crew flag), so event counts, analytics and history stay correct.
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it) | – | organisation lifetime |
+| `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
+| `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | kept with its sync |
+
+Integrations ([Integrations](INTEGRATIONS.md)) copy registrations to an
+outside service the organisation chose. Yuyu's own rows hold no personal
+values beyond who connected or set it up and the outside row ids. When a
+registration is deleted the next sync deletes its outside row, and when one
+is anonymised the next sync overwrites it; the outside copy is otherwise the
+organisation's responsibility, and the settings screen says so.
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to
@@ -167,6 +177,6 @@ judging criteria and awards), machine identities (`ApiClient`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address
-is a machine identity), `RsvpStatusChange` (opaque ids only, see
+is a machine identity, and `IntegrationQuotaWindow`), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

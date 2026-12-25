@@ -271,6 +271,7 @@ the real server checks for every role.
 | `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; pages `requireOrgRole(ADMIN)`, `guardWebhookEndpoint` |
 | `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; pages `requireOrgRole(OWNER)`; the API access card in Settings (`role === "OWNER"`) |
 | `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; pages `requireOrgRole(ADMIN)` |
+| `integrations.manage` | Manage integrations | Yes | Yes | — | Grantable | `lib/core/integrations.ts` (`requireIntegrationAdmin`: `hasOrgPermission(…, "integrations.manage")`, behind `app/actions/integrations.ts`); Integrations page `requireOrgRole(ADMIN)` and `canManageIntegrations`. Starting a sync or adding columns also needs a fresh sign-in ([Integrations](INTEGRATIONS.md)) |
 
 Target rules stay next to the check and are not permissions: nobody removes
 or changes the owner, an admin removes only members, and invite links always
@@ -321,6 +322,7 @@ target rule or the helpers themselves, which need no permission.
 | `app/dashboard/[orgSlug]/settings/email-templates/(list)/page.tsx` | `emailTemplates.manage` | `requireOrgRole(ADMIN)` |
 | `app/dashboard/[orgSlug]/settings/email-templates/[kind]/page.tsx` | `emailTemplates.manage` | `requireOrgRole(ADMIN)` |
 | `app/dashboard/[orgSlug]/settings/layout.tsx` | `org.settings` | `guardOrgRole(ADMIN)` |
+| `app/dashboard/[orgSlug]/settings/integrations/page.tsx` | `integrations.manage` | `requireOrgRole(ADMIN)`, then `canManageIntegrations` |
 | `app/dashboard/[orgSlug]/settings/webhooks/(list)/page.tsx` | `webhooks.manage` | `requireOrgRole(ADMIN)` |
 | `app/dashboard/[orgSlug]/settings/webhooks/[endpointId]/page.tsx` | `webhooks.manage` | `requireOrgRole(ADMIN)` |
 | `app/join/org/[token]/page.tsx` | none | Display: "as an Admin" wording |

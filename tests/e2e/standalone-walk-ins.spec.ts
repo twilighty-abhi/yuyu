@@ -95,7 +95,9 @@ test("an owner turns on walk-ins, marks a door question and adds a walk-in at th
   await page.goto(`/dashboard/${orgSlug}/event/${eventId}?tab=check-in`);
   const entry = page.getByRole("combobox", { name: "Entry" });
   await hydrated(entry);
-  await entry.selectOption("WALK_IN");
+  // The app's Dropdown (components/ui/select.tsx) is a listbox: open it, then pick the option.
+  await entry.click();
+  await page.getByRole("option", { name: "Walk-in only", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Entry: Walk-in only." }).first()).toBeAttached();
   await expect.poll(async () => (await prisma.event.findUniqueOrThrow({ where: { id: eventId } })).entryMode).toBe("WALK_IN");
 

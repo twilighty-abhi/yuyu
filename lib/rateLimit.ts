@@ -71,6 +71,8 @@ export type Bucket =
   | "report"
   | "certificateDownload"
   | "ticketDownload"
+  | "walletPass"
+  | "walletImage"
   | "ogImage"
   | "certificateMail";
 
@@ -225,6 +227,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // the limit leaves room for a whole venue behind one Wi-Fi address.
   certificateDownload: { max: 120, windowMs: 60_000 },
   ticketDownload: { max: 120, windowMs: 60_000 },
+  // Wallet passes (docs/WALLET_PASSES.md): each one is signed on request, per
+  // client address; the PNG renditions Google Wallet fetches miss the cache rarely.
+  walletPass: { max: 60, windowMs: 60_000 },
+  walletImage: { max: 120, windowMs: 60_000 },
   ogImage: { max: 60, windowMs: 60_000 },
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).

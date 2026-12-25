@@ -138,6 +138,9 @@ describe("organisation slug changes", () => {
       .map((file) => `${dir}/${file.split("\\").join("/")}`)
       .filter((file) => /\.tsx?$/.test(file))
       .filter((file) => /organisation\.(?:create|createMany|update|updateMany|upsert)\(/.test(readFileSync(join(root, file), "utf8"))));
-    expect(writers).toEqual(["app/actions/org.ts"]);
+    expect(writers).toEqual(["app/actions/org.ts", "lib/core/organisationWallet.ts"]);
+    // The wallet passes switch writes that one flag and never the slug.
+    const walletWrites = readFileSync(join(root, "lib/core/organisationWallet.ts"), "utf8").match(/organisation\.update\([^;]*\);/g);
+    expect(walletWrites).toEqual(["organisation.update({ where: { id: organisation.id }, data: { walletPassesEnabled: parsed.data.enabled } });"]);
   });
 });

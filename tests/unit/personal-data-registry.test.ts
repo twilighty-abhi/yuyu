@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_EXPORT_SECTIONS } from "@/lib/personalData/exportLoaders";
 import { personalDataRegistry } from "@/lib/personalData/registry";
-import { personalEntries } from "@/lib/personalData/run";
+import { personalEntries, policyRetentionHandlers } from "@/lib/personalData/run";
+import { RETENTION_STAGES, type RetentionTargetKind } from "@/lib/retention/policy";
 import type { GroupRetentionCounter, ModelName, PersonalEntry, RegistryEntry } from "@/lib/personalData/types";
 
 /*
@@ -169,6 +170,42 @@ describe("personal data registry: retention", () => {
   it("keeps the event-group removal to guardian details, consent and answers", () => {
     const models = personal.filter(([, entry]) => entry.retention.action === "remove" && entry.retention.eventGroup).map(([name]) => name);
     expect(models.sort()).toEqual(["Pass", "PassAnswer", "PassBooking"] satisfies ModelName[]);
+  });
+});
+
+describe("personal data registry: retention policies (docs/RETENTION.md)", () => {
+  const TARGETS: RetentionTargetKind[] = ["event", "eventGroup", "occurrence"];
+
+  it("pins which models each policy step removes", () => {
+    const steps: Record<string, string[]> = {};
+    for (const target of TARGETS) {
+      for (const stage of RETENTION_STAGES) {
+        const models = policyRetentionHandlers(target, stage).map(({ model }) => model);
+        if (models.length > 0) steps[`${target}:${stage}`] = models;
+      }
+    }
+    expect(steps).toEqual({
+      "event:answers": ["RsvpAnswer"],
+      "event:feedbackText": ["EventFeedbackAnswer"],
+      "event:guests": ["EventInvite", "RSVP", "EventFeedbackAnswer"],
+      "eventGroup:answers": ["PassAnswer"],
+      "eventGroup:guests": ["PassBooking"],
+      "occurrence:guests": ["RSVP"],
+    });
+  });
+
+  it("anonymises a model through its registration or booking only when it has a handler for one", () => {
+    for (const [name, entry] of personal) {
+      if (entry.retention.action !== "anonymised") continue;
+      expect("target" in entry.anonymise, `${name} has no registration or booking anonymise handler`).toBe(true);
+    }
+  });
+
+  it("never keeps a model a registration or booking handler removes: the guests stage reaches it", () => {
+    for (const [name, entry] of personal) {
+      if (!("target" in entry.anonymise)) continue;
+      expect(entry.retention.action, `${name}: retention would leave it after anonymising`).not.toBe("keep");
+    }
   });
 });
 

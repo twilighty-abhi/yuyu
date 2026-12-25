@@ -257,8 +257,9 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
 }
 
 /**
- * A walk-in registration (docs/EVENT_GROUPS.md, "Walk-in entry") exists only
- * because of its check-in: once its last check-in is undone it is deleted,
+ * A walk-in registration added at the door (docs/EVENT_GROUPS.md, "Walk-in
+ * entry"; docs/FEATURES.md, "On-the-spot registration") exists only because
+ * of its check-in: once its last check-in is undone it is deleted,
  * which frees the place. Runs in the undo transaction, which holds the Event
  * row FOR UPDATE for a walk-in (`lockWalkInEvent`), so neither a walk-in
  * admission nor an online booking can count around it. In events that take
@@ -269,9 +270,11 @@ async function dayUndoTx(tx: Prisma.TransactionClient, params: UndoParams & { da
 async function removeUndoneWalkInTx(tx: Prisma.TransactionClient, rsvpId: string, actorUserId: string | null): Promise<{ removed: RsvpWebhookSnapshot; promotedIds: string[] } | null> {
   const row = await tx.rSVP.findUnique({
     where: { id: rsvpId },
-    select: { id: true, isWalkIn: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
+    select: { id: true, isWalkIn: true, registeredAtDoor: true, status: true, checkedInAt: true, eventId: true, eventInstanceId: true, userId: true, guestName: true, createdAt: true, event: { select: { organisationId: true, title: true, eventGroupId: true, entryMode: true } } },
   });
-  if (!row?.isWalkIn || row.checkedInAt) return null;
+  // Someone who registered on their own phone through the door registration
+  // link (docs/FEATURES.md, "On-the-spot registration") keeps their registration.
+  if (!row?.isWalkIn || row.registeredAtDoor || row.checkedInAt) return null;
   await setRsvpChangeReason(tx, "walk-in-undo");
   await tx.rSVP.delete({ where: { id: row.id } });
   const promotedIds =

@@ -9,6 +9,7 @@ import {
 import { purgeExpiredOperationalData } from "@/lib/retention";
 import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
 import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
+import { runRetentionPolicies } from "@/lib/retention/job";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { runWalletUpdates, type WalletUpdateResult } from "@/lib/wallet/updates";
@@ -164,8 +165,10 @@ export async function runOutboxScheduler(options: { webhooks?: boolean; wallet?:
     const pageVisits = await flushPageAnalytics();
     // Registration form counters (lib/formAnalytics/flush.ts) never fail the pass either.
     const formFunnel = await flushFormAnalytics();
+    // Retention policies (lib/retention/job.ts): daily work, one read when done; never fails the pass.
+    const retention = await runRetentionPolicies().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), ...(wallet ? { wallet } : {}), purged, pageVisits, formFunnel };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(wallet ? { wallet } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

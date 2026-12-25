@@ -26,6 +26,12 @@ This switch is on the **Auth** page rather than **Settings**. Turn off **New use
 
 **Count page visits and registration form use** turns cookieless counting on or off for every event and event group page on your site. It's on by default. While it's on, organisers see page views, visitors, where visits came from and how many signed up during a visit, and how an event's registration form is used: how many people opened it, started it, needed to fix an answer or left without registering, and at which question. Yuyu keeps only daily totals per event, group and question, never records answers, never stores IP addresses or anything else about a visitor, and skips visitors with Do Not Track or Global Privacy Control. Turning it off stops counting within 30 seconds and keeps the numbers already counted. The built-in privacy policy describes it; if you saved your own policy text, describe it there.
 
+## Retention
+
+**Longest any organisation may keep guests' details** sets an instance-wide limit, from 3 to 36 months after an event ends. It applies to every organisation whose own [retention policy](/help/organisations/data-retention) is off or longer; organisation owners see the limit in their settings and can only choose shorter periods. Changing it withdraws pending notices everywhere, so every affected owner is emailed again 14 days before anything is removed.
+
+**Audit log** deletes audit entries older than the chosen period (12, 24, 36, 60 or 84 months) once a day. **Keep every entry**, the default, never deletes them. See [Security and the audit log](/help/instance/security-and-audit).
+
 ## Email (SMTP)
 
 <Steps>

@@ -37,7 +37,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
       "Registrations. When you register for an event, with or without an account, we store your name, email address, registration status (such as confirmed, waitlisted, pending approval or rejected), your answers to the organiser’s questions, your ticket and when you checked in. Organisers choose their own questions, which can include a phone number, dietary or accessibility needs, and similar details.",
       "Organisations and teams. We store who belongs to each organisation and their role, event co-organisers and their permissions, invitations including the invited email address, and who checked each guest in.",
       "Feedback and certificates. If you answer a feedback form, we store your answers. Organisers can make feedback anonymous. When a form also issues certificates, your answers are linked to your registration if you open the form from your personal link or while signed in; otherwise you give the email address you registered with, we email the certificate link to that address, and your answers are linked to your registration only if you open that link and confirm.",
-      "Information about other people. Organisers can publish speaker profiles with a name, photo, headline, biography and links, and can add guests to a list by hand. Organisers must have permission to share that information.",
+      "Information about other people. Organisers can publish speaker profiles with a name, photo, headline, biography and links, and can add guests to a list by hand. They can also add people at their sponsors, with a name and email address, so those people can use a private sponsor portal; we record when each was invited and last opened it. Organisers must have permission to share that information.",
       "Uploads. Event covers, logos, speaker photos and profile pictures are checked, resized and re-encoded, and hidden metadata such as camera details and location is removed before they are stored.",
       "Technical and security information. Your IP address is used briefly to limit repeated requests and prevent abuse. It is not stored in our database. We keep an activity log of important actions, such as sign-ins, role changes, exports and check-ins, recording who did what and when.",
     ],
@@ -97,7 +97,7 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     id: "emails",
     title: "Emails we send",
     body: [
-      "We send emails needed for the service: registration confirmations with your ticket and a calendar file, updates when your registration is approved, rejected or moved off the waitlist, event invitations, co-organiser invitations, password resets and email verification.",
+      "We send emails needed for the service: registration confirmations with your ticket and a calendar file, updates when your registration is approved, rejected or moved off the waitlist, event invitations, co-organiser invitations, sponsor portal links and share kits that an organiser sends to sponsor contacts, password resets and email verification.",
       "Organisers can also email the people registered for their events, for example reminders, schedule changes, a thank-you note or a link to slides. These emails are about events you registered for. To stop receiving them, cancel your registration or contact the organiser.",
     ],
   },
@@ -114,7 +114,8 @@ export const BASE_PRIVACY_SECTIONS: readonly LegalSection[] = [
     title: "How long we keep it",
     body: [
       "Password-reset and email-verification links expire after one hour. Unused invitations to join an organisation expire after seven days. Requests to join a hackathon team have no expiry date; they are kept with the event's registrations until the team answers them or they are deleted. Copies of sent emails are deleted after 30 days by default, and those containing ticket or sign-in links are deleted as soon as they are sent.",
-      "Accounts, registrations, feedback and activity logs are kept until they are deleted by you, the organiser or the operator. If you cancel a registration before checking in, it is deleted. If an organisation is deleted, its events, guest lists, feedback and uploaded images are deleted with it. When you replace or remove a picture, such as a profile photo, logo or speaker photo, the old file is deleted; uploaded files that nothing uses any more are deleted within about a day.",
+      "Accounts, registrations, feedback and activity logs are kept until they are deleted by you, the organiser or the operator, or until a retention period described below ends. If you cancel a registration before checking in, it is deleted. If an organisation is deleted, its events, guest lists, feedback and uploaded images are deleted with it. When you replace or remove a picture, such as a profile photo, logo or speaker photo, the old file is deleted; uploaded files that nothing uses any more are deleted within about a day.",
+      "An organisation may set a retention period: that long after each of its events ends, guests’ names, contact details and answers are anonymised or deleted, while counts and check-in totals are kept. The organisation’s owners are told 14 days before anything is removed. The operator may also limit how long any organisation keeps these details, and how long activity logs are kept.",
       "Backups may hold copies of deleted information for a limited time, as set by the operator. Ask the operator or organiser about their retention schedule.",
     ],
   },

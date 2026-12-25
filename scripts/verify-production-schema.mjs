@@ -97,7 +97,7 @@ try {
         'Event_check_in_day_start_range', 'RsvpDayCheckIn_known_source',
         'RsvpDayCheckIn_rsvpId_fkey', 'RsvpDayCheckIn_eventId_fkey',
         'Event_walk_in_places_range', 'Event_walk_in_places_mode',
-        'RSVP_walk_in_needs_pass',
+        'RSVP_walk_in_shape', 'RSVP_door_registration_shape',
         'Event_venue_coordinates',
         'Submission_exactly_one_entrant', 'Submission_links_https',
         'Event_submission_window_order', 'SubmissionLink_token_hash_shape',
@@ -177,7 +177,7 @@ try {
     ...(organisationColumnNames.has("walletPassesEnabled") ? [] : ["Organisation.walletPassesEnabled"]),
     // Instance branding (20261228000000_instance_branding).
     ...["instanceName", "instanceLogoKey", "instanceHomePath"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
-    ...["RSVP_exactly_one_target", "CheckInEvent_rsvpId_fkey", "AuditEvent_organisationId_fkey", "ApiClient_organisationId_fkey", "AuditEvent_actorApiClientId_fkey", "ApiCredential_secret_hash_length", "AuditEvent_single_actor", "Event_registration_cutoff_mode", "EventCollaborator_one_target", "EventCollaboratorInvite_one_target", "EventResource_one_parent", "EventResource_one_source", "Event_valid_time_range", "Event_positive_capacity", "EventSeries_positive_duration", "EventInstance_valid_time_range", "EventSession_valid_time_range", "OrganisationInvite_usage_pair", "EventCollaboratorInvite_usage_pair", "CheckInEvent_known_action", "CheckInEvent_known_source", "EventFeedbackAnswer_fieldId_fkey", "EventFeedbackResponse_identity_capability_pair", "EventFeedbackAnswer_typed_value", "OutboxMessage_attempts_nonnegative", "OutboxMessage_state_shape", "Event_team_min_size_positive", "Event_team_max_size_at_least_two", "Event_team_size_order", "Event_team_mode_requires_max_size", "TeamSeekerProfile_skills_limit", "RSVP_teamId_fkey", "Team_eventId_fkey", "Team_leaderRsvpId_fkey", "Submission_exactly_one_entrant", "Submission_links_https", "Event_submission_window_order", "SubmissionLink_token_hash_shape", "JudgingCriterion_weight_range", "JudgingCriterion_max_score_range", "JudgeScore_score_range", "EventAwardWinner_place_positive", "Event_reviews_per_project_range", "Submission_teamId_fkey", "Submission_rsvpId_fkey", "CheckInListRecord_known_source", "CheckInListEvent_known_action", "CheckInListEvent_known_source", "SavedView_name_length", "SavedView_params_object", "SavedView_eventId_fkey", "AttendanceCheck_token_hash_shape", "AttendanceCheck_note_length", "AttendanceCheck_response_pair", "AttendanceCheck_rsvpId_fkey", "AttendanceCheck_eventId_fkey", "RSVP_crew_shape", "EventCrewMember_rsvpId_fkey", "EventGroup_max_people_range", "EventGroup_minor_age_range", "EventGroup_valid_time_range", "Event_group_role_pair", "Event_eventGroupId_fkey", "Event_check_in_day_start_range", "RsvpDayCheckIn_known_source", "RsvpDayCheckIn_rsvpId_fkey", "RsvpDayCheckIn_eventId_fkey", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_walk_in_needs_pass", "InstanceSetting_email_send_rate_range", "OrganisationEmailTemplate_kind_shape", "OrganisationEmailTemplate_html_length", "OrganisationEmailTemplate_subject_length", "OrganisationEmailTemplate_accent_shape", "OrganisationEmailTemplate_organisationId_fkey", "Membership_custom_role_member_only", "OrganisationInvite_custom_role_member_only"].filter((name) => !constraintNames.has(name)),
+    ...["RSVP_exactly_one_target", "CheckInEvent_rsvpId_fkey", "AuditEvent_organisationId_fkey", "ApiClient_organisationId_fkey", "AuditEvent_actorApiClientId_fkey", "ApiCredential_secret_hash_length", "AuditEvent_single_actor", "Event_registration_cutoff_mode", "EventCollaborator_one_target", "EventCollaboratorInvite_one_target", "EventResource_one_parent", "EventResource_one_source", "Event_valid_time_range", "Event_positive_capacity", "EventSeries_positive_duration", "EventInstance_valid_time_range", "EventSession_valid_time_range", "OrganisationInvite_usage_pair", "EventCollaboratorInvite_usage_pair", "CheckInEvent_known_action", "CheckInEvent_known_source", "EventFeedbackAnswer_fieldId_fkey", "EventFeedbackResponse_identity_capability_pair", "EventFeedbackAnswer_typed_value", "OutboxMessage_attempts_nonnegative", "OutboxMessage_state_shape", "Event_team_min_size_positive", "Event_team_max_size_at_least_two", "Event_team_size_order", "Event_team_mode_requires_max_size", "TeamSeekerProfile_skills_limit", "RSVP_teamId_fkey", "Team_eventId_fkey", "Team_leaderRsvpId_fkey", "Submission_exactly_one_entrant", "Submission_links_https", "Event_submission_window_order", "SubmissionLink_token_hash_shape", "JudgingCriterion_weight_range", "JudgingCriterion_max_score_range", "JudgeScore_score_range", "EventAwardWinner_place_positive", "Event_reviews_per_project_range", "Submission_teamId_fkey", "Submission_rsvpId_fkey", "CheckInListRecord_known_source", "CheckInListEvent_known_action", "CheckInListEvent_known_source", "SavedView_name_length", "SavedView_params_object", "SavedView_eventId_fkey", "AttendanceCheck_token_hash_shape", "AttendanceCheck_note_length", "AttendanceCheck_response_pair", "AttendanceCheck_rsvpId_fkey", "AttendanceCheck_eventId_fkey", "RSVP_crew_shape", "EventCrewMember_rsvpId_fkey", "EventGroup_max_people_range", "EventGroup_minor_age_range", "EventGroup_valid_time_range", "Event_group_role_pair", "Event_eventGroupId_fkey", "Event_check_in_day_start_range", "RsvpDayCheckIn_known_source", "RsvpDayCheckIn_rsvpId_fkey", "RsvpDayCheckIn_eventId_fkey", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_walk_in_shape", "RSVP_door_registration_shape", "InstanceSetting_email_send_rate_range", "OrganisationEmailTemplate_kind_shape", "OrganisationEmailTemplate_html_length", "OrganisationEmailTemplate_subject_length", "OrganisationEmailTemplate_accent_shape", "OrganisationEmailTemplate_organisationId_fkey", "Membership_custom_role_member_only", "OrganisationInvite_custom_role_member_only"].filter((name) => !constraintNames.has(name)),
     ...(constraints.some((row) => row.conname === "RsvpDayCheckIn_rsvpId_fkey" && row.confdeltype === "c") ? [] : ["RsvpDayCheckIn_rsvpId_fkey:ON DELETE CASCADE"]),
     ...(constraints.some((row) => row.conname === "Event_eventGroupId_fkey" && row.confdeltype === "a") ? [] : ["Event_eventGroupId_fkey:ON DELETE NO ACTION"]),
     ...(constraints.some((row) => row.conname === "EventCrewMember_rsvpId_fkey" && row.confdeltype === "c") ? [] : ["EventCrewMember_rsvpId_fkey:ON DELETE CASCADE"]),
@@ -369,6 +369,25 @@ try {
     ...["WalletPass_rsvpId_fkey", "WalletPass_passId_fkey"].filter((name) => !walletConstraints.some((row) => row.conname === name && row.confdeltype === "n")).map((name) => `${name}:ON DELETE SET NULL`),
     ...walletTriggerNames.filter((name) => !walletTriggerSet.has(name)),
   );
+  // Sponsor portal (20270204130200_sponsor_portal).
+  const sponsorPortalTables = ["EventSponsorContact", "EventSponsorRevision", "EventSponsorDeliverable", "EventSponsorDeliverableSubmission"];
+  const sponsorPortalConstraintNames = ["EventSponsorContact_token_digest_shape", "EventSponsorContact_email_lower", "EventSponsorRevision_review_shape", "EventSponsorDeliverableSubmission_file_shape"];
+  const sponsorPortalIndexNames = ["EventSponsorContact_portalTokenHash_key", "EventSponsorContact_sponsorId_email_key", "EventSponsorRevision_one_pending", "EventSponsorDeliverableSubmission_deliverableId_sponsorId_key"];
+  const [sponsorTables, sponsorConstraints, sponsorIndexes, sponsorPermission] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${sponsorPortalTables}::text[])`,
+    prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = ANY(${sponsorPortalConstraintNames}::text[]) AND convalidated`,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(${sponsorPortalIndexNames}::text[])`,
+    prisma.$queryRaw`SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'EventPermission' AND e.enumlabel = 'MANAGE_SPONSORS'`,
+  ]);
+  const sponsorTableNames = new Set(sponsorTables.map((row) => row.table_name));
+  const sponsorConstraintSet = new Set(sponsorConstraints.map((row) => row.conname));
+  const sponsorIndexSet = new Set(sponsorIndexes.map((row) => row.indexname));
+  missing.push(
+    ...sponsorPortalTables.filter((table) => !sponsorTableNames.has(table)),
+    ...sponsorPortalConstraintNames.filter((name) => !sponsorConstraintSet.has(name)),
+    ...sponsorPortalIndexNames.filter((name) => !sponsorIndexSet.has(name)),
+    ...(sponsorPermission.length > 0 ? [] : ["EventPermission.MANAGE_SPONSORS"]),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];
@@ -422,6 +441,58 @@ try {
     ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_token_hash_shape") ? [] : ["PersonalCalendarFeed_token_hash_shape"]),
     ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_userId_fkey" && row.confdeltype === "c") ? [] : ["PersonalCalendarFeed_userId_fkey:ON DELETE CASCADE"]),
     ...["PersonalCalendarFeed_userId_key", "PersonalCalendarFeed_tokenHash_key"].filter((name) => !calendarFeedIndexNames.has(name)),
+  );
+  // On-the-spot registration (20270204150000_standalone_walk_ins): the door
+  // registration link table and RSVP.registeredAtDoor (its CHECKs are above).
+  const [doorTables, doorColumns, doorConstraints, doorIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'EventDoorRegistration'`,
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'RSVP' AND column_name = 'registeredAtDoor'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventDoorRegistration_key_hash_shape', 'EventDoorRegistration_opens_range', 'EventDoorRegistration_eventId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'EventDoorRegistration_keyHash_key'`,
+  ]);
+  const doorConstraintNames = new Set(doorConstraints.map((row) => row.conname));
+  missing.push(
+    ...(doorTables.length > 0 ? [] : ["EventDoorRegistration"]),
+    ...(doorColumns.length > 0 ? [] : ["RSVP.registeredAtDoor"]),
+    ...["EventDoorRegistration_key_hash_shape", "EventDoorRegistration_opens_range"].filter((name) => !doorConstraintNames.has(name)),
+    ...(doorConstraints.some((row) => row.conname === "EventDoorRegistration_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventDoorRegistration_eventId_fkey:ON DELETE CASCADE"]),
+    ...(doorIndexes.length > 0 ? [] : ["EventDoorRegistration_keyHash_key"]),
+  );
+  // Retention policies (20270204130100_retention_policies).
+  const [retentionColumns, retentionTables, retentionConstraints, retentionIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'Organisation' AND column_name IN ('retentionGuestMonths', 'retentionAnswerMonths', 'retentionFeedbackTextMonths'))
+        OR (table_name = 'Event' AND column_name = 'retentionMonths')
+        OR (table_name = 'InstanceSetting' AND column_name IN ('retentionMaxGuestMonths', 'auditLogRetentionMonths'))
+        OR (table_name = 'RetentionState' AND column_name IN ('noticeAt', 'noticeBatch', 'noticeDeliveredAt'))
+        OR (table_name = 'OperationalHeartbeat' AND column_name = 'resumeAfter')
+      )
+    `,
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'RetentionState'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('Organisation_retention_months_offered', 'Event_retention_months_offered', 'InstanceSetting_retention_max_offered', 'InstanceSetting_audit_retention_offered',
+        'RetentionState_one_target', 'RetentionState_organisationId_fkey', 'RetentionState_eventId_fkey', 'RetentionState_eventGroupId_fkey', 'RetentionState_eventInstanceId_fkey')
+        AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('RetentionState_eventId_key', 'RetentionState_eventGroupId_key', 'RetentionState_eventInstanceId_key', 'RetentionState_organisationId_idx', 'RetentionState_noticeBatch_idx')`,
+  ]);
+  const retentionColumnNames = new Set(retentionColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const retentionConstraintNames = new Set(retentionConstraints.map((row) => row.conname));
+  const retentionIndexNames = new Set(retentionIndexes.map((row) => row.indexname));
+  missing.push(
+    ...["Organisation.retentionGuestMonths", "Organisation.retentionAnswerMonths", "Organisation.retentionFeedbackTextMonths", "Event.retentionMonths", "InstanceSetting.retentionMaxGuestMonths", "InstanceSetting.auditLogRetentionMonths", "RetentionState.noticeAt", "RetentionState.noticeBatch", "RetentionState.noticeDeliveredAt", "OperationalHeartbeat.resumeAfter"].filter((column) => !retentionColumnNames.has(column)),
+    ...(retentionTables.length > 0 ? [] : ["RetentionState"]),
+    ...["Organisation_retention_months_offered", "Event_retention_months_offered", "InstanceSetting_retention_max_offered", "InstanceSetting_audit_retention_offered", "RetentionState_one_target"].filter((name) => !retentionConstraintNames.has(name)),
+    ...["RetentionState_organisationId_fkey", "RetentionState_eventId_fkey", "RetentionState_eventGroupId_fkey", "RetentionState_eventInstanceId_fkey"]
+      .filter((name) => !retentionConstraints.some((row) => row.conname === name && row.confdeltype === "c"))
+      .map((name) => `${name}:ON DELETE CASCADE`),
+    ...["RetentionState_eventId_key", "RetentionState_eventGroupId_key", "RetentionState_eventInstanceId_key", "RetentionState_organisationId_idx", "RetentionState_noticeBatch_idx"].filter((name) => !retentionIndexNames.has(name)),
   );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);

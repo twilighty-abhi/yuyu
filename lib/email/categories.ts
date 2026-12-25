@@ -51,9 +51,16 @@ export const OUTBOX_KIND_CATEGORIES = {
   "email-verification": "essential",
   "mfa-lockout-notice": "essential",
   "collaborator-invite": "essential",
+  // Notices to an organisation's owners about their own organisation's data.
+  "retention-notice": "essential",
   // Tests an organiser sends to their own address.
   "event-broadcast-test": "essential",
   "email-template-test": "essential",
+  // Sponsor portal (docs/SPONSOR_PORTAL.md): business mail an organiser
+  // presses for one sponsor's contacts, not an audience send. The invite
+  // carries the contact's portal link.
+  "sponsor-portal-invite": "essential",
+  "sponsor-share-kit": "essential",
   // Sent by an organiser to an event's audience.
   "event-broadcast": "event_messages",
   "event-invite": "event_messages",

@@ -4,7 +4,7 @@ import { OutboxStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { env } from "@/lib/env";
 import { InstanceOperationsControls } from "@/components/super-admin/InstanceOperationsControls";
-import { OUTBOX_SCHEDULER_HEARTBEAT_KEY } from "@/lib/operationalHeartbeat";
+import { OUTBOX_SCHEDULER_HEARTBEAT_KEY, RETENTION_HEARTBEAT_KEY } from "@/lib/operationalHeartbeat";
 import { redactSensitiveText } from "@/lib/redactSensitiveText";
 import { getEmailSettingsStatus, INSTANCE_SETTINGS_ID, resolveBackupPosture } from "@/lib/instanceSettings";
 import { AdminPanel } from "@/components/super-admin/AdminPanel";
@@ -35,7 +35,7 @@ export default async function SuperAdminOperationsPage() {
   const heartbeat = (prisma as unknown as {
     operationalHeartbeat?: Pick<typeof prisma.operationalHeartbeat, "findUnique">;
   }).operationalHeartbeat;
-  const [outboxGroups, expiredTokens, lastRestoreDrill, oldestPending, schedulerHeartbeat, failedMessages, instanceSettings, emailStatus] = await Promise.all([
+  const [outboxGroups, expiredTokens, lastRestoreDrill, oldestPending, schedulerHeartbeat, failedMessages, instanceSettings, emailStatus, retentionHeartbeat] = await Promise.all([
     prisma.outboxMessage.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.verificationToken.count({ where: { expires: { lt: now } } }),
     prisma.auditEvent.findFirst({
@@ -71,6 +71,10 @@ export default async function SuperAdminOperationsPage() {
       select: { backupProvider: true, backupLastSuccessAt: true, backupRetentionDays: true },
     }),
     getEmailSettingsStatus(),
+    // The daily retention job (docs/RETENTION.md): lastSent holds targets changed, lastFailed failed targets.
+    heartbeat
+      ? heartbeat.findUnique({ where: { key: RETENTION_HEARTBEAT_KEY }, select: { lastSucceededAt: true, lastSent: true, lastFailed: true, lastError: true } })
+      : Promise.resolve(null),
   ]);
   const outbox = new Map(outboxGroups.map((row) => [row.status, row._count._all]));
   // Saved backup posture replaces the BACKUP_* environment fallback as a whole.
@@ -132,6 +136,12 @@ export default async function SuperAdminOperationsPage() {
           </p>
           {schedulerHeartbeat?.lastError ? <p className="text-sm text-danger-fg">Last scheduler error: {safeErrorSummary(schedulerHeartbeat.lastError)}</p> : null}
           <p className="text-sm text-ink-secondary">Oldest queued message: {oldestPending ? `${oldestPending.createdAt.toLocaleString()} (${ageLabel(oldestPending.createdAt)})` : "none"}.</p>
+          <p className="text-sm text-ink-secondary">
+            Last daily retention run: {retentionHeartbeat?.lastSucceededAt
+              ? `${retentionHeartbeat.lastSucceededAt.toLocaleString()} (${ageLabel(retentionHeartbeat.lastSucceededAt)}), personal details removed from ${retentionHeartbeat.lastSent} event${retentionHeartbeat.lastSent === 1 ? "" : "s"}, groups or dates${retentionHeartbeat.lastFailed > 0 ? `, ${retentionHeartbeat.lastFailed} failed` : ""}`
+              : "not recorded"}.
+          </p>
+          {retentionHeartbeat?.lastError ? <p className="text-sm text-danger-fg">Last retention error: {safeErrorSummary(retentionHeartbeat.lastError)}</p> : null}
           <div className="mt-1 border-t border-line pt-4">
             <InstanceOperationsControls />
           </div>

@@ -31,6 +31,16 @@ import {
   loadSignInProviders,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
+import {
+  eventAnswersRetention,
+  eventInviteRetention,
+  eventRegistrationsRetention,
+  feedbackContactRetention,
+  feedbackTextRetention,
+  groupAnswersRetention,
+  groupBookingsRetention,
+  occurrenceRegistrationsRetention,
+} from "@/lib/personalData/policyRetention";
 import type { AnonymiseRule, PersonalDataRegistry, PersonalEntry, RetentionRule } from "@/lib/personalData/types";
 
 /**
@@ -43,7 +53,9 @@ import type { AnonymiseRule, PersonalDataRegistry, PersonalEntry, RetentionRule 
  * - `exportForUser`: which personal export section holds it, or why not;
  * - `deleteForUser`: what account deletion does to it;
  * - `anonymise`: what anonymising a registration or booking does to it;
- * - `retention`: what an organisation's removal of personal details does.
+ * - `retention`: what an organisation's removal of personal details does:
+ *   the event-group "Remove personal details" and retention policies
+ *   (docs/RETENTION.md).
  *
  * Adding a model? Add its entry here in the same pull request. If it holds
  * personal data, give the four answers and, where application code has to
@@ -52,7 +64,9 @@ import type { AnonymiseRule, PersonalDataRegistry, PersonalEntry, RetentionRule 
 
 const ACCOUNT_LIFETIME: RetentionRule = { action: "keep", reason: "Kept for as long as the account exists; account deletion removes it." };
 const ORGANISATION_LIFETIME: RetentionRule = { action: "keep", reason: "Kept with the organisation's settings and deleted with the organisation." };
-const EVENT_LIFETIME: RetentionRule = { action: "keep", reason: "Kept with its event and deleted with it. Organisation retention policies (roadmap 2.3) add their scope here." };
+const EVENT_LIFETIME: RetentionRule = { action: "keep", reason: "Kept with its event and deleted with it; a retention policy leaves it, since it does not name a guest or stays with an anonymised one." };
+/** Removed or kept by its registration's anonymise rule when a retention policy anonymises the guests. */
+const WITH_REGISTRATION: RetentionRule = { action: "anonymised", note: "A retention policy anonymises the event's registrations through the registry; this follows its anonymise rule." };
 const NOT_FROM_REGISTRATION: AnonymiseRule = { action: "not-applicable", reason: "Not reached from a registration or booking." };
 const ATTENDANCE_STAYS: AnonymiseRule = { action: "keep", reason: "Attendance stays; the registration it points at no longer names anyone." };
 
@@ -169,7 +183,12 @@ export const personalDataRegistry = {
     exportForUser: { section: "passBookings", load: loadPassBookings, note: "Bookings made while signed in, or whose contact email is the account's verified email." },
     deleteForUser: { action: "anonymise", note: "Account deletion anonymises the person's bookings (after cancelling upcoming ones); the user link alone would only be cleared." },
     anonymise: { target: "booking", run: anonymisePassBookings, note: "Contact name and email, account link and guardian consent go; the booking is marked removed." },
-    retention: { action: "remove", eventGroup: bookingConsentRetention, note: "Removing personal details after the group ends clears guardian consent." },
+    retention: {
+      action: "remove",
+      eventGroup: bookingConsentRetention,
+      policy: [groupBookingsRetention],
+      note: "Removing personal details after the group ends clears guardian consent. A retention policy anonymises each booking (with its passes, answers and pass registrations) through the registry.",
+    },
   },
   Pass: {
     personal: true,
@@ -178,7 +197,7 @@ export const personalDataRegistry = {
     exportForUser: { includedIn: "passBookings", note: "Names, minor flag, guardian details, age and, for the account's own bookings, events and check-ins. Never the scan code or view token." },
     deleteForUser: { action: "anonymise", note: "Anonymised with its booking." },
     anonymise: { target: "booking", run: anonymisePasses, note: "Name, minor flag, age and guardian details go; the pass and its registrations stay for counts." },
-    retention: { action: "remove", eventGroup: passGuardianRetention, note: "Removing personal details after the group ends clears minor flags, ages and guardian details." },
+    retention: { action: "remove", eventGroup: passGuardianRetention, note: "Removing personal details after the group ends clears minor flags, ages and guardian details. A retention policy anonymises the pass with its booking." },
   },
   PassAnswer: {
     personal: true,
@@ -187,7 +206,12 @@ export const personalDataRegistry = {
     exportForUser: { includedIn: "passBookings", note: "Booking and per-person answers with the question." },
     deleteForUser: { action: "anonymise", note: "Deleted when its booking is anonymised." },
     anonymise: { target: "booking", run: deletePassAnswers, note: "Deleted." },
-    retention: { action: "remove", eventGroup: groupAnswerRetention, note: "Removing personal details after the group ends deletes every answer." },
+    retention: {
+      action: "remove",
+      eventGroup: groupAnswerRetention,
+      policy: [groupAnswersRetention],
+      note: "Removing personal details after the group ends deletes every answer; so does a retention policy's answers period.",
+    },
   },
   EventBroadcast: actorLink(
     "The organiser who sent an email to guests.",
@@ -211,7 +235,7 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "The organiser's guest list. Registrations made from it are exported." },
     deleteForUser: { action: "delete", run: deleteEventInvitesToEmail, note: "Keyed by email, not by a foreign key." },
     anonymise: NOT_FROM_REGISTRATION,
-    retention: EVENT_LIFETIME,
+    retention: { action: "remove", policy: [eventInviteRetention], note: "A retention policy deletes the guest list with the guests' personal details." },
   },
   EventSeries: { personal: false, reason: "An organisation's recurring series and its settings." },
   EventCollaborator: {
@@ -257,9 +281,10 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "Not in the export yet: the crew ticket is a registration (exported); the crew card is organiser-managed page content." },
     deleteForUser: { action: "anonymise", note: "Anonymised with the crew registration." },
     anonymise: { target: "registration", run: anonymiseCrewMembers, note: "Name, email, food preference, bio, photo and profile link go; the card is hidden; the role and crew count stay." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   EventCrewJoinLink: { personal: false, reason: "An event's crew sign-up link." },
+  EventDoorRegistration: { personal: false, reason: "An event's door registration link: a hashed key and when it opens, never about a person. People who register through it are registrations." },
   CrewShift: { personal: false, reason: "An event's volunteer shift: organiser-written title, role, place, description, times and the number of people needed." },
   CrewShiftAssignment: {
     personal: true,
@@ -272,6 +297,29 @@ export const personalDataRegistry = {
   },
   EventNowScreen: { personal: false, reason: "An event's \"Now and next\" screen settings: the organiser's one-line notice and a hashed display link, never about a person." },
   EventSponsor: { personal: false, reason: "A sponsor organisation on an event website." },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md).
+  EventSponsorContact: {
+    personal: true,
+    about: "A person at a sponsor whom an organiser added for the sponsor portal.",
+    fields: ["name", "email", "portalTokenHash", "invitedAt", "lastOpenedAt"],
+    exportForUser: { excluded: "Not linked to an account: organisers add sponsor contacts by hand, and the portal shows the contact their own details." },
+    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser removes the contact, and it is deleted with its sponsor or event." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  EventSponsorRevision: actorLink(
+    "A sponsor's proposed profile change: which contact sent it, and which organiser reviewed it with what note.",
+    ["submittedByContactId", "reviewedByUserId", "reviewNote"],
+    "Sponsor page content the organiser manages, not account data.",
+    "The reviewer link is cleared (set null); the change stays with its sponsor.",
+  ),
+  EventSponsorDeliverable: { personal: false, reason: "An item on an event's sponsor checklist." },
+  EventSponsorDeliverableSubmission: actorLink(
+    "What a sponsor sent for a checklist item: the sending contact, their note, and the reviewing organiser and note.",
+    ["submittedByContactId", "reviewedByUserId", "note", "reviewNote"],
+    "Sponsor material the organiser manages, not account data.",
+    "The reviewer link is cleared (set null); the item stays with its sponsor.",
+  ),
   EventFaq: { personal: false, reason: "An event website question and answer." },
   EventResource: { personal: false, reason: "A link or file on an event website." },
   SeriesInvite: {
@@ -291,7 +339,11 @@ export const personalDataRegistry = {
     exportForUser: { section: "registrations", load: loadRegistrations, note: "Event, status, check-in, team, answers and attendance reply of the account's own registrations. Never the ticket token." },
     deleteForUser: { action: "anonymise", note: "Upcoming registrations are cancelled through lib/core/rsvpCancel.ts first (roadmap 2.2); past ones are anonymised, with their children's." },
     anonymise: { target: "registration", run: anonymiseRsvps, note: "Name, email, account link and email-based dedupe key go; status, check-in, team and pass links stay." },
-    retention: EVENT_LIFETIME,
+    retention: {
+      action: "remove",
+      policy: [eventRegistrationsRetention, occurrenceRegistrationsRetention],
+      note: "A retention policy anonymises every registration of the event or series date through the registry's anonymise rules, in batches.",
+    },
   },
   RsvpStatusChange: { personal: false, reason: "Opaque ids, statuses, a reason and a time only (docs/ARCHITECTURE.md)." },
   Team: {
@@ -310,7 +362,7 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "Not in the export yet: shown on the event's team page to the person and to team leaders." },
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteSeekerProfiles, note: "Deleted." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   TeamJoinRequest: {
     personal: true,
@@ -319,7 +371,7 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "Not in the export yet: shown on the event's team pages." },
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteTeamJoinRequests, note: "Deleted." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   Submission: {
     personal: true,
@@ -337,7 +389,7 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "A link secret (digest)." },
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteSubmissionLinks, note: "Deleted, which retires the link." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   AttendanceCheck: {
     personal: true,
@@ -346,7 +398,7 @@ export const personalDataRegistry = {
     exportForUser: { includedIn: "registrations", note: "When asked, the reply, when replied and the note. Never the link digest." },
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteAttendanceChecks, note: "Deleted." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   JudgingCriterion: { personal: false, reason: "A rubric line." },
   JudgeAssignment: {
@@ -396,7 +448,7 @@ export const personalDataRegistry = {
     exportForUser: { includedIn: "registrations", note: "Each answer with its question." },
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteRsvpAnswers, note: "Deleted." },
-    retention: EVENT_LIFETIME,
+    retention: { action: "remove", policy: [eventAnswersRetention], note: "A retention policy's answers period deletes them, or the guests period with the registration." },
   },
   EventFeedbackForm: { personal: false, reason: "An event's feedback form and certificate design." },
   EventFeedbackField: { personal: false, reason: "A feedback question." },
@@ -407,7 +459,7 @@ export const personalDataRegistry = {
     exportForUser: { section: "feedback", load: loadFeedback, note: "Feedback given while matched to the person's registration, and whether a certificate was issued. Never the certificate link." },
     deleteForUser: { action: "anonymise", note: "Detached when the registration is anonymised." },
     anonymise: { target: "registration", run: detachFeedbackResponses, note: "Detached from the registration; its email and phone answers are deleted, and the certificate token and its name-bearing snapshot are cleared, so the certificate stops working." },
-    retention: EVENT_LIFETIME,
+    retention: WITH_REGISTRATION,
   },
   EventFeedbackAnswer: {
     personal: true,
@@ -418,7 +470,11 @@ export const personalDataRegistry = {
     // Deleted or kept by the EventFeedbackResponse handler (detachFeedbackResponses): answers have no
     // registration link of their own, so they are matched through the response before it is detached.
     anonymise: { action: "keep", reason: "Email and phone answers are deleted with the detach (EventFeedbackResponse's handler); other answers, free text included, stay with the response, which no longer points at anyone. Removing free text is left to the organisation retention setting (roadmap 2.3)." },
-    retention: EVENT_LIFETIME,
+    retention: {
+      action: "remove",
+      policy: [feedbackTextRetention, feedbackContactRetention],
+      note: "A retention policy's feedback text period deletes free-text, email and phone answers; the guests period deletes email and phone answers, including on responses no registration points at. Ratings and choices stay.",
+    },
   },
   AuditEvent: {
     personal: true,
@@ -427,7 +483,7 @@ export const personalDataRegistry = {
     exportForUser: { excluded: "Security records. Metadata never holds secrets or answers." },
     deleteForUser: { action: "set-null", from: "User", note: "Rows stay; the actor is shown as \"Removed account\"." },
     anonymise: NOT_FROM_REGISTRATION,
-    retention: { action: "keep", reason: "Kept indefinitely today; instance audit retention (roadmap 2.3) adds a limit." },
+    retention: { action: "expires", note: "Kept unless a super-admin sets an audit log retention (12 to 84 months); then the daily retention job deletes older entries (lib/retention/job.ts)." },
   },
   CheckInEvent: {
     personal: true,
@@ -591,4 +647,5 @@ export const personalDataRegistry = {
     anonymise: { action: "not-applicable", reason: "Deleted with its wallet pass, which anonymising the registration deletes." },
     retention: { action: "expires", note: "Deleted when the device unregisters, when Apple reports the token gone, or with its wallet pass." },
   },
+  RetentionState: { personal: false, reason: "Retention policy progress of an event, group or series date: ids and times only." },
 } satisfies PersonalDataRegistry;

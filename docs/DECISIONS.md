@@ -57,6 +57,162 @@ was silent:
   registration is anonymised (with the group pass of its booking), and 30 days
   after the event ends.
 
+## 2026-12-25: On-the-spot registration reuses the walk-in rules, keeps overrides with registration managers, and stores the door key as a digest
+
+Roadmap item 5.1 ([Features](FEATURES.md#on-the-spot-registration)). Decisions this work relies on:
+
+- **Walk-ins outside a group are individual events only** (recommended option accepted by the owner: the roadmap's "Not in v1: team events, children, offline walk-ins"). The entry mode settings refuse a team event, switching an event with walk-ins to team registration is refused, and Add walk-in and the door form register one person each, never children. Walk-ins need a connection: nothing is queued offline because places are counted under the `Event` row lock.
+- **The stored entry mode is now the mode that applies, in a group or not.** `effectiveEntryMode` no longer forces `REGISTRATION_ONLY` outside a group. To keep every existing event unchanged, the migration resets walk-in settings that events kept after leaving a group (they were ignored until now), and joining, leaving or deleting a group resets them from now on (walk-ins in a group and outside one are different features, so neither carries over) and deletes any door registration link, so an old QR never works again when walk-ins are turned back on. Grouped events keep pass-scan walk-ins exactly as before; Add walk-in and the door link are for events outside a group only, and pass scans stay limited to grouped events.
+- **Adding past capacity at the desk needs registration management, not just CHECK_IN** (owner decision of 2026-12-23 for walk-ins, kept here; the roadmap text said "override with the `CHECK_IN` grant"). The roadmap line contradicts the earlier owner rule that overrides change capacity and belong with registration managers, so the safer, existing rule wins: CHECK_IN staff add walk-ins while there is room; organisation `events.manage`/`guests.manage` holders and `MANAGE_REGISTRATIONS` collaborators may override, audited as `EVENT_WALK_IN_CAPACITY_OVERRIDE`; the PIN station follows `stationCanAdmitWalkIns` and `stationCanOverrideCapacity`. Revisit only on an explicit owner decision.
+- **The door registration link is a digest-stored bearer key, shown once** (roadmap rule 7). 256 random bits in the `k` query parameter, stored as a SHA-256 hex digest in `EventDoorRegistration`; replacing it stops the old QR at once and turning walk-ins off deletes it. The organiser downloads the QR when it is made; a lost QR is replaced, never shown again. Only `events.manage` holders manage it, like the entry mode, because it lets anyone at the venue register after online registration closed. Unknown, malformed, replaced and turned-off keys, another event's key and an event that isn't live share one 404.
+- **Door registrations are confirmed walk-ins, not checked in, whatever the privacy setting.** Making the door QR is the organiser's choice to admit whoever is at the door while places last, so the registration is confirmed (also on approval-required events) and the guest shows the ticket at the desk. It is marked `registeredAtDoor`, so undoing its check-in keeps it, unlike a desk walk-in, which exists only because of its check-in and is removed with it. It uses any free place, including places held for walk-ins, exactly like a pass walk-in.
+- **The door form never shows another person's ticket and says nothing about an email address** (recommended option accepted by the owner, applying owner decision D1 of December 2026 to the door). The door QR is posted at the venue, so its key is in practice public. It registers guests only (no sign-in). Without an email, the new ticket is shown on screen. With an email, the ticket is only emailed and the answer is always "We've emailed your ticket": a new address, including one that belongs to an account (as at the desk, so someone at the door is never sent to an online form that may have closed), gets a new confirmed registration; an address that already holds a registration for the event gets nothing new and is sent its existing ticket (nothing for a declined one, at most one resend per address and event every 15 minutes), like the public guest form. Places are checked before the address, so "full" says nothing about it either. The accepted residual signal is D1's: a new registration takes a place while a repeated address does not. Desk staff, who may see the guest list anyway, are told plainly that the email is already registered.
+- **Online registration respects the walk-in modes outside a group too.** A walk-in only event takes no online registration (an organiser can still add someone by hand), and in "Registration and walk-in" an online registration or manual add waits once the online share (capacity minus places held) is used, as staff confirmations already did.
+- **No new email kind.** A walk-in with an email gets the existing `rsvp-confirmation` ticket email (essential); door registrations count as guest sign-ups for the outbox's spreading of a flooded event's mail.
+- **The migration name sorts after the newest migration on the base branch** (`20270204150000_standalone_walk_ins`) rather than the reserved `20270203100000` prefix, because `scripts/check-migration-order.mjs` and roadmap rule 4 require new migrations to sort after existing ones.
+- **Personal data** (registry, 2.1): `EventDoorRegistration` is not personal (a key digest and a time). Walk-ins are ordinary `RSVP` rows (`isWalkIn`, `registeredAtDoor` are flags), so the RSVP entry covers export, deletion, anonymising and retention; a walk-in without an email has a random `walkin:` attendee key.
+
+## 2026-12-25: Sponsor portal part 1: contacts are not accounts, links expire, changes wait for approval, files stay private
+
+Roadmap 2027 item 6.2, part 1 ([Sponsor portal](SPONSOR_PORTAL.md)): sponsor
+contacts with a portal link, profile changes that wait for approval,
+deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
+
+- **Sponsor leads are attendee-initiated only** (open question 6;
+  recommended option accepted by the owner). Nothing in this part collects
+  leads; the later `feat/sponsor-leads` part builds on that answer.
+- **Contacts are people an organiser adds, not accounts.** A contact never
+  signs in; the emailed link is the only credential, like crew and
+  attendance links. Because a contact is not linked to an account, the
+  personal export leaves contacts out and account deletion does nothing to
+  them (the same answer as speaker profiles); the organiser removes a
+  contact, and it goes with its sponsor or event. Revisit when the speaker
+  portal (4.5) links verified accounts to profiles: sponsor contacts could
+  then do the same.
+- **Portal links stop 90 days after the event ends** (safest generic
+  choice; the roadmap is silent). Bearer links that never expire are the
+  riskier default, and the later sponsor report needs some weeks after the
+  event. The event's status does not close the portal: organisers often
+  collect logos before an event is published, and they can turn any link
+  off at once.
+- **A proposed change stores the logo only when a new one was sent.** The
+  description and website are copied as a whole on approval; a null logo
+  means "keep the current logo", so approving never undoes a logo an
+  organiser changed meanwhile. **A newer proposal replaces a pending one by
+  deleting it and creating a new row** under the sponsor row lock, so an
+  organiser can only approve content they have seen (the old id answers
+  "already reviewed or replaced"); approval itself is a compare-and-set
+  from `PENDING`.
+- **`MANAGE_SPONSORS` is a separate grant from `EDIT_DETAILS`.** Adding,
+  editing and publishing sponsors on the page stays `EDIT_DETAILS`, as
+  before; the portal (contacts, links, approvals, deliverables, share kit
+  emails) needs `MANAGE_SPONSORS`, so an organiser can hand sponsor
+  relations to someone without giving them the whole page. Approving a
+  change does update the public sponsor profile; that is the point of the
+  grant. Like `JUDGE` it is refused on a series (sponsors belong to one-off
+  events) and is web-only: the mobile DTO enum is unchanged, and the mobile
+  API drops the grant instead of failing to parse it.
+- **Deliverable files are stored as sent, checked by their bytes, and only
+  organisers download them.** Vector logos (SVG, EPS, AI) cannot go through
+  the image re-encoding pipeline, so files are kept as uploaded in private
+  storage with the type read from their first bytes (a short allow-list) and
+  a cleaned name, and are only ever served as an attachment with a sandbox
+  CSP and `nosniff` to `MANAGE_SPONSORS` holders. Contacts do not download
+  files back (they see the name and size), which keeps the public surface
+  to two Server Actions. The 5 MB cap follows the 6 MB Server Action body
+  limit; raising it needs an upload route with its own size and origin
+  checks.
+- **Both emails are organiser-pressed and transactional.** The portal
+  invitation goes to one contact; the share kit to a sponsor's few contacts.
+  Neither is automatic or a bulk audience send, so neither is in
+  `BULK_OUTBOX_KINDS`. Both are re-checked at delivery and dropped when they
+  no longer apply. **Both are `essential` in the email categories**
+  (`lib/email/categories.ts`; recommended option accepted by the owner). The
+  invitation carries the contact's portal link, which they need. The share
+  kit is business correspondence to a sponsor's own contacts, pressed by an
+  organiser for one sponsor: it is not a message to an event's audience, so
+  `event_messages` (opt-out per event, built for attendees) does not fit, and
+  a contact who no longer wants it is removed by the organiser. Revisit if
+  share kit emails ever become automatic or go to many sponsors at once. The
+  kinds are listed in `OUTBOX_KINDS_ADDED_AFTER_1_1` (roadmap rule 5), not the
+  1.0 list.
+## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
+
+Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this
+change relies on:
+
+- **Off until an owner turns it on** (open question 10, **recommended option
+  accepted by the owner**, 2026-12-25). New and existing organisations keep
+  every guest's details until their owner chooses a period; nothing is
+  backfilled. The instance limit and the audit log retention are off too.
+- **Past registrations are anonymised, not deleted** (open question 3,
+  **recommended option accepted by the owner**, 2026-12-25). Retention uses the
+  registry's anonymise handlers, so counts, check-ins, status history and
+  analytics stay correct.
+- **Nothing is removed sooner than 14 days after the owners were told.** The
+  roadmap asked for "one email 14 days before an event's first removal"; we
+  made it a guarantee rather than a best effort: a part is removed only when
+  it is due *and* its notice is 14 days old, and the date shown is the later
+  of the two. "Told" means the email was delivered: the 14 days run from
+  when the outbox handed the first owner's notice to the mail server, not
+  from when it was queued, so an SMTP outage or a refused address delays
+  removal instead of letting it happen unannounced. A notice still
+  undelivered 14 days after it was queued is sent again. The one exception
+  is an organisation with no owner who can receive email (every owner
+  account deleted): nobody can be told, so the notice counts as delivered
+  when it is recorded rather than the policy never applying. Turning a
+  policy on for events that ended years ago therefore
+  gives two weeks to download what is needed instead of an immediate,
+  irreversible removal. The notice is one email per owner per organisation
+  per day listing every newly affected event, group and series date, not one
+  email per event, so an owner turning on a policy for hundreds of past
+  events gets one message.
+- **A policy change withdraws pending notices.** Any change to the
+  organisation's policy, an event's period or the instance limit withdraws
+  every notice that still has a part left to remove, including where an
+  earlier part (answers, feedback text) was already removed, so the owners
+  are told again under the new policy and the 14 days start again. Saving the
+  same values again is not a change. Simpler and safer than tracking which
+  notice announced which date; the cost is that repeated changes postpone
+  removal, which errs towards keeping data a little longer rather than
+  removing it without notice.
+- **The instance limit is a maximum for every organisation.** The roadmap's
+  "the longest any organisation may keep guests' personal details" is read
+  literally: an organisation whose own policy is off is still capped. Owners
+  see the limit in their settings, and the change follows the same 14-day
+  notice.
+- **Who may change what.** The organisation's policy is owner only (new
+  catalogue permission `org.retention`, never grantable to a future custom
+  role, because it removes data from every event). One event's shorter period
+  is for owners and admins (`events.manage`), not co-organisers: shortening
+  removes data sooner, and the owners are still told 14 days ahead. Grouped
+  events follow their group's end and cannot set their own period, because
+  bookings span the group's events.
+- **Scope beyond one-off events.** Event groups (bookings, passes, group
+  answers) and recurring-series dates (their registrations) are covered too,
+  so a policy means what it says for every guest of the organisation. A
+  series' invite list stays while the series exists.
+- **Feedback free text is removed only on its own setting.** Anonymised
+  feedback no longer names anyone, so its free text stays unless the owner
+  chooses a period; email and phone answers to feedback go with the guests
+  either way, because they would still identify someone.
+- **Daily, in batches, one replica at a time.** The job rides the existing
+  one-minute scheduler pass (no new process or cron), claims the day's run on
+  its `OperationalHeartbeat` row, works 15 seconds per pass in 200-row
+  transactions under the target's row lock, and hands over to the next pass
+  until done. When nothing is configured a pass costs one read.
+- **New outbox kind `retention-notice`** in the new
+  `OUTBOX_KINDS_ADDED_AFTER_1_1` list (the same list roadmap item 1.2 adds; the
+  two merge as one). Its category under 1.2 is `essential`: an owner notice
+  about their own organisation's data, not organiser mail to an audience. It
+  is an automatic send allowed by roadmap rule 6, because it goes to the
+  organisation's owners only, never to an audience.
+
+To revisit: a default period for new organisations needs a new owner
+decision (open question 10's second option); per-event notices or a
+different notice length would change `RETENTION_NOTICE_DAYS` and the
+schedule rule in `lib/retention/policy.ts`.
+
 ## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
 
 Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules

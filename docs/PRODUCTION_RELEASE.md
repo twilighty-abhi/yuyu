@@ -1250,7 +1250,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270204140500_organisation_followers`
+### `20270204151000_organisation_followers`
 
 - **What it adds.** Follow an organisation ([Followers](FOLLOWERS.md)): the
   table `OrganisationFollower` (organisation, optional account, normalised

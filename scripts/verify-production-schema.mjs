@@ -347,7 +347,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // Follow an organisation (20270204140500_organisation_followers).
+  // Follow an organisation (20270204151000_organisation_followers).
   const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,
     prisma.$queryRaw`

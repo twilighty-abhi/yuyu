@@ -73,7 +73,7 @@ describe("follow confirmation tokens", () => {
 
 describe("follow sources", () => {
   it("match the CHECK in the migration", () => {
-    const sql = readFileSync(join(process.cwd(), "prisma/migrations/20270204140500_organisation_followers/migration.sql"), "utf8");
+    const sql = readFileSync(join(process.cwd(), "prisma/migrations/20270204151000_organisation_followers/migration.sql"), "utf8");
     for (const source of FOLLOW_SOURCES) expect(sql).toContain(`'${source}'`);
     expect(isFollowSource("organisation_page")).toBe(true);
     expect(isFollowSource("api")).toBe(false);

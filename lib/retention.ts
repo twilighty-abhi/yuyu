@@ -35,7 +35,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   );
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries] = await prisma.$transaction([
+  const walletBefore = new Date(now.getTime() - 30 * DAY_MS);
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -70,6 +71,10 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     prisma.webhookDelivery.deleteMany({
       where: { createdAt: { lt: webhookBefore }, status: { not: WebhookDeliveryStatus.PROCESSING } },
     }),
+    // Live wallet passes (docs/WALLET_PASSES.md): 30 days after the event
+    // ends, with their token digests and device registrations (cascade).
+    // Wallet stops asking for updates; the copy on the phone stays as it is.
+    prisma.walletPass.deleteMany({ where: { endsAt: { lt: walletBefore } } }),
   ]);
   // Ended bounce records (never fails the pass).
   const bounceRecords = await purgeExpiredBounceRecords(now).catch(() => {
@@ -92,6 +97,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     mobileRefreshTokens: mobileRefreshTokens.count,
     mobileSessions: mobileSessions.count,
     webhookDeliveries: webhookDeliveries.count,
+    walletPasses: walletPasses.count,
     bounceRecords,
     orphanUploads,
   };

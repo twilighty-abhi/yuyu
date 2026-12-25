@@ -207,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-19 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+20 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -223,6 +223,7 @@ The check is not enough here; read your draft for it
 | `team-member-added` | Added to a team | Teams | `{{ticketUrl}}` | no | `You're on team {{teamName}} · {{event}}` |
 | `group-booking` | Event group passes | Event groups | `{{manageUrl}}` | no | `{{#if isNewBooking}}You're registered: {{group}}{{/if}}{{#if isRepeatBooking}}Your registration for {{group}}{{/if}}{{#if isLostPasses}}Your passes for {{group}}{{/if}}` |
 | `submission-received` | Project submitted | Hackathons and certificates | none | no | `Submission received · {{event}}` |
+| `proposal-received` | Proposal received | Call for speakers | `{{manageUrl}}` | no | `Proposal received · {{event}}` |
 | `submission-link` | Submission link | Hackathons and certificates | `{{submitUrl}}` | no | `Your submission link · {{event}}` |
 | `results-published` | Results published | Hackathons and certificates | `{{resultsUrl}}` | yes | `Results are out · {{event}}` |
 | `feedback-certificate` | Certificate link | Hackathons and certificates | `{{certificateUrl}}` | no | `Your certificate · {{event}}` |
@@ -617,6 +618,25 @@ Sent to the crew on a shift when an organiser changes it and ticks Email the cre
 | `{{ticketUrl}}` | secretUrl (private) | The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text | `https://events.example.org/ticket/sample-ticket` |
 | `{{unsubscribeUrl}}` | secretUrl (private) | Where the recipient stops these emails or changes their email preferences. Private. Empty for emails people can't unsubscribe from (tickets, account emails); if you leave it out, Yuyu adds its own unsubscribe line | `https://events.example.org/email/preferences/sample-unsubscribe-link` |
 
+### Call for speakers
+
+#### `proposal-received`: Proposal received
+
+Sent to the speaker when they send a proposal to the event's call for speakers.
+
+- Required: `{{manageUrl}}`
+- Default subject: `Proposal received · {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{proposalTitle}}` | text | The title of the proposal | `Repairing everyday electronics` |
+| `{{formatName}}` | text | The format the speaker chose (for example Talk); empty when the call has none | `Talk` |
+| `{{manageUrl}}` | secretUrl (private) | Where the speaker edits or withdraws the proposal while the call is open: their private link, or the call page when they sent it signed in | `https://events.example.org/proposal/sample` |
+| `{{privateLink}}` | flag | On when the proposal link is private (the speaker sent it without signing in) | `true` |
+
 <!-- END:generated:kind-values -->
 
 ## 8. What the sanitiser keeps and removes
@@ -922,6 +942,29 @@ forward it and an optional closing date.
 </table>
 <p style="margin: 0 0 16px;">The link is private: anyone with it can make changes for {{sponsor}}, so don't forward this email.{{#if portalClosesOn}} It works until {{portalClosesOn}}.{{/if}}</p>
 <p style="margin: 0 0 16px; font-size: 13px; color: #6b6a70; overflow-wrap: anywhere;">Or copy this link: <a href="{{portalUrl}}" style="color: #18181B;">{{portalUrl}}</a></p>
+<p style="margin: 16px 0 0;">Thanks,<br>{{organisation}}</p>
+```
+
+### Call for speakers: `proposal-received`
+
+The proposal link as a button. `{{privateLink}}` switches the wording: a
+private link must not be forwarded, while a speaker who sent the proposal
+signed in is pointed to the call page. The format is optional, so it sits
+inside a condition.
+
+**Check:** kind `proposal-received` · subject `Proposal received · {{event}}` · expect `ok`
+
+```html
+<p style="margin: 0 0 16px;">{{greeting}}</p>
+<p style="margin: 0 0 16px;">Thank you for sending <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} to the call for speakers of <strong>{{event}}</strong>. The organisers will be in touch once they have reviewed the proposals.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td bgcolor="{{accentColor}}" style="border-radius: 999px; background-color: {{accentColor}};">
+      <a href="{{manageUrl}}" style="display: inline-block; padding: 14px 26px; font-size: 16px; font-weight: 600; color: {{accentTextColor}}; text-decoration: none;">View my proposal</a>
+    </td>
+  </tr>
+</table>
+<p style="margin: 0 0 16px;">{{#if privateLink}}This link is private: anyone with it can edit or withdraw your proposal, so don't forward this email.{{else}}Sign in to see your proposals on the call page.{{/if}} You can edit the proposal while the call is open.</p>
 <p style="margin: 16px 0 0;">Thanks,<br>{{organisation}}</p>
 ```
 

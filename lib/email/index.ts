@@ -581,6 +581,53 @@ export async function sendSubmissionReceivedEmail(params: {
 }
 
 /**
+ * The receipt for a call-for-speakers proposal (docs/SPEAKER_CALL.md). When
+ * the proposal was sent by email, `managePath` is its private manage link (a
+ * bearer capability: never log it); for a signed-in speaker it is the call
+ * page. Sent only to the address on the proposal.
+ */
+export async function sendProposalReceivedEmail(params: {
+  to: string;
+  eventTitle: string;
+  proposalTitle: string;
+  formatName: string;
+  managePath: string;
+  privateLink: boolean;
+  recipientName?: string;
+  messageId?: string;
+  organisationId?: string | null;
+}): Promise<void> {
+  const { transporter, from } = await getEmailTransport();
+  const manageUrl = `${getBaseUrl()}${params.managePath}`;
+  const salutation = greeting(params.recipientName);
+  const subject = `Proposal received · ${headerText(params.eventTitle)}`;
+  const format = params.formatName ? ` (${escapeHtml(params.formatName)})` : "";
+  const formatText = params.formatName ? ` (${params.formatName})` : "";
+  const editLine = params.privateLink
+    ? "You can edit or withdraw it while the call is open. Keep this link to yourself: anyone with it can change your proposal."
+    : "You can edit or withdraw it on the call page while the call is open.";
+  const html = teamEmailShell(subject, `
+          <h2 style="margin-top:0; color:#18181B; font-size:20px;">Your proposal is in</h2>
+          <p>${salutation.html}<br><br>We received <strong>${escapeHtml(params.proposalTitle)}</strong>${format} for <strong>${escapeHtml(params.eventTitle)}</strong>. The organisers will let you know their decision.</p>
+          <p>${editLine}</p>
+          ${teamButton(manageUrl, "View your proposal")}`);
+  const text = `${subject}\n\n${salutation.text}\n\nWe received "${params.proposalTitle}"${formatText} for "${params.eventTitle}". The organisers will let you know their decision.\n${editLine}\n\n${manageUrl}\n\nBest regards,\n${emailSenderName()}`;
+  const designed = await organisationEmail(params.organisationId, "proposal-received", {
+    ...greetingValues(params.recipientName),
+    event: params.eventTitle,
+    proposalTitle: params.proposalTitle,
+    formatName: params.formatName,
+    manageUrl,
+    privateLink: params.privateLink,
+  });
+  if (!transporter) {
+    console.log("[EMAIL MOCK] proposal receipt queued");
+    return;
+  }
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+}
+
+/**
  * A solo registrant's private submission link. The path carries a bearer
  * capability; never log it. Sent only to the registration's own address.
  */

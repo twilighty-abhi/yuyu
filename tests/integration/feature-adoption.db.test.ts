@@ -69,7 +69,7 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "walletPasses"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses"]));
   });
 
   it("counts organisations and recent events per feature from counted events only", async () => {
@@ -112,6 +112,21 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "daily").organisations - feature(before, "daily").organisations).toBe(0);
     expect(feature(after, "series").organisations - feature(before, "series").organisations).toBe(1);
     expect(feature(after, "series").recent! - feature(before, "series").recent!).toBe(1);
+  });
+
+  it("counts organisations with an API client that reads series, programme, teams or feedback", async () => {
+    const before = await loadFeatureAdoption();
+    const wider = await organisation();
+    await prisma.apiClient.create({ data: { organisationId: wider, name: "Programme display", scopes: { create: [{ scope: "programme:read" }, { scope: "events:read" }] } } });
+    await prisma.apiClient.create({ data: { organisationId: wider, name: "Feedback sync", scopes: { create: { scope: "feedback:read" } } } });
+    const eventsOnly = await organisation();
+    await prisma.apiClient.create({ data: { organisationId: eventsOnly, name: "Events only", scopes: { create: { scope: "events:read" } } } });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "apiWiderReads")).toMatchObject({ group: "Organisation" });
+    expect(feature(after, "apiWiderReads").organisations - feature(before, "apiWiderReads").organisations).toBe(1);
+    expect(feature(after, "apiWiderReads").recent! - feature(before, "apiWiderReads").recent!).toBe(2);
+    expect(feature(after, "api").organisations - feature(before, "api").organisations).toBe(2);
   });
 
   it("counts organisations whose counted events had page visits, recent by the event's start", async () => {

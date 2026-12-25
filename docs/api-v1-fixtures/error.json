@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "INSUFFICIENT_SCOPE",
+    "message": "The API client does not have the required scope."
+  }
+}

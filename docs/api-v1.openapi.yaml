@@ -1,0 +1,538 @@
+openapi: 3.1.0
+info:
+  title: Yuyu Machine API
+  version: "1.1.0"
+  summary: Tenant-bound, read-only REST API for an organisation's own backend services.
+  description: |
+    Machine-readable contract for `/api/v1`. The prose guide is
+    `docs/API.md`. Response payloads are validated on the server by the
+    strict Zod schemas in `lib/api/v1/schemas.ts`;
+    `tests/unit/api-v1-contract.test.ts` checks the fixtures in
+    `docs/api-v1-fixtures/` against both this file and those schemas, and
+    checks that every path here has a route handler and every route handler
+    is here.
+
+    A credential belongs to one organisation; the organisation is never a
+    request parameter. Each operation needs the scope named in its
+    description. Missing and other organisations' resources both answer
+    `404 RESOURCE_NOT_FOUND`.
+
+    1.1.0 adds series and their dates (`series:read`), published sessions
+    and speakers (`programme:read`), teams without member details
+    (`teams:read`) and feedback totals without written answers
+    (`feedback:read`), and two fields on `Event`: `registrationMode` and
+    `eventGroup`. A client that rejects unknown fields must accept the two
+    new `Event` fields.
+
+    Every response is JSON with `Cache-Control: no-store`. Success bodies
+    are `{ "data": ... }`, with `pagination` on collections. Failure:
+    `ErrorEnvelope`. The API never returns email addresses, user ids,
+    registration answers, written feedback, or ticket, check-in,
+    certificate or other link tokens.
+servers:
+  - url: "{baseUrl}"
+    variables:
+      baseUrl:
+        default: https://yuyu.example
+        description: The Yuyu instance origin (`NEXT_PUBLIC_BASE_URL`).
+security:
+  - bearerAuth: []
+tags:
+  - name: Events
+  - name: Participants
+  - name: Series
+  - name: Programme
+  - name: Teams
+  - name: Feedback
+
+paths:
+  /api/v1/events:
+    get:
+      tags: [Events]
+      operationId: listEvents
+      summary: List events
+      description: "Scope `events:read`. Every one-off event of the organisation in every status, newest first."
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of events.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}:
+    get:
+      tags: [Events]
+      operationId: getEvent
+      summary: Read an event
+      description: "Scope `events:read`."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/participants:
+    get:
+      tags: [Participants]
+      operationId: listParticipants
+      summary: List confirmed participants
+      description: |
+        Scope `participants:read`. Confirmed registrations only, newest first.
+        `attendance` other than `all`, and `include=attendance`, also need
+        `participants:attendance:read`.
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: attendance
+          in: query
+          schema: { type: string, enum: [all, checked_in, not_checked_in], default: all }
+        - name: include
+          in: query
+          schema: { type: string, enum: [attendance] }
+      responses:
+        "200":
+          description: A page of participants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ParticipantListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/sessions:
+    get:
+      tags: [Programme]
+      operationId: listSessions
+      summary: List published sessions
+      description: "Scope `programme:read`. Sessions set to Published, earliest first, with their public fields."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of sessions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/speakers:
+    get:
+      tags: [Programme]
+      operationId: listSpeakers
+      summary: List published speakers
+      description: "Scope `programme:read`. Speakers set to Published, in the organiser's order, with their public fields."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of speakers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpeakerListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/teams:
+    get:
+      tags: [Teams]
+      operationId: listTeams
+      summary: List teams
+      description: "Scope `teams:read`. Teams of a team-registration event, newest first. No member names, emails or join links."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/RegistrationStatus" }
+      responses:
+        "200":
+          description: A page of teams.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/events/{eventId}/feedback:
+    get:
+      tags: [Feedback]
+      operationId: getFeedbackSummary
+      summary: Feedback totals
+      description: "Scope `feedback:read`. Counts and numbers per question of the event's feedback form; never a written answer or who answered."
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: The feedback summary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeedbackSummaryResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/series:
+    get:
+      tags: [Series]
+      operationId: listSeries
+      summary: List recurring series
+      description: "Scope `series:read`. Every series of the organisation in every status, newest first."
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/series/{seriesId}:
+    get:
+      tags: [Series]
+      operationId: getSeries
+      summary: Read a series
+      description: "Scope `series:read`."
+      parameters:
+        - $ref: "#/components/parameters/SeriesId"
+      responses:
+        "200":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesResponse" }
+        default: { $ref: "#/components/responses/Error" }
+  /api/v1/series/{seriesId}/dates:
+    get:
+      tags: [Series]
+      operationId: listSeriesDates
+      summary: List a series' dates
+      description: "Scope `series:read`. Earliest first. `from` and `to` filter on the start time (`from` inclusive, `to` exclusive)."
+      parameters:
+        - $ref: "#/components/parameters/SeriesId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: A page of dates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesDateListResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The credential shown once when it was created under Settings → API access.
+  parameters:
+    EventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    SeriesId:
+      name: seriesId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: "`pagination.nextCursor` from the previous page, unchanged. Cursors are opaque and belong to one collection."
+      schema: { type: string, minLength: 1, maxLength: 1024 }
+  responses:
+    Error:
+      description: "An error: 400 INVALID_REQUEST, 401 INVALID_CREDENTIAL, 403 INSUFFICIENT_SCOPE, 404 RESOURCE_NOT_FOUND, 429 RATE_LIMITED (with Retry-After) or 500 INTERNAL_ERROR."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [INVALID_REQUEST, INVALID_CREDENTIAL, INSUFFICIENT_SCOPE, RESOURCE_NOT_FOUND, RATE_LIMITED, INTERNAL_ERROR]
+            message: { type: string }
+    Pagination:
+      type: object
+      additionalProperties: false
+      required: [nextCursor]
+      properties:
+        nextCursor: { type: [string, "null"] }
+    EventStatus:
+      type: string
+      enum: [DRAFT, PUBLISHED, HIDDEN, CANCELLED]
+    PrivacyType:
+      type: string
+      enum: [PUBLIC, HIDDEN_LINK, APPROVAL_REQUIRED, INVITE_ONLY]
+    RegistrationStatus:
+      type: string
+      enum: [CONFIRMED, WAITLISTED, PENDING_APPROVAL, REJECTED]
+    QuestionType:
+      type: string
+      enum: [TEXT, TEXTAREA, EMAIL, PHONE, SELECT, MULTI_SELECT, RADIO, CHECKBOX, NUMBER, DATE]
+    EventGroupMembership:
+      type: object
+      additionalProperties: false
+      description: The event group an event belongs to. Such an event takes registrations only through the group's pass.
+      required: [id, role]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [MAIN_ENTRY, ACTIVITY] }
+    Event:
+      type: object
+      additionalProperties: false
+      required: [id, title, slug, description, tags, coverImageUrl, startDateTime, endDateTime, timezone, location, mapLinkUrl, isOnline, capacity, status, privacyType, registrationMode, eventGroup, createdAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        tags: { type: array, items: { type: string } }
+        coverImageUrl: { type: [string, "null"] }
+        startDateTime: { type: string, format: date-time }
+        endDateTime: { type: string, format: date-time }
+        timezone: { type: string }
+        location: { type: string }
+        mapLinkUrl: { type: [string, "null"] }
+        isOnline: { type: boolean }
+        capacity: { type: [integer, "null"] }
+        status: { $ref: "#/components/schemas/EventStatus" }
+        privacyType: { $ref: "#/components/schemas/PrivacyType" }
+        registrationMode: { type: string, enum: [INDIVIDUAL, TEAM] }
+        eventGroup:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/EventGroupMembership"
+        createdAt: { type: string, format: date-time }
+    EventResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/Event" }
+    EventListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    DayCheckIn:
+      type: object
+      additionalProperties: false
+      required: [date, checkedInAt]
+      properties:
+        date: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        checkedInAt: { type: string, format: date-time }
+    Participant:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, registeredAt]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        registeredAt: { type: string, format: date-time }
+        checkedInAt:
+          type: [string, "null"]
+          format: date-time
+          description: Only with `include=attendance`.
+        dayCheckIns:
+          type: array
+          description: Only with `include=attendance`, and only for events with per-day check-in.
+          items: { $ref: "#/components/schemas/DayCheckIn" }
+    ParticipantListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Participant" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    Track:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, title, slug, descriptionHtml, type, track, startDateTime, endDateTime, delayMinutes, effectiveStartDateTime, effectiveEndDateTime, speakerIds]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        slug: { type: string }
+        descriptionHtml: { type: string, description: Stored sanitised HTML; sanitise again before rendering. }
+        type: { type: string }
+        track: { $ref: "#/components/schemas/Track" }
+        startDateTime: { type: string, format: date-time }
+        endDateTime: { type: string, format: date-time }
+        delayMinutes: { type: integer, description: Minutes this session itself is running late. }
+        effectiveStartDateTime: { type: string, format: date-time }
+        effectiveEndDateTime: { type: string, format: date-time }
+        speakerIds: { type: array, items: { type: string } }
+    SessionListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Session" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    Speaker:
+      type: object
+      additionalProperties: false
+      required: [id, name, slug, headline, organisation, photoUrl, bioHtml, websiteUrl, linkedinUrl, xUrl, sessionIds]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        headline: { type: string }
+        organisation: { type: string }
+        photoUrl: { type: [string, "null"], description: As stored; a path starting with / is on the Yuyu instance. }
+        bioHtml: { type: string, description: Stored sanitised HTML; sanitise again before rendering. }
+        websiteUrl: { type: [string, "null"] }
+        linkedinUrl: { type: [string, "null"] }
+        xUrl: { type: [string, "null"] }
+        sessionIds: { type: array, items: { type: string } }
+    SpeakerListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Speaker" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    Team:
+      type: object
+      additionalProperties: false
+      required: [id, name, status, memberCount, lookingForMembers, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/RegistrationStatus" }
+        memberCount: { type: integer, minimum: 0 }
+        lookingForMembers: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    TeamListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Team" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    FeedbackChoice:
+      type: object
+      additionalProperties: false
+      required: [label, count]
+      properties:
+        label: { type: string }
+        count: { type: integer, minimum: 0 }
+    FeedbackNumbers:
+      type: object
+      additionalProperties: false
+      required: [average, min, max]
+      properties:
+        average: { type: number }
+        min: { type: number }
+        max: { type: number }
+    FeedbackQuestion:
+      type: object
+      additionalProperties: false
+      required: [key, label, type, answered, choices, numeric]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        type: { $ref: "#/components/schemas/QuestionType" }
+        answered: { type: integer, minimum: 0 }
+        choices:
+          description: Choice questions only; answers matching no option are counted as "Other".
+          oneOf:
+            - type: "null"
+            - type: array
+              items: { $ref: "#/components/schemas/FeedbackChoice" }
+        numeric:
+          description: Number questions, and choices on a numeric scale.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/FeedbackNumbers"
+    FeedbackSummary:
+      type: object
+      additionalProperties: false
+      required: [hasForm, isOpen, responseCount, lastResponseAt, questions]
+      properties:
+        hasForm: { type: boolean }
+        isOpen: { type: boolean }
+        responseCount: { type: integer, minimum: 0 }
+        lastResponseAt: { type: [string, "null"], format: date-time }
+        questions: { type: array, items: { $ref: "#/components/schemas/FeedbackQuestion" } }
+    FeedbackSummaryResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/FeedbackSummary" }
+    Series:
+      type: object
+      additionalProperties: false
+      required: [id, title, slug, description, recurrenceRule, durationMinutes, timezone, capacity, status, privacyType, createdAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        recurrenceRule: { type: string, description: The RRULE line the dates were made from; the dates are authoritative. }
+        durationMinutes: { type: integer }
+        timezone: { type: string }
+        capacity: { type: [integer, "null"] }
+        status: { $ref: "#/components/schemas/EventStatus" }
+        privacyType: { $ref: "#/components/schemas/PrivacyType" }
+        createdAt: { type: string, format: date-time }
+    SeriesResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/Series" }
+    SeriesListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Series" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    SeriesDate:
+      type: object
+      additionalProperties: false
+      required: [id, startDateTime, endDateTime]
+      properties:
+        id: { type: string }
+        startDateTime: { type: string, format: date-time }
+        endDateTime: { type: string, format: date-time }
+    SeriesDateListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, pagination]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SeriesDate" } }
+        pagination: { $ref: "#/components/schemas/Pagination" }

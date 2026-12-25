@@ -256,6 +256,7 @@ export const personalDataRegistry = {
     retention: EVENT_LIFETIME,
   },
   EventCrewJoinLink: { personal: false, reason: "An event's crew sign-up link." },
+  EventNowScreen: { personal: false, reason: "An event's \"Now and next\" screen settings: the organiser's one-line notice and a hashed display link, never about a person." },
   EventSponsor: { personal: false, reason: "A sponsor organisation on an event website." },
   EventFaq: { personal: false, reason: "An event website question and answer." },
   EventResource: { personal: false, reason: "A link or file on an event website." },

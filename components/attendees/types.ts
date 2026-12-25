@@ -20,6 +20,8 @@ export type AttendeeRow = {
   team?: { id: string; name: string; isLeader: boolean } | null;
   /** One-off events: the attendance confirmation badge (state null: no badge) and the guest's note. */
   attendance?: { state: AttendanceState | null; note: string | null; respondedAt: string | null };
+  /** Mail to this guest's address bounces (docs/EMAIL_BOUNCES.md); fix it with Edit. Absent on lists that do not load it. */
+  emailBouncing?: boolean;
   /** Event-group pass registrations (docs/EVENT_GROUPS.md): who booked, and whether this person is the contact. */
   pass?: { contactName: string; isContact: boolean; isMinor: boolean } | null;
   /** A child a parent registered (docs/FEATURES.md, "Registering children"): single event or event group. */

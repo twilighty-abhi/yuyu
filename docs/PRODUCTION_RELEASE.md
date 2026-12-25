@@ -1035,3 +1035,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+
+### `20270204100000_custom_roles`
+
+- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
+  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
+  `_description_length`, `_permissions_count`; partial unique index
+  `OrganisationRole_organisationId_active_name_key` on
+  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
+  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
+  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
+  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
+  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
+  and `OrganisationInvite_custom_role_member_only`, and the index
+  `Membership_customRoleId_idx`. No enum values and no backfill: every
+  existing membership keeps `customRoleId` NULL and exactly its access.
+- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
+  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
+  are added `NOT VALID` and validated in the same transaction, a scan of
+  those small tables under that lock. The foreign keys take a SHARE ROW
+  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
+  `OrganisationInvite` until commit. No registration or check-in table is
+  touched.
+- **Rollback.** The previous release ignores the tables and columns, so an
+  image-only rollback keeps working, but **members with a custom role fall
+  back to the plain Member role** while it runs (the old checks look at the
+  role only), and the old checks still treat owners and admins as before.
+  Nothing is lost: the roles and assignments apply again after the
+  roll-forward. Roles archived or changed meanwhile cannot be changed from
+  the old release, which has no screen for them.

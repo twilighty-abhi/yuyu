@@ -27,7 +27,8 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 - Multiple organisations per user.
 - `OWNER`, `ADMIN`, and `MEMBER` roles.
-- An organisation permission catalogue (`lib/permissionCatalogue.ts`): every organisation-level rule is a named permission with a label and description, and the three roles are fixed sets of them, ready for custom roles. It changes nothing people can do today. See [Permissions](PERMISSIONS.md#organisation-permission-catalogue).
+- An organisation permission catalogue (`lib/permissionCatalogue.ts`): every organisation-level rule is a named permission with a label and description, and the three roles are fixed sets of them. Every server check asks it. See [Permissions](PERMISSIONS.md#organisation-permission-catalogue).
+- Custom roles (**Settings → Roles**, owner only): named sets of grantable catalogue permissions for members, such as a comms volunteer who emails guests or a door manager who checks people in at every event. A role never reaches more than an admin; editing shows who gains or loses what, archiving returns holders to Member, and the owner assigns roles on the Members page or picks one for an invite link. Co-organiser presets (owners and admins) are saved sets of event grants offered in the co-organiser invite form. Changes apply on the next request, on the web and in the mobile API. See [Permissions](PERMISSIONS.md#custom-roles).
 - Organisation profile, slug, description, and logo management.
 - Member role changes and removals with owner-protection rules.
 - Expiring, revocable organisation invitation links.

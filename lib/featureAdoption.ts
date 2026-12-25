@@ -85,6 +85,8 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
+  calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
@@ -121,6 +123,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     }),
   );
 
+  // Counts only: the table holds nothing but digests and dates.
+  const [calendarFeedLinks, calendarFeedsUsed] = await Promise.all([
+    prisma.personalCalendarFeed.count(),
+    prisma.personalCalendarFeed.count({ where: { lastUsedAt: { gte: activeSince } } }),
+  ]);
+
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
   const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, followerOrgs, followerRecent] = await Promise.all([
@@ -153,6 +161,17 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
+  // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
+  const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([
+    prisma.organisationRole.groupBy({ by: ["organisationId"], where: { archivedAt: null } }).then((rows) => rows.length),
+    prisma.organisationRole.count({ where: recentItem }),
+    prisma.collaboratorPreset.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.collaboratorPreset.count({ where: recentItem }),
+  ]);
+  organisationRows.push(
+    { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
+    { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
+  );
 
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
@@ -160,6 +179,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };

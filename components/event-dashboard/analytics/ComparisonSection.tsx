@@ -18,8 +18,7 @@ import {
 /*
  * "Compared with your other events" on the event Analytics tab. Other
  * events' titles and counts are organisation-wide information, so this card
- * is for organisation owners and admins only (a collaborator's grant covers
- * this event alone). Counts come from lib/eventDashboard/benchmarks.ts.
+ * needs `analytics.view` (a collaborator's grant covers this event alone). Counts come from lib/eventDashboard/benchmarks.ts.
  */
 
 type Column = { key: string; heading: string; detail?: string };
@@ -31,7 +30,7 @@ function show(value: Cell, suffix = ""): string {
 
 export async function ComparisonSection({ ctx }: { ctx: EventDashboardContext }) {
   const { event, organisation, permissions, now } = ctx;
-  if (!permissions.isAdmin) return null;
+  if (!permissions.canCompareEvents) return null;
   const comparison = await loadEventComparison(organisation.id, event, now);
   if (!comparison) return null;
   const { current, previous, usual, pool, daysOut } = comparison;

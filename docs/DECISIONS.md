@@ -45,6 +45,19 @@ Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
   resubscribe an address to announcements; without a follow there is nothing
   to send, so the person follows again from the organisation page.
 
+## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
+
+Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:
+
+- **The ticket links decision stands** (owner decision, roadmap open question 8): no feed, `.ics` file or Add-to-calendar link carries a ticket, check-in, certificate or other bearer link. Personal entries link to the public event page, and only while it is live; the ticket page's `.ics` is reached with the token the page already holds and links back to the event page, not the ticket. The confirmation email keeps its existing Google link and attached invite; the invite now uses the same stable UID (and, for an event, `SEQUENCE`) as the feeds, so a guest who also subscribes, or gets the confirmation again, sees one entry. Queued messages without an event keep the message-ID UID.
+- **No switch; the feeds mirror what is already public** (assumption: the author's reading of roadmap rule 1; the owner has not yet confirmed this point). The organisation feed is exactly the organisation page's listing filter and the programme feed exactly what a signed-out visitor sees on the programme page, so publishing a feed shows nobody anything new and an organisation that never links to it sees no change. Invite-only events never have a programme feed, even for an invited guest, because a feed URL is shared and fetched anonymously. Online events say "Online" in public entries: the stored location can be a join link that the event page itself never shows.
+- **The public addresses are rewritten by the proxy instead of being folders under `app/`.** `/cal/{token}.ics` as an `app/cal` folder would shadow the event pages of any organisation that already holds the slug `cal` (static routes win over `[orgSlug]/[eventSlug]`), and the `.ics` addresses under an organisation would otherwise get the page CSP, the page cache header (which replaces a route's own) and the page render bucket. The proxy matches the five patterns in `lib/calendarPaths.ts`, limits them with their own `calendarFeed` bucket (calendar services fetch many people's feeds from a few addresses) and rewrites them to `/api/calendar/*`. `cal` is now reserved for new organisations. Revisit only if Next gains per-route header control that wins over the proxy.
+- **One personal feed link per account, stored as a SHA-256 digest and shown once** (roadmap rule 7). A lost link is replaced, never recovered; replacing or turning it off makes the old link 404 at once. Changing or resetting the password and **Sign out everywhere** also delete it in the same transaction as the account's other user-bound credentials, so a link made by someone who briefly had the account stops working after recovery. It is user-bound, so it needs no permission from the catalogue (1.1) and lists only `RSVP.userId` rows, never registrations matched by email. A feed shows confirmed registrations ending at most a month ago or later; cancelled events stay, marked cancelled, so subscribed calendars show the cancellation instead of silently dropping the entry; drafts and offline events drop out.
+- **Personal data** (registry, 2.1): `PersonalCalendarFeed` is personal (user id, token digest, last read). Not exported (a credential digest; the feed only repeats registrations the export already holds), deleted with the account, not reached by anonymising, kept until turned off or replaced. `lastUsedAt` is written at most once an hour per feed so a calendar app polling every few minutes adds no write load.
+- **A database trigger owns `Event.calendarSequence`**, like the registration status history trigger: events change through the dashboard form, publishing, the mobile and machine APIs and event groups, and a column every path has to remember would drift. The trigger adds 1 only when the start, end, location, online flag or status really changes (`IS DISTINCT FROM`, so a form saved unchanged keeps the number), overrides any direct write to the column, and reads no other row. Sessions and series dates have no sequence column: their UID is stable and subscribed calendars re-read the whole feed, so a delay still reaches them.
+- **UIDs are built from the row id alone** (`yuyu-event-<id>`, `yuyu-instance-<id>`, `yuyu-session-<id>`), without the host name, so moving the instance to a new address does not duplicate every subscribed entry. Roadmap 4.1 reuses the session UID for starred sessions.
+- **Responses are deterministic.** `DTSTAMP` is the row's creation time rather than the time of the request, so the same data always gives the same bytes and the strong `ETag` only changes when an entry does.
+
 ## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
 
 Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
@@ -90,6 +103,78 @@ the plan was silent or the code differs, the safest generic choice was taken:
 Revisit if organisers ask to opt a listed event out of rich results (that
 would be a per-event switch, not a change to these rules), or if Yuyu ever
 gains hybrid events, public cancelled pages or a currency.
+
+## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
+
+Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on
+no open question; the recommended options the owner accepted for the other
+items (questions 1 to 10) do not touch it. Choices made while building it,
+where the plan left room:
+
+- **Who manages roles.** Creating, editing, archiving, restoring and
+  assigning custom roles, and picking one for an invite link, need
+  `members.roles`, which only the owner holds, plus a sign-in within 10
+  minutes. Assigning a role changes someone's access like changing their
+  role does, and that has always been owner-only. Admins can still invite
+  plain members and remove members. Revisit only together with
+  `members.roles` itself.
+- **Members only, never above an admin.** A custom role applies to the
+  Member role (a CHECK in the database as well as the core). Its holder has
+  `org.view` plus the role's grantable permissions; `grantable: false` ids
+  are refused on save and ignored if stored, and so are unknown ids, an
+  archived role and a role of another organisation (`orgPermissionsFor`).
+- **Every check moved to the catalogue.** All direct role checks became
+  `hasOrgPermission`; `isOrgAdmin`, `hasRoleAtLeast`, `requireOrgRole` and
+  `canCreateEvent` are gone, and the unit scan now fails if a direct role
+  check enforces a permission. `customRole` is a required key of
+  `OrgPermissionSubject`, so a membership loaded without its role is a type
+  error, not a silent refusal. Where one check had guarded several things,
+  each now asks for its own permission: creating events and series
+  `events.create` (cloning also `events.manage`), a status change
+  `events.publish`, broadcasts and attendance checks `guests.email`, CSV
+  downloads `exports.attendees` (or the real grant), comparisons and report
+  PDFs `analytics.view`. The built-in roles get the same answers as before;
+  `tests/integration/permission-catalogue.db.test.ts` runs every probe for
+  each grantable permission alone.
+- **Organisation permissions over event grants.** `events.manage` stands in
+  for every co-organiser grant on every event, as its catalogue description
+  says; `guests.manage` for the guest grants (`MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS`, `CHECK_IN`). CSV downloads are not covered: they
+  need `exports.attendees` or the real grant, so a guest manager doesn't
+  silently gain bulk exports.
+- **Publishing is a change of status.** `updateEvent` and series edits ask
+  for `events.publish` only when the status changes, so a role that manages
+  events but cannot publish can still edit a live event. Built-in roles are
+  unaffected (admins hold both).
+- **Archiving ends the role everywhere.** Holders go back to the plain
+  Member role and pending invite links drop it, in one transaction; a
+  restored role comes back with no holders. That keeps "who has what"
+  visible on the Members page instead of hiding inactive assignments.
+- **Stale edits are refused.** The editor sends the role's `updatedAt`; a
+  newer save wins and the older one is refused, so the gain/lose diff the
+  owner confirmed is the change that happens.
+- **Invites follow the permission that made them.** Losing `members.invite`
+  or `events.collaborators` (role edit, archive, reassignment) deletes the
+  unused invites of that kind the person created; demoting an admin to a
+  custom role that still invites keeps their member links.
+- **A custom role removes only plain members**, so it never removes a peer
+  who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
+- **Presets are templates.** `CollaboratorPreset` only fills in the
+  co-organiser invite form; grants never link back to it, so editing or
+  deleting a preset changes nobody's access. Presets are managed by
+  `events.collaborators` holders (owners and admins).
+- **Mobile.** No contract change: `eventPermissionsFor` takes the caller's
+  permission set, so custom roles reach the same flags as the web.
+- Personal data: `OrganisationRole` and `CollaboratorPreset` hold
+  organiser-written labels, not data about a person. `Membership.customRoleId`
+  is part of the membership: the personal export now lists the active custom
+  role name per organisation, and it goes when the membership goes.
 
 ## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
 

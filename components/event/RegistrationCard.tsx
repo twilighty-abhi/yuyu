@@ -15,6 +15,8 @@ import { accentStyle } from "@/lib/theme/accent";
 import { registrationActionLabel } from "@/lib/registrationLabel";
 import { useRegistrationDialog } from "@/components/event/useRegistrationDialog";
 import { FollowOrganisationButton, type FollowViewer } from "@/components/followers/FollowOrganisationButton";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 
 type RegistrationState = {
   cancelled: boolean;
@@ -91,6 +93,8 @@ export function RegistrationCard(props: {
   funnelEventId?: string | null;
   /** Follow the organisation (docs/FOLLOWERS.md): the button by "Hosted by" and the tick box on the confirmation; null hides both. */
   follow?: FollowViewer | null;
+  /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null hides the button (past, cancelled or preview). */
+  calendarLinks?: AddToCalendarLinks | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
   const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
@@ -173,6 +177,7 @@ export function RegistrationCard(props: {
           <Share2 aria-hidden className="size-[18px]" />
           {shared ? "Link copied" : "Share"}
         </Button>
+        {props.calendarLinks && !state.cancelled ? <AddToCalendarMenu links={props.calendarLinks} eventTitle={eventTitle} fullWidth /> : null}
       </section>
 
       <Link href={`/${organisation.slug}`} className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-canvas p-4 transition-colors hover:bg-subtle">
@@ -220,6 +225,8 @@ export function RegistrationCard(props: {
               maxChildren={props.maxChildren ?? null}
               funnelEventId={props.funnelEventId ?? null}
               followOffer={props.follow ? { organisationSlug: organisation.slug, organisationName: organisation.name, signedIn: props.follow.signedIn, following: props.follow.following } : null}
+              calendarLinks={props.calendarLinks ?? null}
+              calendarTitle={eventTitle}
               onRsvpSaved={({ ticketToken, status, teamMode }) => {
                 if (ticketToken) setSaved({ token: ticketToken, status });
                 // A new team leader needs the form's done message (the team page

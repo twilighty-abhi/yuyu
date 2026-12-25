@@ -114,7 +114,7 @@ describe("organisation email templates", () => {
     const draft = { organisationSlug: orgSlug, kind: "registration-confirmed", html: ticketTemplate, subject: "Hi {{event}}" };
     expect((await saveEmailTemplate(draft)).ok).toBe(false);
     as(memberId);
-    expect(await saveEmailTemplate(draft)).toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+    expect(await saveEmailTemplate(draft)).toMatchObject({ ok: false, error: expect.stringMatching(/do not have permission/) });
     expect((await previewEmailTemplate(draft)).ok).toBe(false);
     expect((await resetEmailTemplate({ organisationSlug: orgSlug, kind: "registration-confirmed" })).ok).toBe(false);
     as(otherAdminId);

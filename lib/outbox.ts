@@ -27,6 +27,7 @@ import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 import { announcementStillDeliverable, followConfirmPath, hashFollowToken, isFollowTokenShape } from "@/lib/followers/rules";
 import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
+import { calendarUid } from "@/lib/calendarInvite";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -645,21 +646,29 @@ async function getCurrentRsvp(checkInToken: string) {
       guardianRsvpId: true,
       ...rsvpAddressSelect,
       user: { select: { name: true, email: true } },
-      event: { select: { startDateTime: true, endDateTime: true, timezone: true, location: true } },
-      eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { timezone: true } } } },
+      event: { select: { id: true, startDateTime: true, endDateTime: true, timezone: true, location: true, calendarSequence: true } },
+      eventInstance: { select: { id: true, startDateTime: true, endDateTime: true, series: { select: { timezone: true } } } },
     },
   });
 }
 
+/**
+ * The attached invite uses the same UID (and, for an event, SEQUENCE) as the
+ * feeds and downloads, so a guest who also subscribes, or gets the
+ * confirmation again, sees one entry that updates (docs/FEATURES.md,
+ * "Calendar feeds").
+ */
 function calendarEvent(rsvp: Awaited<ReturnType<typeof getCurrentRsvp>>) {
   if (rsvp?.event) {
-    return rsvp.event;
+    const { id, calendarSequence, ...times } = rsvp.event;
+    return { ...times, uid: calendarUid("event", id), sequence: calendarSequence };
   }
   if (rsvp?.eventInstance) {
     return {
       startDateTime: rsvp.eventInstance.startDateTime,
       endDateTime: rsvp.eventInstance.endDateTime,
       timezone: rsvp.eventInstance.series.timezone,
+      uid: calendarUid("instance", rsvp.eventInstance.id),
     };
   }
   return undefined;

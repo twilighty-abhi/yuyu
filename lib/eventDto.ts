@@ -14,6 +14,8 @@ export type EventClientDto = Omit<Event,
   | "entryMode" | "walkInPlaces" | "stationCanAdmitWalkIns" | "stationCanOverrideCapacity"
   // The follower announcement has its own card on the Emails tab (docs/FOLLOWERS.md).
   | "followersNotifiedAt" | "followersNotifiedCount"
+  // Written by a database trigger for calendar feeds only (lib/calendarFeeds.ts).
+  | "calendarSequence"
 >;
 
 export function toEventClientDto(event: Event): EventClientDto {

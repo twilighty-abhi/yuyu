@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { MembershipRole } from "@prisma/client";
-import { MemberRoleActions } from "@/components/members/MemberRoleActions";
+import { MemberRoleActions, type AssignableRole } from "@/components/members/MemberRoleActions";
 import { filterTeam, matchesFilter, type TeamFilter, type TeamMemberRow } from "@/components/members/memberSummary";
 import { Avatar, Chip, EmptyState } from "@/components/ui/display";
 import { SearchInput } from "@/components/ui/field";
@@ -18,12 +18,16 @@ const AVATAR_TONES: Record<MembershipRole, "ink" | "warning" | "neutral"> = { OW
 
 export function TeamList({
   organisationSlug,
-  actorRole,
+  canEditRoles,
+  customRoles = [],
   rows,
   showEmail,
 }: {
   organisationSlug: string;
-  actorRole: MembershipRole;
+  /** The viewer may change roles (`members.roles`). */
+  canEditRoles: boolean;
+  /** Active custom roles, for viewers who may change roles. */
+  customRoles?: AssignableRole[];
   rows: TeamMemberRow[];
   showEmail: boolean;
 }) {
@@ -86,7 +90,10 @@ export function TeamList({
                         organisationSlug={organisationSlug}
                         targetUserId={row.userId}
                         role={row.role}
-                        actorRole={actorRole}
+                        customRole={row.customRole ?? null}
+                        canEditRoles={canEditRoles}
+                        canRemove={row.canRemove ?? false}
+                        customRoles={customRoles}
                         memberName={row.name ?? row.email ?? undefined}
                         coOrganiserRoles={row.coOrganiserRoles ?? 0}
                       />

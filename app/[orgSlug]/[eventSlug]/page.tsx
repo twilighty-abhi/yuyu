@@ -22,8 +22,10 @@ import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
 import { groupPagePath } from "@/lib/passPaths";
-import { JsonLd } from "@/components/seo/JsonLd";
+import { addToCalendarLinks, publicEventLocation } from "@/lib/calendarLinks";
+import { eventCalendarPath, programmeFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { EVENT_META_DESCRIPTION_MAX, eventJsonLd, eventPageDescriptionSource, eventPageEmitsStructuredData, eventPageTakesRegistration } from "@/lib/structuredData";
 import { richTextSummarySource } from "@/lib/structuredDataPages";
 
@@ -174,6 +176,28 @@ export default async function EventPage({ params }: Props) {
   const follow = preview ? null : { signedIn: Boolean(viewerId), following: viewerId ? (await followStateForUser(viewerId, org.id)) === "following" : false };
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
+  // Add to calendar and the programme feed (docs/FEATURES.md, "Calendar
+  // feeds"): live, upcoming events only. The programme feed is public, so an
+  // invite-only event never offers it.
+  const origin = await getRequestOrigin();
+  const live = event.status === "PUBLISHED" && release?.isPublished === true && event.endDateTime > new Date();
+  const calendarLinks = live
+    ? addToCalendarLinks(
+        {
+          title: event.title,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: publicEventLocation(event),
+          details: `${origin}/${org.slug}/${event.slug}`,
+        },
+        eventCalendarPath(org.slug, event.slug),
+      )
+    : null;
+  const programmeFeedUrl =
+    event.status === "PUBLISHED" && release?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && sessions.length > 0
+      ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
+      : null;
   const sections = normalizeSections(page?.sections);
   const registrationFull = event.capacity != null && confirmed >= event.capacity;
   const ended = event.endDateTime <= new Date();
@@ -301,6 +325,8 @@ export default async function EventPage({ params }: Props) {
         team={publicTeamRegistrationConfig(event)}
         funnelEventId={countVisit ? event.id : null}
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
+        calendarLinks={calendarLinks}
+        programmeFeedUrl={programmeFeedUrl}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,

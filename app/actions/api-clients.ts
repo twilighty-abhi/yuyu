@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getMembership, canManageMembers } from "@/lib/permissions";
+import { canManageApiAccess, getMembership } from "@/lib/permissions";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { recordAuditEvent } from "@/lib/audit";
@@ -46,7 +46,7 @@ async function requireOwner(organisationSlug: string): Promise<OwnerAccess> {
   });
   if (!organisation) return { error: "Organisation not found." } as const;
   const membership = await getMembership(session.user.id, organisation.id);
-  if (!canManageMembers(membership)) return { error: "Only the organisation owner can manage API access." } as const;
+  if (!canManageApiAccess(membership)) return { error: "Only the organisation owner can manage API access." } as const;
   if (!(await hasRecentAuthentication())) return { error: "For security, sign in again before changing API access." } as const;
   if (await isActionRateLimited("action", session.user.id)) return { error: "Too many API access changes. Try again shortly." } as const;
   return { userId: session.user.id, organisation } as const;

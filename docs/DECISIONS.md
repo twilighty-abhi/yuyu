@@ -40,10 +40,11 @@ the code differed:
   be open; withdrawing a submitted proposal is allowed until a decision.
 - **Formats in use are archived, not deleted,** and an open call keeps at
   least one; a call with proposals can't go back to a draft.
-- **Account deletion removes proposals sent signed in, matched by account
-  only.** Matching by address would let an account with an unverified copy of
-  someone's address delete their proposals; proposals sent signed out stay
-  until the event goes and can be withdrawn by their link.
+- **Account deletion removes the person's own proposals, as the export
+  defines them:** those sent signed in, and those sent signed out to the
+  account's *verified* address. An unverified address matches nothing, so an
+  account holding an unverified copy of someone's address can't delete their
+  proposals; this keeps deletion, export and "Your proposals" on one proof.
 - **The receipt is essential mail** (`proposal-received`): the person just
   submitted, as rule 6 allows; it is the only email in part 1. Co-speakers'
   addresses are stored but never emailed yet.

@@ -441,7 +441,12 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
   if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking"].includes(kind)) return true;
-  return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const fields = payload as Record<string, unknown>;
+  if (kind === "rsvp-status") return typeof fields.checkInToken === "string";
+  // A receipt for a proposal sent by email carries the raw manage link.
+  if (kind === "proposal-received") return typeof fields.manageToken === "string";
+  return false;
 }
 
 function messageId(id: string) {

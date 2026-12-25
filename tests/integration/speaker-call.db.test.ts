@@ -461,13 +461,27 @@ describe.sequential("call for speakers", () => {
 
     it("sends the private link for an email proposal and the call page for a signed-in one", async () => {
       const { event, formats, callId } = await openCall();
-      const { token } = await guestProposal(callId, event, undefined, { formatId: formats[0]!.id });
+      const { proposal: guest, token } = await guestProposal(callId, event, undefined, { formatId: formats[0]!.id });
       await submitSpeakerProposal(proposalInput(event, {}, { formatId: formats[1]!.id }), { userId: speakerId });
+      const signedIn = await latestProposal(callId);
       await deliverOutboxBatch(50);
       expect(mocks.sendProposalReceivedEmail).toHaveBeenCalledTimes(2);
       expect(mocks.sendProposalReceivedEmail).toHaveBeenCalledWith(expect.objectContaining({ managePath: `/proposal/${token}`, privateLink: true, formatName: "Talk", eventTitle: event.title, organisationId: orgAId }));
       expect(mocks.sendProposalReceivedEmail).toHaveBeenCalledWith(expect.objectContaining({ managePath: `/${orgASlug}/${event.slug}/call-for-speakers`, privateLink: false, to: `cfs-speaker-${suffix}@example.test` }));
       expect(await prisma.outboxMessage.count({ where: { kind: "proposal-received", status: OutboxStatus.PENDING } })).toBe(0);
+      // The receipt carrying the raw manage link is removed once delivered; the signed-in one has no link and is kept.
+      expect(await receiptFor(guest.id)).toBeNull();
+      expect((await receiptFor(signedIn.id))?.status).toBe(OutboxStatus.SENT);
+    });
+
+    it("removes a receipt carrying the manage link when its delivery fails for good", async () => {
+      const { event, formats, callId } = await openCall();
+      const { proposal: guest } = await guestProposal(callId, event, undefined, { formatId: formats[0]!.id });
+      const receipt = await receiptFor(guest.id);
+      await prisma.outboxMessage.update({ where: { id: receipt!.id }, data: { attempts: 7 } });
+      mocks.sendProposalReceivedEmail.mockRejectedValueOnce(new Error("mailbox unavailable"));
+      await deliverOutboxBatch(50);
+      expect(await receiptFor(guest.id)).toBeNull();
     });
 
     it("drops the receipt for a withdrawn proposal or a replaced link", async () => {
@@ -485,7 +499,7 @@ describe.sequential("call for speakers", () => {
   });
 
   describe("personal data", () => {
-    it("exports the person's proposals without the link digest, and account deletion removes those sent signed in", async () => {
+    it("exports the person's proposals without the link digest, and account deletion removes the same ones", async () => {
       const { event, formats, callId } = await openCall();
       const user = await prisma.user.create({ data: { name: "Leaving speaker", email: `leaving-${suffix}@example.test`, emailVerified: new Date() } });
       userIds.push(user.id);
@@ -497,10 +511,21 @@ describe.sequential("call for speakers", () => {
       expect(exported.some((row) => row.speakers.some((speaker) => speaker.name === "Co"))).toBe(true);
 
       const removed = await deleteSpeakerProposalsOfAccount(prisma, { userId: user.id, email: user.email });
-      expect(removed).toBe(1);
-      // The one sent signed out stays: never matched by address.
-      expect(await prisma.speakerProposal.count({ where: { callId, submitterEmail: user.email! } })).toBe(1);
+      expect(removed).toBe(2);
+      // The one sent signed out to the verified address goes too, as the export counts it as theirs.
+      expect(await prisma.speakerProposal.count({ where: { callId, submitterEmail: user.email!.toLowerCase() } })).toBe(0);
       expect(await prisma.proposalSpeaker.count({ where: { proposal: { callId, userId: user.id } } })).toBe(0);
+    });
+
+    it("matches proposals sent signed out by address only once the account's address is verified", async () => {
+      const { event, formats, callId } = await openCall();
+      const user = await prisma.user.create({ data: { name: "Unverified speaker", email: `unverified-${suffix}@example.test`, emailVerified: null } });
+      userIds.push(user.id);
+      await submitSpeakerProposal(proposalInput(event, {}, { formatId: formats[0]!.id }), { userId: user.id });
+      await guestProposal(callId, event, user.email!, { formatId: formats[0]!.id });
+      const removed = await deleteSpeakerProposalsOfAccount(prisma, { userId: user.id, email: user.email });
+      expect(removed).toBe(1);
+      expect(await prisma.speakerProposal.count({ where: { callId, submitterEmail: user.email!.toLowerCase() } })).toBe(1);
     });
   });
 });

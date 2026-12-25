@@ -1257,6 +1257,20 @@ if they really are invalid. A cleared image simply disappears from its page.
   ```
 
   PostgreSQL cannot drop an enum value; the value and tables can stay.
+- **Before deploying.** The new `/proposal/{token}` route takes over the
+  path `/proposal/…`: an organisation whose slug is exactly `proposal` loses
+  its event pages there (they show "This link is no longer valid"); its
+  `/proposal` home page keeps working. New slugs can't be `proposal` any
+  more, but check existing data first. Organisers can't change a slug
+  themselves, so if a row comes back, agree a new slug with the
+  organisation's owner and rename it before deploying (links that used the
+  old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'proposal';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'proposal';
+  ```
 
 ### `20270204100000_custom_roles`
 

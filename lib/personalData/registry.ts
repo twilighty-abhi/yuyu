@@ -563,7 +563,7 @@ export const personalDataRegistry = {
     about: "A talk proposal and the speaker who sent it (docs/SPEAKER_CALL.md).",
     fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash"],
     exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers and answers. Never the manage link digest or reviews." },
-    deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in are deleted (with co-speakers, answers and reviews); ones sent signed out are matched by account only, never by address." },
+    deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in, and ones sent signed out to the account's verified address, are deleted (with co-speakers, answers and reviews), matching the export." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },

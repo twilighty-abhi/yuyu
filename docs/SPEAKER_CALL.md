@@ -120,12 +120,12 @@ Registered in `lib/personalData/registry.ts` (see
 - The personal export has a `speakerProposals` section: proposals sent
   signed in or to the verified address, with co-speakers and answers. Never
   the link digest or reviews.
-- Account deletion deletes proposals sent signed in (with their
-  co-speakers, answers and reviews). Proposals sent signed out are matched
-  by account only, never by address, because the account's address may be
-  unverified; their manage link can withdraw them, and they go with the
-  event. A programme speaker or session an organiser later creates from a
-  proposal is organiser content and stays.
+- Account deletion deletes the same proposals the export includes: those
+  sent signed in and those sent signed out to the account's verified
+  address (with their co-speakers, answers and reviews). While the address
+  is unverified only proposals sent signed in are matched. A programme
+  speaker or session an organiser later creates from a proposal is
+  organiser content and stays.
 - Reviews are deleted with the reviewer's account.
 - Everything else lives as long as the event (organisation retention
   policies add their scope later).

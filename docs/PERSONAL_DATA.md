@@ -153,7 +153,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
-| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in; by account only, never by address) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |

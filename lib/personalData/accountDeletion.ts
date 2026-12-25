@@ -59,14 +59,18 @@ export const deleteOutboxMessagesToEmail: DeleteForUserHandler = async (client, 
 };
 
 /**
- * Call-for-speakers proposals sent while signed in to the account
- * (docs/SPEAKER_CALL.md): the person's own writing, deleted with its
- * co-speakers, answers and reviews. A programme speaker or session an
- * organiser created from a proposal is organiser content and stays.
- * Proposals sent signed out are matched by user id only, never by the
- * account's address, which may be unverified: those stay until the event is
- * deleted, and their manage link can withdraw them.
+ * Call-for-speakers proposals that are the person's own (docs/SPEAKER_CALL.md):
+ * those sent while signed in to the account, and those sent signed out to the
+ * account's address once it is verified, the same proof the export and the
+ * "Your proposals" list use. They are deleted with their co-speakers, answers
+ * and reviews. A programme speaker or session an organiser created from a
+ * proposal is organiser content and stays. While the address is unverified
+ * only the account's own proposals are matched.
  */
 export const deleteSpeakerProposalsOfAccount: DeleteForUserHandler = async (client, { userId }) => {
-  return (await client.speakerProposal.deleteMany({ where: { userId } })).count;
+  const user = await client.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
+  // Proposal emails are stored lower-cased (lib/speakerCall.ts).
+  const verified = user?.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  const where: Prisma.SpeakerProposalWhereInput = verified ? { OR: [{ userId }, { submitterEmail: verified }] } : { userId };
+  return (await client.speakerProposal.deleteMany({ where })).count;
 };

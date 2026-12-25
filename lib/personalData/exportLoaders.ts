@@ -159,7 +159,6 @@ export async function loadEmailPreferences(client: PersonalDataClient, { user }:
   });
 }
 
-/** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 /**
  * Call-for-speakers proposals (docs/SPEAKER_CALL.md) sent while signed in,
  * or to the account's verified email (an unverified address may be someone
@@ -191,6 +190,7 @@ export async function loadSpeakerProposals(client: PersonalDataClient, { userId,
   });
 }
 
+/** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
   signInProviders: true,

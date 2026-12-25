@@ -275,7 +275,11 @@ export async function restoreSpeakerCallFormat(actorUserId: string | null, input
   if (!parsed.success) return { ok: false, error: "Invalid request." };
   const ctx = await speakerCallOrganiser(actorUserId, parsed.data);
   if (!ctx) return { ok: false, error: NO_PERMISSION };
-  const updated = await prisma.speakerCallFormat.updateMany({ where: { id: parsed.data.formatId, call: { eventId: ctx.event.id } }, data: { archivedAt: null } });
+  // Under the call's row lock, like submissions and edits, so a proposal never sees a format change mid-write.
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockCall(tx, ctx.event.id);
+    return tx.speakerCallFormat.updateMany({ where: { id: parsed.data.formatId, call: { eventId: ctx.event.id } }, data: { archivedAt: null } });
+  });
   if (updated.count !== 1) return { ok: false, error: "Format not found." };
   await audit(ctx, SPEAKER_CALL_AUDIT.formatSaved, "SpeakerCallFormat", parsed.data.formatId, { restored: true });
   return { ok: true };
@@ -384,7 +388,12 @@ export async function deleteSpeakerCallField(actorUserId: string | null, input: 
   if (!parsed.success) return { ok: false, error: "Invalid request." };
   const ctx = await speakerCallOrganiser(actorUserId, parsed.data);
   if (!ctx) return { ok: false, error: NO_PERMISSION };
-  const deleted = await prisma.speakerCallField.deleteMany({ where: { id: parsed.data.fieldId, call: { eventId: ctx.event.id } } });
+  // Under the call's row lock: a submission or edit holding it has already read
+  // the questions, and its answers must not lose their question mid-write.
+  const deleted = await prisma.$transaction(async (tx) => {
+    await lockCall(tx, ctx.event.id);
+    return tx.speakerCallField.deleteMany({ where: { id: parsed.data.fieldId, call: { eventId: ctx.event.id } } });
+  });
   if (deleted.count !== 1) return { ok: false, error: "Question not found." };
   await audit(ctx, SPEAKER_CALL_AUDIT.fieldDeleted, "SpeakerCallField", parsed.data.fieldId);
   return { ok: true };

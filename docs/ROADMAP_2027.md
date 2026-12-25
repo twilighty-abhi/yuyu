@@ -591,6 +591,12 @@ Needs 1.1.
 
 ### 7.1 Machine API writes and wider reads · L
 
+**Built (first part):** the reads without personal data, `series:read`,
+`programme:read`, `teams:read` and `feedback:read`, the event's
+`registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
+machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
+Everything below that is not listed here is still planned.
+
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in
 every status (`registrations:read`), contact details (`participants:contact:read`),

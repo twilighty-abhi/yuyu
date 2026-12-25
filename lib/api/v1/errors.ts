@@ -1,12 +1,7 @@
 import { NextResponse } from "next/server";
+import type { API_ERROR_CODES } from "@/lib/api/v1/schemas";
 
-export type ApiErrorCode =
-  | "INVALID_REQUEST"
-  | "INVALID_CREDENTIAL"
-  | "INSUFFICIENT_SCOPE"
-  | "RESOURCE_NOT_FOUND"
-  | "RATE_LIMITED"
-  | "INTERNAL_ERROR";
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 
 const messages: Record<ApiErrorCode, string> = {
   INVALID_REQUEST: "The request is invalid.",

@@ -1,0 +1,45 @@
+{
+  "data": [
+    {
+      "id": "evt_example_launch",
+      "title": "Community launch evening",
+      "slug": "community-launch",
+      "description": "An introduction to the new community space.",
+      "tags": ["community", "launch"],
+      "coverImageUrl": null,
+      "startDateTime": "2030-01-01T10:00:00.000Z",
+      "endDateTime": "2030-01-01T11:00:00.000Z",
+      "timezone": "UTC",
+      "location": "Online",
+      "mapLinkUrl": null,
+      "isOnline": true,
+      "capacity": 100,
+      "status": "PUBLISHED",
+      "privacyType": "PUBLIC",
+      "registrationMode": "INDIVIDUAL",
+      "eventGroup": null,
+      "createdAt": "2029-12-01T09:00:00.000Z"
+    },
+    {
+      "id": "evt_example_workshop",
+      "title": "Weekend workshop: soldering basics",
+      "slug": "soldering-basics",
+      "description": "",
+      "tags": [],
+      "coverImageUrl": "/api/assets/example-cover",
+      "startDateTime": "2030-02-01T09:00:00.000Z",
+      "endDateTime": "2030-02-01T12:00:00.000Z",
+      "timezone": "Europe/London",
+      "location": "Example Hall, Room 2",
+      "mapLinkUrl": "https://maps.example.org/example-hall",
+      "isOnline": false,
+      "capacity": null,
+      "status": "DRAFT",
+      "privacyType": "APPROVAL_REQUIRED",
+      "registrationMode": "INDIVIDUAL",
+      "eventGroup": { "id": "grp_example_weekend", "role": "ACTIVITY" },
+      "createdAt": "2029-11-20T09:00:00.000Z"
+    }
+  ],
+  "pagination": { "nextCursor": "opaque-cursor" }
+}

@@ -329,6 +329,36 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
+  // Bulk badge print runs (20270203120000_badge_print_runs).
+  const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
+  const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];
+  const badgePrintKeys = [
+    ["BadgePrint_eventId_fkey", "c"],
+    ["BadgePrint_printedByUserId_fkey", "n"],
+    ["BadgePrintItem_badgePrintId_fkey", "c"],
+    ["BadgePrintItem_rsvpId_fkey", "c"],
+  ];
+  const badgePrintIndexNames = ["BadgePrint_eventId_createdAt_idx", "BadgePrintItem_rsvpId_idx", "BadgePrintItem_badgePrintId_rsvpId_key"];
+  const [badgePrintTables, badgePrintConstraints, badgePrintIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('BadgePrint', 'BadgePrintItem')`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('BadgePrint_badge_count_range', 'BadgePrint_known_layout', 'BadgePrint_known_sort', 'BadgePrintItem_position_range',
+        'BadgePrint_eventId_fkey', 'BadgePrint_printedByUserId_fkey', 'BadgePrintItem_badgePrintId_fkey', 'BadgePrintItem_rsvpId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('BadgePrint_eventId_createdAt_idx', 'BadgePrintItem_rsvpId_idx', 'BadgePrintItem_badgePrintId_rsvpId_key')`,
+  ]);
+  const badgePrintTableSet = new Set(badgePrintTables.map((row) => row.table_name));
+  const badgePrintConstraintNames = new Set(badgePrintConstraints.map((row) => row.conname));
+  const badgePrintIndexSet = new Set(badgePrintIndexes.map((row) => row.indexname));
+  missing.push(
+    ...badgePrintTableNames.filter((name) => !badgePrintTableSet.has(name)),
+    ...badgePrintCheckNames.filter((name) => !badgePrintConstraintNames.has(name)),
+    ...badgePrintKeys
+      .filter(([name, action]) => !badgePrintConstraints.some((row) => row.conname === name && row.confdeltype === action))
+      .map(([name, action]) => `${name}:ON DELETE ${action === "c" ? "CASCADE" : "SET NULL"}`),
+    ...badgePrintIndexNames.filter((name) => !badgePrintIndexSet.has(name)),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

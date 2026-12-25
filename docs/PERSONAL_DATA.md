@@ -152,6 +152,8 @@ crew flag), so event counts, analytics and history stay correct.
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `BadgePrint` | excluded | set null (printer) | – | event lifetime |
+| `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

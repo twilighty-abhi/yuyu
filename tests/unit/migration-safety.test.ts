@@ -269,4 +269,27 @@ describe("production migration safety contracts", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
   });
+
+  it("adds bulk badge print runs as two new tables that cascade with their event and registrations", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270203120000_badge_print_runs/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/ALTER TABLE "(?!BadgePrint"|BadgePrintItem")/);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('CREATE TABLE "BadgePrint"');
+    expect(sql).toContain('CREATE TABLE "BadgePrintItem"');
+    expect(sql).toContain('"BadgePrint_badge_count_range" CHECK ("badgeCount" BETWEEN 1 AND 5000)');
+    expect(sql).toContain(`"BadgePrint_known_layout" CHECK ("layout" IN ('single', 'a4', 'letter'))`);
+    expect(sql).toContain(`"BadgePrint_known_sort" CHECK ("sort" IN ('firstName', 'lastName', 'team', 'registration'))`);
+    expect(sql).toContain('"BadgePrintItem_position_range" CHECK ("position" BETWEEN 0 AND 4999)');
+    expect(sql).toContain('CREATE UNIQUE INDEX "BadgePrintItem_badgePrintId_rsvpId_key" ON "BadgePrintItem"("badgePrintId", "rsvpId")');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("printedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+    expect(sql).toContain('FOREIGN KEY ("badgePrintId") REFERENCES "BadgePrint"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("rsvpId") REFERENCES "RSVP"("id") ON DELETE CASCADE');
+    // No ticket token is ever stored with a print run.
+    expect(sql.replace(/^--.*$/gm, "")).not.toMatch(/token/i);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["BadgePrint", "BadgePrintItem", "BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range", "BadgePrintItem_badgePrintId_rsvpId_key"]) expect(script).toContain(`"${name}"`);
+  });
 });

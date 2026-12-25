@@ -32,6 +32,10 @@ import {
 import { TicketSeekerPanel, TicketTeamCard } from "@/components/team/TicketTeamSection";
 import { TicketSubmissionCard, type TicketSubmissionMode } from "@/components/submission/TicketSubmissionCard";
 import { TicketJoinTeamForm } from "@/components/team/JoinTeamWithRegistration";
+import { TicketShareKit } from "@/components/share-kit/TicketShareKit";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { shareDateLine } from "@/lib/shareKitData";
+import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -122,9 +126,10 @@ export default async function TicketPage({ params }: Props) {
           registrationMode: true,
           soloPolicy: true,
           status: true,
+          privacyType: true,
           submissionsEnabled: true,
           feedbackForm: { select: { isOpen: true } },
-          page: { select: { accentColor: true, isPublished: true } },
+          page: { select: { accentColor: true, isPublished: true, shareKitsEnabled: true } },
           organisation: { select: { slug: true, name: true } },
         },
       },
@@ -309,6 +314,26 @@ export default async function TicketPage({ params }: Props) {
     ? `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(eventSlug)}/feedback?t=${encodeURIComponent(rsvp.checkInToken)}`
     : null;
 
+  // "Share that you're going" (docs/FEATURES.md, "Share kits"): confirmed
+  // guests of a public, published event whose organiser left kits on. The
+  // image and link never carry the ticket token's QR code or the guest's
+  // identity; the image route finds the registration by token and is private.
+  let shareKit: ReactNode = null;
+  if (confirmed && rsvp.event && eventSlug && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.event.page.shareKitsEnabled && rsvp.event.privacyType !== "INVITE_ONLY") {
+    const link = attendeeShareLink(await getRequestOrigin(), orgSlug, eventSlug);
+    const dateLine = shareDateLine(rsvp.event.startDateTime, rsvp.event.endDateTime, rsvp.event.timezone);
+    shareKit = (
+      <TicketShareKit
+        imagePath={`/api/ticket/${encodeURIComponent(rsvp.checkInToken)}/share-card`}
+        eventTitle={title}
+        postText={sharePostText({ kind: "attendee", eventTitle: title, dateLine, link })}
+        link={link}
+        // Only a name the guest gave; never one made from their email address.
+        guestName={rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null}
+      />
+    );
+  }
+
   const ticketMain = (
     <>
       <header className="bg-accent px-6 py-5 text-on-accent">
@@ -408,6 +433,8 @@ export default async function TicketPage({ params }: Props) {
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>
         ) : null}
+
+        {shareKit}
 
         {teamSection}
 

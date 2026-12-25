@@ -199,6 +199,13 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
 
+  // Google Sheets sync (docs/INTEGRATIONS.md#google-sheets): organisations with a Google account connected; recent = new Google Sheets syncs.
+  const [sheetsOrgs, sheetsRecent] = await Promise.all([
+    prisma.integrationConnection.groupBy({ by: ["organisationId"], where: { provider: "GOOGLE_SHEETS" } }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: { ...recentItem, connection: { provider: "GOOGLE_SHEETS" } } }),
+  ]);
+  organisationRows.push({ key: "googleSheets", label: "Google Sheets sync", group: "Organisation", organisations: sheetsOrgs, recent: sheetsRecent });
+
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
     activeOrganisations: new Set([...activeEventOrgs, ...activeSeriesOrgs].map((row) => row.organisationId)).size,

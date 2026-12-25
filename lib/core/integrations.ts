@@ -46,7 +46,8 @@ const connectionSchema = z.object({ organisationSlug, connectionId: id }).strict
 
 type Access = { ok: false; error: string } | { ok: true; userId: string; organisation: { id: string; slug: string } };
 
-async function requireIntegrationAdmin(userId: string | null, slug: string): Promise<Access> {
+/** `integrations.manage` in the organisation, plus the shared rate limit; also used by the provider connect routes. */
+export async function requireIntegrationAdmin(userId: string | null, slug: string): Promise<Access> {
   if (!userId) return { ok: false, error: "You must be signed in." };
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   const membership = organisation

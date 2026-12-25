@@ -328,4 +328,17 @@ describe("production migration safety contracts", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["Event_calendar_sequence", "PersonalCalendarFeed", "PersonalCalendarFeed_token_hash_shape", "PersonalCalendarFeed_tokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
+  it("adds the personal agenda as one new table with cascading keys, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270205160000_personal_agenda/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO|ALTER TYPE|CREATE TYPE)\b/m);
+    expect(sql).not.toMatch(/ALTER TABLE "(RSVP|EventSession)"/);
+    expect(sql).toContain('CREATE TABLE "AgendaItem"');
+    expect(sql).toContain('CONSTRAINT "AgendaItem_pkey" PRIMARY KEY ("rsvpId","sessionId")');
+    expect(sql).toContain('CREATE INDEX "AgendaItem_sessionId_idx" ON "AgendaItem"("sessionId");');
+    expect(sql).toContain('FOREIGN KEY ("rsvpId") REFERENCES "RSVP"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("sessionId") REFERENCES "EventSession"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["AgendaItem", "AgendaItem_pkey", "AgendaItem_sessionId_idx"]) expect(script).toContain(`'${name}'`);
+  });
 });

@@ -1104,6 +1104,30 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270205160000_personal_agenda`
+
+- **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
+  the `AgendaItem` table (one row per starred session: registration id,
+  session id, creation time; primary key `(rsvpId, sessionId)`, an index on
+  `sessionId`, and foreign keys `ON DELETE CASCADE` to `RSVP` and
+  `EventSession`). No enum values, no backfill, no change to an existing
+  column, row or outbox kind.
+- **Locks.** `CREATE TABLE` and its index touch no existing table. Each
+  foreign key takes SHARE ROW EXCLUSIVE on `RSVP` and on `EventSession` while
+  it validates the new, empty table, held until the file commits: reads
+  continue, registrations, check-ins and programme edits wait a sub-second
+  moment. Run it outside doors-open hours, like every migration that touches
+  `RSVP`.
+- **Mixed releases.** The previous release never reads the table; while both
+  run, stars made on the new release are simply not shown by the old one, and
+  deleting a registration or a session on either release still cascades. An
+  image-only rollback is safe.
+- **Rollback.** To remove it: `DROP TABLE "AgendaItem";` (every guest's
+  starred sessions are lost; subscribed calendars drop the session entries at
+  their next refresh).
+- **Check.** `npm run db:verify` reports the table, its primary key, the
+  session index and both cascading foreign keys.
+
 ### `20270204120000_calendar_feeds`
 
 - **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):

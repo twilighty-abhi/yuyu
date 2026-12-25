@@ -1121,6 +1121,8 @@ model EventSession {
   track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
   speakers  EventSessionSpeaker[]
   resources EventResource[]
+  /// Registrations that starred this session (personal agenda).
+  agendaItems AgendaItem[]
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1159,6 +1161,22 @@ model EventSessionSpeaker {
 
   @@id([eventSessionId, speakerId])
   @@index([speakerId, sortOrder])
+}
+
+/// A session a registration starred: the guest's personal agenda
+/// (docs/FEATURES.md, "Personal agenda"). Only published sessions of the
+/// registration's own event are starred (checked in lib/core/agenda.ts).
+/// Organisers see counts per session only, never who starred what.
+model AgendaItem {
+  rsvpId    String
+  sessionId String
+  createdAt DateTime @default(now())
+
+  rsvp    RSVP         @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  session EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([rsvpId, sessionId])
+  @@index([sessionId])
 }
 
 /// A member of the event's organising crew (docs/CREW.md). Each member owns
@@ -1359,6 +1377,7 @@ model RSVP {
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
   badgePrintItems    BadgePrintItem[]
+  agendaItems        AgendaItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)

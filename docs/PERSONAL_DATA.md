@@ -171,6 +171,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventSponsorDeliverableSubmission` | excluded (sponsor material) | set null (reviewer) | – | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
 | `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | policy guests: anonymised |
+| `RSVP` (sponsor staff pass) | as above: a guest registration without an account | as above | name, email and the `sponsor:<sponsorId>:<email>` key (becomes `removed:<id>`); `sponsorId` stays | policy guests: anonymised |
 | `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |
 | `TeamSeekerProfile` | excluded (not yet) | anonymise | deleted | policy: with registration |
 | `TeamJoinRequest` | excluded (not yet) | anonymise | deleted | policy: with registration |

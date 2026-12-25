@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   emailPreferences: vi.fn(),
   speakerProposals: vi.fn(),
   emailSuppressions: vi.fn(),
+  follows: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -30,6 +31,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   emailPreference: { findMany: mocks.emailPreferences },
   speakerProposal: { findMany: mocks.speakerProposals },
   emailSuppression: { findMany: mocks.emailSuppressions },
+  organisationFollower: { findMany: mocks.follows },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";
@@ -271,6 +273,7 @@ describe("account data export route", () => {
     mocks.collaborators.mockResolvedValue([]);
     mocks.passBookings.mockResolvedValue([]);
     mocks.emailPreferences.mockResolvedValue([]);
+    mocks.follows.mockResolvedValue([]);
     mocks.speakerProposals.mockResolvedValue([]);
     mocks.emailSuppressions.mockResolvedValue([]);
   });
@@ -301,6 +304,8 @@ describe("account data export route", () => {
     mocks.user.mockResolvedValue({ name: "Ada", email: "Ada@Example.test", emailVerified: new Date("2030-01-01T00:00:00Z"), createdAt: new Date("2030-01-01T00:00:00Z"), mfaEnabledAt: null });
     expect((await GET()).status).toBe(200);
     expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { contactEmail: "ada@example.test" }] });
+    // Follows made with the verified address before signing in are the person's too (docs/FOLLOWERS.md).
+    expect(mocks.follows.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { email: "ada@example.test" }] });
     // Call-for-speakers proposals sent to the verified address are the person's too.
     expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ OR: [{ userId: "user_1" }, { submitterEmail: "ada@example.test" }] });
   });
@@ -350,6 +355,9 @@ describe("account data export route", () => {
     expect(mocks.responses.mock.calls[0][0].where).toEqual({ rsvp: { is: { userId: "user_1" } } });
     expect(mocks.collaborators.mock.calls[0][0].where).toEqual({ userId: "user_1" });
     expect(mocks.passBookings.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    // An unverified address may be someone else's: only follows tied to the account, never the token digest.
+    expect(mocks.follows.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    for (const key of ["confirmTokenHash", "emailKey"]) expect(JSON.stringify(mocks.follows.mock.calls[0][0].select)).not.toContain(key);
     // Pass secrets are never selected.
     const bookingSelect = JSON.stringify(mocks.passBookings.mock.calls[0][0].select);
     for (const key of ["manageTokenHash", "scanCode", "viewToken"]) expect(bookingSelect).not.toContain(key);

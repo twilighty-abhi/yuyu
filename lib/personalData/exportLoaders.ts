@@ -2,7 +2,7 @@ import "server-only";
 
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import type { ExportContext, PersonalDataClient } from "@/lib/personalData/types";
-import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
+import { emailKey, emailKeysConfigured, normaliseEmailAddress } from "@/lib/email/emailKey";
 
 /**
  * Personal export loaders, one per export section, registered on the model
@@ -207,6 +207,21 @@ export async function loadEmailSuppressions(client: PersonalDataClient, { user }
   });
 }
 
+/**
+ * Organisations the account follows (docs/FOLLOWERS.md): rows tied to the
+ * account, and rows made with its verified address (an unverified address
+ * may be someone else's, so it matches only rows tied to the account).
+ */
+export async function loadOrganisationFollows(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["organisationFollows"]>> {
+  const verified = user.emailVerified && user.email ? normaliseEmailAddress(user.email) : null;
+  return client.organisationFollower.findMany({
+    where: verified ? { OR: [{ userId }, { email: verified }] } : { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { email: true, source: true, createdAt: true, confirmedAt: true, organisation: { select: { name: true } } },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -219,4 +234,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   emailPreferences: true,
   speakerProposals: true,
   emailSuppressions: true,
+  organisationFollows: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

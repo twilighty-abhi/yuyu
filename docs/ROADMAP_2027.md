@@ -286,6 +286,10 @@ batches, including event groups and series dates.
 
 ### 3.3 Follow an organisation · M
 
+**Built** on `feat/org-followers`: see [Followers](FOLLOWERS.md),
+[Features](FEATURES.md#following-organisations) and
+[Decisions](DECISIONS.md) (2026-12-25). The plan below is kept for reference.
+
 **Data.** `OrganisationFollower`: `organisationId`, `userId` (nullable),
 normalised `email`, `confirmedAt`, `source` (org page, event page,
 confirmation), `createdAt`; unique on `(organisationId, email)`.

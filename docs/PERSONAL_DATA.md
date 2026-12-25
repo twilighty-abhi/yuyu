@@ -169,6 +169,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EmailSendRecord` | excluded (30-day delivery record for the bounce mailbox) | none (keyed by email HMAC) | – | expires 30 days after sending |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
 | `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
 | `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
 | `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | policy: anonymised (rows marked; the next sync overwrites the outside copy) |

@@ -312,6 +312,7 @@ model User {
   integrationSyncsCreated      IntegrationSync[]           @relation("IntegrationSyncCreatedBy")
   speakerProposals             SpeakerProposal[]
   proposalReviews              ProposalReview[]
+  organisationsFollowed        OrganisationFollower[]
   sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
@@ -439,6 +440,7 @@ model Organisation {
   walletPasses      WalletPass[]
   emailSuppressions EmailSuppression[]
   emailDeliveryDays EmailDeliveryDay[]
+  followers         OrganisationFollower[]
   retentionStates   RetentionState[]
   customRoles       OrganisationRole[]
   grantPresets      CollaboratorPreset[]
@@ -688,6 +690,12 @@ model Event {
   allowChildren                       Boolean            @default(false)
   /// Most children one parent may register in one go. CHECK keeps it in 1..10.
   maxChildrenPerRegistration          Int                @default(3)
+  /// When the organisation's followers were emailed about this event
+  /// (docs/FOLLOWERS.md). At most once per event: set in the transaction
+  /// that queues the emails, under the Event row lock; null until then.
+  followersNotifiedAt                 DateTime?
+  /// How many follower emails that send queued.
+  followersNotifiedCount              Int?
   /// A shorter retention period for this event only (docs/RETENTION.md), in
   /// months after it ends; never longer than the organisation's. Null
   /// follows the organisation. CHECK keeps it in the offered periods.
@@ -3366,4 +3374,49 @@ model EventDoorRegistration {
   updatedAt          DateTime @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+/// Someone who asked to hear about an organisation's future events (roadmap
+/// item 3.3, docs/FOLLOWERS.md). A signed-in person with a verified address
+/// follows at once; anyone else confirms by email first (double opt-in), so
+/// nobody can make someone else follow. Organisers see counts only, never
+/// these rows.
+model OrganisationFollower {
+  id               String    @id @default(cuid())
+  organisationId   String
+  /// The account that followed, when signed in. Account deletion removes the row.
+  userId           String?
+  /// The address announcements go to: trimmed, NFC and lower case
+  /// (normaliseEmailAddress in lib/email/emailKey.ts).
+  email            String
+  /// HMAC of `email` (lib/email/emailKey.ts), so an unsubscribe from the
+  /// organisation's announcements, which knows only the key, ends the follow.
+  /// Null when the instance has no MFA_ENCRYPTION_KEY.
+  emailKey         String?
+  /// Null while the confirmation email is unanswered; only confirmed rows
+  /// receive announcements or count as followers.
+  confirmedAt      DateTime?
+  /// Where the follow started: organisation_page, event_page, registration
+  /// or mobile_app (a CHECK keeps it to these).
+  source           String
+  /// SHA-256 (hex) of the confirmation link's token; the token itself is
+  /// only in the email. Cleared on confirmation.
+  confirmTokenHash String?   @unique
+  /// When the confirmation link stops working; an unconfirmed row is
+  /// deleted by the hourly clean-up after this (lib/retention.ts).
+  confirmExpiresAt DateTime?
+  /// When the latest confirmation email was queued, so repeated requests
+  /// for one address don't send a new one every time.
+  confirmSentAt    DateTime?
+  createdAt        DateTime  @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, email])
+  @@index([organisationId, confirmedAt])
+  @@index([organisationId, emailKey])
+  @@index([userId])
+  @@index([email])
+  @@index([confirmExpiresAt])
 }

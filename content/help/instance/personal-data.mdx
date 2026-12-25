@@ -1,0 +1,54 @@
+Yuyu keeps a record of every kind of data it stores about people, and of what happens to each kind. This page explains that record, so you can answer questions such as "what do you hold about me?" or "when does that go away?".
+
+<Callout kind="permission">
+
+The instance super-admin only, with a current super-admin check. See [The super-admin area](/help/instance/super-admin-access).
+
+</Callout>
+
+## What counts as personal data
+
+Yuyu treats anything that names a person, reaches them, or records what they did as personal data. That includes:
+
+- **Accounts:** name, email, profile photo, sign-in methods, sessions and the Yuyu app's sign-ins.
+- **Registrations:** a guest's name and email, their ticket, answers to registration questions, check-ins, attendance replies, team details and hackathon projects.
+- **Event-group bookings:** the contact's name and email, the people they registered, children's ages, guardian details and consent, and answers.
+- **Organiser activity:** who checked a guest in, who sent an email, who changed a setting, and the audit log.
+- **People on event pages:** speaker profiles and crew cards that organisers publish.
+- **Email on its way out:** queued and recently sent messages, which hold addresses and private links.
+
+Event and organisation settings, page content written about an event, machine API clients and the daily visit and form counts hold no personal data.
+
+## What people can download
+
+Anyone signed in can download their own data from **Account settings** → **Registrations** → **Download my data**. See [Your data and memberships](/help/account/your-data) for what the file contains. Passwords, security codes, and ticket and other private links are never included.
+
+## What goes away on its own
+
+Yuyu deletes some records without anyone asking:
+
+| Record | When it goes |
+| --- | --- |
+| Expired sign-in sessions, password reset and email verification links | Within an hour of expiring |
+| Signed-out or expired Yuyu app sign-ins | Once they can't be refreshed, or 30 days after being signed out |
+| Unused invite links and co-organiser invitations | Within an hour of expiring |
+| Undo snapshots of removed registrations | A few minutes after they're made |
+| Sent and failed emails | After the outbox retention period (30 days unless `OUTBOX_RETENTION_DAYS` is set) |
+| Webhook delivery logs | After 30 days |
+| Uploaded images nothing uses any more | Within a day |
+
+Everything else stays for as long as the event, organisation or account it belongs to. Deleting an event deletes its registrations, answers and check-ins with it.
+
+## What organisers can remove
+
+After an event group and all its events have ended, its owners and admins can remove guardian details, minors' ages, consent records and answers to the group's questions. Names, bookings and check-ins stay, so attendance counts don't change. See [Remove personal details after the group ends](/help/events/event-groups#remove-personal-details-after-the-group-ends) for the steps.
+
+## Deleting an account
+
+People can't yet delete their own account in the app. Yuyu already knows what deleting one has to do: past registrations would be anonymised (the name becomes "Deleted person" and the email an address that can never receive mail), so event counts stay correct, while sessions, memberships and drafts are removed. Until self-service deletion arrives, handle requests as your own privacy policy describes.
+
+<Callout kind="note">
+
+The full table-by-table record lives in the source code, in `docs/PERSONAL_DATA.md`. Yuyu's tests fail if a new kind of stored data isn't added to it, so it stays complete as Yuyu grows.
+
+</Callout>

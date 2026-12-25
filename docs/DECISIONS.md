@@ -50,6 +50,85 @@ Revisit if organisers ask to opt a listed event out of rich results (that
 would be a per-event switch, not a change to these rules), or if Yuyu ever
 gains hybrid events, public cancelled pages or a currency.
 
+## 2026-12-25: Personal data registry: every model classified, handlers take the client, deletion primitives ship unwired
+
+Roadmap item 2.1 ([Personal data registry](PERSONAL_DATA.md)). `lib/personalData/registry.ts`
+is typed over `Prisma.ModelName`, so a missing model fails TypeScript, and a
+unit test reads the DMMF so a model added to the schema fails until it is
+classified. The test also checks the claims it can: listed columns exist,
+models that reference an account, registration, booking or pass are personal,
+and every "cascade" or "set null" answer matches the real foreign key, so the
+registry cannot silently drift from the schema. Handlers take the database
+client as an argument and never import it: the registry is readable without a
+database, and every handler runs in its caller's transaction. Handlers never
+audit or check access; callers keep those.
+
+The personal export and the event-group personal-data removal now load and
+remove through the registry. Their behaviour is deliberately unchanged:
+export format version 1 with the same sections, selects and caps; the group
+removal still clears only guardian details, consent and answers, under the
+same locks, with the same audit counts. Personal data the export leaves out
+today (crew card details, "Looking for a team" listings, team requests) is
+marked "not in the export yet" rather than silently missing; adding it is a
+follow-up.
+
+The anonymise handlers and `deleteForUser` ship now, tested on PostgreSQL,
+but nothing calls them from a route or action: self-service account deletion
+(2.2) and retention policies (2.3) will, with their own access checks,
+grace period and audit. They rely on the recommended option the owner
+accepted for open question 3 (**recommended option accepted by the owner**,
+2026-12-25): past registrations are anonymised on account deletion, not
+deleted, so counts and analytics stay correct. Anonymised names read
+"Deleted person"; emails become `removed+<row id>@anonymised.invalid` (a
+reserved domain that never receives mail, unique per row); an email- or
+account-based dedupe key becomes `removed:<id>`, while pass and child keys
+(ids only, required by CHECKs) stay; a parent's child registrations are
+anonymised with it; feedback is detached, its email and phone answers are
+deleted and its certificate stops working. Placeholder addresses are never
+mailed: broadcast recipient lists skip them and outbox delivery drops any
+message queued to one before it uses the send allowance.
+The registry records today's behaviour for judge scores (deleted with the
+account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
+schema change in that item. Revisit the classification whenever a table's
+contents change, not only when one is added.
+
+## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
+
+Roadmap item 5.2, step 1, as planned (recommended option accepted by the
+owner): one `EventBadgeDesign` per event holds the badge designer's settings,
+validated by Zod, and a design kept in a browser is offered for saving so
+every desk prints one design. The implementation choices this relies on:
+
+- **Who saves.** Anyone who can run the check-in desk (owners, admins and the
+  `CHECK_IN` grant), because they are the people who already designed badges
+  in their own browser; requiring admin would leave desks staffed by
+  volunteers unable to fix a badge on the day. The PIN door station has no
+  account, so it reads the shared design and never saves it. The check is
+  `canAccessEvent` with `CHECK_IN` (owners and admins, or the event grant);
+  event grants sit outside the organisation permission catalogue (roadmap
+  1.1), so no new catalogue entry or `EventPermission` value is added here.
+- **Explicit save, not autosave to the server.** The designer still saves to
+  the browser as you go (it works offline and on every keystroke and drag);
+  **Save for all desks** is a deliberate step, so half-finished edits never
+  reach desks that are printing.
+- **One design for everyone, newest wins.** A save names the shared version it
+  was made on; a save on top of a newer version is refused and the person
+  chooses **Use theirs** or **Save mine instead**. A desk that sees a newer
+  shared version switches to it even over its own unsaved changes, and says
+  so, because the goal is that desks never print different badges.
+- **No personal data.** The design holds layout and organiser text only; the
+  last saver is a nullable reference cleared when their account is deleted
+  (`ON DELETE SET NULL`), with the history in the audit log. Until the
+  personal data registry (roadmap 2.1) exists this is recorded here and in the
+  pull request: nothing for the personal export, nothing for retention.
+- **Not copied when an event is cloned**, because printed answers refer to the
+  source event's registration form, which cloning does not copy either.
+
+Revisit if organisers ask for several named designs per event (for example
+one for speakers and one for attendees); that needs a design id on the print
+run, which the bulk printing step (5.2, step 2) can add without changing this
+table's meaning.
+
 ## 2026-12-25: Organisation permissions are a catalogue; self-escalating permissions are never grantable
 
 Roadmap item 1.1 (scope accepted by the owner with the roadmap; it relies on

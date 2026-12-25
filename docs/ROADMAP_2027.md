@@ -179,16 +179,12 @@ complaints, `expiresAt` for soft bounces, `source`, `createdAt`.
 
 ### 2.1 Personal data registry · M
 
-**Scope.** `lib/personalData/registry.ts` lists every Prisma model as
-`personal` or `not personal`. Each personal model declares handlers:
-`exportForUser`, `deleteForUser`, `anonymise` (keep the row for counts, drop the
-person), and `retention` (what the organisation's policy removes). A unit test
-reads the Prisma DMMF and fails when a model is not classified, so every later
-phase must answer the question. The personal export (`lib/accountDataExport.ts`)
-and the event-group personal-data removal (`lib/core/groupPersonalData.ts`) move
-onto the registry.
-
-**Branch** `feat/personal-data-registry`.
+**Shipped** (`feat/personal-data-registry`): see
+[Personal data registry](PERSONAL_DATA.md) and [Features](FEATURES.md).
+Every later item adds its models to `lib/personalData/registry.ts`; 2.2 and
+2.3 call `anonymiseRegistrations`, `anonymiseBookings` and `deleteForUser`
+from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
+`eventGroup`.
 
 ### 2.2 Self-service account deletion · L
 
@@ -453,9 +449,8 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 ### 5.2 Bulk badge pre-printing · L
 
-1. **Badge designs on the server.** `EventBadgeDesign` (one per event, the
-   existing design-file JSON validated by Zod). A design kept in a browser is
-   offered for saving on first open, so every desk shares one design.
+1. **Badge designs on the server.** Built (`feat/badge-designs-server`): see
+   "Shared badge designs" in [Features](FEATURES.md).
 2. **Print badges** page (owners, admins, `CHECK_IN`): filter (status, crew,
    checked in or not, team, list, "new since the last print run"), sort (first
    name, last name, team, registration number), sheet layouts (one per page,

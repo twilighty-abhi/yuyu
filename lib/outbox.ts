@@ -23,6 +23,7 @@ import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -581,6 +582,8 @@ type RsvpAddresses = {
  */
 function stillAddressedTo(rsvp: RsvpAddresses, to: string) {
   const recipient = to.trim().toLowerCase();
+  // An anonymised registration keeps a placeholder address; it is nobody's.
+  if (isAnonymisedEmail(recipient)) return false;
   return [rsvp.user?.email, rsvp.guestEmail, rsvp.crewMember?.email, rsvp.pass?.booking.contactEmail]
     .some((address) => typeof address === "string" && address.trim().toLowerCase() === recipient);
 }
@@ -794,6 +797,11 @@ async function finishMessage(broadcastId: string | null, tally: BroadcastTally, 
   });
 }
 
+/** The `to` address of a queued message's payload, when it has one. */
+function recipientOf(payload: Prisma.JsonValue): unknown {
+  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload.to : undefined;
+}
+
 /** The broadcast a queued message belongs to, if it is a broadcast recipient's message with a valid payload. */
 function broadcastIdOf(message: { kind: string; payload: Prisma.JsonValue }): string | null {
   return message.kind === "event-broadcast" ? (asEventBroadcastPayload(message.payload)?.broadcastId ?? null) : null;
@@ -972,6 +980,13 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
     });
     // Another pass or replica took it: no send from this minute's allowance is used.
     if (claim.count !== 1) continue;
+    // A placeholder address left by anonymising (docs/PERSONAL_DATA.md) never
+    // receives mail: drop the message before it uses any of the allowance.
+    if (isAnonymisedEmail(recipientOf(message.payload))) {
+      await finishMessage(broadcastIdOf(message), "skipped", (client) =>
+        client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
+      continue;
+    }
     if (options.reserve && !(await options.reserve())) {
       // The allowance is spent: hand the message back exactly as it was.
       await prisma.outboxMessage.updateMany({

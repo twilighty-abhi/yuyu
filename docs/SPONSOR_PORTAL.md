@@ -202,9 +202,17 @@ gets a confirmed ticket that never takes a guest place.
   People ("Manage it from Event page → Sponsors"), no team, project or
   attendance question. The ticket page shows a **Staff · *Sponsor*** chip,
   and Guests · People the same chip without edit or remove.
-- Analytics are unchanged: staff passes count as confirmed registrations in
-  the event and organisation analytics, as walk-ins do; they are left out of
-  capacity only.
+- Analytics count staff passes as confirmed registrations (people
+  "Everyone"); they are left out of capacity only. The organisation audience
+  mix gives them their own **Sponsor staff passes** bar (shown only when
+  there are some). Like group passes and children, they are left out of new
+  vs returning people and the cohort filter, which follow account and guest
+  keys only.
+- **One email, two registrations.** A person can hold their own
+  registration and a staff pass. Wherever Yuyu looks a person up by email
+  (the guest form's resend, the door's "already registered", organiser
+  email checks), their own registration answers first; the pass answers only
+  when it is the only one.
 
 ## Email
 

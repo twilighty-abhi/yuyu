@@ -56,9 +56,14 @@ questions take the recommended option). The work relies on these choices:
   kind `sponsor-staff-pass` and a Standard preset (rule 5). The status history
   records `register` and `organiser-remove`: adding a reason would mean
   replacing the trigger function and its CHECK for no behaviour change.
-- **Analytics unchanged.** Staff passes count as confirmed registrations in
-  the analytics, as walk-ins do; excluding them everywhere (including the
-  trigger-written status history) is a separate change if organisers ask.
+- **Analytics count them, in their own bucket.** Staff passes count as
+  confirmed registrations in the event and organisation analytics (people
+  "Everyone"). The organisation audience mix shows them as **Sponsor staff
+  passes** (only when there are some), so the mix still adds up to the
+  confirmed total. Like group passes and children they are left out of new
+  vs returning people and the cohort filter, which follow account and guest
+  keys only. Excluding them everywhere (including the trigger-written status
+  history) is a separate change if organisers ask.
 - **Migration name.** The orchestration reserved `20270204040000`, which sorts
   before migrations already on `feat/roadmap-2027` and fails
   `scripts/check-migration-order.mjs`; the migration is

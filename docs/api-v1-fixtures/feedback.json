@@ -1,0 +1,63 @@
+{
+  "data": {
+    "hasForm": true,
+    "isOpen": false,
+    "responseCount": 12,
+    "lastResponseAt": "2030-03-02T08:00:00.000Z",
+    "questions": [
+      {
+        "key": "overall",
+        "label": "How was the event overall?",
+        "type": "RADIO",
+        "answered": 12,
+        "choices": [
+          { "label": "1", "count": 0 },
+          { "label": "2", "count": 1 },
+          { "label": "3", "count": 2 },
+          { "label": "4", "count": 4 },
+          { "label": "5", "count": 5 }
+        ],
+        "numeric": { "average": 4.083333333333333, "min": 2, "max": 5 }
+      },
+      {
+        "key": "topics",
+        "label": "Which topics should we cover next?",
+        "type": "MULTI_SELECT",
+        "answered": 9,
+        "choices": [
+          { "label": "Electronics", "count": 6 },
+          { "label": "Woodwork", "count": 4 },
+          { "label": "Other", "count": 1 }
+        ],
+        "numeric": null
+      },
+      {
+        "key": "again",
+        "label": "Would you come again?",
+        "type": "CHECKBOX",
+        "answered": 11,
+        "choices": [
+          { "label": "Yes", "count": 10 },
+          { "label": "No", "count": 1 }
+        ],
+        "numeric": null
+      },
+      {
+        "key": "hours",
+        "label": "How many hours did you stay?",
+        "type": "NUMBER",
+        "answered": 8,
+        "choices": null,
+        "numeric": { "average": 3.5, "min": 1, "max": 6 }
+      },
+      {
+        "key": "comments",
+        "label": "Anything else?",
+        "type": "TEXTAREA",
+        "answered": 5,
+        "choices": null,
+        "numeric": null
+      }
+    ]
+  }
+}

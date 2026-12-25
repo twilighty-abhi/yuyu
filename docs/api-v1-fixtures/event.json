@@ -1,0 +1,22 @@
+{
+  "data": {
+    "id": "evt_example_hack",
+    "title": "Example city hack day",
+    "slug": "city-hack-day",
+    "description": "Build something useful in a day.",
+    "tags": ["hackathon"],
+    "coverImageUrl": null,
+    "startDateTime": "2030-03-01T09:00:00.000Z",
+    "endDateTime": "2030-03-01T18:00:00.000Z",
+    "timezone": "UTC",
+    "location": "Example Library",
+    "mapLinkUrl": null,
+    "isOnline": false,
+    "capacity": 40,
+    "status": "HIDDEN",
+    "privacyType": "PUBLIC",
+    "registrationMode": "TEAM",
+    "eventGroup": null,
+    "createdAt": "2029-12-10T09:00:00.000Z"
+  }
+}

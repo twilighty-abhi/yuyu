@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { judgingPermissionsFor } from "@/lib/judgingPermissions";
 
 /*
@@ -38,13 +38,14 @@ async function loadEventInOrg(organisationSlug: string, eventId: string) {
   return event ? { org, event } : null;
 }
 
-/** "Can judge this event": organisation OWNER/ADMIN, or an event collaborator with JUDGE. */
+/** "Can judge this event": `events.manage`, or an event collaborator with JUDGE. */
 export async function resolveJudgeContext(userId: string, organisationSlug: string, eventId: string): Promise<JudgeContext | null> {
   if (!userId) return null;
   const found = await loadEventInOrg(organisationSlug, eventId);
   if (!found) return null;
   const membership = await getMembership(userId, found.org.id);
-  const isAdmin = Boolean(membership && isOrgAdmin(membership.role));
+  // events.manage stands in for every grant, JUDGE included (ORG_PERMISSIONS_COVERING_GRANT).
+  const isAdmin = hasOrgPermission(membership, "events.manage");
   const grant = isAdmin
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: found.event.id, userId }, select: { permissions: true } });
@@ -52,12 +53,12 @@ export async function resolveJudgeContext(userId: string, organisationSlug: stri
   return { userId, organisationId: found.org.id, orgSlug: found.org.slug, eventId: found.event.id, eventSlug: found.event.slug, isAdmin };
 }
 
-/** "Can manage judging": organisation OWNER/ADMIN only, matching `canManageEvents` on RSVP actions. */
+/** "Can manage judging": `events.manage`, matching `canManageEvents` on RSVP actions. */
 export async function resolveJudgingOrganiser(userId: string, organisationSlug: string, eventId: string): Promise<JudgingOrganiserContext | null> {
   if (!userId) return null;
   const found = await loadEventInOrg(organisationSlug, eventId);
   if (!found) return null;
   const membership = await getMembership(userId, found.org.id);
-  if (!membership || !isOrgAdmin(membership.role)) return null;
+  if (!hasOrgPermission(membership, "events.manage")) return null;
   return { userId, organisationId: found.org.id, orgSlug: found.org.slug, eventId: found.event.id, eventSlug: found.event.slug };
 }

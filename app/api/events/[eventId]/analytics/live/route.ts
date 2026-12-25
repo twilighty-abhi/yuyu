@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { z } from "@/lib/zod";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, orgPermissionsFor } from "@/lib/permissions";
 import { isUserRateLimited } from "@/lib/actionRateLimit";
 import { eventCapabilities } from "@/lib/eventDashboard/capabilities";
 import { loadLiveDoor } from "@/lib/eventDashboard/doorOps";
@@ -51,8 +51,9 @@ export async function GET(_request: Request, context: RouteContext) {
   if (!event) return notFound();
 
   const membership = await getMembership(userId, event.organisationId);
-  const grant = membership && isOrgAdmin(membership.role) ? null : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId }, select: { permissions: true } });
-  if (!eventCapabilities(membership?.role ?? null, grant?.permissions ?? []).canViewAnalytics) return notFound();
+  const orgPermissions = membership ? orgPermissionsFor(membership) : null;
+  const grant = orgPermissions?.has("events.manage") ? null : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId }, select: { permissions: true } });
+  if (!eventCapabilities(orgPermissions, grant?.permissions ?? []).canViewAnalytics) return notFound();
 
   const live = await loadLiveDoor(event, new Date());
   // An explicit object, so nothing beyond the documented counts can reach the browser.

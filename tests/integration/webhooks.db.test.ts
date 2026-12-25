@@ -180,10 +180,10 @@ describe.sequential("organisation webhooks", () => {
 
   it("refuses members, co-organisers and other organisations' admins", async () => {
     as(memberId);
-    await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: receiverUrl, eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+    await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: receiverUrl, eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/do not have permission/) });
     await expect(sendWebhookTest({ organisationSlug: orgSlug, endpointId })).resolves.toMatchObject({ ok: false });
     as(collaboratorId);
-    await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: receiverUrl, eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+    await expect(createWebhookEndpoint({ organisationSlug: orgSlug, url: receiverUrl, eventTypes: ["checkin.created"] })).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/do not have permission/) });
     await expect(rotateWebhookSecret({ organisationSlug: orgSlug, endpointId })).resolves.toMatchObject({ ok: false });
 
     // Another tenant's admin, addressing this endpoint through their own organisation: not found.

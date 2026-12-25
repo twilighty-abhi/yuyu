@@ -154,6 +154,17 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
+  // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
+  const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([
+    prisma.organisationRole.groupBy({ by: ["organisationId"], where: { archivedAt: null } }).then((rows) => rows.length),
+    prisma.organisationRole.count({ where: recentItem }),
+    prisma.collaboratorPreset.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.collaboratorPreset.count({ where: recentItem }),
+  ]);
+  organisationRows.push(
+    { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
+    { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
+  );
 
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,

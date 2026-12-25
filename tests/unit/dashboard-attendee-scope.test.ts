@@ -36,7 +36,7 @@ function scopeFor(role: MembershipRole | null, eventGrant: EventPermission[] | n
 describe("attendee data on the dashboard home and organisation overview", () => {
   it("gives a plain member nothing", () => {
     const scope = scopeFor(MembershipRole.MEMBER, null);
-    expect(scope).toEqual({ adminOrgIds: [], registrationEventIds: [], registrationSeriesIds: [], checkInEventIds: [] });
+    expect(scope).toEqual({ adminOrgIds: [], guestOrgIds: [], registrationEventIds: [], registrationSeriesIds: [], checkInEventIds: [] });
     expect(seesEventRegistrations(scope, EVENT)).toBe(false);
     expect(seesSeriesRegistrations(scope, SERIES)).toBe(false);
     expect(seesEventCheckIns(scope, EVENT)).toBe(false);

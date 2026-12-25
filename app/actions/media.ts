@@ -4,7 +4,7 @@ import { EventPermission } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canAccessEvent } from "@/lib/eventAccess";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { createSafeWebpDerivative } from "@/lib/imageValidation";
 import { getPublicUrl, uploadFile } from "@/lib/storage";
@@ -55,8 +55,8 @@ export async function uploadOrganisationLogo(
     : null;
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(session.user.id, org.id);
-  if (!membership || !isOrgAdmin(membership.role))
-    return { ok: false, error: "Only organisation admins can upload logos." };
+  if (!hasOrgPermission(membership, "org.settings"))
+    return { ok: false, error: "You do not have permission to change the organisation logo." };
   const derivative = await imageFile(formData);
   if ("error" in derivative) return { ok: false, error: derivative.error };
   try {

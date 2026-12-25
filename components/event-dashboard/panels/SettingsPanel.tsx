@@ -25,14 +25,15 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
     delete: permissions.canDeleteEvent,
   };
   const anySetting = settings.changeAddress || settings.clone || settings.embed || settings.delete;
-  // An event's shorter retention period (docs/RETENTION.md): owners and admins; grouped events follow their group.
+  // An event's shorter retention period (docs/RETENTION.md): events.manage (owners, admins, or a custom role with it); grouped events follow their group.
   const retention = permissions.canEditEventDetails && !event.eventGroupId ? await loadRetentionSettings(organisation.id) : null;
-  const [collaborators, pending] = permissions.canManageCollaborators
+  const [collaborators, pending, presets] = permissions.canManageCollaborators
     ? await Promise.all([
         prisma.eventCollaborator.findMany({ where: { eventId: event.id }, include: { user: { select: { name: true, email: true } } }, orderBy: { createdAt: "asc" } }),
         prisma.eventCollaboratorInvite.findMany({ where: { eventId: event.id, usedAt: null, expiresAt: { gt: ctx.now } }, select: { id: true, email: true, expiresAt: true, permissions: true }, orderBy: { createdAt: "desc" } }),
+        prisma.collaboratorPreset.findMany({ where: { organisationId: organisation.id }, orderBy: { name: "asc" }, select: { id: true, name: true, permissions: true } }),
       ])
-    : [[], []];
+    : [[], [], []];
   return (
     <div className="flex flex-col gap-5">
       {permissions.canManageCollaborators ? (
@@ -43,6 +44,7 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
           now={ctx.now.toISOString()}
           collaborators={collaborators.map((c) => ({ id: c.id, name: c.user.name, email: c.user.email, permissions: c.permissions }))}
           pendingInvites={pending.map((invite) => ({ id: invite.id, email: invite.email, expiresAt: invite.expiresAt.toISOString(), permissions: invite.permissions }))}
+          presets={presets}
         />
       ) : null}
       {retention ? (
@@ -53,7 +55,7 @@ export async function SettingsPanel({ ctx, judgingInUse = false }: { ctx: EventD
         <EventManageMore organisationSlug={organisation.slug} event={toEventClientDto(event)} can={settings} />
       ) : null}
       {!permissions.canManageCollaborators && !anySetting && !judgingCard && !retention ? (
-        <NoPermission>Only organisation owners and admins can change this event&apos;s settings, co-organisers, or delete it.</NoPermission>
+        <NoPermission>Your role doesn&apos;t include this event&apos;s settings, co-organisers, or deleting it.</NoPermission>
       ) : null}
     </div>
   );

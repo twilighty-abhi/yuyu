@@ -558,19 +558,11 @@ Builds on crew (`docs/CREW.md`).
 
 ### 6.3 Custom roles and per-action permissions (part B) · L
 
-Needs 1.1.
-- `OrganisationRole`: name, description, permissions (validated against the
-  catalogue), archived. `Membership.customRoleId` (nullable, `SET NULL`).
-- Custom roles apply to **members only**; owners and admins keep their fixed
-  sets, and owner-only permissions can't be granted, so no role escalates.
-- Settings → **Roles**: create, edit (with a diff of who gains or loses what),
-  archive; assign on the Members page and in invitations.
-- **Co-organiser presets**: saved sets of event grants to pick when inviting a
-  co-organiser.
-- Permissions are read per request, so changes apply at once; the mobile API
-  uses the same catalogue. Every change is audited.
-
-**Branch** `feat/custom-roles`.
+**Built** on `feat/custom-roles`: `OrganisationRole`, `CollaboratorPreset`,
+`lib/core/organisationRoles.ts` and **Settings → Roles**, described in
+[Permissions](PERMISSIONS.md#custom-roles) and
+[Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md).
 
 ---
 

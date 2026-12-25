@@ -16,7 +16,8 @@ import { sqlUtcTimestamp, SQL_UTC_NOW } from "@/lib/sqlTimestamp";
 import { flattenZodErrors } from "@/app/actions/utils";
 import type { ActionErrorCode } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
-import { isOrgAdmin } from "@/lib/permissions";
+import { hasOrgPermission, membershipsHoldingWhere } from "@/lib/permissions";
+import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 import { escapeLikePattern, resolveTeamByManageToken } from "@/lib/core/teams";
 import {
   clampPage,
@@ -922,13 +923,13 @@ export async function reinstateSubmission(ctx: JudgingOrganiserContext, submissi
 // Judges: eligibility, assignment, conflict of interest
 // ---------------------------------------------------------------------------
 
-/** Org OWNER/ADMIN or a JUDGE collaborator on this event, read inside the caller's transaction. */
+/** `events.manage` or a JUDGE collaborator on this event, read inside the caller's transaction. */
 async function isEligibleJudge(tx: Prisma.TransactionClient, organisationId: string, eventId: string, userId: string): Promise<boolean> {
   const [membership, grant] = await Promise.all([
-    tx.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true } }),
+    tx.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true, organisationId: true, customRole: CUSTOM_ROLE_GRANT_SELECT } }),
     tx.eventCollaborator.findFirst({ where: { eventId, userId, permissions: { has: EventPermission.JUDGE } }, select: { id: true } }),
   ]);
-  return Boolean((membership && isOrgAdmin(membership.role)) || grant);
+  return Boolean(hasOrgPermission(membership, "events.manage") || grant);
 }
 
 export type ConflictKeys = {
@@ -1038,11 +1039,11 @@ export function hasConflictOfInterest(submission: { teamId: string | null; rsvpI
 
 export type EligibleJudgeDto = { userId: string; name: string; email: string | null; kind: "admin" | "judge" };
 
-/** Organisation owners/admins and this event's JUDGE collaborators (organiser view). */
+/** Members holding `events.manage` and this event's JUDGE collaborators (organiser view). */
 export async function listEligibleJudges(ctx: JudgingOrganiserContext): Promise<EligibleJudgeDto[]> {
   const [admins, grants] = await Promise.all([
     prisma.membership.findMany({
-      where: { organisationId: ctx.organisationId, role: { in: ["OWNER", "ADMIN"] } },
+      where: membershipsHoldingWhere(ctx.organisationId, "events.manage"),
       select: { user: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: "asc" },
     }),

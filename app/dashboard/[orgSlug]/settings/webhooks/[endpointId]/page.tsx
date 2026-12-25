@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/display";
 import { WebhookEndpointDetail } from "@/components/webhooks/WebhookEndpointDetail";
 import { getWebhookEndpointDetail } from "@/lib/webhooks/management";
@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Webhook endpoint", description: "Del
 
 export default async function WebhookEndpointPage({ params }: { params: Promise<{ orgSlug: string; endpointId: string }> }) {
   const { orgSlug, endpointId } = await params;
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "webhooks.manage");
   // Scoped to this organisation: another tenant's endpoint id is a plain 404.
   const detail = await getWebhookEndpointDetail(organisation.id, endpointId);
   if (!detail) notFound();

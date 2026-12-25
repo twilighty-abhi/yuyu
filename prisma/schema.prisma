@@ -367,6 +367,46 @@ model Organisation {
   emailTemplates    OrganisationEmailTemplate[]
   emailPreferences  EmailPreference[]
   retentionStates   RetentionState[]
+  customRoles       OrganisationRole[]
+  grantPresets      CollaboratorPreset[]
+}
+
+/// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
+/// of grantable catalogue permissions (lib/permissionCatalogue.ts) that a
+/// MEMBER may hold on top of `org.view`. Owners and admins keep their fixed
+/// sets. Unknown or non-grantable ids grant nothing. Archived roles grant
+/// nothing and can't be assigned.
+model OrganisationRole {
+  id             String    @id @default(cuid())
+  organisationId String
+  name           String
+  description    String    @default("")
+  permissions    String[]  @default([])
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organisation Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+  invites      OrganisationInvite[]
+
+  @@index([organisationId, archivedAt])
+}
+
+/// A saved set of event co-organiser grants to start from when inviting a
+/// co-organiser. Choosing a preset only fills in the invite; nothing links
+/// the grant back to it.
+model CollaboratorPreset {
+  id             String            @id @default(cuid())
+  organisationId String
+  name           String
+  permissions    EventPermission[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, name])
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -424,15 +464,18 @@ model OrganisationInvite {
   /// SHA-256 hex digest of the link token (lib/organisationInviteToken.ts).
   tokenHash       String?        @unique
   role            MembershipRole @default(MEMBER)
+  /// Custom role the new member joins with (owner-created invites only); ignored once archived.
+  customRoleId    String?
   createdByUserId String
   createdAt       DateTime       @default(now())
   expiresAt       DateTime?
   usedAt          DateTime?
   usedByUserId    String?
 
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  createdBy    User         @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
-  usedBy       User?        @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  createdBy    User              @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  usedBy       User?             @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
 
   @@index([organisationId])
   @@index([organisationId, createdAt])
@@ -444,13 +487,17 @@ model Membership {
   userId         String
   organisationId String
   role           MembershipRole
+  /// Custom role (MEMBER only, a CHECK enforces it); must belong to the same organisation.
+  customRoleId   String?
   createdAt      DateTime       @default(now())
 
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
 
   @@unique([userId, organisationId])
   @@index([organisationId])
+  @@index([customRoleId])
 }
 
 model Event {

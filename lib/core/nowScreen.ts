@@ -10,14 +10,14 @@ import { prisma } from "@/lib/db";
 import { eventWebsiteContextForUser, eventWebsiteTarget } from "@/lib/core/eventProgramme";
 import { NOW_SCREEN_NOTICE_MAX, normaliseNowScreenNotice } from "@/lib/nowScreen";
 import { displayPath, generateDisplayToken } from "@/lib/nowScreenToken";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { canPublishEvents, getMembership } from "@/lib/permissions";
 
 /*
  * Organiser settings for the "Now and next" venue screen (docs/FEATURES.md):
  * the one-line notice (programme managers: owners, admins and
- * `PUBLISH_AND_SCHEDULE`) and the revocable display link (owners and admins
- * only, because it shows a programme that isn't public to anyone holding the
- * link). Shared by the Server Actions in app/actions/nowScreen.ts.
+ * `PUBLISH_AND_SCHEDULE`) and the revocable display link (`events.publish`
+ * only, never a co-organiser grant, because it shows a programme that isn't
+ * public to anyone holding the link). Shared by the Server Actions in app/actions/nowScreen.ts.
  */
 
 export const NOW_SCREEN_AUDIT = {
@@ -67,7 +67,7 @@ export async function setNowScreenNoticeForUser(actorUserId: string | null, inpu
   return { ok: true, data: { notice } };
 }
 
-/** Owner/admin of the event's organisation, or null. Never a collaborator grant. */
+/** A member of the event's organisation holding `events.publish`, or null. Never a collaborator grant. */
 async function displayLinkContext(actorUserId: string | null, input: unknown) {
   const parsed = displayLinkInput.safeParse(input);
   if (!parsed.success || !actorUserId) return null;
@@ -75,12 +75,12 @@ async function displayLinkContext(actorUserId: string | null, input: unknown) {
   const org = await prisma.organisation.findUnique({ where: { slug: parsed.data.organisationSlug }, select: { id: true, slug: true } });
   if (!org) return null;
   const membership = await getMembership(actorUserId, org.id);
-  if (!membership || !isOrgAdmin(membership.role)) return null;
+  if (!canPublishEvents(membership)) return null;
   const event = await prisma.event.findFirst({ where: { id: parsed.data.eventId, organisationId: org.id }, select: { id: true } });
   return event ? { org, event, actorUserId } : null;
 }
 
-const NO_LINK_PERMISSION = "Only organisation owners and admins can manage display links.";
+const NO_LINK_PERMISSION = "You do not have permission to manage display links.";
 
 /**
  * Creates the event's display link, replacing any earlier one (which stops

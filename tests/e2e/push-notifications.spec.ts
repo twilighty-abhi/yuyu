@@ -169,7 +169,7 @@ test("the organiser sees the reach and sends a push from the Emails tab", async 
   await expect(card.getByTestId("send-push-reach")).toHaveText("Reaches 1 device.");
   await card.getByRole("textbox", { name: /Message/ }).fill("Doors open in 15 minutes at the main entrance.");
   await card.getByRole("button", { name: "Send push" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Send push" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Send push" }).click();
   await expect(page.getByText("Sending to 1 device")).toBeVisible();
   await expect.poll(() => prisma.pushMessage.count({ where: { subscription: { userId: guestId }, kind: "event-message" } })).toBe(1);
   const message = await prisma.pushMessage.findFirstOrThrow({ where: { subscription: { userId: guestId } } });

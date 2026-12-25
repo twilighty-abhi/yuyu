@@ -108,6 +108,16 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
 - Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
 
+### Following organisations
+
+[Follow an organisation](FOLLOWERS.md) (roadmap 3.3):
+
+- **Follow** on the organisation page and every event page, and a **Hear about future events from *organisation*** tick box on the registration confirmation (off until ticked). A signed-in person with a verified address follows at once; anyone else confirms from an email first (double opt-in, `/follow/confirm/:token`, 7 days, once).
+- **Telling followers** is the organiser's choice, once per event: **Email *N* followers about this event** in the publish dialog (not ticked) or **Tell your followers** on the Emails tab, only for live events listed publicly (Everyone, or approval with listing on); invite-only, unlisted and hidden-link events never notify. Owners and admins (`followers.email`); audited with the count only.
+- Each announcement carries the organisation-wide unsubscribe link; unsubscribing ends the follow, and following again lifts the opt-out. Delivery re-checks that the event still qualifies and the person still follows.
+- Organisers see counts only: the **Followers** card on organisation analytics (following now, new in 30 days, per month) and the count in the publish dialog and Emails tab; never addresses.
+- **Account → Organisations → Organisations you follow** lists follows with **Unfollow**; the mobile API has `GET /me/following` and `PUT`/`DELETE /me/following/:orgSlug`. Follows are in the personal data export and removed on account deletion; unconfirmed requests expire after 7 days.
+
 ### Registering children
 
 Everyone registers themselves, one person per form; the only way to register someone else is a parent registering their own children in the same form. Event groups follow the same rule with passes ([Event groups](EVENT_GROUPS.md#registering-children)). A parent and the children registered with them are a **family**, and a family moves as one unit (`lib/familyUnits.ts`).

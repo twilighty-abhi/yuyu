@@ -24,9 +24,9 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test` | Never; no unsubscribe link or header |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test` | Never; no unsubscribe link or header |
 | `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published` | Per event, or for the whole organisation |
-| `org_announcements` | none yet (new events from an organisation you follow, roadmap 3.3) | Per organisation only |
+| `org_announcements` | `follower-new-event` (an organiser telling followers about a new event, [Followers](FOLLOWERS.md)) | Per organisation only; opting out also ends the follow |
 
 Every kind in `BULK_OUTBOX_KINDS` (an organiser's send to an audience) must be
 opt-out-able; the test checks that too.

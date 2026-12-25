@@ -28,6 +28,8 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `follower-confirm` | `follower-confirm` ([Followers](FOLLOWERS.md)) | `confirmUrl` |
+| `follower-new-event` | `follower-new-event` ([Followers](FOLLOWERS.md)) | `eventUrl` |
 
 Not designable: account mail (password reset, email verification, two-step
 lockout notices) and co-organiser invitations, which belong to the instance
@@ -107,8 +109,8 @@ layout; a layout, or a complete email of an opt-out-able kind, without
 
 ### The unsubscribe link
 
-`event-invite`, `attendance-check` and `results-published` are emails people
-can unsubscribe from ([Email preferences](EMAIL_PREFERENCES.md)); their kinds
+`event-invite`, `attendance-check`, `results-published` and
+`follower-new-event` are emails people can unsubscribe from ([Email preferences](EMAIL_PREFERENCES.md)); their kinds
 carry `optOut: true`. They and the layout offer `{{unsubscribeUrl}}`, a
 `secretUrl` (whole `href` or visible text only) holding the recipient's
 preferences page. The renderer passes it to the layout only for those kinds,

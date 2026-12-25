@@ -22,7 +22,10 @@ confirmation. Choices made where the plan left room:
   or delete the account), so a mailbox can never act on an account's
   registrations, even one using the same address. Children ride with the
   parent's registration, and a booking acts for everyone in it, as the
-  booking's own manage link does.
+  booking's own manage link does. Sponsor staff passes issued to the
+  address (never an account's) are listed too and treated like crew places:
+  the sponsor or organiser issued them, so they are not cancelled here while
+  the event runs, and their details can be removed once it has ended.
 - **Cancel while the event runs, remove details once it has ended.** The plan
   says "cancel them or remove their details from past ones". Cancelling
   deletes the row (the ordinary cancel path), so it already removes the
@@ -35,7 +38,9 @@ confirmation. Choices made where the plan left room:
   answering differently would reveal who registered. The answer is the same
   either way, and a link goes out only for an address with guest rows, at
   most once per address every five minutes, after per-address and per-client
-  limits.
+  limits. The answer is sent before the address is looked up (the lookup,
+  link and email run after the response), so its timing and any failure do
+  not depend on whether the address is known.
 - **Several links may be valid at once, for one hour each.** Replacing the
   previous link on each request (as password reset does) would let anyone
   who knows an address keep breaking that person's link. Old links simply

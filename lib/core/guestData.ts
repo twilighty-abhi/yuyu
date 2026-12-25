@@ -74,9 +74,19 @@ function appBaseUrl() {
   return (process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
-/** Registrations made without an account with this address (children ride with their parent's). */
+/**
+ * Registrations made without an account with this address (children ride
+ * with their parent's), and sponsor staff passes issued to it (attendee key
+ * `sponsor:<sponsorId>:<address>`, guestEmail the address, never an account
+ * or a child; lib/sponsorStaff.ts). Anonymised rows match neither.
+ */
 function guestRegistrationsWhere(address: string): Prisma.RSVPWhereInput {
-  return { attendeeKey: guestAttendeeKey(address), userId: null, guardianRsvpId: null };
+  const normalised = normaliseGuestAddress(address);
+  return {
+    userId: null,
+    guardianRsvpId: null,
+    OR: [{ attendeeKey: guestAttendeeKey(normalised) }, { sponsorId: { not: null }, guestEmail: normalised }],
+  };
 }
 
 /** Event-group bookings made without an account with this contact address. */
@@ -176,9 +186,11 @@ const registrationSelect = {
   status: true,
   checkedInAt: true,
   isCrew: true,
+  sponsorId: true,
   event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
   eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
-  childRsvps: { select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
+  // Declined children stay when the parent cancels (lib/core/rsvpCancel.ts), as on the ticket page.
+  childRsvps: { where: { status: { not: RsvpStatus.REJECTED } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
 } satisfies Prisma.RSVPSelect;
 
 type RegistrationRow = Prisma.RSVPGetPayload<{ select: typeof registrationSelect }>;
@@ -201,7 +213,7 @@ function toRegistrationItem(row: RegistrationRow, now: Date): GuestRegistrationI
     status: row.status,
     checkedIn: Boolean(row.checkedInAt),
     children: row.childRsvps.map((child) => child.guestName?.trim() || "A child"),
-    action: guestRegistrationAction({ status: row.status, checkedInAt: row.checkedInAt, isCrew: row.isCrew, endsAt }, now),
+    action: guestRegistrationAction({ status: row.status, checkedInAt: row.checkedInAt, isCrew: row.isCrew, sponsorStaff: row.sponsorId !== null, endsAt }, now),
   };
 }
 
@@ -265,6 +277,7 @@ const NOT_FOUND = "This registration is no longer on your list. Reload the page.
 const ACTION_REFUSALS: Record<Exclude<GuestRegistrationAction, "cancel">, string> = {
   remove: "This event has ended, so the registration can't be cancelled. You can remove your details from it instead.",
   crew: "You're on this event's crew. Ask the organisers to remove you from the crew.",
+  staff_pass: "This is a staff pass from one of the event's sponsors. Ask the sponsor or the organisers to remove it. You can remove your details once the event has ended.",
   declined: "The organisers declined this registration, so it can't be cancelled here. Ask them if you want it removed.",
   checked_in: "You've already checked in, so this registration can't be cancelled. You can remove your details once the event has ended.",
 };
@@ -277,11 +290,11 @@ export async function cancelGuestRegistration(rawToken: unknown, input: unknown,
   if (!parsed.success) return { ok: false, error: NOT_FOUND };
   const row = await prisma.rSVP.findFirst({
     where: { id: parsed.data.rsvpId, ...guestRegistrationsWhere(link.address) },
-    select: { checkInToken: true, status: true, checkedInAt: true, isCrew: true, event: { select: { endDateTime: true } }, eventInstance: { select: { endDateTime: true } } },
+    select: { checkInToken: true, status: true, checkedInAt: true, isCrew: true, sponsorId: true, event: { select: { endDateTime: true } }, eventInstance: { select: { endDateTime: true } } },
   });
   const endsAt = row ? registrationEnd(row) : null;
   if (!row || !endsAt) return { ok: false, error: NOT_FOUND };
-  const action = guestRegistrationAction({ status: row.status, checkedInAt: row.checkedInAt, isCrew: row.isCrew, endsAt }, now);
+  const action = guestRegistrationAction({ status: row.status, checkedInAt: row.checkedInAt, isCrew: row.isCrew, sponsorStaff: row.sponsorId !== null, endsAt }, now);
   if (action !== "cancel") return { ok: false, error: ACTION_REFUSALS[action] };
   // The page listed the children and the person confirmed the whole family.
   const result = await cancelRsvpForUser(null, { checkInToken: row.checkInToken, withChildren: true }, { callerRateLimited: true });

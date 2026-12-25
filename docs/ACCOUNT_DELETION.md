@@ -178,13 +178,19 @@ still see, cancel and remove the registrations made with their address.
 **Asking (`/my-data`).** Anyone types an email address. The answer is always
 the same ("If there are registrations made with that address, we've sent it a
 link…"), so the form never says whether an address registered anywhere.
+The Server Action answers as soon as the rate limits and the address check
+pass, and runs the lookup and the link afterwards (`after()` from
+`next/server`), so the answer's timing, and any failure, are the same whether
+or not the address is known; a failure there is logged without the address.
 Behind it (`requestGuestDataLink`):
 
 - The address is trimmed and lower-cased, as guest registrations store it.
   Nothing is sent for an anonymising placeholder, or when the address has no
   **guest registration** (attendee key `guest:<address>`, no account, not a
-  child row) and no **event-group booking** whose contact is that address
-  and that was made without an account. Registrations tied to an account are
+  child row), no **sponsor staff pass** issued to it (attendee key
+  `sponsor:<sponsorId>:<address>`, docs/SPONSOR_PORTAL.md) and no
+  **event-group booking** whose contact is that address and that was made
+  without an account. Registrations tied to an account are
   managed by signing in (Account → Registrations, or deleting the account).
 - Otherwise, under a per-address advisory lock (two requests at once send
   one email), expired links for the address are purged and, unless a link
@@ -211,7 +217,7 @@ ticket or other private link:
 
 | Row | Event not ended | Event ended |
 | --- | --- | --- |
-| Registration | **Cancel registration** (through `cancelRsvpForUser`, like the ticket page's Cancel: the waitlist moves up, team and event-group rules apply, children registered with it go too). A crew place, a declined registration or a checked-in one cannot be cancelled here; the row says why. | **Remove my details** |
+| Registration | **Cancel registration** (through `cancelRsvpForUser`, like the ticket page's Cancel: the waitlist moves up, team and event-group rules apply, children registered with it go too). A crew place, a sponsor staff pass, a declined registration or a checked-in one cannot be cancelled here; the row says why. Declined children are not listed and stay when the parent cancels. | **Remove my details** |
 | Event-group booking | **Cancel booking**: every registration in the booking not checked in, activities before main entries (the manage link's "Cancel everything", `cancelWholeBookingById`) | **Remove my details** |
 
 **Remove my details** (one row, or **Remove all my details** for every past

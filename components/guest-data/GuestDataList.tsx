@@ -20,7 +20,7 @@ export type GuestDataRegistrationRow = {
   when: string;
   statusLabel: string | null;
   children: string[];
-  action: "cancel" | "remove" | "crew" | "declined" | "checked_in";
+  action: "cancel" | "remove" | "crew" | "staff_pass" | "declined" | "checked_in";
 };
 
 export type GuestDataBookingRow = {
@@ -38,8 +38,9 @@ type Pending =
   | { kind: "cancel-booking"; row: GuestDataBookingRow }
   | { kind: "remove"; rsvpIds: string[]; bookingIds: string[]; label: string };
 
-const NOTES: Record<"crew" | "declined" | "checked_in", string> = {
+const NOTES: Record<"crew" | "staff_pass" | "declined" | "checked_in", string> = {
   crew: "You're on this event's crew. Ask the organisers to remove you.",
+  staff_pass: "A sponsor's staff pass. Ask the sponsor or the organisers to remove it. You can remove your details after the event ends.",
   declined: "Declined by the organisers. Ask them if you want it removed.",
   checked_in: "You've checked in. You can remove your details after the event ends.",
 };
@@ -115,7 +116,7 @@ export function GuestDataList({ token, registrations, bookings }: { token: strin
                     <p className="text-caption text-ink-muted">{row.organisationName} · {row.when}</p>
                     {row.children.length > 0 ? <p className="text-caption text-ink-muted">With {namesList(row.children)}</p> : null}
                     {row.statusLabel ? <Chip size="sm" className="self-start">{row.statusLabel}</Chip> : null}
-                    {row.action === "crew" || row.action === "declined" || row.action === "checked_in" ? <p className="text-caption text-ink-secondary">{NOTES[row.action]}</p> : null}
+                    {row.action === "crew" || row.action === "staff_pass" || row.action === "declined" || row.action === "checked_in" ? <p className="text-caption text-ink-secondary">{NOTES[row.action]}</p> : null}
                   </div>
                   {row.action === "cancel" ? (
                     <Button variant="secondary" size="sm" className="shrink-0" disabled={pending} onClick={() => setConfirming({ kind: "cancel-registration", row })}>

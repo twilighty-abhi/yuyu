@@ -266,6 +266,58 @@ describe.sequential("cancelling", () => {
     expect(await cancelGuestRegistration(token, { rsvpId: parent.id })).toMatchObject({ ok: true, data: { cancelled: true, children: 1 } });
     expect(await prisma.rSVP.count({ where: { id: { in: [parent.id, child.id] } } })).toBe(0);
   });
+
+  it("lists a sponsor staff pass: never cancelled while the event runs, details removable once it has ended", async () => {
+    const org = await makeOrg("staff");
+    const future = await makeEvent(org.id, "future");
+    const past = await makeEvent(org.id, "past");
+    const address = `staff-${suffix}@example.test`;
+    const staffPass = async (eventId: string) => {
+      const sponsor = await prisma.eventSponsor.create({ data: { eventId, name: `Sponsor ${suffix}`, staffPassLimit: 2 } });
+      return prisma.rSVP.create({ data: { eventId, guestName: "Booth Person", guestEmail: address, attendeeKey: `sponsor:${sponsor.id}:${address}`, status: RsvpStatus.CONFIRMED, sponsorId: sponsor.id } });
+    };
+    const running = await staffPass(future.id);
+    const ended = await staffPass(past.id);
+    // Another address's staff pass on the same event stays out of reach.
+    const otherSponsor = await prisma.eventSponsor.create({ data: { eventId: past.id, name: `Other ${suffix}`, staffPassLimit: 1 } });
+    const other = await prisma.rSVP.create({ data: { eventId: past.id, guestName: "Other", guestEmail: `other-staff-${suffix}@example.test`, attendeeKey: `sponsor:${otherSponsor.id}:other-staff-${suffix}@example.test`, status: RsvpStatus.CONFIRMED, sponsorId: otherSponsor.id } });
+
+    // A staff pass alone is enough for a link.
+    expect(await requestGuestDataLink({ email: address })).toEqual({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
+    expect(await outboxFor(address)).toHaveLength(1);
+
+    const token = await linkFor(address);
+    const view = (await loadGuestDataView(token))!;
+    expect(Object.fromEntries(view.registrations.map((row) => [row.id, row.action]))).toEqual({ [running.id]: "staff_pass", [ended.id]: "remove" });
+    expect(await cancelGuestRegistration(token, { rsvpId: running.id })).toMatchObject({ ok: false, error: expect.stringContaining("staff pass") });
+    expect(await prisma.rSVP.count({ where: { id: running.id } })).toBe(1);
+
+    expect(await removeGuestDetails(token, { rsvpIds: [running.id, ended.id, other.id] })).toEqual({ ok: true, data: { registrations: 1, bookings: 0 } });
+    const removed = await prisma.rSVP.findUniqueOrThrow({ where: { id: ended.id } });
+    expect(removed.guestName).toBe(ANONYMISED_NAME);
+    expect(isAnonymisedEmail(removed.guestEmail)).toBe(true);
+    expect(removed.attendeeKey).toBe(`removed:${ended.id}`);
+    expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: running.id } })).guestEmail).toBe(address);
+    expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: other.id } })).guestEmail).toBe(`other-staff-${suffix}@example.test`);
+    expect((await loadGuestDataView(token))!.registrations.map((row) => row.id)).toEqual([running.id]);
+  });
+
+  it("does not list a declined child, which stays when the parent cancels", async () => {
+    const org = await makeOrg("kids");
+    const event = await makeEvent(org.id, "future");
+    const address = `kids-${suffix}@example.test`;
+    const parent = await register(event.id, address);
+    const kept = await registerChild(event.id, parent.id, address);
+    const declined = await prisma.rSVP.create({
+      data: { eventId: event.id, guestName: "Declined Kid", guestEmail: address, attendeeKey: `child:${parent.id}:2`, guardianRsvpId: parent.id, guardianName: "Guest Person", guardianEmail: address, guardianConsentAt: new Date(), guardianConsentVersion: "test", status: RsvpStatus.REJECTED },
+    });
+    const token = await linkFor(address);
+    const listed = (await loadGuestDataView(token))!.registrations.find((row) => row.id === parent.id);
+    expect(listed?.children).toEqual(["Kid"]);
+    expect(await cancelGuestRegistration(token, { rsvpId: parent.id })).toMatchObject({ ok: true });
+    expect(await prisma.rSVP.count({ where: { id: { in: [parent.id, kept.id] } } })).toBe(0);
+    expect(await prisma.rSVP.count({ where: { id: declined.id } })).toBe(1);
+  });
 });
 
 describe.sequential("removing details", () => {

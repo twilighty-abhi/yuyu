@@ -3,7 +3,12 @@ import sharp from "sharp";
 import { ContentVisibility, EventPermission, EventPrivacyType, EventStatus, MembershipRole, Prisma, SponsorTier } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const identity = vi.hoisted(() => ({ id: "" }));
+const identity = vi.hoisted(() => {
+  // Store logos and files in the database provider: CI sets S3_* for the build, with no bucket behind it.
+  delete process.env.S3_BUCKET;
+  delete process.env.S3_REGION;
+  return { id: "" };
+});
 const sent = vi.hoisted(() => ({ invites: [] as Array<Record<string, unknown>>, kits: [] as Array<Record<string, unknown>> }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));

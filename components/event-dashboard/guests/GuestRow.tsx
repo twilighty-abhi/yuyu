@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ArrowRightLeft, BadgeCheck, CalendarCheck, Check, ChevronDown, Copy, MailX, MoreHorizontal, Pencil, RotateCcw, Trash2, Users, UserX } from "lucide-react";
+import { ArrowRightLeft, BadgeCheck, CalendarCheck, Check, ChevronDown, Copy, MailWarning, MailX, MoreHorizontal, Pencil, RotateCcw, Trash2, Users, UserX } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { Avatar, Chip, type ChipTone } from "@/components/ui/display";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
@@ -124,6 +124,13 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
           <Chip size="sm" tone="outline" icon={<MailX />}>
             Unsubscribed from event emails
           </Chip>
+        ) : null}
+        {guest.emailBouncing ? (
+          <span title="Emails to this address bounce: it does not exist or no longer takes mail. Correct it with Edit.">
+            <Chip size="sm" tone="warning" icon={<MailWarning />}>
+              Email bouncing
+            </Chip>
+          </span>
         ) : null}
         {guest.team ? (
           <Chip size="sm" tone="neutral" icon={<Users />} className="max-w-[200px]">

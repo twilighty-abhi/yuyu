@@ -54,6 +54,90 @@ programme (`programme:read`), teams (`teams:read`) and feedback totals
 Revisit only together with the personal data registry (2.1): a scope that
 returns personal data needs its registry entry first.
 
+## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
+
+Roadmap item 5.2, step 1, as planned (recommended option accepted by the
+owner): one `EventBadgeDesign` per event holds the badge designer's settings,
+validated by Zod, and a design kept in a browser is offered for saving so
+every desk prints one design. The implementation choices this relies on:
+
+- **Who saves.** Anyone who can run the check-in desk (owners, admins and the
+  `CHECK_IN` grant), because they are the people who already designed badges
+  in their own browser; requiring admin would leave desks staffed by
+  volunteers unable to fix a badge on the day. The PIN door station has no
+  account, so it reads the shared design and never saves it. The check is
+  `canAccessEvent` with `CHECK_IN` (owners and admins, or the event grant);
+  event grants sit outside the organisation permission catalogue (roadmap
+  1.1), so no new catalogue entry or `EventPermission` value is added here.
+- **Explicit save, not autosave to the server.** The designer still saves to
+  the browser as you go (it works offline and on every keystroke and drag);
+  **Save for all desks** is a deliberate step, so half-finished edits never
+  reach desks that are printing.
+- **One design for everyone, newest wins.** A save names the shared version it
+  was made on; a save on top of a newer version is refused and the person
+  chooses **Use theirs** or **Save mine instead**. A desk that sees a newer
+  shared version switches to it even over its own unsaved changes, and says
+  so, because the goal is that desks never print different badges.
+- **No personal data.** The design holds layout and organiser text only; the
+  last saver is a nullable reference cleared when their account is deleted
+  (`ON DELETE SET NULL`), with the history in the audit log. Until the
+  personal data registry (roadmap 2.1) exists this is recorded here and in the
+  pull request: nothing for the personal export, nothing for retention.
+- **Not copied when an event is cloned**, because printed answers refer to the
+  source event's registration form, which cloning does not copy either.
+
+Revisit if organisers ask for several named designs per event (for example
+one for speakers and one for attendees); that needs a design id on the print
+run, which the bulk printing step (5.2, step 2) can add without changing this
+table's meaning.
+
+## 2026-12-25: Organisation permissions are a catalogue; self-escalating permissions are never grantable
+
+Roadmap item 1.1 (scope accepted by the owner with the roadmap; it relies on
+no open question). Organisation-level checks are named once in
+`lib/permissionCatalogue.ts` and the built-in roles are permission sets that
+reproduce the old rules exactly, so custom roles (6.3) become data. Choices
+made while building it:
+
+- The list is finer than the roadmap's example where today's rules already
+  differ: inviting members, removing members and changing roles are three
+  permissions (admins invite and remove members; only the owner changes
+  roles or removes admins), managing co-organisers is its own permission,
+  and `org.view` names what a plain member may do. `org.transferOwnership`
+  is reserved for the account-deletion work (2.2); there is no screen yet.
+- Not grantable to a future custom role: every owner-only permission
+  (`org.delete`, `org.transferOwnership`, `members.roles`, `api.manage`)
+  and `events.collaborators`, because a holder could invite themselves as a
+  co-organiser with any grant. This is the safest reading of "no role
+  escalates"; revisit only with a design that bounds what a delegated
+  co-organiser manager may hand out.
+- Call sites keep their helpers, which now wrap `hasOrgPermission`. The one
+  exception is API access: it used the role-change helper
+  (`canManageMembers`), so it now calls `canManageApiAccess` (same answer,
+  owner only), keeping `api.manage` meaningful when the two diverge. Checks
+  that still test the role directly are listed per permission in
+  [Permissions](PERMISSIONS.md#organisation-permission-catalogue), and every
+  such file in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks),
+  which a unit test keeps complete; they move to `hasOrgPermission` with
+  custom roles.
+- The overview's "Invite people" shortcut still uses `canManageMembers`
+  (owner only) although admins may invite from the Members page. Changing
+  it would change what admins see, and this item changes no behaviour, so it
+  is recorded under `members.roles` and moves to `members.invite` with
+  custom roles.
+- `hasOrgPermission` returns a plain boolean, not a type predicate, so a
+  refusal does not narrow the membership to "none" for the common
+  "member sees it read-only" pattern.
+- Where one helper guards more than its name says, its wrapper checks the
+  stronger permission: `canCreateEvent` also guards editing, cloning and
+  deleting events, so it checks `events.manage`, and a future role holding
+  only `events.create` would be refused rather than allowed to delete.
+- Target rules (nobody changes or removes the owner, an admin removes only
+  members, invite links create members) stay next to their checks rather
+  than becoming permissions.
+- An unknown role value fails closed: it holds no permission.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

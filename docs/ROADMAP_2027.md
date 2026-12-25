@@ -77,26 +77,10 @@ or more PRs. Every PR is its own `feat/<name>` branch from `main`.
 
 ### 1.1 Permission catalogue (custom roles, part A) · M
 
-**Why first.** Phases 4, 6 and 7 add permissions (proposal reviewers, sponsor
-managers, volunteer coordinators, API scopes). Today organisation checks are
-separate `canX()` helpers in `lib/permissions.ts`. Putting them behind one
-catalogue now means custom roles (6.3) later is a data change, not a rewrite.
-
-**Scope.** No behaviour change and no schema change.
-- `lib/permissionCatalogue.ts`: an `OrgPermission` union such as
-  `events.create`, `events.manage`, `events.publish`, `guests.email`,
-  `members.manage`, `org.settings`, `org.delete`, `webhooks.manage`,
-  `api.manage`, `emailTemplates.manage`, `analytics.view`, `exports.attendees`,
-  each with a label and description for the future roles UI.
-- `BUILT_IN_ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<OrgPermission>>`
-  reproducing today's rules exactly.
-- `hasOrgPermission(membership, permission)`; the existing `canX()` helpers
-  become one-line wrappers, so call sites don't change in this PR.
-- Mark owner-only permissions (`org.delete`, ownership transfer, `api.manage`)
-  as **never grantable** to a custom role.
-- A unit test pins the matrix and fails if it drifts from `docs/PERMISSIONS.md`.
-
-**Branch** `feat/permission-catalogue`.
+**Built** on `feat/permission-catalogue`: `lib/permissionCatalogue.ts`,
+described in [Permissions](PERMISSIONS.md#organisation-permission-catalogue)
+and [Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md). Later items add their permissions there.
 
 ### 1.2 Unsubscribe and email preferences · L
 
@@ -482,9 +466,8 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 ### 5.2 Bulk badge pre-printing · L
 
-1. **Badge designs on the server.** `EventBadgeDesign` (one per event, the
-   existing design-file JSON validated by Zod). A design kept in a browser is
-   offered for saving on first open, so every desk shares one design.
+1. **Badge designs on the server.** Built (`feat/badge-designs-server`): see
+   "Shared badge designs" in [Features](FEATURES.md).
 2. **Print badges** page (owners, admins, `CHECK_IN`): filter (status, crew,
    checked in or not, team, list, "new since the last print run"), sort (first
    name, last name, team, registration number), sheet layouts (one per page,

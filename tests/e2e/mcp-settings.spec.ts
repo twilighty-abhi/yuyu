@@ -107,8 +107,11 @@ test("an owner turns AI assistants on, and an MCP client reads events only then"
     await client.close();
   }
 
+  // Recent use: counts only, recorded after the response.
+  await expect.poll(async () => (await prisma.mcpUsageDay.findMany({ where: { organisationId }, select: { tool: true } })).map((row) => row.tool)).toContain("list_events");
   await page.reload();
-  await expect(page.getByRole("table", { name: "Calls per tool in the last 30 days" }).or(page.getByText("No calls in the last 30 days."))).toBeVisible();
+  const usage = page.getByRole("region", { name: "Calls per tool in the last 30 days" });
+  await expect(usage.getByRole("cell", { name: "list_events" })).toBeVisible();
 
   // Off again: the next call is refused.
   await page.getByRole("switch", { name: /Allow AI assistants/ }).click();

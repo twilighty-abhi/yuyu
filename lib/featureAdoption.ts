@@ -163,6 +163,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
     prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
   ]);
+  // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
+  // email hard-bounced in the period, and how many bounces. Daily counts only.
+  const [bounceOrgs, bounceRecent] = await Promise.all([
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
+  ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -172,6 +178,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
+    { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).

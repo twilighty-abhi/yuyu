@@ -102,6 +102,17 @@ export type AccountExportSource = {
     organisation: { name: string };
     event: { title: string } | null;
   }>;
+  /**
+   * Suppressions of the account's verified address (docs/EMAIL_BOUNCES.md):
+   * bounces, complaints and manual suppressions. Optional so older callers
+   * keep working. The key itself is never exported.
+   */
+  emailSuppressions?: Array<{
+    reason: string;
+    createdAt: Date;
+    expiresAt: Date | null;
+    organisation: { name: string } | null;
+  }>;
 };
 
 /** Whether a booking's contact email is this account's verified email. */
@@ -254,6 +265,14 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       category: preference.category,
       optedOutAt: preference.optedOutAt.toISOString(),
     })),
+    // Why Yuyu stopped non-essential email to this address: HARD_BOUNCE,
+    // SOFT_BOUNCE (until `until`), COMPLAINT (about `organisation`) or MANUAL.
+    emailSuppressions: cap(source.emailSuppressions ?? []).map((suppression) => ({
+      reason: suppression.reason,
+      organisation: suppression.organisation?.name ?? null,
+      since: suppression.createdAt.toISOString(),
+      until: suppression.expiresAt?.toISOString() ?? null,
+    })),
     truncated: {
       memberships: source.memberships.length > ACCOUNT_EXPORT_LIMIT,
       registrations: source.registrations.length > ACCOUNT_EXPORT_LIMIT,
@@ -261,6 +280,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
       eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      emailSuppressions: (source.emailSuppressions?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }

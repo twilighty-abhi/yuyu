@@ -232,6 +232,30 @@ enum GroupQuestionScope {
   PERSON
 }
 
+/// Why mail to an address is suppressed (docs/EMAIL_BOUNCES.md).
+enum EmailSuppressionReason {
+  /// The mailbox does not exist or is disabled: no more non-essential mail on the instance.
+  HARD_BOUNCE
+  /// Three soft bounces in seven days: no non-essential mail until `expiresAt`.
+  SOFT_BOUNCE
+  /// The recipient reported an organisation's email as spam: no more of its non-essential mail.
+  COMPLAINT
+  /// A super-admin suppressed the address by hand.
+  MANUAL
+}
+
+/// Where a suppression came from (docs/EMAIL_BOUNCES.md, "Sources").
+enum EmailSuppressionSource {
+  /// The mail server refused the recipient while Yuyu was sending.
+  SMTP
+  /// A delivery status notification or complaint report in the bounce mailbox.
+  BOUNCE_MAILBOX
+  /// An email provider's signed event webhook.
+  PROVIDER_WEBHOOK
+  /// Added by a super-admin on the Email page.
+  SUPER_ADMIN
+}
+
 model User {
   id                 String    @id @default(cuid())
   name               String?
@@ -405,6 +429,8 @@ model Organisation {
   integrationConnections IntegrationConnection[]
   integrationSyncs  IntegrationSync[]
   emailPreferences  EmailPreference[]
+  emailSuppressions EmailSuppression[]
+  emailDeliveryDays EmailDeliveryDay[]
   retentionStates   RetentionState[]
   customRoles       OrganisationRole[]
   grantPresets      CollaboratorPreset[]
@@ -917,6 +943,11 @@ model EventBroadcast {
   /// opted out of event messages and carries no unsubscribe link
   /// (docs/EMAIL_PREFERENCES.md). Audited when queued.
   essentialNotice Boolean                   @default(false)
+  /// Recipients whose address bounced (docs/EMAIL_BOUNCES.md): refused by the
+  /// mail server as a hard bounce while sending, counted here instead of in
+  /// failedCount. Added to only while the three counts above are tracked;
+  /// never negative.
+  bouncedCount    Int                       @default(0)
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast
@@ -2330,6 +2361,11 @@ model InstanceSetting {
   googleWalletAccountEmail    String?
   /// JSON { clientEmail, privateKey }, encrypted.
   googleWalletKeyEncrypted    String?
+  /// Daily bounce and complaint rates that raise an operational alert
+  /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
+  /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.
+  bounceAlertBasisPoints      Int?
+  complaintAlertBasisPoints   Int?
   /// Retention (docs/RETENTION.md): the longest any organisation may keep
   /// guests' personal details after an event ends, in months. Null sets no
   /// limit (the default). CHECK keeps it in the offered periods.
@@ -2601,6 +2637,70 @@ model EmailPreference {
   @@index([organisationId, optedOutAt])
   @@index([eventId])
   @@index([emailKey])
+}
+
+/// An address Yuyu stops sending non-essential mail to (docs/EMAIL_BOUNCES.md),
+/// keyed by the same HMAC as EmailPreference (lib/email/emailKey.ts), never
+/// the address. Hard bounces, soft-bounce suppressions and manual
+/// suppressions apply to the whole instance (`organisationId` null); a
+/// complaint applies to the organisation whose email was reported. Essential
+/// mail is still attempted. One row per address and reason (and organisation,
+/// for complaints): two partial unique indexes in the migration, because
+/// Prisma cannot model them. CHECKs: the key's shape, an organisation exactly
+/// for complaints, and an expiry exactly for soft bounces.
+model EmailSuppression {
+  id             String                 @id @default(cuid())
+  emailKey       String
+  reason         EmailSuppressionReason
+  source         EmailSuppressionSource
+  organisationId String?
+  /// Soft bounces only: when the suppression ends.
+  expiresAt      DateTime?
+  createdAt      DateTime               @default(now())
+  /// The latest bounce or complaint that confirmed it.
+  updatedAt      DateTime               @default(now())
+
+  organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([emailKey])
+  @@index([organisationId])
+  @@index([expiresAt])
+}
+
+/// One soft bounce of one message (docs/EMAIL_BOUNCES.md), kept for seven
+/// days to count "three soft bounces in seven days". A message's retries
+/// count once (`outboxMessageId` is unique; no foreign key, since delivered
+/// messages are deleted). Keyed by the email HMAC, never the address.
+model EmailSoftBounce {
+  id              String   @id @default(cuid())
+  emailKey        String
+  outboxMessageId String?  @unique
+  occurredAt      DateTime @default(now())
+
+  @@index([emailKey, occurredAt])
+  @@index([occurredAt])
+}
+
+/// Email sent, bounced and complained about per UTC day (docs/EMAIL_BOUNCES.md):
+/// the row with a null `organisationId` is the whole instance, the others one
+/// organisation each. Counts only, for the super-admin Email page's rates and
+/// the operational alert; the alert columns make each alert fire once a day.
+/// One row per day and scope: two partial unique indexes in the migration.
+model EmailDeliveryDay {
+  id                 String    @id @default(cuid())
+  day                DateTime  @db.Date
+  organisationId     String?
+  /// Messages handed to the mail server: accepted, or refused as a hard bounce.
+  sent               Int       @default(0)
+  hardBounces        Int       @default(0)
+  softBounces        Int       @default(0)
+  complaints         Int       @default(0)
+  bounceAlertedAt    DateTime?
+  complaintAlertedAt DateTime?
+
+  organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, day])
 }
 
 /// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one

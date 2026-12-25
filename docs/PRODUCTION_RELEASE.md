@@ -1489,3 +1489,47 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270204150100_email_bounces`
+
+- **What it adds.** Bounce and complaint handling, part 1
+  ([Bounce handling](EMAIL_BOUNCES.md)): the tables `EmailSuppression` (HMAC
+  email key, reason, source, organisation for complaints, expiry for soft
+  bounces; CHECKs `EmailSuppression_email_key_shape`,
+  `_complaint_organisation` and `_soft_bounce_expiry`; partial unique indexes
+  `EmailSuppression_instance_key` and `EmailSuppression_organisation_key`),
+  `EmailSoftBounce` (one row per message, unique `outboxMessageId`) and
+  `EmailDeliveryDay` (daily counts; partial unique indexes
+  `EmailDeliveryDay_instance_key` and `_organisation_key`), with
+  `ON DELETE CASCADE` foreign keys to `Organisation`; the column
+  `EventBroadcast.bouncedCount INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventBroadcast_bounced_count_shape`); and the nullable columns
+  `InstanceSetting.bounceAlertBasisPoints` and `complaintAlertBasisPoints`
+  (CHECK `InstanceSetting_email_alert_thresholds`). No backfill, no new
+  outbox kind.
+- **New enum values (rollback note).** Two new enum types,
+  `EmailSuppressionReason` (`HARD_BOUNCE`, `SOFT_BOUNCE`, `COMPLAINT`,
+  `MANUAL`) and `EmailSuppressionSource` (`SMTP`, `BOUNCE_MAILBOX`,
+  `PROVIDER_WEBHOOK`, `SUPER_ADMIN`). Only the new `EmailSuppression` table
+  uses them, so the previous release never reads a row holding one and an
+  image-only rollback is safe. To remove them after rolling back for good:
+  `DROP TABLE "EmailSuppression"; DROP TYPE "EmailSuppressionReason"; DROP TYPE "EmailSuppressionSource";`
+  (and `DROP TABLE "EmailSoftBounce", "EmailDeliveryDay";`,
+  `ALTER TABLE "EventBroadcast" DROP CONSTRAINT "EventBroadcast_bounced_count_shape", DROP COLUMN "bouncedCount";`,
+  `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_email_alert_thresholds", DROP COLUMN "bounceAlertBasisPoints", DROP COLUMN "complaintAlertBasisPoints";`).
+  Dropping the tables forgets every recorded bounce and complaint.
+- **Locks.** The new tables are empty; adding the two foreign keys takes a
+  brief SHARE ROW EXCLUSIVE lock on `Organisation` for the catalogue change
+  only. The new columns have a constant default or none, so PostgreSQL 11+
+  adds them without rewriting `EventBroadcast` or `InstanceSetting`; their
+  CHECKs are added `NOT VALID` (no scan under the ACCESS EXCLUSIVE lock) and
+  validated separately under SHARE UPDATE EXCLUSIVE, which blocks no reads or
+  writes.
+- **Configuration.** None. Classification needs no setup; suppressions are
+  keyed from `MFA_ENCRYPTION_KEY`, already required in production (rotating
+  it voids stored suppressions like stored opt-outs). The alert thresholds
+  default to 5% and 0.3% and are set on Super admin → Email; alerts go to the
+  existing alerts webhook.
+- **Rollback.** The previous release ignores the tables and columns. While
+  it runs, its worker retries hard bounces up to eight times, sends
+  non-essential mail to suppressed addresses and does not count sent mail;
+  recorded suppressions are kept and apply again after the roll-forward.

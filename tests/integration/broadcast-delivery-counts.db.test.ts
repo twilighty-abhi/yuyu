@@ -239,7 +239,7 @@ describe("broadcast delivery counts", () => {
     });
     const broadcast = await prisma.eventBroadcast.findUniqueOrThrow({ where: { id }, select: { id: true, createdAt: true, recipientCount: true, deliveredCount: true, failedCount: true, skippedCount: true } });
     const reach = await loadBroadcastReach(eventId, [broadcast]);
-    expect(reach.get(id)).toEqual({ campaign: `b-${id}`, tracked: true, recipients: 3, delivered: 1, failed: 0, skipped: 0, waiting: 2, visits: 10, registrations: 3 });
+    expect(reach.get(id)).toEqual({ campaign: `b-${id}`, tracked: true, recipients: 3, delivered: 1, failed: 0, skipped: 0, bounced: 0, waiting: 2, visits: 10, registrations: 3 });
     // Another event never sees this event's visits.
     const otherEvent = await prisma.event.create({ data: { organisationId, title: "Other", slug: `bcast-counts-other-${suffix}`, startDateTime: new Date("2035-01-01T10:00:00Z"), endDateTime: new Date("2035-01-01T12:00:00Z"), timezone: "UTC" } });
     expect((await loadBroadcastReach(otherEvent.id, [broadcast])).get(id)).toMatchObject({ visits: 0, registrations: 0 });

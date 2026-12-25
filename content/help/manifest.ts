@@ -144,6 +144,7 @@ export const helpSections = [
       { slug: "guests/saved-views", title: "Filters and saved views", summary: "Filter long lists, save the views you use and share them with your team." },
       { slug: "guests/exports", title: "Exporting guest data", summary: "Download guests, teams and email addresses as CSV." },
       { slug: "guests/emailing-guests", title: "Emailing your guests", summary: "Templates, placeholders, designs, drafts, tests and sending." },
+      { slug: "guests/bouncing-emails", title: "Guests whose email bounces", summary: "Spot guests whose address doesn't take mail, fix the address, and what still reaches them." },
       { slug: "guests/attendance-confirmation", title: "Attendance confirmation", summary: "Ask confirmed guests if they're still coming, and free places when they can't." },
       { slug: "guests/event-crew", title: "Event crew", summary: "Give your organising team crew tickets, a sign-up link and an optional Crew section." },
       { slug: "guests/volunteer-shifts", title: "Volunteer shifts", summary: "Plan crew shifts, see what still needs people, check crew in to shifts and track hours." },

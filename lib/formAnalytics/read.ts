@@ -68,6 +68,10 @@ export const BUILTIN_LABELS: Record<FormBuiltin, string> = {
   seeker: "Looking for a team",
   children: "Children",
   consent: "Guardian consent",
+  events: "Event choice",
+  minor: "Minor or adult",
+  guardian: "Guardian details",
+  phone: "Parent's phone",
 };
 
 function percent(part: number, whole: number) {

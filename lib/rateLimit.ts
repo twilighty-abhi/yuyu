@@ -62,6 +62,8 @@ export type Bucket =
   | "webhookManage"
   | "emailTemplateManage"
   | "badgeDesign"
+  | "badgePrintRun"
+  | "badgePrintBatch"
   | "emailTemplatePreview"
   | "emailTemplateTest"
   | "webhookTest"
@@ -218,6 +220,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   emailTemplateTest: { max: 10, windowMs: 60 * 60_000 },
   // Shared badge designs (docs/FEATURES.md, "Badge printing"): "Save for all desks".
   badgeDesign: { max: 30, windowMs: 60_000 },
+  // Bulk badge printing (docs/FEATURES.md, "Bulk badge printing"): starting a
+  // print run writes up to 5,000 rows, and each batch hands out up to 200
+  // badges with their check-in QR values, so both stay well below a scrape.
+  badgePrintRun: { max: 10, windowMs: 60_000 },
+  badgePrintBatch: { max: 120, windowMs: 60_000 },
   // Webhook test sends and manual redeliveries each make an outbound request.
   webhookTest: { max: 20, windowMs: 60 * 60_000 },
   // Attendance confirmation (docs/FEATURES.md): organiser sends and reminders

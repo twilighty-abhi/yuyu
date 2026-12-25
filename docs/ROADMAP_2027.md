@@ -469,6 +469,11 @@ short-lived download, never emailed.
 
 ### 5.3 Apple and Google Wallet passes · L
 
+**Version 1 built** on `feat/wallet-passes` (instance settings, static passes,
+buttons, confirmation email, per-child passes, venue coordinates): see
+[Features](FEATURES.md#wallet-passes) and [Wallet passes](WALLET_PASSES.md).
+Version 2 (live updates) below is still to do.
+
 - **Instance settings** (super-admin, write-only, encrypted): Apple pass type
   ID, team ID, signing certificate and key, WWDR certificate; Google Wallet
   issuer ID and service account. Without them the buttons don't show.
@@ -580,6 +585,12 @@ Needs 1.1.
 ## Phase 7: Integrations
 
 ### 7.1 Machine API writes and wider reads · L
+
+**Built (first part):** the reads without personal data, `series:read`,
+`programme:read`, `teams:read` and `feedback:read`, the event's
+`registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
+machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
+Everything below that is not listed here is still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

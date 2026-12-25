@@ -215,6 +215,15 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## Wallet passes
+
+Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
+
+- **Add to Apple Wallet** and **Save to Google Wallet** on confirmed tickets, event-group passes and the confirmation email (each confirmed child's ticket too, and crew tickets). Waitlisted, pending, declined and used tickets (unless the event checks in each day), cancelled events and group passes without a confirmed place get none.
+- The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. Version 1 is static: guests add it again to pick up changes.
+- Optional **venue coordinates** (latitude and longitude) in the event's Details let Apple Wallet suggest the pass on the lock screen near the venue.
+- Credentials are write-only and encrypted; nothing is stored per guest.
+
 ## Feedback and certificates
 
 - Per-event feedback form with configurable title, thank-you message, open/closed state, and custom questions. Organisers can start from quick pulse, event review, or session-and-speaker-review templates, then tailor the form before opening it.
@@ -325,3 +334,4 @@ Public pages that search engines may index carry [schema.org](https://schema.org
 - Application audit events plus database-triggered fallback audit records for important mutations.
 - Owner-managed, tenant-bound machine API clients with explicit scopes, one-time credentials, expiry, rotation, revocation, and disablement.
 - Versioned machine endpoints for standalone event metadata and minimal confirmed-participant rosters, including attendance filtering and separately scoped check-in timestamps.
+- Machine API reads without personal data, each behind its own scope ([API](API.md)): recurring series and their dates (`series:read`), an event's published sessions and speakers with their public fields and live programme times (`programme:read`), teams with name, status and size but no member details (`teams:read`), and feedback totals per question without written answers (`feedback:read`). Events also report their `registrationMode` and `eventGroup`, so a client can tell that a grouped event registers only through its group's pass. The contract is [`api-v1.openapi.yaml`](api-v1.openapi.yaml) with fixtures in `api-v1-fixtures/`. The **API access** settings page describes each scope.

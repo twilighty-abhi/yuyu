@@ -23,5 +23,5 @@ export const GET = withApiMonitoring(
       const response = await getApiEvent(context.organisationId, eventId.data);
       if (!response) return apiError("RESOURCE_NOT_FOUND", 404);
       return NextResponse.json(response, { headers: { "Cache-Control": "no-store" } });
-    }),
+    }, { limiter: "apiRead" }),
 );

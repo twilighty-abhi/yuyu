@@ -18,6 +18,8 @@ describe("event browser DTO", () => {
       timezone: "UTC",
       location: "Venue",
       mapLinkUrl: null,
+      latitude: null,
+      longitude: null,
       isOnline: false,
       capacity: null,
       status: EventStatus.PUBLISHED,

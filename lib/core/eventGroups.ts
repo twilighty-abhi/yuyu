@@ -13,6 +13,13 @@ import { asksChildren } from "@/lib/childRegistration";
 import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@/lib/eventGroupRules";
 
 /**
+ * An event leaving a group goes back to the default walk-in settings: a
+ * group's pass walk-ins don't carry over, and walk-ins outside a group are
+ * set up again on purpose (docs/FEATURES.md, "On-the-spot registration").
+ */
+const WALK_IN_DEFAULTS = { entryMode: "REGISTRATION_ONLY", walkInPlaces: null, stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false } as const;
+
+/**
  * Event groups (docs/EVENT_GROUPS.md): organiser-side management of a set of
  * one-off events that share one registration. Every function takes an
  * `OrganiserGroupContext` whose caller has already checked OWNER/ADMIN on the
@@ -147,7 +154,7 @@ export async function deleteEventGroup(ctx: OrganiserGroupContext, groupId: stri
         const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, isCrew: false } });
         if (registered > 0) throw new GroupRefusal("People have registered for events in this group, so it can't be deleted.");
       }
-      const result = await tx.event.updateMany({ where: { eventGroupId: groupId, organisationId: ctx.organisationId }, data: { eventGroupId: null, groupRole: null } });
+      const result = await tx.event.updateMany({ where: { eventGroupId: groupId, organisationId: ctx.organisationId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
       await tx.eventGroup.delete({ where: { id: groupId } });
       return result.count;
     });
@@ -467,7 +474,7 @@ export async function removeEventFromGroup(ctx: OrganiserGroupContext, groupId: 
       if (locked.length === 0) throw new GroupRefusal(EVENT_NOT_FOUND);
       const registered = await tx.rSVP.count({ where: { eventId, isCrew: false } });
       if (registered > 0) throw new GroupRefusal("People have registered for this event through the group, so it can't be removed.");
-      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null } });
+      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
     });
   } catch (error) {
     if (error instanceof GroupRefusal) return fail(error.message);

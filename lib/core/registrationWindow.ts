@@ -1,6 +1,6 @@
 import "server-only";
 
-import { EventStatus } from "@prisma/client";
+import { EventStatus, type EventEntryMode } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
@@ -35,6 +35,7 @@ export type RegistrationWindowState = {
 };
 
 export const GROUPED_EVENT_CLOSED_REASON = "Registration for this event is through its event group.";
+export const WALK_IN_ONLY_CLOSED_REASON = "This event takes no online registration. Register at the door.";
 
 type CutoffFields = {
   status: EventStatus;
@@ -45,6 +46,8 @@ type CutoffFields = {
   registrationManuallyClosedAt?: Date | null;
   /** Set for events in an event group, which register only through the group (docs/EVENT_GROUPS.md). */
   eventGroupId?: string | null;
+  /** WALK_IN events take no online registration (docs/FEATURES.md, "On-the-spot registration"). */
+  entryMode?: EventEntryMode;
 };
 
 /** Why registration is closed (UI-safe), or null when it is open. Mirrors the public page's rule. */
@@ -53,6 +56,7 @@ export function registrationClosedReason(event: CutoffFields, now = new Date()):
   if (event.status !== EventStatus.PUBLISHED) return "Registration is not open yet.";
   if (event.endDateTime <= now) return "This event has ended.";
   if (event.eventGroupId) return GROUPED_EVENT_CLOSED_REASON;
+  if (event.entryMode === "WALK_IN") return WALK_IN_ONLY_CLOSED_REASON;
   if (isRegistrationClosed(event, now)) return "Registration has closed.";
   return null;
 }

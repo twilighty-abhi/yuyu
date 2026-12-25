@@ -362,6 +362,8 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
         if (teamSettings.registrationMode !== locked.registrationMode && (await tx.rSVP.count({ where: { eventId: event.id } })) > 0) {
           return "mode" as const;
         }
+        // Walk-ins outside a group are individual only (docs/FEATURES.md, "On-the-spot registration").
+        if (teamSettings.registrationMode === RegistrationMode.TEAM && locked.entryMode !== EventEntryMode.REGISTRATION_ONLY) return "walkInTeam" as const;
         if (teamSettings.registrationMode === RegistrationMode.TEAM && teamSettings.teamMaxSize != null) {
           const largest = await tx.rSVP.groupBy({
             by: ["teamId"],
@@ -455,6 +457,11 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       return {
         ok: false,
         error: "Capacity cannot be lower than the number of teams and solo registrants who already have a place.",
+      };
+    if (saved === "walkInTeam")
+      return {
+        ok: false,
+        error: "This event takes walk-ins, which work with individual registration only. Set Check-in → Entry to Registration only before turning on team registration.",
       };
     if (saved === "mode")
       return {

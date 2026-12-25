@@ -276,8 +276,9 @@ describe("account deletion of rows no foreign key reaches", () => {
       },
     })));
     outboxIds.push(...messages.map((message) => message.id));
-    // Call-for-speakers proposals: Ada's signed-in one goes; one sent signed
-    // out to her address is never matched by address (docs/SPEAKER_CALL.md).
+    // Call-for-speakers proposals: Ada's signed-in one goes, and so does one
+    // sent signed out to her verified address, as the export counts it as hers
+    // (docs/SPEAKER_CALL.md). Bob's stays.
     const call = await prisma.speakerCall.create({ data: { eventId: ids.event, status: "OPEN" } });
     await prisma.speakerProposal.createMany({
       data: [
@@ -290,8 +291,8 @@ describe("account deletion of rows no foreign key reaches", () => {
 
   it("deletes the account's tokens, invitations and mail, and nobody else's", async () => {
     const counts = await prisma.$transaction((tx) => deleteForUser(tx, { userId: ids.ada, email: adaEmail }));
-    expect(counts).toEqual({ VerificationToken: 3, EventInvite: 1, EventCollaboratorInvite: 1, SeriesInvite: 1, OutboxMessage: 3, SpeakerProposal: 1 });
-    expect((await prisma.speakerProposal.findMany({ where: { call: { eventId: ids.event } }, select: { title: true }, orderBy: { title: "asc" } })).map((row) => row.title)).toEqual(["Bob's talk", "Sent by email"]);
+    expect(counts).toEqual({ VerificationToken: 3, EventInvite: 1, EventCollaboratorInvite: 1, SeriesInvite: 1, OutboxMessage: 3, SpeakerProposal: 2 });
+    expect((await prisma.speakerProposal.findMany({ where: { call: { eventId: ids.event } }, select: { title: true }, orderBy: { title: "asc" } })).map((row) => row.title)).toEqual(["Bob's talk"]);
 
     expect(await prisma.verificationToken.count({ where: { identifier: { in: [`mfa:${ids.ada}`, `email-verification:${ids.ada}`, `reset:${adaEmail}`] } } })).toBe(0);
     expect(await prisma.verificationToken.count({ where: { identifier: { in: [`mfa:${ids.bob}`, `reset:${bobEmail}`] } } })).toBe(2);

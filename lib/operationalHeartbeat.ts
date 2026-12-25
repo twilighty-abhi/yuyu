@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import { describeOperationalError } from "@/lib/redactSensitiveText";
 
 export const OUTBOX_SCHEDULER_HEARTBEAT_KEY = "outbox-scheduler";
+/** The daily retention job (lib/retention/job.ts, docs/RETENTION.md). */
+export const RETENTION_HEARTBEAT_KEY = "retention-policies";
 
 // During a rolling deployment (or a Turbopack restart after a migration), an
 // older generated Prisma client can briefly be alive without this delegate.

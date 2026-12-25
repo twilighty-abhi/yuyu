@@ -70,6 +70,13 @@ export const ORG_PERMISSION_CATALOGUE = {
     grantable: false,
     notGrantableReason: "Owner only.",
   },
+  "org.retention": {
+    label: "Set the retention policy",
+    description: "Choose how long guests' personal details are kept after events end, before Yuyu removes them.",
+    group: "organisation",
+    grantable: false,
+    notGrantableReason: "Owner only: it removes guests' data from every event.",
+  },
   "org.transferOwnership": {
     label: "Hand over ownership",
     description: "Make another member the owner. Reserved: there is no screen for it yet.",
@@ -188,7 +195,7 @@ const ADMIN_PERMISSIONS: readonly OrgPermission[] = [
   "emailTemplates.manage",
 ];
 
-const OWNER_ONLY_PERMISSIONS: readonly OrgPermission[] = ["org.delete", "org.transferOwnership", "members.roles", "api.manage"];
+const OWNER_ONLY_PERMISSIONS: readonly OrgPermission[] = ["org.delete", "org.retention", "org.transferOwnership", "members.roles", "api.manage"];
 
 /**
  * What each built-in role may do. These reproduce the long-standing rules
@@ -307,6 +314,9 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
   JUDGE: ["events.manage"],
   // Call for speakers review (docs/SPEAKER_CALL.md): owners and admins run the call.
   REVIEW_PROPOSALS: ["events.manage"],
+  MANAGE_SPONSORS: ["events.manage"],
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
+  MANAGE_VOLUNTEERS: ["events.manage"],
 });
 
 /**

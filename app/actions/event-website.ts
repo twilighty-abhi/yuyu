@@ -820,9 +820,10 @@ export async function deleteWebsiteContent(
     await releaseUploads([removed?.photoUrl]);
   }
   if (parsed.data.kind === "sponsor") {
-    const removed = await prisma.eventSponsor.findFirst({ where, select: { logoUrl: true } });
+    // The sponsor portal's pending logos and deliverable files go with it (docs/SPONSOR_PORTAL.md).
+    const removed = await prisma.eventSponsor.findFirst({ where, select: { logoUrl: true, revisions: { select: { logoUrl: true } }, submissions: { select: { fileKey: true } } } });
     await prisma.eventSponsor.deleteMany({ where });
-    await releaseUploads([removed?.logoUrl]);
+    await releaseUploads([removed?.logoUrl, ...(removed?.revisions.map((revision) => revision.logoUrl) ?? []), ...(removed?.submissions.map((submission) => submission.fileKey) ?? [])]);
   }
   if (parsed.data.kind === "resource")
     await prisma.eventResource.deleteMany({ where });

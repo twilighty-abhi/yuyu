@@ -3,9 +3,9 @@ import "server-only";
 import { EventPermission, RegistrationMode, RsvpStatus, type Prisma } from "@prisma/client";
 import { loadAccountRegistrationRecords, canCancelRegistration, type NormalisedAccountRegistration } from "@/lib/accountRegistrations";
 import { prisma } from "@/lib/db";
-import { ISOLATED_EVENT_GRANTS } from "@/lib/judgingPermissions";
 import { absoluteUrl, mobileUserSelect, toMyTeam, toUserDto } from "@/lib/mobile/dto";
 import { meDtoSchema, myTeamResultDtoSchema, myTeamSchema, registrationsDtoSchema, type MyTeamDto } from "@/lib/mobile/schemas";
+import { isMobileEventPermission } from "@/lib/mobile/permissions";
 
 export async function loadMe(userId: string, baseUrl: string) {
   const [user, memberships, collaborations, judgeGrants] = await Promise.all([
@@ -48,11 +48,12 @@ export async function loadMe(userId: string, baseUrl: string) {
       logoUrl: absoluteUrl(membership.organisation.logoUrl, baseUrl),
       role: membership.role,
     })),
-    // JUDGE is web-only (docs/HACKATHON.md) and not part of the mobile DTO,
-    // nor is REVIEW_PROPOSALS (docs/SPEAKER_CALL.md): drop the isolated
-    // grants, and drop grants that hold nothing else entirely.
+    // JUDGE (docs/HACKATHON.md), MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md),
+    // MANAGE_SPONSORS (docs/SPONSOR_PORTAL.md) and REVIEW_PROPOSALS
+    // (docs/SPEAKER_CALL.md) are web-only and not part of the mobile DTO: drop
+    // them, and drop grants made only of them entirely.
     collaborations: collaborations.flatMap((grant) => {
-      const permissions = grant.permissions.filter((permission) => !ISOLATED_EVENT_GRANTS.includes(permission));
+      const permissions = grant.permissions.filter(isMobileEventPermission);
       return grant.event && permissions.length > 0 ? [{
         organisation: { slug: grant.event.organisation.slug, name: grant.event.organisation.name },
         eventId: grant.event.id,

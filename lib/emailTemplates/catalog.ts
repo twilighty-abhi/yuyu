@@ -1,4 +1,4 @@
-import { childTicketsBlock, eventDetailsBlock, passesBlock, walletButtonsBlock } from "./blocks";
+import { childTicketsBlock, crewShiftsBlock, eventDetailsBlock, passesBlock, walletButtonsBlock } from "./blocks";
 import { DEFAULT_TEMPLATE_ACCENT, type TemplateValue, type TemplateValueType } from "./engine";
 
 /*
@@ -28,6 +28,10 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "results-published",
   "feedback-certificate",
   "proposal-received",
+  "sponsor-portal-invite",
+  "sponsor-share-kit",
+  "crew-shift-schedule",
+  "crew-shift-change",
 ] as const;
 
 export type EmailTemplateKindId = (typeof EMAIL_TEMPLATE_KIND_IDS)[number];
@@ -52,9 +56,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Call for speakers";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew" | "Call for speakers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Call for speakers"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew", "Call for speakers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -136,6 +140,17 @@ const walletButtons: TemplateVariableDef = {
   description: "Add to Apple Wallet and Save to Google Wallet buttons for the ticket; empty when this site hasn't set up wallet passes",
   type: "html",
   sample: walletButtonsBlock({ appleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/apple`, googleUrl: `${SAMPLE_BASE}/api/ticket/sample-ticket/wallet/google` }),
+};
+const sponsor: TemplateVariableDef = { name: "sponsor", label: "Sponsor name", description: "The sponsor's name as the event page shows it", type: "text", sample: "Acme Robotics" };
+const shiftList: TemplateVariableDef = {
+  name: "shifts",
+  label: "Shift list",
+  description: "A box listing each of the recipient's shifts with its time, role and place",
+  type: "html",
+  sample: crewShiftsBlock([
+    { title: "Registration desk", when: "Sat, Mar 14 · 9:00 AM – 1:00 PM GMT", role: "Welcome team", place: "Main entrance" },
+    { title: "Stage crew", when: "Sat, Mar 14 · 2:00 PM – 5:00 PM GMT", role: "Stage", place: "Hall B" },
+  ]),
 };
 const childrenNotAdded: TemplateVariableDef = {
   name: "childrenNotAdded",
@@ -353,6 +368,71 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     required: ["certificateUrl"],
     defaultSubject: "Your certificate · {{event}}",
     variables: [event, { name: "certificateUrl", label: "Certificate link", description: "The private link to get the certificate", type: "secretUrl", sample: `${SAMPLE_BASE}/certificates/claim/sample` }],
+  },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md): both are sent only when an organiser presses a button.
+  {
+    id: "sponsor-portal-invite",
+    label: "Sponsor portal link",
+    group: "Sponsors",
+    description: "Sent to a sponsor contact when an organiser invites them to the sponsor portal or sends them a new link.",
+    required: ["portalUrl"],
+    defaultSubject: "Your sponsor portal for {{event}}",
+    variables: [
+      event,
+      sponsor,
+      { name: "portalUrl", label: "Portal link", description: "The contact's private sponsor portal. Anyone with it can make changes for the sponsor", type: "secretUrl", sample: `${SAMPLE_BASE}/sponsor/sample` },
+      { name: "portalClosesOn", label: "Link works until", description: "The last day the link works (some time after the event ends)", type: "text", sample: "12 June 2026" },
+    ],
+  },
+  {
+    id: "sponsor-share-kit",
+    label: "Sponsor share kit",
+    group: "Sponsors",
+    description: "Sent to a sponsor's contacts when an organiser emails them the sponsor's share kit: images, a suggested post and a tracked link.",
+    required: ["kitLink"],
+    defaultSubject: "Your share kit for {{event}}",
+    variables: [
+      event,
+      sponsor,
+      { name: "kitLink", label: "Tracked event link", description: "The public event page with the sponsor's tracking values, so sign-ups they bring are counted", type: "url", sample: `${SAMPLE_BASE}/riverside-makers/community-tech-meetup?utm_source=sponsor&utm_medium=social&utm_campaign=sn-sample` },
+      { name: "postText", label: "Suggested post", description: "Ready-to-copy post text with the tracked link", type: "text", sample: "We’re proud to partner with Community Tech Meetup on Saturday, 14 March 2026. Join us, it’s free to register: https://events.example.org/riverside-makers/community-tech-meetup" },
+      { name: "squareImageUrl", label: "Square image link", description: "Downloads the 1080 × 1080 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=square&download=1` },
+      { name: "storyImageUrl", label: "Story image link", description: "Downloads the 1080 × 1920 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=story&download=1` },
+      { name: "landscapeImageUrl", label: "Landscape image link", description: "Downloads the 1200 × 627 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=landscape&download=1` },
+    ],
+  },
+  {
+    id: "crew-shift-schedule",
+    label: "Shift schedule",
+    group: "Crew",
+    description: "Sent to each crew member with shifts when an organiser presses Send shift schedule (docs/VOLUNTEER_SHIFTS.md).",
+    required: ["shifts"],
+    defaultSubject: "Your shifts for {{event}}",
+    optOut: true,
+    variables: [
+      event,
+      shiftList,
+      { name: "shiftCount", label: "Number of shifts", description: "How many shifts the recipient has, as a number", type: "text", sample: "2" },
+      { ...ticketUrl, label: "Crew ticket link", description: "The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text" },
+      UNSUBSCRIBE_URL_VARIABLE,
+    ],
+  },
+  {
+    id: "crew-shift-change",
+    label: "Shift changed",
+    group: "Crew",
+    description: "Sent to the crew on a shift when an organiser changes it and ticks Email the crew on this shift.",
+    required: ["shift"],
+    defaultSubject: "Shift changed: {{shiftTitle}} · {{event}}",
+    optOut: true,
+    variables: [
+      event,
+      { name: "shiftTitle", label: "Shift title", description: "The shift's title as it is now", type: "text", sample: "Registration desk" },
+      { name: "shift", label: "Shift details box", description: "A ready-made box with the shift's time, role and place as they are now", type: "html", sample: crewShiftsBlock([{ title: "Registration desk", when: "Sat, Mar 14 · 9:00 AM – 1:00 PM GMT", role: "Welcome team", place: "Main entrance" }], "Your shift now") },
+      { name: "changes", label: "What changed", description: "The parts that changed, e.g. “time and place”", type: "text", sample: "time and place" },
+      { ...ticketUrl, label: "Crew ticket link", description: "The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text" },
+      UNSUBSCRIBE_URL_VARIABLE,
+    ],
   },
 ];
 

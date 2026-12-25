@@ -204,6 +204,14 @@ field, constraint, or cascade from a component alone.
   token and manage token (stored only as a SHA-256 digest) are secrets: never
   log, audit, webhook or show them in errors. A booking locks every chosen
   `Event` row in one id-ordered statement before counting places.
+- The sponsor portal (`lib/core/sponsorPortal.ts`, `lib/core/sponsorPortalPublic.ts`,
+  `docs/SPONSOR_PORTAL.md`) needs `MANAGE_SPONSORS` on the organiser side; on
+  the sponsor side the `/sponsor/:token` link (stored only as a SHA-256
+  digest, expiring 90 days after the event) is the only credential and
+  reaches only its contact's own sponsor. Profile changes never reach the
+  public page without approval. Deliverable files are private, byte-checked
+  and served only as sandboxed attachments to organisers; never route them
+  through `/api/uploads`.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

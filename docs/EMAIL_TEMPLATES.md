@@ -29,6 +29,10 @@ for the preview) and the value each one cannot work without:
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
 | `proposal-received` | `proposal-received` ([Call for speakers](SPEAKER_CALL.md#the-receipt)) | `manageUrl` (the private link, or the call page for a signed-in speaker; `privateLink` says which) |
+| `sponsor-portal-invite` | `sponsor-portal-invite` ([Sponsor portal](SPONSOR_PORTAL.md)) | `portalUrl` |
+| `sponsor-share-kit` | `sponsor-share-kit` | `kitLink` |
+| `crew-shift-schedule` | `crew-shift-schedule` ([Volunteer shifts](VOLUNTEER_SHIFTS.md), **Send shift schedule**) | `shifts` (the shift list block) |
+| `crew-shift-change` | `crew-shift-change` (a shift saved with **Email the crew on this shift**) | `shift` (the shift details block) |
 
 Not designable: account mail (password reset, email verification, two-step
 lockout notices) and co-organiser invitations, which belong to the instance

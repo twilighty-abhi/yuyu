@@ -390,7 +390,8 @@ export async function loadPersonalFeed(token: string, origin: string, now: Date 
       ],
     },
     select: registrationSelect,
-    orderBy: { id: "asc" },
+    // Past the cap, keep the newest registrations (usually the upcoming events); entries are sorted by start below.
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: PERSONAL_FEED_LIMIT,
   });
   // Roadmap 4.1 adds the owner's starred sessions here, with calendarUid("session", id).

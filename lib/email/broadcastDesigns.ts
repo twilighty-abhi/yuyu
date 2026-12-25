@@ -145,6 +145,8 @@ type FrameInput = {
   baseUrl: string | null;
   /** Who the Classic footer says sent it; "Yuyu Events" unless the instance has a name. */
   platformName?: string;
+  /** The recipient's email preferences page (docs/EMAIL_PREFERENCES.md); null for previews and test sends. */
+  unsubscribeUrl?: string | null;
 };
 
 function document(title: string, bodyStyle: string, inner: string): string {
@@ -161,6 +163,12 @@ function document(title: string, bodyStyle: string, inner: string): string {
 
 function footerText(eventTitle: string, organisationName: string): string {
   return `You are receiving this because you registered for ${escapeHtml(eventTitle)} with ${escapeHtml(organisationName)}.`;
+}
+
+/** The footer's unsubscribe line; absolute http(s) only (it is built by Yuyu, never typed by an organiser). */
+function unsubscribeLink(url: string | null | undefined, color: string): string {
+  if (!url || !/^https?:\/\//i.test(url)) return "";
+  return `<br><a href="${escapeHtml(url)}" style="color: ${color}; text-decoration: underline;">Unsubscribe or change your email preferences</a>`;
 }
 
 function eventLink(brand: BroadcastBrand, baseUrl: string | null, color: string): string {
@@ -182,7 +190,7 @@ function classic(input: FrameInput): string {
           <div style="padding: 32px;">${inlineBroadcastStyles(input.bodyHtml)}</div>
           <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
             You are receiving this because you registered for ${title} with ${org}.<br>
-            Sent through ${escapeHtml(input.platformName ?? "Yuyu Events")}.
+            Sent through ${escapeHtml(input.platformName ?? "Yuyu Events")}.${unsubscribeLink(input.unsubscribeUrl, "#79747e")}
           </div>
         </div>`,
   );
@@ -204,7 +212,7 @@ function minimal(input: FrameInput): string {
           </div>
           <div>${inlineBroadcastStyles(input.bodyHtml)}</div>
           <div style="margin-top: 32px; padding-top: 16px; border-top: 1px solid #e7e6e2; font-size: 12px; line-height: 1.6; color: #8a8990;">
-            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, "#6b6a70")}
+            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, "#6b6a70")}${unsubscribeLink(input.unsubscribeUrl, "#6b6a70")}
           </div>
         </div>`,
   );
@@ -236,7 +244,7 @@ function accentBand(input: FrameInput, withPhoto: boolean): string {
           ${header}
           <div style="padding: 28px 32px 32px;">${inlineBroadcastStyles(input.bodyHtml, palette)}</div>
           <div style="padding: 18px 32px; font-size: 12px; line-height: 1.6; color: #79747e; border-top: 1px solid #ecebe8;">
-            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, palette.link)}
+            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, palette.link)}${unsubscribeLink(input.unsubscribeUrl, palette.link)}
           </div>
         </div>`,
   );
@@ -259,7 +267,7 @@ function letter(input: FrameInput): string {
           <div>${inlineBroadcastStyles(input.bodyHtml, palette)}</div>
           <p style="margin: 28px 0 0; font-family: ${SERIF}; font-size: 16px; font-style: italic; color: #5c564c;">— ${org}</p>
           <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #e9e1d3; font-size: 12px; line-height: 1.6; color: #8b8273; text-align: center;">
-            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, palette.link)}
+            ${footerText(input.eventTitle, input.organisationName)}${eventLink(input.brand, input.baseUrl, palette.link)}${unsubscribeLink(input.unsubscribeUrl, palette.link)}
           </div>
         </div>`,
   );

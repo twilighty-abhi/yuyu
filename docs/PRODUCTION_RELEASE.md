@@ -298,6 +298,12 @@ Registration form counting adds the tables `EventFormDailyStat` and
 both tables and the `funnel` field of a registration request, so an
 image-only rollback past it is safe; form use is not counted while the older image runs.
 
+The machine API reads without personal data (`series:read`, `programme:read`,
+`teams:read`, `feedback:read`) add no schema change: scopes are text on
+`ApiClientScope`. An older image grants nothing for a scope it does not know
+and hides it on **Settings → API access**; saving a client's scopes on the
+older image drops the hidden ones, so re-tick them after rolling forward.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1035,6 +1041,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+
 ### `20270201120000_event_badge_designs`
 
 - **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
@@ -1096,6 +1103,68 @@ if they really are invalid. A cleared image simply disappears from its page.
   COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
+
+### `20270201141300_event_now_screen`
+
+- **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
+  the table `EventNowScreen` (primary key `eventId`, unique
+  `displayTokenHash`, CHECKs `EventNowScreen_notice_length`,
+  `_notice_single_line` and `_display_token_shape`), with an `ON DELETE
+  CASCADE` foreign key to `Event`. No enum changes and no existing row
+  changes; rows appear only when an organiser sets a notice or a display link.
+- **Locks.** The table is empty; adding the foreign key takes a brief SHARE
+  ROW EXCLUSIVE lock on `Event` (reads go on; writes wait for the catalogue
+  change only).
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: `/now` and `/display/` are not found while it runs
+  and come back, with the saved notice and display link, after the
+  roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
+  are lost and must be created again).
+- **Before deploying.** The new `/display/{token}` route takes over the
+  path `/display/…`: an organisation whose slug is exactly `display` loses
+  its event pages there (they answer "not found"); its `/display` home page
+  keeps working. New slugs can't be `display` any more, but check existing
+  data first. Organisers can't change a slug themselves, so if a row comes
+  back, agree a new slug with the organisation's owner and rename it before
+  deploying (links that used the old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'display';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
+  ```
+
+### `20270201141800_email_preferences`
+
+- **What it adds.** Unsubscribe and email preferences, part 1
+  ([Email preferences](EMAIL_PREFERENCES.md)): the table `EmailPreference`
+  (HMAC email key, organisation, optional event, category, time) with CHECKs
+  `EmailPreference_email_key_shape`, `_known_category` and
+  `_announcements_organisation_wide`, the partial unique indexes
+  `EmailPreference_organisation_scope_key` and `EmailPreference_event_scope_key`,
+  three plain indexes (one on `emailKey`, for the personal export), and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `Event`; and the
+  column `EventBroadcast.essentialNotice BOOLEAN NOT NULL DEFAULT false` (an
+  organiser-marked cancellation or move, delivered as essential mail). No enum
+  values (the category is a string), no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
+  created empty for later roadmap kinds.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Organisation` and `Event` for the catalogue
+  change only, which blocks writes to those tables (event edits, not
+  registrations or check-ins) for that moment. The new column has a constant
+  default, so PostgreSQL 11+ adds it without rewriting `EventBroadcast`; the
+  ACCESS EXCLUSIVE lock lasts only for the catalogue change.
+- **Configuration.** Unsubscribe links need `NEXT_PUBLIC_BASE_URL` and
+  `MFA_ENCRYPTION_KEY`, both already required in production. The email keys
+  and tokens derive from `MFA_ENCRYPTION_KEY`: rotating it voids every stored
+  opt-out and every unsubscribe link already sent.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working. While it runs, its worker neither adds unsubscribe
+  links and headers nor enforces opt-outs, so guests who unsubscribed may get
+  organiser emails it delivers; their opt-outs apply again after the
+  roll-forward. Recorded opt-outs are never lost by a rollback. The previous
+  release ignores `essentialNotice` (it sends every broadcast to everyone
+  anyway) and the `eventId` in invitation payloads.
 
 ### `20270203120000_badge_print_runs`
 

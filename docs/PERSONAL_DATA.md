@@ -151,6 +151,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
+| `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
 | `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
@@ -164,7 +165,7 @@ follow-up that needs no registry change beyond moving the rule to
 Organisation and event configuration and content (`Organisation`, `Event`,
 `EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
 registration, feedback and group question definitions, `CheckInList`,
-judging criteria and awards), machine identities (`ApiClient`,
+judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the

@@ -110,7 +110,7 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
@@ -121,6 +121,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/account\/submissions\/[^/]+\/?$/.test(pathname)
     // The PIN venue check-in station: once unlocked it lists recent check-ins.
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
+    // "Now and next" display links carry their token in the path.
+    || /^\/display\/[^/]+\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate
     // links (?c=<signed claim>) carry a capability that the page renders.
     || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)
@@ -288,7 +290,11 @@ export async function proxy(request: NextRequest) {
   // Liveness must not depend on Redis. Readiness remains protected because a
   // failed distributed limiter means the application is not fully ready.
   if (isLimitedApi) {
-    if (!(await withinLimit(request, identity, "global", "globalVerified"))) {
+    // One-click unsubscribe (RFC 8058) is posted once by a mail provider and
+    // never retried, so a Redis outage counts it in memory instead of
+    // refusing it; the route keeps its own wide per-address bucket.
+    const globalOptions: RateLimitOptions = /^\/api\/email\/unsubscribe\/?$/.test(pathname) ? { memoryWhenUnavailable: true } : {};
+    if (!(await withinLimit(request, identity, "global", "globalVerified", globalOptions))) {
       return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
     }
   }

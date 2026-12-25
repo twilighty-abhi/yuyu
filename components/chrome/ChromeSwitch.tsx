@@ -7,8 +7,8 @@ import { SiteFooter } from "./SiteFooter";
 
 /** Yuyu's own pages: site header + footer, centred content. */
 const SITE_PREFIXES = ["/about", "/features", "/discover", "/search", "/help", "/privacy", "/terms", "/join/", "/ticket/", "/pass/", "/team/", "/submit/", "/attend/", "/crew/"];
-/** Pages that render their own complete chrome (app shell, kiosk, embed, split sign-in, printable passes). */
-const OWN_CHROME_PREFIXES = ["/dashboard", "/account", "/super-admin", "/embed/", "/login", "/pass/print/"];
+/** Pages that render their own complete chrome (app shell, kiosk, embed, split sign-in, printable passes, venue display links). */
+const OWN_CHROME_PREFIXES = ["/dashboard", "/account", "/super-admin", "/embed/", "/login", "/pass/print/", "/display/"];
 /** Auth flows: minimal header with the logo only. */
 const AUTH_PREFIXES = ["/reset-password", "/verify-email", "/super-admin-mfa"];
 

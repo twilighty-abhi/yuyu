@@ -534,6 +534,11 @@ Version 2 (live updates) below is still to do.
 
 ### 6.1 Volunteer shifts · L
 
+**Built** on `feat/volunteer-shifts`: see [Volunteer shifts](VOLUNTEER_SHIFTS.md)
+and [Features](FEATURES.md#volunteer-shifts); choices in
+[Decisions](DECISIONS.md) (2026-12-25). Volunteer certificates with an
+`{{hours}}` merge tag remain for later. The original plan:
+
 Builds on crew (`docs/CREW.md`).
 - **Data.** `CrewShift`: title, role, place, start, end, people needed,
   description. `CrewShiftAssignment`: shift, crew member, status (assigned,

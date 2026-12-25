@@ -139,6 +139,7 @@ export const helpSections = [
       { slug: "guests/emailing-guests", title: "Emailing your guests", summary: "Templates, placeholders, designs, drafts, tests and sending." },
       { slug: "guests/attendance-confirmation", title: "Attendance confirmation", summary: "Ask confirmed guests if they're still coming, and free places when they can't." },
       { slug: "guests/event-crew", title: "Event crew", summary: "Give your organising team crew tickets, a sign-up link and an optional Crew section." },
+      { slug: "guests/volunteer-shifts", title: "Volunteer shifts", summary: "Plan crew shifts, see what still needs people, check crew in to shifts and track hours." },
       { slug: "guests/automatic-emails", title: "Automatic emails", summary: "The emails Yuyu sends for you, and when." },
     ],
   },

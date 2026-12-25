@@ -28,6 +28,8 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `crew-shift-schedule` | `crew-shift-schedule` ([Volunteer shifts](VOLUNTEER_SHIFTS.md), **Send shift schedule**) | `shifts` (the shift list block) |
+| `crew-shift-change` | `crew-shift-change` (a shift saved with **Email the crew on this shift**) | `shift` (the shift details block) |
 
 Not designable: account mail (password reset, email verification, two-step
 lockout notices) and co-organiser invitations, which belong to the instance

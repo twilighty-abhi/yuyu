@@ -2,6 +2,7 @@ import "server-only";
 
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import type { ExportContext, PersonalDataClient } from "@/lib/personalData/types";
+import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 
 /**
  * Personal export loaders, one per export section, registered on the model
@@ -53,7 +54,7 @@ export async function loadMemberships(client: PersonalDataClient, { userId }: Ex
     where: { userId },
     orderBy: { createdAt: "asc" },
     take,
-    select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } } },
+    select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } }, customRole: { select: { name: true, archivedAt: true } } },
   });
 }
 
@@ -142,6 +143,22 @@ export async function loadPassBookings(client: PersonalDataClient, { userId, use
   });
 }
 
+/**
+ * Email opt-outs of the account's verified address (docs/EMAIL_PREFERENCES.md),
+ * found through its email key: an unverified address may be someone else's,
+ * so it finds nothing. The key itself is never read into the export.
+ */
+export async function loadEmailPreferences(client: PersonalDataClient, { user }: ExportContext): Promise<NonNullable<AccountExportSource["emailPreferences"]>> {
+  const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  if (!verified || !emailKeysConfigured()) return [];
+  return client.emailPreference.findMany({
+    where: { emailKey: emailKey(verified) },
+    orderBy: { optedOutAt: "desc" },
+    take,
+    select: { category: true, optedOutAt: true, organisation: { select: { name: true } }, event: { select: { title: true } } },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -151,4 +168,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   feedback: true,
   passBookings: true,
   collaborations: true,
+  emailPreferences: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

@@ -262,7 +262,10 @@ export function GuestsShifts({
               return;
             }
             const queued = res.data?.queued ?? 0;
-            showToast(`Shift schedule on its way to ${queued === 1 ? "1 crew member" : `${queued} crew members`}`, "success");
+            const skipped = res.data?.skipped ?? 0;
+            const people = (count: number) => (count === 1 ? "1 crew member" : `${count} crew members`);
+            const waiting = skipped > 0 ? ` (${people(skipped)} skipped: an earlier schedule is still on its way)` : "";
+            showToast(queued > 0 ? `Shift schedule on its way to ${people(queued)}${waiting}` : `Nothing new to send: ${people(skipped)} already have a schedule on its way`, "success");
           });
         }}
       />
@@ -395,8 +398,11 @@ function ShiftCard({
           ))}
         </ul>
       )}
-      {cancelled.length > 0 ? (
-        <p className="text-caption text-ink-muted">Taken off or withdrew: {cancelled.map((assignment) => assignment.name).join(", ")}</p>
+      {cancelled.some((assignment) => assignment.removedByOrganiser) ? (
+        <p className="text-caption text-ink-muted">Taken off: {cancelled.filter((assignment) => assignment.removedByOrganiser).map((assignment) => assignment.name).join(", ")}</p>
+      ) : null}
+      {cancelled.some((assignment) => !assignment.removedByOrganiser) ? (
+        <p className="text-caption text-ink-muted">Withdrew: {cancelled.filter((assignment) => !assignment.removedByOrganiser).map((assignment) => assignment.name).join(", ")}</p>
       ) : null}
       <div>
         <Button size="sm" variant="secondary" startIcon={<UserPlus />} onClick={onAssign} disabled={disabled}>Assign crew</Button>

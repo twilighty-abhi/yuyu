@@ -13,6 +13,11 @@ import { Callout, Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolveShortLinkSegment } from "@/lib/shortLinkResolve";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
+import { organisationFeedPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { organisationJsonLd } from "@/lib/structuredData";
 
 type Props = { params: Promise<{ orgSlug: string }> };
 const PUBLIC_COLLECTION_LIMIT = 250;
@@ -94,10 +99,11 @@ export default async function OrganisationPage({ params }: Props) {
     orderBy: { startDateTime: "asc" },
     take: PUBLIC_COLLECTION_LIMIT + 1,
   });
-  const [membership, events, instances] = await Promise.all([
+  const [membership, events, instances, origin] = await Promise.all([
     session?.user?.id ? getMembership(session.user.id, org.id) : Promise.resolve(null),
     eventQuery,
     instanceQuery,
+    getRequestOrigin(),
   ]);
   const collectionTruncated = events.length > PUBLIC_COLLECTION_LIMIT || instances.length > PUBLIC_COLLECTION_LIMIT;
   const visibleEvents = events.slice(0, PUBLIC_COLLECTION_LIMIT);
@@ -141,8 +147,18 @@ export default async function OrganisationPage({ params }: Props) {
     : [];
   const goingCounts = Object.fromEntries(goingRows.flatMap((row) => (row.eventId ? [[row.eventId, row._count._all]] : [])));
 
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // the organisation's public name, page, logo and description only.
+  const structuredData = organisationJsonLd(await getRequestOrigin(), {
+    name: org.name,
+    slug: org.slug,
+    description: org.description,
+    logoUrl: org.logoUrl,
+  });
+
   return (
     <div className="flex flex-col gap-10">
+      <JsonLd data={structuredData} />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-7">
         <OrgLogo name={org.name} src={org.logoUrl} size="xl" className="size-20 rounded-[22px] text-2xl sm:size-28 sm:rounded-[28px] sm:text-4xl" />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
@@ -161,6 +177,8 @@ export default async function OrganisationPage({ params }: Props) {
             {upcomingCount > 0 ? <Chip className="bg-tint-peach text-warning-fg">{upcomingCount} upcoming</Chip> : null}
             {merged.length > 0 ? <Chip>{merged.length} {merged.length === 1 ? "event" : "events"} hosted</Chip> : null}
             <CopyOrganisationUrl slug={org.slug} />
+            {/* The public listing as a calendar feed (docs/FEATURES.md, "Calendar feeds"). */}
+            <SubscribeCalendarMenu feedUrl={`${origin}${organisationFeedPath(org.slug)}`} label="Subscribe to calendar" />
           </div>
         </div>
       </header>

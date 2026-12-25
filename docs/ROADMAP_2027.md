@@ -84,6 +84,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
+**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
+the email key, the token, the headers, `POST /api/email/unsubscribe`,
+enforcement at delivery and `{{unsubscribeUrl}}` are described in
+[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
+is the preferences page, Account → Email preferences, the skipped count on the
+broadcast confirmation and the organiser's marker and CSV column.
+
 **Problem.** Guests can't stop event or organisation emails, and Gmail and
 Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
 push (5.4) need the same preference model.
@@ -250,24 +257,13 @@ support request, audited.
 
 ### 3.1 Event structured data · S
 
-JSON-LD in the page `<script type="application/ld+json">`, with the CSP nonce
-and `<` escaped:
-- **Event page**: `Event` with `name`, `startDate` and `endDate` with the
-  offset, `eventStatus` (scheduled or cancelled), `eventAttendanceMode`
-  (offline, online or mixed), `location` (`Place` or `VirtualLocation`), `image`,
-  plain-text `description`, `organizer` (`Organization` with URL),
-  `isAccessibleForFree: true`, `offers` with price 0 and `InStock` or `SoldOut`,
-  and `performer` from published speakers.
-- **Group page**: `Event` with `subEvent`. **Series date**: `Event` with
-  `superEvent`. **Organisation page**: `Organization`. **Sessions**: `Event`
-  with `superEvent`.
-- Only where `shouldIndexPublicEvent` allows indexing. Hidden-link, invite-only
-  and draft pages emit nothing.
-- Tests: the JSON for each event shape, and none on hidden events.
-
-**Branch** `feat/event-structured-data`.
+**Built** on `feat/event-structured-data`: see
+[Features](FEATURES.md#structured-data-for-search-engines) and
+[Decisions](DECISIONS.md) (2026-12-25).
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
+
+**Built** in `feat/calendar-feeds` (see [Features](FEATURES.md#calendar-feeds) and [Decisions](DECISIONS.md)). The personal feed lists confirmed registrations; 4.1 adds starred sessions (hook: `loadPersonalFeed` in `lib/calendarFeeds.ts`, reusing `calendarUid("session", id)`).
 
 - **Add to calendar** on the event page, ticket and confirmation: Google and
   Outlook links and an `.ics` download (reusing `lib/calendarInvite.ts`).
@@ -372,16 +368,8 @@ Not in v1: per-session places, offline list check-in.
 
 ### 4.3 "Now and next" screen · S
 
-- `/:orgSlug/:eventSlug/now`, read-only, for venue screens: the clock in the
-  event's time zone, what is running in each track with its progress, what is
-  next, delays highlighted. `?track=` and `?room=` narrow it.
-- Follows the event page's visibility. Events that aren't public get a
-  revocable display link from the organiser (`/display/:token`).
-- An optional one-line notice the organiser sets for the screens.
-- Polls a small JSON endpoint every 30 seconds with `ETag`; full-screen button;
-  screen wake lock; never counted as a page visit.
-
-**Branch** `feat/now-next-screen`.
+**Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
+and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 
@@ -584,25 +572,23 @@ Builds on crew (`docs/CREW.md`).
 
 ### 6.3 Custom roles and per-action permissions (part B) · L
 
-Needs 1.1.
-- `OrganisationRole`: name, description, permissions (validated against the
-  catalogue), archived. `Membership.customRoleId` (nullable, `SET NULL`).
-- Custom roles apply to **members only**; owners and admins keep their fixed
-  sets, and owner-only permissions can't be granted, so no role escalates.
-- Settings → **Roles**: create, edit (with a diff of who gains or loses what),
-  archive; assign on the Members page and in invitations.
-- **Co-organiser presets**: saved sets of event grants to pick when inviting a
-  co-organiser.
-- Permissions are read per request, so changes apply at once; the mobile API
-  uses the same catalogue. Every change is audited.
-
-**Branch** `feat/custom-roles`.
+**Built** on `feat/custom-roles`: `OrganisationRole`, `CollaboratorPreset`,
+`lib/core/organisationRoles.ts` and **Settings → Roles**, described in
+[Permissions](PERMISSIONS.md#custom-roles) and
+[Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md).
 
 ---
 
 ## Phase 7: Integrations
 
 ### 7.1 Machine API writes and wider reads · L
+
+**Built (first part):** the reads without personal data, `series:read`,
+`programme:read`, `teams:read` and `feedback:read`, the event's
+`registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
+machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
+Everything below that is not listed here is still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

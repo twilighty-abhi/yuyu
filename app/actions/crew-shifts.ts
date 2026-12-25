@@ -5,6 +5,7 @@ import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
+import { checkRateLimitById } from "@/lib/rateLimit";
 import { startOutboxWorker } from "@/lib/outboxWorker";
 import {
   SHIFT_ATTENDANCE_ACTIONS,
@@ -166,13 +167,15 @@ export async function setCrewShiftSignup(input: unknown): Promise<ActionResult> 
 }
 
 /** "Send shift schedule": one email per crew member with upcoming shifts. */
-export async function sendCrewShiftSchedule(input: unknown): Promise<ActionResult<{ queued: number }>> {
+export async function sendCrewShiftSchedule(input: unknown): Promise<ActionResult<{ queued: number; skipped: number }>> {
   const g = await gate(input, targetSchema, "manage");
   if (!g.ok) return g;
   if (await isActionRateLimited("crewShiftEmail", g.ctx.userId)) return { ok: false, error: "Too many shift emails. Please try again later." };
+  // Per event too, whoever presses: several coordinators share one budget.
+  if (!(await checkRateLimitById("crewShiftScheduleEvent", `event:${g.ctx.eventId}`))) return { ok: false, error: "This event's shift schedule was sent several times in the last hour. Please try again later." };
   const result = await sendShiftSchedules(g.ctx);
   if (!result.ok) return { ok: false, error: result.error };
-  await audit(g.ctx, "EVENT_CREW_SHIFT_SCHEDULE_SENT", { type: "Event", id: g.ctx.eventId }, { recipients: result.data.queued });
+  await audit(g.ctx, "EVENT_CREW_SHIFT_SCHEDULE_SENT", { type: "Event", id: g.ctx.eventId }, { recipients: result.data.queued, skipped: result.data.skipped });
   startOutboxWorker();
   return { ok: true, data: result.data };
 }

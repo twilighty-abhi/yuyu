@@ -5,6 +5,7 @@ import { checkRateLimit, checkRateLimitById, getClientIp, notePageLimitRefusal, 
 import { verifiedRateLimitIdentity } from "@/lib/rateLimitIdentity";
 import { isSessionCookieName } from "@/lib/sessionCookieName";
 import { CHECK_IN_STATION_COOKIE } from "@/lib/stationProofSignature";
+import { calendarFeedRewrite } from "@/lib/calendarPaths";
 
 function tooMany(apiV1 = false, mobile = false) {
   return NextResponse.json(
@@ -110,7 +111,7 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
@@ -121,6 +122,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/account\/submissions\/[^/]+\/?$/.test(pathname)
     // The PIN venue check-in station: once unlocked it lists recent check-ins.
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
+    // "Now and next" display links carry their token in the path.
+    || /^\/display\/[^/]+\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate
     // links (?c=<signed claim>) carry a capability that the page renders.
     || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)
@@ -232,6 +235,24 @@ export async function proxy(request: NextRequest) {
   // letters "api" (an organisation slug such as `apidays`) is a page and gets
   // the page headers and limits below.
   const isApiRoute = pathname === "/api" || pathname.startsWith("/api/");
+  // Calendar feeds and .ics downloads (lib/calendarPaths.ts): served by route
+  // handlers under /api/calendar/ with their own caching and content headers,
+  // so they skip the page CSP, cache and render limits below. They take GET
+  // and HEAD only, and have their own, wider per-address bucket because
+  // calendar services fetch many feeds from a few shared addresses. The
+  // token in /cal/{token}.ics is case-sensitive, so match the decoded path
+  // with its case kept (routingPath above has already checked it decodes).
+  const calendarTarget = isApiRoute ? null : calendarFeedRewrite(decodeURIComponent(request.nextUrl.pathname));
+  if (calendarTarget) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new NextResponse("Method not allowed.", { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store" } });
+    }
+    if (!(await checkRateLimit(request, "calendarFeed", PAGE_LIMIT_OPTIONS))) return tooManyText();
+    const rewritten = NextResponse.rewrite(new URL(calendarTarget, request.url));
+    rewritten.headers.set("X-Frame-Options", "DENY");
+    return rewritten;
+  }
+
   // Route handlers answer 405 themselves for methods they do not export.
   // Everything else is a page or a GET-only file: refuse PUT, DELETE, PATCH,
   // PROPFIND and the like before any limiter or render runs.
@@ -288,7 +309,11 @@ export async function proxy(request: NextRequest) {
   // Liveness must not depend on Redis. Readiness remains protected because a
   // failed distributed limiter means the application is not fully ready.
   if (isLimitedApi) {
-    if (!(await withinLimit(request, identity, "global", "globalVerified"))) {
+    // One-click unsubscribe (RFC 8058) is posted once by a mail provider and
+    // never retried, so a Redis outage counts it in memory instead of
+    // refusing it; the route keeps its own wide per-address bucket.
+    const globalOptions: RateLimitOptions = /^\/api\/email\/unsubscribe\/?$/.test(pathname) ? { memoryWhenUnavailable: true } : {};
+    if (!(await withinLimit(request, identity, "global", "globalVerified", globalOptions))) {
       return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
     }
   }

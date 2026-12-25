@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/display";
 import { WebhookEndpointList } from "@/components/webhooks/WebhookEndpointList";
 import { listWebhookEndpoints } from "@/lib/webhooks/management";
@@ -13,8 +13,8 @@ export const metadata: Metadata = { title: "Webhooks", description: "Send organi
 
 export default async function WebhooksPage({ params }: { params: Promise<{ orgSlug: string }> }) {
   const { orgSlug } = await params;
-  // Owners and admins only; members and co-organisers are redirected away.
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  // webhooks.manage only; others are redirected away.
+  const { organisation } = await requireOrgPermission(orgSlug, "webhooks.manage");
   const endpoints = await listWebhookEndpoints(organisation.id);
   const now = new Date();
   return (

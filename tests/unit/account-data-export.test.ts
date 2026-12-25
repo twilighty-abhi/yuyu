@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   responses: vi.fn(),
   collaborators: vi.fn(),
   passBookings: vi.fn(),
+  emailPreferences: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   eventFeedbackResponse: { findMany: mocks.responses },
   eventCollaborator: { findMany: mocks.collaborators },
   passBooking: { findMany: mocks.passBookings },
+  emailPreference: { findMany: mocks.emailPreferences },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";
@@ -110,7 +112,7 @@ describe("account data export shaping", () => {
       twoFactorAuthenticationEnabled: true,
       linkedSignInProviders: ["google"],
     });
-    expect(data.memberships).toEqual([{ organisation: "Analytical Society", organisationSlug: "analytical", role: "OWNER", joinedAt: "2030-01-03T00:00:00.000Z" }]);
+    expect(data.memberships).toEqual([{ organisation: "Analytical Society", organisationSlug: "analytical", role: "OWNER", customRole: null, joinedAt: "2030-01-03T00:00:00.000Z" }]);
     expect(data.registrations[0]).toMatchObject({
       event: "Engines Meetup",
       organisation: "Analytical Society",
@@ -256,6 +258,7 @@ describe("account data export route", () => {
     mocks.responses.mockResolvedValue([]);
     mocks.collaborators.mockResolvedValue([]);
     mocks.passBookings.mockResolvedValue([]);
+    mocks.emailPreferences.mockResolvedValue([]);
   });
 
   it("requires a signed-in user and reads nothing otherwise", async () => {

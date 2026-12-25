@@ -22,6 +22,7 @@ import {
 } from "@/lib/personalData/anonymise";
 import {
   loadCollaborations,
+  loadEmailPreferences,
   loadFeedback,
   loadMemberships,
   loadPassBookings,
@@ -134,6 +135,8 @@ export const personalDataRegistry = {
     retention: { action: "expires", note: "Expired tokens are purged hourly (lib/retention.ts)." },
   },
   Organisation: { personal: false, reason: "The tenant: an organisation's name, address, description and logo." },
+  OrganisationRole: { personal: false, reason: "A custom role: an organiser-written name and description and a list of permission ids. Who holds it is on Membership." },
+  CollaboratorPreset: { personal: false, reason: "A saved set of co-organiser permissions with an organiser-written name; it never links to a person." },
   ApiClient: { personal: false, reason: "A machine identity owned by an organisation." },
   ApiClientScope: { personal: false, reason: "A scope granted to a machine client." },
   ApiCredential: { personal: false, reason: "A machine credential digest and its dates." },
@@ -149,8 +152,8 @@ export const personalDataRegistry = {
   Membership: {
     personal: true,
     about: "A member of an organisation.",
-    fields: ["userId", "role"],
-    exportForUser: { section: "memberships", load: loadMemberships, note: "Organisation, role and join date." },
+    fields: ["userId", "role", "customRoleId"],
+    exportForUser: { section: "memberships", load: loadMemberships, note: "Organisation, role, active custom role name and join date." },
     deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account. The sole-owner rule is checked before." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Kept while the person is a member; leaving removes it." },
@@ -266,6 +269,7 @@ export const personalDataRegistry = {
     anonymise: { action: "keep", reason: "Shift times and hours stay for the organiser's counts; the crew member it points at no longer names anyone." },
     retention: EVENT_LIFETIME,
   },
+  EventNowScreen: { personal: false, reason: "An event's \"Now and next\" screen settings: the organiser's one-line notice and a hashed display link, never about a person." },
   EventSponsor: { personal: false, reason: "A sponsor organisation on an event website." },
   EventFaq: { personal: false, reason: "An event website question and answer." },
   EventResource: { personal: false, reason: "A link or file on an event website." },
@@ -518,6 +522,15 @@ export const personalDataRegistry = {
     "The template stays; the last editor is cleared.",
     { retention: ORGANISATION_LIFETIME },
   ),
+  EmailPreference: {
+    personal: true,
+    about: "An address's opt-out from an organisation's or event's emails, keyed by an HMAC of the address (docs/EMAIL_PREFERENCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { section: "emailPreferences", load: loadEmailPreferences, note: "Opt-outs of the account's verified address, found through its email key; the key itself is never exported." },
+    deleteForUser: { action: "none", reason: "An opt-out outlives the account (roadmap 1.2): it is keyed by an HMAC of the address, not the account, so the person does not start getting the emails again." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "keep", reason: "Kept until the person resubscribes, or deleted with its organisation or event." },
+  },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],
@@ -525,5 +538,14 @@ export const personalDataRegistry = {
     "The design stays; the last editor is cleared.",
   ),
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
+  PersonalCalendarFeed: {
+    personal: true,
+    about: "A person's personal calendar feed link (roadmap 3.2).",
+    fields: ["userId", "tokenHash", "lastUsedAt"],
+    exportForUser: { excluded: "A credential (the link's digest); the feed only repeats registrations the export already holds." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account, so the link stops working." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "keep", reason: "Kept until its owner turns the link off, replaces it or deletes the account." },
+  },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
 } satisfies PersonalDataRegistry;

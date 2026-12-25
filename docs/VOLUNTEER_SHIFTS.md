@@ -27,7 +27,7 @@ at the desk, My shifts on crew tickets and the shift emails all depend on it.
 | Model / field | Meaning |
 | --- | --- |
 | `CrewShift` | `title` (1–120), `role` (≤120, groups the board), `place` (≤160), `description` (≤1000, plain text), `startsAt`, `endsAt`, `peopleNeeded` (1–500). CHECKs: `endsAt > startsAt` and at most 24 hours later; `peopleNeeded` 1..500. Cascades with the event. At most 500 per event (checked under the `Event` row lock). |
-| `CrewShiftAssignment` | `shiftId`, `crewMemberId`, `eventId`, `status` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), `checkedInAt`, `checkedOutAt`, `hoursOverrideMinutes` (0–1440). Unique per (shift, crew member). CHECKs: a check-out needs a check-in and is not before it; the override is 0..1440. |
+| `CrewShiftAssignment` | `shiftId`, `crewMemberId`, `eventId`, `status` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), `checkedInAt`, `checkedOutAt`, `hoursOverrideMinutes` (0–1440), `removedByOrganiserAt` (set when an organiser took the person off). Unique per (shift, crew member). CHECKs: a check-out needs a check-in and is not before it; the override is 0..1440; only a `CANCELLED` row can be marked as removed by an organiser. |
 | `Event.crewShiftSignupEnabled` | Crew may sign up for open shifts from their crew ticket. Default `false`. |
 | `EventPermission.MANAGE_VOLUNTEERS` | The new co-organiser grant (below). |
 
@@ -38,9 +38,12 @@ crew member of different events can never be paired, whatever the
 application does. Removing a crew member (or their crew ticket) deletes
 their assignments; deleting a shift deletes its assignments.
 
-`CANCELLED` rows stay, so the board shows who was taken off or withdrew;
-they never count towards coverage, clashes, meals or hours. Assigning someone
-again revives the row with its times cleared.
+`CANCELLED` rows stay, so the board shows who was taken off (by an
+organiser, `removedByOrganiserAt` set) and who withdrew (themselves); they
+never count towards coverage, clashes, meals or hours. Assigning someone
+again revives the row with its times and removal cleared. Crew can't sign
+back up for a shift an organiser took them off, and it is left out of their
+Open shifts, so a removal is never undone from the crew ticket.
 
 ## Permissions
 
@@ -111,7 +114,9 @@ places left. Only shift details are shown, never who else is on a shift.
   last place, and one person's concurrent sign-ups for two overlapping
   shifts, each succeed exactly once (`tests/integration/crew-shifts.db.test.ts`).
 - **Withdraw** works only for a shift the person signed up for themselves,
-  before it starts and before any check-in. Shifts an organiser assigned stay
+  before it starts and before any check-in, while the event is not
+  cancelled. It does not need the sign-up switch: turning sign-up off stops
+  new sign-ups, not withdrawals. Shifts an organiser assigned stay
   put: the ticket asks them to contact the organisers.
 - Both are rate limited per client address and per ticket (`action` bucket,
   the ticket fingerprinted) and audited (`EVENT_CREW_SHIFT_SIGNED_UP`,
@@ -145,7 +150,11 @@ Both are sent only because an organiser asked, never automatically:
 
 - **Send shift schedule** queues one `crew-shift-schedule` email to every
   crew member with an active shift that has not ended (after a confirmation
-  that names how many). It is in `BULK_OUTBOX_KINDS`.
+  that names how many). It is in `BULK_OUTBOX_KINDS`. Crew whose schedule
+  from an earlier press is still `PENDING` or `PROCESSING` are skipped (the
+  presses serialise on the event row) and the result names how many; the
+  event as a whole may send it 3 times an hour (`crewShiftScheduleEvent`),
+  whoever presses.
 - **Shift changed**: saving a shift with **Email the crew on this shift**
   ticked queues one `crew-shift-change` email per active assignment, only
   when the title, role, place, time or details changed and the shift has not
@@ -161,8 +170,11 @@ a whole `href` and as text). Both kinds have organisation email templates
 (group **Crew**, Standard and Short presets; values `{{shifts}}` /
 `{{shift}}`, `{{changes}}`, `{{ticketUrl}}`) and are listed in
 `OUTBOX_KINDS_ADDED_AFTER_1_1`. The `crewShiftEmail` rate limit (20 an hour
-per organiser and address) covers both. When email categories ship (roadmap
-1.2), both are `event_messages`.
+per organiser and address) covers both. Both are `event_messages`
+([Email preferences](EMAIL_PREFERENCES.md)): a crew member who opted out of
+the event's or the organisation's emails is dropped at delivery, and the
+rest get the `List-Unsubscribe` headers and an unsubscribe footer (templates
+may place `{{unsubscribeUrl}}`).
 
 ## Personal data
 

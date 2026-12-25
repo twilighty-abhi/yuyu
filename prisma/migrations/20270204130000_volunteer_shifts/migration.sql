@@ -61,6 +61,7 @@ CREATE TABLE "CrewShiftAssignment" (
     "checkedInAt" TIMESTAMP(3),
     "checkedOutAt" TIMESTAMP(3),
     "hoursOverrideMinutes" INTEGER,
+    "removedByOrganiserAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -72,6 +73,10 @@ CREATE TABLE "CrewShiftAssignment" (
     ),
     CONSTRAINT "CrewShiftAssignment_hours_override" CHECK (
       "hoursOverrideMinutes" IS NULL OR "hoursOverrideMinutes" BETWEEN 0 AND 1440
+    ),
+    -- Only a cancelled assignment can record that an organiser removed it.
+    CONSTRAINT "CrewShiftAssignment_removed" CHECK (
+      "removedByOrganiserAt" IS NULL OR "status" = 'CANCELLED'
     )
 );
 

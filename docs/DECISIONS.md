@@ -39,7 +39,16 @@ question. Choices made here:
   (`Event.crewShiftSignupEnabled`), per rule 1.
 - **Cancelled assignments are kept** (status `CANCELLED`) so the board shows
   who was taken off or withdrew; they never count. Reassigning revives the
-  row with its times cleared.
+  row with its times cleared. An organiser's removal is recorded
+  (`removedByOrganiserAt`) and blocks signing back up from the crew ticket,
+  so a self-service sign-up never undoes the organiser's decision.
+- **Withdrawing does not need the sign-up switch.** Turning sign-up off
+  stops new sign-ups only; crew can still drop a shift they chose, before it
+  starts, as the help centre says.
+- **Send shift schedule is deduplicated.** Crew whose schedule from an
+  earlier press is still waiting in the outbox are skipped, and an event may
+  send it 3 times an hour whoever presses, so several coordinators or a
+  double click never email the crew twice.
 - **Hours.** Recorded hours are the organiser's override, else check-in to
   check-out; a check-in without a check-out counts until the shift's
   scheduled end. Scheduled hours are shown beside them. Volunteer
@@ -51,11 +60,296 @@ question. Choices made here:
   `GET /me` and treats a grant made only of it as no organiser access, like
   `JUDGE`; shifts in the apps are a later mobile contract change.
 - **Outbox kinds.** `crew-shift-schedule` (in `BULK_OUTBOX_KINDS`) and
-  `crew-shift-change` are listed in a new `OUTBOX_KINDS_ADDED_AFTER_1_1`
-  (rule 5; the email preferences branch creates the same list, so the two
-  merge into one). When email categories ship (item 1.2) both are
-  `event_messages`. Payloads hold ids and the address; the crew ticket link
+  `crew-shift-change` fill `OUTBOX_KINDS_ADDED_AFTER_1_1` (rule 5; created
+  empty by email preferences, item 1.2). Both are `event_messages`: an
+  organiser sends them to the event's crew, so crew can unsubscribe like any
+  event audience, and an opted-out crew member is dropped at delivery. Payloads hold ids and the address; the crew ticket link
   is read at delivery and never stored.
+
+## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
+
+Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:
+
+- **The ticket links decision stands** (owner decision, roadmap open question 8): no feed, `.ics` file or Add-to-calendar link carries a ticket, check-in, certificate or other bearer link. Personal entries link to the public event page, and only while it is live; the ticket page's `.ics` is reached with the token the page already holds and links back to the event page, not the ticket. The confirmation email keeps its existing Google link and attached invite; the invite now uses the same stable UID (and, for an event, `SEQUENCE`) as the feeds, so a guest who also subscribes, or gets the confirmation again, sees one entry. Queued messages without an event keep the message-ID UID.
+- **No switch; the feeds mirror what is already public** (assumption: the author's reading of roadmap rule 1; the owner has not yet confirmed this point). The organisation feed is exactly the organisation page's listing filter and the programme feed exactly what a signed-out visitor sees on the programme page, so publishing a feed shows nobody anything new and an organisation that never links to it sees no change. Invite-only events never have a programme feed, even for an invited guest, because a feed URL is shared and fetched anonymously. Online events say "Online" in public entries: the stored location can be a join link that the event page itself never shows.
+- **The public addresses are rewritten by the proxy instead of being folders under `app/`.** `/cal/{token}.ics` as an `app/cal` folder would shadow the event pages of any organisation that already holds the slug `cal` (static routes win over `[orgSlug]/[eventSlug]`), and the `.ics` addresses under an organisation would otherwise get the page CSP, the page cache header (which replaces a route's own) and the page render bucket. The proxy matches the five patterns in `lib/calendarPaths.ts`, limits them with their own `calendarFeed` bucket (calendar services fetch many people's feeds from a few addresses) and rewrites them to `/api/calendar/*`. `cal` is now reserved for new organisations. Revisit only if Next gains per-route header control that wins over the proxy.
+- **One personal feed link per account, stored as a SHA-256 digest and shown once** (roadmap rule 7). A lost link is replaced, never recovered; replacing or turning it off makes the old link 404 at once. Changing or resetting the password and **Sign out everywhere** also delete it in the same transaction as the account's other user-bound credentials, so a link made by someone who briefly had the account stops working after recovery. It is user-bound, so it needs no permission from the catalogue (1.1) and lists only `RSVP.userId` rows, never registrations matched by email. A feed shows confirmed registrations ending at most a month ago or later; cancelled events stay, marked cancelled, so subscribed calendars show the cancellation instead of silently dropping the entry; drafts and offline events drop out.
+- **Personal data** (registry, 2.1): `PersonalCalendarFeed` is personal (user id, token digest, last read). Not exported (a credential digest; the feed only repeats registrations the export already holds), deleted with the account, not reached by anonymising, kept until turned off or replaced. `lastUsedAt` is written at most once an hour per feed so a calendar app polling every few minutes adds no write load.
+- **A database trigger owns `Event.calendarSequence`**, like the registration status history trigger: events change through the dashboard form, publishing, the mobile and machine APIs and event groups, and a column every path has to remember would drift. The trigger adds 1 only when the start, end, location, online flag or status really changes (`IS DISTINCT FROM`, so a form saved unchanged keeps the number), overrides any direct write to the column, and reads no other row. Sessions and series dates have no sequence column: their UID is stable and subscribed calendars re-read the whole feed, so a delay still reaches them.
+- **UIDs are built from the row id alone** (`yuyu-event-<id>`, `yuyu-instance-<id>`, `yuyu-session-<id>`), without the host name, so moving the instance to a new address does not duplicate every subscribed entry. Roadmap 4.1 reuses the session UID for starred sessions.
+- **Responses are deterministic.** `DTSTAMP` is the row's creation time rather than the time of the request, so the same data always gives the same bytes and the strong `ETag` only changes when an entry does.
+
+## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
+
+Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
+built as the roadmap describes it (the plan as accepted by the owner). Where
+the plan was silent or the code differs, the safest generic choice was taken:
+
+- **No new setting.** JSON-LD appears exactly where `shouldIndexPublicEvent`
+  (plus a released website, or a published group) already lets search engines
+  index the page, so the organiser's **Who can find it?** choice is the
+  opt-in. An organisation whose events are unlisted sees no change.
+- **Online events never expose their meeting link.** An online event's
+  `location` field holds the meeting URL, which the public page never shows,
+  so the `VirtualLocation` points at the event page instead.
+- **No currency.** Offers say `price: 0` and no `priceCurrency`: Yuyu events
+  are always free and the product has no currency to name.
+- **Cancelled stays private.** The builder maps a cancelled event to
+  `EventCancelled`, but cancelled events are not public pages today, so none
+  is emitted; making cancelled pages public would be a separate decision.
+- **Mixed attendance only for groups.** A Yuyu event is online or in person,
+  never hybrid; a group page is mixed when it has both kinds of part.
+- **Performers respect the page.** The event page lists published speakers
+  only while its **Speakers** section is on; a session page lists the
+  published speakers it shows.
+- **Group sub-events are indexable events only.** The group page also lists
+  hidden-link events, but their addresses never go into structured data;
+  sub-events are capped at 100.
+- **Series dates claim no location**, because a series has no venue or online
+  setting of its own.
+- **Offers match the page.** No offer is claimed when the page has no way to
+  register: sign-ups closed, the event or series date over, a walk-in-only
+  grouped event, a grouped event whose group page isn't published, or a group
+  page with no event that takes registration. The description uses the About
+  text only while the **About** section is on, else only the page's
+  160-character meta description.
+- **Group pages show "Online", not the meeting link.** The public group page
+  listed each event's raw location, which for an online event is its meeting
+  link; it now shows "Online" there, so the "never the meeting link" rule
+  holds on every public page.
+- **Bearer links are never included** (ticket, check-in, certificate, pass,
+  manage), the same rule the owner confirmed for the machine API (open
+  question 8, owner decision 2026-12-25).
+
+Revisit if organisers ask to opt a listed event out of rich results (that
+would be a per-event switch, not a change to these rules), or if Yuyu ever
+gains hybrid events, public cancelled pages or a currency.
+
+## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
+
+Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on
+no open question; the recommended options the owner accepted for the other
+items (questions 1 to 10) do not touch it. Choices made while building it,
+where the plan left room:
+
+- **Who manages roles.** Creating, editing, archiving, restoring and
+  assigning custom roles, and picking one for an invite link, need
+  `members.roles`, which only the owner holds, plus a sign-in within 10
+  minutes. Assigning a role changes someone's access like changing their
+  role does, and that has always been owner-only. Admins can still invite
+  plain members and remove members. Revisit only together with
+  `members.roles` itself.
+- **Members only, never above an admin.** A custom role applies to the
+  Member role (a CHECK in the database as well as the core). Its holder has
+  `org.view` plus the role's grantable permissions; `grantable: false` ids
+  are refused on save and ignored if stored, and so are unknown ids, an
+  archived role and a role of another organisation (`orgPermissionsFor`).
+- **Every check moved to the catalogue.** All direct role checks became
+  `hasOrgPermission`; `isOrgAdmin`, `hasRoleAtLeast`, `requireOrgRole` and
+  `canCreateEvent` are gone, and the unit scan now fails if a direct role
+  check enforces a permission. `customRole` is a required key of
+  `OrgPermissionSubject`, so a membership loaded without its role is a type
+  error, not a silent refusal. Where one check had guarded several things,
+  each now asks for its own permission: creating events and series
+  `events.create` (cloning also `events.manage`), a status change
+  `events.publish`, broadcasts and attendance checks `guests.email`, CSV
+  downloads `exports.attendees` (or the real grant), comparisons and report
+  PDFs `analytics.view`. The built-in roles get the same answers as before;
+  `tests/integration/permission-catalogue.db.test.ts` runs every probe for
+  each grantable permission alone.
+- **Organisation permissions over event grants.** `events.manage` stands in
+  for every co-organiser grant on every event, as its catalogue description
+  says; `guests.manage` for the guest grants (`MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS`, `CHECK_IN`). CSV downloads are not covered: they
+  need `exports.attendees` or the real grant, so a guest manager doesn't
+  silently gain bulk exports.
+- **Publishing is a change of status.** `updateEvent` and series edits ask
+  for `events.publish` only when the status changes, so a role that manages
+  events but cannot publish can still edit a live event. Built-in roles are
+  unaffected (admins hold both).
+- **Archiving ends the role everywhere.** Holders go back to the plain
+  Member role and pending invite links drop it, in one transaction; a
+  restored role comes back with no holders. That keeps "who has what"
+  visible on the Members page instead of hiding inactive assignments.
+- **Stale edits are refused.** The editor sends the role's `updatedAt`; a
+  newer save wins and the older one is refused, so the gain/lose diff the
+  owner confirmed is the change that happens.
+- **Invites follow the permission that made them.** Losing `members.invite`
+  or `events.collaborators` (role edit, archive, reassignment) deletes the
+  unused invites of that kind the person created; demoting an admin to a
+  custom role that still invites keeps their member links.
+- **A custom role removes only plain members**, so it never removes a peer
+  who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
+- **Presets are templates.** `CollaboratorPreset` only fills in the
+  co-organiser invite form; grants never link back to it, so editing or
+  deleting a preset changes nobody's access. Presets are managed by
+  `events.collaborators` holders (owners and admins).
+- **Mobile.** No contract change: `eventPermissionsFor` takes the caller's
+  permission set, so custom roles reach the same flags as the web.
+- Personal data: `OrganisationRole` and `CollaboratorPreset` hold
+  organiser-written labels, not data about a person. `Membership.customRoleId`
+  is part of the membership: the personal export now lists the active custom
+  role name per organisation, and it goes when the membership goes.
+
+## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
+
+Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of
+the ten open questions in the roadmap applies to this part (the owner's
+2026-12-25 answers, recommended options accepted, concern later items). The
+choices below were made while building it, where the roadmap left them open,
+and are flagged for the owner in the pull request:
+
+- **One-click unsubscribe stops the event the email is about**, not the whole
+  organisation. A guest who leaves
+  one event's emails keeps getting the next event they sign up for; the
+  preferences page (part 2) offers the organisation-wide choice. Invitations
+  follow the same rule as the other event messages, so the category stays
+  one rule rather than one per kind.
+- **Invitations to private events are `event_messages`**, not essential: they
+  are sent by an organiser to a list, unsolicited, which is exactly the mail
+  one-click unsubscribe exists for.
+- **Cancellations and moves go out as an organiser-marked essential notice.**
+  The roadmap's category table makes "event cancelled or moved" essential, and
+  Yuyu has no system email for either: organisers announce them with a
+  broadcast. So the confirmation step lets the organiser mark a broadcast as
+  an essential notice (only for a cancellation or a change of date, time or
+  venue). It is stored on `EventBroadcast.essentialNotice`, audited, shown on
+  the confirmation step and in the history, and delivered as essential mail
+  without unsubscribe headers or links. This follows the roadmap's table
+  (owner-approved plan) rather than adding a new rule. The risk is an
+  organiser marking ordinary news; the audit row records every use, and the
+  help article tells guests what the mark is for.
+- **Opted-out guests are left out of "Are you still coming?" when it is
+  queued**, not only at delivery, so they never count as asked or remindable;
+  the confirmation step and result say how many.
+- **An invitation finds its event by id.** Slugs can change after an
+  invitation is queued; an invitation whose event cannot be found is dropped
+  rather than sent with an organisation-wide unsubscribe link.
+- **Enforcement at delivery, not at enqueue**, as the roadmap says: an
+  opt-out made while a large broadcast drains (at 20 emails a minute by
+  default) stops the rest of it. A skipped broadcast recipient counts in
+  `skippedCount`; other event messages are dropped like any message that no
+  longer applies (neither sent nor failed).
+- **The token is encrypted (AES-256-GCM), not only signed.** The roadmap asks
+  for a signed token that reveals nothing; authenticated encryption gives
+  both, so not even the organisation and event ids or the email key are
+  readable. It is versioned (`u1.`) and never expires; no row is stored per
+  email.
+- **The email key keeps plus tags and dots.** The address is trimmed, NFC
+  normalised and lower-cased only. Folding `name+tag@` or Gmail dots (as the
+  rate limits do) would let one person's opt-out silence a different mailbox
+  on providers that treat them as separate.
+- **No audit row for an unsubscribe.** The actor is anonymous and the row
+  would only tie an organisation to an email key.
+- **The one-click limit is wide and survives a Redis outage** (120 a minute
+  per address, counted in memory when Redis is down, in the route and in the
+  proxy's global API bucket for this path), because mail providers post from
+  shared servers and a refused unsubscribe is lost: providers do not retry.
+  The token is the authorisation.
+- **The personal export lists opt-outs of the verified address only**, since an
+  unverified address may belong to someone else. Opt-outs survive account
+  deletion (roadmap). In the personal data registry `EmailPreference` owns the
+  `emailPreferences` export section, and account deletion does nothing to it
+  (`action: "none"`).
+- **`OUTBOX_KINDS_ADDED_AFTER_1_1` is created here, empty** (roadmap rule 5):
+  this part adds no email kind, and later roadmap kinds go in it.
+
+Revisit the one-click scope if mailbox providers start treating event-scoped
+unsubscribes as ignored; changing it means organisation-wide tokens for some
+kinds, not a migration.
+
+## 2026-12-25: "Now and next" screen: tracks are the rooms, display links are owner/admin only
+
+Roadmap item 4.3 ([Features](FEATURES.md#now-and-next-screen)). Choices
+the plan left open or that the code forced:
+
+- **`?room=` matches tracks.** The plan asks for `?track=` and `?room=`
+  filters, but sessions have no room: in Yuyu a programme track *is* the
+  room, stage or stream (the schedule editor and `/help` say so), and venue
+  rooms are a separate, unlinked list on the venue section. Rather than add a
+  session-to-room link (a schema and editor change outside this item, and
+  one that 4.2's room mode may want to design), `?room=` matches a track's
+  name and `?track=` its name or id, ignoring case; several values show every
+  matching track. Revisit if sessions gain a real room.
+- **Display links are for owners and admins only.** A display link shows the
+  programme of an event that isn't public to anyone holding it, which is
+  closer to setting an event Live (owners and admins) than to editing the
+  programme. The notice is programme content, so `PUBLISH_AND_SCHEDULE`
+  co-organisers may set it. The check still tests the role directly, so it is
+  listed under `events.publish` in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks)
+  and moves to `hasOrgPermission` with custom roles (item 6.3).
+- **Display links work only while the event is live**, whatever its privacy,
+  and are shown once and stored as a SHA-256 digest (roadmap rule 7); a lost
+  link is replaced, not recovered.
+- **A session that runs over stays "now" until it really ends.** A live delay
+  is how late a session finishes; the programme page keeps that session's
+  own times and moves only later ones, but a venue screen would otherwise say
+  nothing is on while the overrunning talk is still going.
+- **One generic table** (`EventNowScreen`, created on first use) rather than
+  columns on `Event`, so events that never use the screen carry nothing and
+  the migration takes no lock on event rows beyond the foreign key.
+- No other roadmap open question applies to this item (recommended option
+  accepted by the owner for the rest). It sends no email, holds no personal
+  data (`EventNowScreen` is registered as not personal in the
+  [personal data registry](PERSONAL_DATA.md)) and adds no catalogue
+  permission.
+
+## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
+
+Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
+adds only reads that hold no personal data about registrants: series and
+dates (`series:read`), the published programme (`programme:read`), teams
+(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
+non-personal reads may ship before the personal data registry (2.1) (owner
+decision); reads that return personal data wait for their registry entries.
+Choices made here, so they are not loosened by accident:
+
+- **Machine API scopes stay separate from the organisation permission
+  catalogue (1.1).** A scope limits what one credential can read; it is not a
+  member permission. Creating and revoking credentials stays `api.manage`,
+  which only the owner holds.
+- **Ticket and other bearer links are never returned** by the machine API, not
+  even behind a separate scope (open question 8; owner decision). Integrators
+  that send their own messages link to Yuyu's pages instead.
+- **Programme: Published entries only, public fields only.** The roadmap says
+  "sessions and speakers"; the code keeps Draft and Hidden speakers who may
+  not have agreed to be announced, so the API returns exactly what the public
+  website can show (the organiser's Published switch, the public fields, the
+  live programme times computed over published sessions), whatever the
+  event's own status. Speaker profiles are personal data, but the organiser
+  chose to publish them; this is the safest generic reading.
+- **Teams: no members.** Name, status, size and the looking-for-members flag
+  only. A member list joins people to teams and waits for the
+  registration scopes of the next 7.1 part (`registrations:read`), which
+  will go through the personal data registry.
+- **Feedback: counts and numbers, never written answers.** Every question is
+  listed with how many answered; choices get counts per option and
+  typed-in or outdated values are folded into "Other" (as on the Analytics
+  tab and the PDF report); numbers and numeric scales get average, lowest and
+  highest; text, email, phone and date questions report the count only.
+  Responses are never linked to a registration or certificate.
+- **Events say whether they are grouped.** `Event` gains `registrationMode`
+  and `eventGroup` (`{ id, role }` or `null`), so clients know a grouped event
+  registers only through its pass and that registration writes will refuse
+  it with `PASS_REQUIRED`. The fields are additive; a client that rejects
+  unknown fields must accept them (spec version 1.1.0).
+- **Rate limits per route, with a write floor.** `handleMachineApiRequest`
+  takes the route's bucket (`apiRead`, or the so far unused `apiWrite`); any
+  method other than `GET`/`HEAD` always counts against `apiWrite`, so a future
+  write route cannot land in the larger read bucket by mistake.
+- **A machine-readable contract like the mobile one.** `docs/api-v1.openapi.yaml`
+  and `docs/api-v1-fixtures/` are checked against the routes' strict Zod
+  schemas and the route files by `tests/unit/api-v1-contract.test.ts`.
+
+Revisit only together with the personal data registry (2.1): a scope that
+returns personal data needs its registry entry first.
 
 ## 2026-12-25: Wallet passes v1 are static, opt-in per organisation, and built without new dependencies
 

@@ -2,13 +2,16 @@ import { getEmailTransport } from "./transporter";
 import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { greetingValues, organisationEmail } from "@/lib/emailTemplates/store";
 import { crewShiftsBlock, type CrewShiftItem } from "@/lib/emailTemplates/blocks";
+import { withUnsubscribeFooter, type UnsubscribeLinks } from "./unsubscribeLinks";
 
 /*
  * Volunteer shift emails (docs/VOLUNTEER_SHIFTS.md). Both are sent only
  * because an organiser pressed a button: "Send shift schedule", or saving a
  * shift with "Email the crew on this shift" ticked. The crew ticket link is a
  * bearer capability read at delivery (never stored in the outbox payload);
- * it appears only as the button's href and as text.
+ * it appears only as the button's href and as text. Both are event messages
+ * (docs/EMAIL_PREFERENCES.md): they carry the recipient's unsubscribe headers
+ * and footer whenever the worker could make them.
  */
 
 function escapeHtml(value: string) {
@@ -45,7 +48,13 @@ type Common = {
   ticketPath: string;
   messageId?: string;
   organisationId?: string | null;
+  /** Unsubscribe links for this recipient; null when they cannot be made here. */
+  unsubscribe?: UnsubscribeLinks | null;
 };
+
+function mailWith(params: Common, email: { subject: string; text: string; html: string }) {
+  return { ...withUnsubscribeFooter(email, params.unsubscribe), ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) };
+}
 
 export async function sendCrewShiftScheduleEmail(params: Common & { shifts: CrewShiftItem[] }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
@@ -64,12 +73,13 @@ export async function sendCrewShiftScheduleEmail(params: Common & { shifts: Crew
     shifts: block,
     shiftCount: String(params.shifts.length),
     ticketUrl,
+    unsubscribeUrl: params.unsubscribe?.preferencesUrl,
   });
   if (!transporter) {
     console.log("[EMAIL MOCK] crew shift schedule queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...mailWith(params, designed ?? { subject, text, html }) });
 }
 
 /** "time", "time and place", "title, time and place". */
@@ -99,10 +109,11 @@ export async function sendCrewShiftChangeEmail(params: Common & { shift: CrewShi
     shift: block,
     changes,
     ticketUrl,
+    unsubscribeUrl: params.unsubscribe?.preferencesUrl,
   });
   if (!transporter) {
     console.log("[EMAIL MOCK] crew shift change queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...mailWith(params, designed ?? { subject, text, html }) });
 }

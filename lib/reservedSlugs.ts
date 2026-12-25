@@ -27,6 +27,7 @@ export const APP_ROUTE_SEGMENTS = [
   "crew",
   "dashboard",
   "discover",
+  "display",
   "embed",
   "features",
   "help",
@@ -53,8 +54,10 @@ export const PUBLIC_FOLDER_SEGMENTS = ["brand", "help", "landing"] as const;
  * Names kept free although no route uses them today: the earlier list, the
  * stems of the root metadata files (`/robots.txt`, `/sitemap.xml`,
  * `/manifest.webmanifest`, `/favicon.ico`, `/icon.svg`, `/apple-icon.png`,
- * `/sw.js`, `/.well-known`), and the sign-in words a visitor would read as
- * part of the application.
+ * `/sw.js`, `/.well-known`), the sign-in words a visitor would read as
+ * part of the application, and `cal`: personal calendar feeds live at
+ * `/cal/{token}.ics`, which the proxy rewrites without an `app/cal` folder so
+ * an organisation that already holds the slug keeps its event pages.
  */
 const OTHER_RESERVED = [
   "new",
@@ -81,6 +84,7 @@ const OTHER_RESERVED = [
   "signout",
   "logout",
   "register",
+  "cal",
 ] as const;
 
 export const RESERVED_ORGANISATION_SLUGS: ReadonlySet<string> = new Set<string>([

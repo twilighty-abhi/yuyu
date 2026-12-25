@@ -86,6 +86,16 @@ const nextConfig: NextConfig = {
         source: "/api/feedback/certificate/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Personal calendar feeds (docs/FEATURES.md, "Calendar feeds"): the
+      // public /cal/{token}.ics address and the route the proxy rewrites it to.
+      {
+        source: "/cal/:file",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/calendar/personal/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Ticket, team management and join links are bearer capabilities too
       // (docs/TEAMS.md); the pages also set a no-referrer meta tag, but the
       // header covers the request before the document is parsed.
@@ -125,6 +135,16 @@ const nextConfig: NextConfig = {
       // token in the URL (docs/SECURITY.md).
       {
         source: "/attend/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // "Now and next" display links (docs/FEATURES.md) carry their token in
+      // the path, on the screen and on the JSON it polls.
+      {
+        source: "/display/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/display/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their

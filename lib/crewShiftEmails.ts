@@ -2,6 +2,7 @@ import "server-only";
 
 import { EventStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { deliveryPreference } from "@/lib/email/preferences";
 import { sendCrewShiftChangeEmail, sendCrewShiftScheduleEmail } from "@/lib/email/crewShifts";
 import { isActiveStatus, shiftWhen } from "@/lib/crewShifts";
 
@@ -14,6 +15,10 @@ import { isActiveStatus, shiftWhen } from "@/lib/crewShifts";
  * A message is dropped (not sent, not retried) when there is nothing true to
  * say any more: the crew member or shift is gone, the address changed, the
  * assignment was cancelled, the event was cancelled, or the shift is over.
+ * Both kinds are event messages (lib/email/categories.ts): a crew member who
+ * opted out of the event's or organisation's emails is dropped too, and
+ * everyone else gets the unsubscribe headers and footer
+ * (docs/EMAIL_PREFERENCES.md).
  */
 
 export const CREW_SHIFT_SCHEDULE_KIND = "crew-shift-schedule";
@@ -86,7 +91,7 @@ export async function deliverCrewShiftEmail(
         name: true,
         email: true,
         rsvp: { select: { checkInToken: true } },
-        event: { select: { title: true, timezone: true, status: true, organisationId: true } },
+        event: { select: { id: true, title: true, timezone: true, status: true, organisationId: true } },
         shiftAssignments: {
           where: { status: { not: "CANCELLED" }, shift: { endsAt: { gt: now } } },
           orderBy: [{ shift: { startsAt: "asc" } }, { shift: { id: "asc" } }],
@@ -98,6 +103,8 @@ export async function deliverCrewShiftEmail(
     if (!member || member.email !== payload.to || member.event.status === EventStatus.CANCELLED) return "dropped";
     if (options.organisationId && member.event.organisationId !== options.organisationId) return "dropped";
     if (member.shiftAssignments.length === 0) return "dropped";
+    const preference = await deliveryPreference({ kind, to: payload.to, organisationId: member.event.organisationId, eventId: member.event.id });
+    if (preference.optedOut) return "dropped";
     await sendCrewShiftScheduleEmail({
       to: payload.to,
       eventTitle: member.event.title,
@@ -106,6 +113,7 @@ export async function deliverCrewShiftEmail(
       shifts: member.shiftAssignments.map(({ shift }) => ({ title: shift.title, role: shift.role, place: shift.place, when: shiftWhen(shift.startsAt, shift.endsAt, member.event.timezone, now) })),
       messageId: options.messageId,
       organisationId: options.organisationId,
+      unsubscribe: preference.unsubscribe,
     });
     return "sent";
   }
@@ -122,7 +130,7 @@ export async function deliverCrewShiftEmail(
             name: true,
             email: true,
             rsvp: { select: { checkInToken: true } },
-            event: { select: { title: true, timezone: true, status: true, organisationId: true } },
+            event: { select: { id: true, title: true, timezone: true, status: true, organisationId: true } },
           },
         },
       },
@@ -131,6 +139,8 @@ export async function deliverCrewShiftEmail(
     const { crewMember, shift } = assignment;
     if (crewMember.email !== payload.to || crewMember.event.status === EventStatus.CANCELLED || shift.endsAt <= now) return "dropped";
     if (options.organisationId && crewMember.event.organisationId !== options.organisationId) return "dropped";
+    const preference = await deliveryPreference({ kind, to: payload.to, organisationId: crewMember.event.organisationId, eventId: crewMember.event.id });
+    if (preference.optedOut) return "dropped";
     await sendCrewShiftChangeEmail({
       to: payload.to,
       eventTitle: crewMember.event.title,
@@ -140,6 +150,7 @@ export async function deliverCrewShiftEmail(
       changes: payload.changes,
       messageId: options.messageId,
       organisationId: options.organisationId,
+      unsubscribe: preference.unsubscribe,
     });
     return "sent";
   }

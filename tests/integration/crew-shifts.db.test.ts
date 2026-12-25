@@ -10,6 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * how shifts follow crew removal, anonymising and the mobile API.
  */
 
+// Unsubscribe links need an email key and an absolute public address.
+process.env.MFA_ENCRYPTION_KEY ||= Buffer.alloc(32, 21).toString("base64");
+process.env.NEXT_PUBLIC_BASE_URL ||= "https://events.example.test";
+
 const session = vi.hoisted(() => ({ userId: null as string | null }));
 const mail = vi.hoisted(() => ({ sendMail: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (session.userId ? { user: { id: session.userId } } : null) }));
@@ -39,6 +43,8 @@ import {
   type VolunteerContext,
 } from "@/lib/core/crewShifts";
 import { deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
+import { optOutOfEmail } from "@/lib/core/emailPreferences";
+import { emailKey } from "@/lib/email/emailKey";
 import { anonymiseRegistrations } from "@/lib/personalData/run";
 import { loadMe } from "@/lib/mobile/account";
 import { resolveEventContext } from "@/lib/mobile/organiser";
@@ -289,8 +295,13 @@ describe.sequential("volunteer shifts", () => {
     // Delivery reads the shift as it is now and links the crew ticket.
     const outcome = await deliverCrewShiftEmail("crew-shift-change", forShift[0]!.payload, { messageId: "<test@outbox.invalid>", organisationId, now: at(-48) });
     expect(outcome).toBe("sent");
-    const sent = mail.sendMail.mock.calls[0]![0] as { to: string; html: string; subject: string };
+    const sent = mail.sendMail.mock.calls[0]![0] as { to: string; html: string; text: string; subject: string; headers?: Record<string, string> };
     expect(sent.to).toBe(on.email);
+    // An event message: one-click unsubscribe headers and a footer link.
+    expect(sent.headers?.["List-Unsubscribe"]).toMatch(/^<https:\/\/events\.example\.test\/api\/email\/unsubscribe\?token=/);
+    expect(sent.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(sent.html).toContain("https://events.example.test/email/preferences/");
+    expect(sent.text).toContain("https://events.example.test/email/preferences/");
     expect(sent.subject).toContain("Registration desk");
     expect(sent.html).toContain("Hall C");
     expect(sent.html).toContain(`/ticket/${on.rsvp.checkInToken}`);
@@ -299,6 +310,11 @@ describe.sequential("volunteer shifts", () => {
     expect(await deliverCrewShiftEmail("crew-shift-change", forShift[0]!.payload, { messageId: "<x@outbox.invalid>", organisationId: otherOrganisationId, now: at(-48) })).toBe("dropped");
     expect(await deliverCrewShiftEmail("crew-shift-change", forShift[0]!.payload, { messageId: "<x@outbox.invalid>", organisationId, now: at(10) })).toBe("dropped");
     expect(await deliverCrewShiftEmail("crew-shift-change", { to: on.email }, { messageId: "<x@outbox.invalid>", organisationId })).toBe("invalid");
+    // Opted out of all the organisation's event messages: dropped, not sent.
+    mail.sendMail.mockClear();
+    await optOutOfEmail({ emailKey: emailKey(on.email), organisationId, eventId: null, category: "event_messages" });
+    expect(await deliverCrewShiftEmail("crew-shift-change", forShift[0]!.payload, { messageId: "<y@outbox.invalid>", organisationId, now: at(-48) })).toBe("dropped");
+    expect(mail.sendMail).not.toHaveBeenCalled();
   });
 
   it("sends the shift schedule to each crew member with upcoming shifts, by hand only", async () => {
@@ -318,9 +334,23 @@ describe.sequential("volunteer shifts", () => {
     expect(message.payload).toEqual({ to: withShifts.email, crewMemberId: withShifts.id });
     expect(await prisma.outboxMessage.count({ where: { kind: "crew-shift-schedule", payload: { path: ["crewMemberId"], equals: withoutShifts.id } } })).toBe(0);
     expect(await deliverCrewShiftEmail("crew-shift-schedule", message.payload, { messageId: "<s@outbox.invalid>", organisationId, now: at(-48) })).toBe("sent");
-    const sent = mail.sendMail.mock.calls[0]![0] as { html: string; text: string };
+    const sent = mail.sendMail.mock.calls[0]![0] as { html: string; text: string; headers?: Record<string, string> };
     expect(sent.html).toContain("First");
     expect(sent.html).toContain("Second");
+    expect(sent.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(sent.html).toContain("https://events.example.test/email/preferences/");
+    // Pressing again while that schedule still waits in the outbox skips the person.
+    expect(await sendShiftSchedules(ctx, at(-48))).toMatchObject({ ok: true, data: { queued: 0, skipped: 1 } });
+    // Two coordinators pressing at once queue one more between them, not two.
+    await prisma.outboxMessage.updateMany({ where: { id: message.id }, data: { status: OutboxStatus.SENT, sentAt: new Date() } });
+    const both = await Promise.all([sendShiftSchedules(ctx, at(-48)), sendShiftSchedules(ctx, at(-48))]);
+    expect(both.map((result) => (result.ok ? result.data.queued : -1)).sort()).toEqual([0, 1]);
+    expect(await prisma.outboxMessage.count({ where: { kind: "crew-shift-schedule", organisationId, status: OutboxStatus.PENDING, payload: { path: ["crewMemberId"], equals: withShifts.id } } })).toBe(1);
+    // A crew member who unsubscribed from this event's emails is dropped, not sent.
+    mail.sendMail.mockClear();
+    await optOutOfEmail({ emailKey: emailKey(withShifts.email), organisationId, eventId: event.id, category: "event_messages" });
+    expect(await deliverCrewShiftEmail("crew-shift-schedule", message.payload, { messageId: "<s3@outbox.invalid>", organisationId, now: at(-48) })).toBe("dropped");
+    expect(mail.sendMail).not.toHaveBeenCalled();
     // A cancelled event sends no schedule.
     await prisma.event.update({ where: { id: event.id }, data: { status: EventStatus.CANCELLED } });
     expect(await deliverCrewShiftEmail("crew-shift-schedule", message.payload, { messageId: "<s2@outbox.invalid>", organisationId, now: at(-48) })).toBe("dropped");
@@ -359,12 +389,52 @@ describe.sequential("volunteer shifts", () => {
     expect(await withdrawFromShift(ana.rsvp.checkInToken, null, open, at(1))).toMatchObject({ ok: false, error: "This shift has already started." });
     expect(await withdrawFromShift(ana.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: true });
     expect(await signUpForShift(ben.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: true });
+    // Turning sign-up off stops new sign-ups, not withdrawals, and the ticket agrees.
+    await setShiftSignupEnabled(ctx, false);
+    expect((await loadTicketShifts(ben.rsvpId, now))!.myShifts.find((shift) => shift.id === open)).toMatchObject({ status: "SIGNED_UP", canWithdraw: true });
+    expect(await withdrawFromShift(ben.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: true });
+    expect(await signUpForShift(ben.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: false, error: expect.stringContaining("not opened shift sign-up") });
+    await setShiftSignupEnabled(ctx, true);
+    expect(await signUpForShift(ben.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: true });
     // An account-linked crew ticket needs that account signed in.
     await prisma.rSVP.update({ where: { id: cy.rsvpId }, data: { userId: users.crewAccount } });
     expect(await signUpForShift(cy.rsvp.checkInToken, null, open, now)).toMatchObject({ ok: false, code: "FORBIDDEN" });
     expect(await signUpForShift(cy.rsvp.checkInToken, users.outsider, open, now)).toMatchObject({ ok: false, code: "FORBIDDEN" });
     session.userId = users.crewAccount;
     expect(await signUpForCrewShift({ ticketToken: cy.rsvp.checkInToken, shiftId: open })).toMatchObject({ ok: false, error: "This shift has all the people it needs." });
+  });
+
+  it("keeps a crew member an organiser took off a shift from signing back up", async () => {
+    const event = await createEvent();
+    const ctx = await ctxFor(event);
+    const [dee, eli] = [await addCrew(event, "Dee"), await addCrew(event, "Eli")];
+    const shift = await addShift(ctx, { title: "Stage door", peopleNeeded: 3 });
+    const now = at(-48);
+    await setShiftSignupEnabled(ctx, true);
+    expect(await signUpForShift(dee.rsvp.checkInToken, null, shift, now)).toMatchObject({ ok: true });
+    expect(await signUpForShift(eli.rsvp.checkInToken, null, shift, now)).toMatchObject({ ok: true });
+    const deeRow = await prisma.crewShiftAssignment.findFirstOrThrow({ where: { shiftId: shift, crewMemberId: dee.id } });
+    await setShiftAttendance(ctx, deeRow.id, "checkIn", at(0));
+    expect(await removeAssignment(ctx, deeRow.id)).toMatchObject({ ok: true });
+    // Eli withdraws themselves; that one may sign up again.
+    expect(await withdrawFromShift(eli.rsvp.checkInToken, null, shift, now)).toMatchObject({ ok: true });
+    const board = await loadShiftBoard(ctx, now);
+    const cancelled = board.shifts.find((row) => row.id === shift)!.assignments.filter((row) => row.status === CrewShiftAssignmentStatus.CANCELLED);
+    expect(cancelled.map((row) => [row.name, row.removedByOrganiser]).sort()).toEqual([["Dee", true], ["Eli", false]]);
+    // The removed person no longer sees it among open shifts and can't sign back up; the history stays.
+    expect((await loadTicketShifts(dee.rsvpId, now))!.openShifts!.map((row) => row.id)).not.toContain(shift);
+    expect((await loadTicketShifts(eli.rsvpId, now))!.openShifts!.map((row) => row.id)).toContain(shift);
+    expect(await signUpForShift(dee.rsvp.checkInToken, null, shift, now)).toMatchObject({ ok: false, error: expect.stringContaining("took you off") });
+    const kept = await prisma.crewShiftAssignment.findUniqueOrThrow({ where: { id: deeRow.id } });
+    expect(kept).toMatchObject({ status: CrewShiftAssignmentStatus.CANCELLED });
+    expect(kept.checkedInAt).not.toBeNull();
+    expect(kept.removedByOrganiserAt).not.toBeNull();
+    expect(await signUpForShift(eli.rsvp.checkInToken, null, shift, now)).toMatchObject({ ok: true });
+    // Only a cancelled row can carry the removal (database CHECK).
+    await expect(prisma.crewShiftAssignment.update({ where: { id: deeRow.id }, data: { status: CrewShiftAssignmentStatus.ASSIGNED } })).rejects.toThrow();
+    // Assigning them again clears the removal.
+    expect(await assignCrewToShift(ctx, shift, { crewMemberIds: [dee.id] })).toMatchObject({ ok: true, data: { added: 1 } });
+    expect(await prisma.crewShiftAssignment.findUniqueOrThrow({ where: { id: deeRow.id } })).toMatchObject({ status: CrewShiftAssignmentStatus.ASSIGNED, removedByOrganiserAt: null, checkedInAt: null });
   });
 
   it("gives the last place to exactly one of many concurrent sign-ups", async () => {

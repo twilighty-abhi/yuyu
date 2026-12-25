@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "id": "spk_example_one",
+      "name": "Example Speaker",
+      "slug": "example-speaker",
+      "headline": "Maker and teacher",
+      "organisation": "Example Makerspace",
+      "photoUrl": "/api/assets/example-photo",
+      "bioHtml": "<p>Runs the electronics bench at a fictional makerspace.</p>",
+      "websiteUrl": "https://speaker.example.org",
+      "linkedinUrl": null,
+      "xUrl": null,
+      "sessionIds": ["ses_example_opening"]
+    }
+  ],
+  "pagination": { "nextCursor": "opaque-cursor" }
+}

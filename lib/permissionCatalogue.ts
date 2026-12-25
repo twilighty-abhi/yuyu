@@ -1,12 +1,13 @@
-import type { MembershipRole } from "@prisma/client";
+import type { EventPermission, MembershipRole } from "@prisma/client";
 
 /*
  * The organisation permission catalogue (docs/PERMISSIONS.md, "Organisation
  * permission catalogue"). Every organisation-level check is one entry here,
  * and the built-in roles are sets of entries that reproduce the rules the
- * dashboard has always enforced. Custom roles (roadmap item 6.3) will be
- * further sets drawn from the same catalogue, so adding them is a data change
- * rather than a rewrite of every check.
+ * dashboard has always enforced. Custom roles (`OrganisationRole`,
+ * docs/PERMISSIONS.md#custom-roles) are further sets drawn from the same
+ * catalogue: a MEMBER holding an active custom role in the same organisation
+ * holds `org.view` plus the role's grantable permissions.
  *
  * Event collaborator grants (`EventPermission`) are a separate, per-event
  * model and are not part of this catalogue.
@@ -29,13 +30,13 @@ export const ORG_PERMISSION_GROUP_LABELS: Record<OrgPermissionGroup, string> = {
 };
 
 export type OrgPermissionDefinition = {
-  /** Short name for the future roles screen. */
+  /** Short name for the roles screen. */
   label: string;
   /** One sentence describing what the permission allows. */
   description: string;
   group: OrgPermissionGroup;
   /**
-   * Whether a future custom role may include it. Owner-only permissions are
+   * Whether a custom role may include it. Owner-only permissions are
    * never grantable, and neither is anything that would let its holder give
    * themselves more access, so no custom role can escalate.
    */
@@ -200,7 +201,7 @@ export const BUILT_IN_ROLE_PERMISSIONS: Readonly<Record<MembershipRole, Readonly
   MEMBER: new Set<OrgPermission>(["org.view"]),
 });
 
-/** Permissions a future custom role may include. */
+/** Permissions a custom role may include. */
 export const GRANTABLE_ORG_PERMISSIONS: ReadonlySet<OrgPermission> = new Set(
   ORG_PERMISSIONS.filter((permission) => ORG_PERMISSION_CATALOGUE[permission].grantable),
 );
@@ -219,16 +220,122 @@ export function orgPermissionsForRole(role: MembershipRole): ReadonlySet<OrgPerm
 }
 
 /**
+ * Only known, grantable ids, once each, in catalogue order. Used to clean a
+ * custom role's stored list before it grants anything, so an id removed from
+ * the catalogue, a non-grantable id written straight into the database, or a
+ * typo grants nothing.
+ */
+export function grantableOrgPermissions(values: readonly unknown[] | null | undefined): OrgPermission[] {
+  if (!values || values.length === 0) return [];
+  const wanted = new Set(values.filter((value): value is OrgPermission => isOrgPermission(value) && isGrantableOrgPermission(value)));
+  return ORG_PERMISSIONS.filter((permission) => wanted.has(permission));
+}
+
+/** The part of an `OrganisationRole` row that decides access. */
+export type CustomRoleGrant = {
+  organisationId: string;
+  permissions: readonly string[];
+  archivedAt: Date | null;
+};
+
+/** Prisma `select` for `CustomRoleGrant`; include it wherever a membership decides access. */
+export const CUSTOM_ROLE_GRANT_SELECT = { select: { organisationId: true, permissions: true, archivedAt: true } } as const;
+
+/**
+ * What decides a membership's organisation permissions. `customRole` is a
+ * required key so a membership loaded without its custom role is a type
+ * error rather than a silent refusal: select it with
+ * `CUSTOM_ROLE_GRANT_SELECT`.
+ */
+export type OrgPermissionSubject = {
+  role: MembershipRole;
+  organisationId: string;
+  customRole: CustomRoleGrant | null;
+};
+
+const MEMBER_BASE: ReadonlySet<OrgPermission> = new Set<OrgPermission>(["org.view"]);
+
+/**
+ * Every organisation permission a membership holds. Owners and admins hold
+ * their fixed sets whatever is stored. A member holds `org.view`, plus the
+ * grantable permissions of their custom role when it is active and belongs
+ * to the same organisation. No membership holds nothing. Read the membership
+ * from the database for every request, never from a session token, so a
+ * change applies at once.
+ */
+export function orgPermissionsFor(membership: OrgPermissionSubject | null | undefined): ReadonlySet<OrgPermission> {
+  if (!membership) return new Set<OrgPermission>();
+  if (membership.role !== "MEMBER") return orgPermissionsForRole(membership.role);
+  const custom = membership.customRole;
+  if (!custom || custom.archivedAt || custom.organisationId !== membership.organisationId) return MEMBER_BASE;
+  const extra = grantableOrgPermissions(custom.permissions);
+  if (extra.length === 0) return MEMBER_BASE;
+  return new Set<OrgPermission>([...MEMBER_BASE, ...extra]);
+}
+
+/**
  * Whether a membership holds an organisation permission. No membership (a
  * non-member, including a co-organiser who is not a member) holds none.
- * Read the membership from the database for every request, never from a
- * session token, so a role change applies at once.
  *
  * A plain boolean rather than a type predicate: a predicate would also
  * narrow the false branch to "no membership", which breaks the common
  * "member sees it read-only, outsider gets not found" pattern.
  */
-export function hasOrgPermission(membership: { role: MembershipRole } | null | undefined, permission: OrgPermission): boolean {
-  if (!membership) return false;
-  return orgPermissionsForRole(membership.role).has(permission);
+export function hasOrgPermission(membership: OrgPermissionSubject | null | undefined, permission: OrgPermission): boolean {
+  return orgPermissionsFor(membership).has(permission);
+}
+
+/** Whether a membership holds at least one of the permissions. */
+export function hasAnyOrgPermission(membership: OrgPermissionSubject | null | undefined, permissions: readonly OrgPermission[]): boolean {
+  const held = orgPermissionsFor(membership);
+  return permissions.some((permission) => held.has(permission));
+}
+
+/**
+ * Organisation permissions that stand in for an event co-organiser grant on
+ * every event and series of the organisation. `events.manage` covers every
+ * grant ("act on every event as if holding every co-organiser grant");
+ * `guests.manage` covers the guest-facing ones. The CSV downloads are not
+ * covered: they need `exports.attendees`, or the real grant on that event.
+ */
+export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, readonly OrgPermission[]>> = Object.freeze({
+  EDIT_DETAILS: ["events.manage"],
+  MANAGE_REGISTRATIONS: ["events.manage", "guests.manage"],
+  MANAGE_INVITATIONS: ["events.manage", "guests.manage"],
+  CHECK_IN: ["events.manage", "guests.manage"],
+  PUBLISH_AND_SCHEDULE: ["events.manage"],
+  JUDGE: ["events.manage"],
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
+  MANAGE_VOLUNTEERS: ["events.manage"],
+});
+
+/** Whether organisation permissions stand in for one co-organiser grant. */
+export function orgPermissionsCoverGrant(held: ReadonlySet<OrgPermission>, grant: EventPermission): boolean {
+  return (ORG_PERMISSIONS_COVERING_GRANT[grant] ?? []).some((permission) => held.has(permission));
+}
+
+/**
+ * Settings pages a permission opens. The Settings segment admits anyone
+ * holding at least one; each page and section then checks its own.
+ */
+export const ORG_SETTINGS_PERMISSIONS: readonly OrgPermission[] = [
+  "org.settings",
+  "webhooks.manage",
+  "emailTemplates.manage",
+  "api.manage",
+  "members.roles",
+  "events.collaborators",
+];
+
+/** What a change of permission set adds and removes, in catalogue order. */
+export function diffOrgPermissions(
+  before: Iterable<OrgPermission>,
+  after: Iterable<OrgPermission>,
+): { gained: OrgPermission[]; lost: OrgPermission[] } {
+  const from = new Set(before);
+  const to = new Set(after);
+  return {
+    gained: ORG_PERMISSIONS.filter((permission) => to.has(permission) && !from.has(permission)),
+    lost: ORG_PERMISSIONS.filter((permission) => from.has(permission) && !to.has(permission)),
+  };
 }

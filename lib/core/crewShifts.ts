@@ -8,7 +8,7 @@ import { parseCheckInPayload } from "@/lib/checkIn";
 import { ticketTokenSchema } from "@/lib/validators";
 import { escapeLikePattern } from "@/lib/core/teams";
 import { MAX_CREW_MEMBERS, summariseFoodPreferences } from "@/lib/core/crew";
-import { enqueueCrewShiftChanges, enqueueCrewShiftSchedules, type ShiftChangeField } from "@/lib/crewShiftEmails";
+import { CREW_SHIFT_SCHEDULE_KIND, enqueueCrewShiftChanges, enqueueCrewShiftSchedules, type ShiftChangeField } from "@/lib/crewShiftEmails";
 import {
   MAX_HOURS_OVERRIDE_MINUTES,
   MAX_PEOPLE_NEEDED,
@@ -55,6 +55,7 @@ export type ShiftResult<T = undefined> = { ok: true; data: T } | { ok: false; er
 const fail = (error: string, code?: "NOT_FOUND" | "FORBIDDEN"): { ok: false; error: string; code?: "NOT_FOUND" | "FORBIDDEN" } => ({ ok: false, error, ...(code ? { code } : {}) });
 
 export const SHIFT_NOT_FOUND = "Shift not found.";
+export const REMOVED_BY_ORGANISER = "The organisers took you off this shift. Ask them if you can still work it.";
 const EVENT_NOT_FOUND = "Event not found.";
 const NO_MANAGE = "You do not have permission to manage volunteer shifts for this event.";
 const NO_DESK = "You do not have permission to operate check-in.";
@@ -111,6 +112,8 @@ export type BoardAssignment = {
   recordedMinutes: number | null;
   /** Overlaps another active shift of the same crew member. */
   clash: boolean;
+  /** Cancelled because an organiser took them off (not a self-withdrawal). */
+  removedByOrganiser: boolean;
 };
 
 export type BoardShift = {
@@ -148,6 +151,7 @@ const assignmentSelect = {
   checkedInAt: true,
   checkedOutAt: true,
   hoursOverrideMinutes: true,
+  removedByOrganiserAt: true,
   createdAt: true,
 } as const satisfies Prisma.CrewShiftAssignmentSelect;
 
@@ -193,6 +197,7 @@ export async function loadShiftBoard(ctx: VolunteerContext, now: Date = new Date
       hoursOverrideMinutes: assignment.hoursOverrideMinutes,
       recordedMinutes: recordedMinutes(assignment, assignment, now),
       clash: clashes.has(`${assignment.crewMemberId}:${assignment.shiftId}`),
+      removedByOrganiser: assignment.removedByOrganiserAt !== null,
     });
     byShift.set(assignment.shiftId, list);
   }
@@ -337,7 +342,7 @@ export async function assignCrewToShift(ctx: VolunteerContext, shiftId: string, 
     for (const member of toAdd) {
       const row = existingBy.get(member.id);
       if (row) {
-        await tx.crewShiftAssignment.update({ where: { id: row.id }, data: { status: CrewShiftAssignmentStatus.ASSIGNED, checkedInAt: null, checkedOutAt: null, hoursOverrideMinutes: null } });
+        await tx.crewShiftAssignment.update({ where: { id: row.id }, data: { status: CrewShiftAssignmentStatus.ASSIGNED, checkedInAt: null, checkedOutAt: null, hoursOverrideMinutes: null, removedByOrganiserAt: null } });
       } else {
         await tx.crewShiftAssignment.create({ data: { eventId: ctx.eventId, shiftId: shift.id, crewMemberId: member.id, status: CrewShiftAssignmentStatus.ASSIGNED } });
       }
@@ -360,11 +365,20 @@ async function findAssignment(ctx: VolunteerContext, assignmentId: string) {
   });
 }
 
-/** Take someone off a shift. The row stays as CANCELLED so the board shows who was taken off or withdrew. */
-export async function removeAssignment(ctx: VolunteerContext, assignmentId: string): Promise<ShiftResult<{ name: string; shiftTitle: string }>> {
+/**
+ * Take someone off a shift. The row stays as CANCELLED, marked as removed by
+ * an organiser, so the board shows who was taken off and the person can't
+ * sign straight back up from their crew ticket (only assigning them again
+ * undoes it). Taking off someone already cancelled (a self-withdrawal) marks
+ * it the same way.
+ */
+export async function removeAssignment(ctx: VolunteerContext, assignmentId: string, now: Date = new Date()): Promise<ShiftResult<{ name: string; shiftTitle: string }>> {
   const assignment = await findAssignment(ctx, assignmentId);
   if (!assignment) return fail("Assignment not found.", "NOT_FOUND");
-  await prisma.crewShiftAssignment.updateMany({ where: { id: assignment.id, eventId: ctx.eventId }, data: { status: CrewShiftAssignmentStatus.CANCELLED } });
+  await prisma.crewShiftAssignment.updateMany({
+    where: { id: assignment.id, eventId: ctx.eventId, removedByOrganiserAt: null },
+    data: { status: CrewShiftAssignmentStatus.CANCELLED, removedByOrganiserAt: now },
+  });
   return { ok: true, data: { name: assignment.crewMember.name, shiftTitle: assignment.shift.title } };
 }
 
@@ -415,22 +429,40 @@ export async function setHoursOverride(ctx: VolunteerContext, assignmentId: stri
 
 /**
  * "Send shift schedule": one email to every crew member with an active shift
- * that has not ended. Sent only when an organiser presses the button.
+ * that has not ended. Sent only when an organiser presses the button. Crew
+ * whose schedule from an earlier press is still waiting in the outbox
+ * (PENDING or PROCESSING) are skipped, so a double click or two coordinators
+ * pressing at once never queue duplicates: the presses serialise on the
+ * event row and each sees the other's messages.
  */
-export async function sendShiftSchedules(ctx: VolunteerContext, now: Date = new Date()): Promise<ShiftResult<{ queued: number }>> {
+export async function sendShiftSchedules(ctx: VolunteerContext, now: Date = new Date()): Promise<ShiftResult<{ queued: number; skipped: number }>> {
   if (ctx.event.status === EventStatus.CANCELLED) return fail("This event is cancelled.");
-  const members = await prisma.eventCrewMember.findMany({
-    where: {
-      eventId: ctx.eventId,
-      event: { organisationId: ctx.organisationId },
-      shiftAssignments: { some: { status: { not: CrewShiftAssignmentStatus.CANCELLED }, shift: { endsAt: { gt: now } } } },
-    },
-    take: MAX_CREW_MEMBERS,
-    select: { id: true, email: true },
+  return prisma.$transaction(async (tx) => {
+    // NO KEY UPDATE conflicts only with itself (and stronger locks), so it
+    // serialises presses without blocking foreign-key checks on the event.
+    await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${ctx.eventId} AND "organisationId" = ${ctx.organisationId} FOR NO KEY UPDATE`;
+    const members = await tx.eventCrewMember.findMany({
+      where: {
+        eventId: ctx.eventId,
+        event: { organisationId: ctx.organisationId },
+        shiftAssignments: { some: { status: { not: CrewShiftAssignmentStatus.CANCELLED }, shift: { endsAt: { gt: now } } } },
+      },
+      take: MAX_CREW_MEMBERS,
+      select: { id: true, email: true },
+    });
+    if (members.length === 0) return fail("No crew have upcoming shifts to send.");
+    const waiting = await tx.$queryRaw<Array<{ crewMemberId: string }>>`
+      SELECT DISTINCT "payload"->>'crewMemberId' AS "crewMemberId"
+      FROM "OutboxMessage"
+      WHERE "kind" = ${CREW_SHIFT_SCHEDULE_KIND}
+        AND "status" IN ('PENDING'::"OutboxStatus", 'PROCESSING'::"OutboxStatus")
+        AND "organisationId" = ${ctx.organisationId}
+        AND "payload"->>'crewMemberId' = ANY(${members.map((member) => member.id)}::text[])`;
+    const alreadyWaiting = new Set(waiting.map((row) => row.crewMemberId));
+    const toSend = members.filter((member) => !alreadyWaiting.has(member.id));
+    await enqueueCrewShiftSchedules(tx, ctx.organisationId, toSend.map((member) => ({ to: member.email, crewMemberId: member.id })));
+    return { ok: true as const, data: { queued: toSend.length, skipped: members.length - toSend.length } };
   });
-  if (members.length === 0) return fail("No crew have upcoming shifts to send.");
-  await enqueueCrewShiftSchedules(prisma, ctx.organisationId, members.map((member) => ({ to: member.email, crewMemberId: member.id })));
-  return { ok: true, data: { queued: members.length } };
 }
 
 /* ---------------------------------------------------------------------------
@@ -592,11 +624,14 @@ export async function loadTicketShifts(rsvpId: string, now: Date = new Date()): 
     status: row.status === CrewShiftAssignmentStatus.SIGNED_UP ? "SIGNED_UP" : "ASSIGNED",
     checkedInAt: row.checkedInAt?.toISOString() ?? null,
     checkedOutAt: row.checkedOutAt?.toISOString() ?? null,
-    canWithdraw: row.status === CrewShiftAssignmentStatus.SIGNED_UP && shiftOpenForCrew(row.shift, now) && !row.checkedInAt,
+    // The same rules as withdrawFromShift (sign-up being off does not stop a withdrawal).
+    canWithdraw: row.status === CrewShiftAssignmentStatus.SIGNED_UP && member.event.status !== EventStatus.CANCELLED && shiftOpenForCrew(row.shift, now) && !row.checkedInAt,
   }));
   let openShifts: TicketOpenShift[] | null = null;
   if (member.event.crewShiftSignupEnabled && member.event.status !== EventStatus.CANCELLED) {
-    const mine = new Set(member.shiftAssignments.map((row) => row.shift.id));
+    // Shifts an organiser took this person off are never offered again.
+    const removed = await prisma.crewShiftAssignment.findMany({ where: { crewMemberId: member.id, removedByOrganiserAt: { not: null } }, take: MAX_SHIFTS_PER_EVENT, select: { shiftId: true } });
+    const mine = new Set([...member.shiftAssignments.map((row) => row.shift.id), ...removed.map((row) => row.shiftId)]);
     const candidates = await prisma.crewShift.findMany({
       where: { eventId: member.eventId, startsAt: { gt: now }, id: { notIn: [...mine] } },
       orderBy: [{ startsAt: "asc" }, { id: "asc" }],
@@ -616,8 +651,11 @@ export async function loadTicketShifts(rsvpId: string, now: Date = new Date()): 
 
 type TicketCrew = { rsvpId: string; crewMemberId: string; eventId: string; organisationId: string; orgSlug: string; eventSlug: string };
 
-/** The crew member a ticket token belongs to, or why it can't act. */
-async function resolveTicketCrew(ticketToken: unknown, viewerUserId: string | null): Promise<ShiftResult<TicketCrew>> {
+/**
+ * The crew member a ticket token belongs to, or why it can't act. Signing up
+ * needs the organiser's sign-up switch; withdrawing does not.
+ */
+async function resolveTicketCrew(ticketToken: unknown, viewerUserId: string | null, options: { requireSignup: boolean }): Promise<ShiftResult<TicketCrew>> {
   const parsed = ticketTokenSchema.safeParse(ticketToken);
   if (!parsed.success) return fail(TICKET_NOT_FOUND, "NOT_FOUND");
   const rsvp = await prisma.rSVP.findUnique({
@@ -634,7 +672,7 @@ async function resolveTicketCrew(ticketToken: unknown, viewerUserId: string | nu
   if (!rsvp?.event || !rsvp.isCrew || !rsvp.crewMember || rsvp.status !== RsvpStatus.CONFIRMED) return fail(TICKET_NOT_FOUND, "NOT_FOUND");
   if (rsvp.userId && rsvp.userId !== viewerUserId) return fail(SIGN_IN_FIRST, "FORBIDDEN");
   if (rsvp.event.status === EventStatus.CANCELLED) return fail("This event is cancelled.");
-  if (!rsvp.event.crewShiftSignupEnabled) return fail("The organisers have not opened shift sign-up. Ask them to change your shifts.");
+  if (options.requireSignup && !rsvp.event.crewShiftSignupEnabled) return fail("The organisers have not opened shift sign-up. Ask them to change your shifts.");
   return {
     ok: true,
     data: { rsvpId: rsvp.id, crewMemberId: rsvp.crewMember.id, eventId: rsvp.event.id, organisationId: rsvp.event.organisationId, orgSlug: rsvp.event.organisation.slug, eventSlug: rsvp.event.slug },
@@ -649,7 +687,7 @@ async function resolveTicketCrew(ticketToken: unknown, viewerUserId: string | nu
  * shift: two sign-ups by the same person, or for the last place, serialise.
  */
 export async function signUpForShift(ticketToken: unknown, viewerUserId: string | null, shiftId: unknown, now: Date = new Date()): Promise<ShiftResult<{ shiftTitle: string; crew: TicketCrew }>> {
-  const crew = await resolveTicketCrew(ticketToken, viewerUserId);
+  const crew = await resolveTicketCrew(ticketToken, viewerUserId, { requireSignup: true });
   if (!crew.ok) return crew;
   if (typeof shiftId !== "string" || !shiftId || shiftId.length > 128) return fail(SHIFT_NOT_FOUND, "NOT_FOUND");
   return prisma.$transaction(async (tx) => {
@@ -659,8 +697,9 @@ export async function signUpForShift(ticketToken: unknown, viewerUserId: string 
     const shift = await tx.crewShift.findUnique({ where: { id: shiftId }, select: { id: true, title: true, startsAt: true, endsAt: true, peopleNeeded: true } });
     if (!shift) return fail(SHIFT_NOT_FOUND, "NOT_FOUND");
     if (!shiftOpenForCrew(shift, now)) return fail("This shift has already started.");
-    const existing = await tx.crewShiftAssignment.findUnique({ where: { shiftId_crewMemberId: { shiftId: shift.id, crewMemberId: crew.data.crewMemberId } }, select: { id: true, status: true } });
+    const existing = await tx.crewShiftAssignment.findUnique({ where: { shiftId_crewMemberId: { shiftId: shift.id, crewMemberId: crew.data.crewMemberId } }, select: { id: true, status: true, removedByOrganiserAt: true } });
     if (existing && isActiveStatus(existing.status)) return { ok: true as const, data: { shiftTitle: shift.title, crew: crew.data } };
+    if (existing?.removedByOrganiserAt) return fail(REMOVED_BY_ORGANISER);
     const taken = await tx.crewShiftAssignment.count({ where: { shiftId: shift.id, status: { not: CrewShiftAssignmentStatus.CANCELLED } } });
     if (taken >= shift.peopleNeeded) return fail("This shift has all the people it needs.");
     const mine = await tx.crewShiftAssignment.findMany({
@@ -679,7 +718,7 @@ export async function signUpForShift(ticketToken: unknown, viewerUserId: string 
 
 /** Withdraw from a shift the crew member signed up for themselves, before it starts. Organiser assignments stay. */
 export async function withdrawFromShift(ticketToken: unknown, viewerUserId: string | null, shiftId: unknown, now: Date = new Date()): Promise<ShiftResult<{ shiftTitle: string; crew: TicketCrew }>> {
-  const crew = await resolveTicketCrew(ticketToken, viewerUserId);
+  const crew = await resolveTicketCrew(ticketToken, viewerUserId, { requireSignup: false });
   if (!crew.ok) return crew;
   if (typeof shiftId !== "string" || !shiftId || shiftId.length > 128) return fail(SHIFT_NOT_FOUND, "NOT_FOUND");
   const assignment = await prisma.crewShiftAssignment.findFirst({

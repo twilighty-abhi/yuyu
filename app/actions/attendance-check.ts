@@ -24,15 +24,15 @@ async function currentUserId() {
   return session?.user?.id ?? null;
 }
 
-export async function previewAttendanceCheckSend(input: unknown): Promise<ActionResult<{ count: number; firstSend: boolean; eventStart: string }>> {
+export async function previewAttendanceCheckSend(input: unknown): Promise<ActionResult<{ count: number; firstSend: boolean; eventStart: string; unsubscribed: number }>> {
   return previewAttendanceCheckSendForUser(await currentUserId(), input);
 }
 
-export async function sendAttendanceChecks(input: unknown): Promise<ActionResult<{ queued: number }>> {
+export async function sendAttendanceChecks(input: unknown): Promise<ActionResult<{ queued: number; skipped: number }>> {
   return sendAttendanceChecksForUser(await currentUserId(), input);
 }
 
-export async function remindAttendanceChecks(input: unknown): Promise<ActionResult<{ queued: number }>> {
+export async function remindAttendanceChecks(input: unknown): Promise<ActionResult<{ queued: number; skipped: number }>> {
   return remindAttendanceChecksForUser(await currentUserId(), input);
 }
 

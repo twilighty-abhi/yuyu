@@ -261,6 +261,7 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  calendarFeed                 PersonalCalendarFeed?
 }
 
 model Account {
@@ -370,6 +371,47 @@ model Organisation {
   savedViews        SavedView[]
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
+  emailPreferences  EmailPreference[]
+  customRoles       OrganisationRole[]
+  grantPresets      CollaboratorPreset[]
+}
+
+/// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
+/// of grantable catalogue permissions (lib/permissionCatalogue.ts) that a
+/// MEMBER may hold on top of `org.view`. Owners and admins keep their fixed
+/// sets. Unknown or non-grantable ids grant nothing. Archived roles grant
+/// nothing and can't be assigned.
+model OrganisationRole {
+  id             String    @id @default(cuid())
+  organisationId String
+  name           String
+  description    String    @default("")
+  permissions    String[]  @default([])
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organisation Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+  invites      OrganisationInvite[]
+
+  @@index([organisationId, archivedAt])
+}
+
+/// A saved set of event co-organiser grants to start from when inviting a
+/// co-organiser. Choosing a preset only fills in the invite; nothing links
+/// the grant back to it.
+model CollaboratorPreset {
+  id             String            @id @default(cuid())
+  organisationId String
+  name           String
+  permissions    EventPermission[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, name])
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -427,15 +469,18 @@ model OrganisationInvite {
   /// SHA-256 hex digest of the link token (lib/organisationInviteToken.ts).
   tokenHash       String?        @unique
   role            MembershipRole @default(MEMBER)
+  /// Custom role the new member joins with (owner-created invites only); ignored once archived.
+  customRoleId    String?
   createdByUserId String
   createdAt       DateTime       @default(now())
   expiresAt       DateTime?
   usedAt          DateTime?
   usedByUserId    String?
 
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  createdBy    User         @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
-  usedBy       User?        @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  createdBy    User              @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  usedBy       User?             @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
 
   @@index([organisationId])
   @@index([organisationId, createdAt])
@@ -447,13 +492,17 @@ model Membership {
   userId         String
   organisationId String
   role           MembershipRole
+  /// Custom role (MEMBER only, a CHECK enforces it); must belong to the same organisation.
+  customRoleId   String?
   createdAt      DateTime       @default(now())
 
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
 
   @@unique([userId, organisationId])
   @@index([organisationId])
+  @@index([customRoleId])
 }
 
 model Event {
@@ -572,6 +621,11 @@ model Event {
   /// Crew may sign themselves up for open volunteer shifts from their crew
   /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
   crewShiftSignupEnabled              Boolean            @default(false)
+  /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
+  /// SEQUENCE, so subscribed calendars replace their copy. Written only by
+  /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
+  /// end, location, online flag or status changes; application code never sets it.
+  calendarSequence                    Int                @default(0)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -604,9 +658,12 @@ model Event {
   trafficSources      EventTrafficSource[]
   formDailyStats      EventFormDailyStat[]
   formFieldStats      EventFormFieldDailyStat[]
+  emailPreferences    EmailPreference[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
   crewShifts          CrewShift[]
+  /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
+  nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
@@ -808,6 +865,11 @@ model EventBroadcast {
   deliveredCount  Int?
   failedCount     Int?
   skippedCount    Int?
+  /// The organiser marked this broadcast as an essential notice (the event is
+  /// cancelled, or its date, time or venue changed): it reaches recipients who
+  /// opted out of event messages and carries no unsubscribe link
+  /// (docs/EMAIL_PREFERENCES.md). Audited when queued.
+  essentialNotice Boolean                   @default(false)
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast
@@ -1189,6 +1251,10 @@ model CrewShiftAssignment {
   checkedOutAt         DateTime?
   /// Hours recorded by an organiser instead of the check-in times, in minutes.
   hoursOverrideMinutes Int?
+  /// Set when an organiser took this person off the shift (status CANCELLED);
+  /// null for a self-withdrawal. Crew can't sign back up for a shift an
+  /// organiser took them off; assigning them again clears it.
+  removedByOrganiserAt DateTime?
   createdAt            DateTime                  @default(now())
   updatedAt            DateTime                  @updatedAt
 
@@ -1207,6 +1273,24 @@ model EventCrewJoinLink {
   eventId   String   @id
   token     String   @unique
   createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+/// "Now and next" venue screen settings for one event (docs/FEATURES.md,
+/// "Now and next screen"). The row exists only once an organiser sets a
+/// notice or creates a display link; the screen itself needs no row.
+model EventNowScreen {
+  eventId               String    @id
+  /// One-line notice shown on every screen; "" means none. A CHECK keeps it
+  /// within 200 characters.
+  notice                String    @default("")
+  /// SHA-256 (hex) of the display link token (/display/{token}); null when
+  /// there is no link. The raw token is shown once and never stored.
+  displayTokenHash      String?   @unique
+  displayTokenCreatedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }
@@ -2318,6 +2402,36 @@ model OrganisationEmailTemplate {
   @@unique([organisationId, kind])
 }
 
+/// One opt-out from non-essential email (docs/EMAIL_PREFERENCES.md). Keyed by
+/// `emailKey`, an HMAC-SHA256 of the normalised address under a
+/// domain-separated subkey of MFA_ENCRYPTION_KEY (lib/email/emailKey.ts),
+/// never the address itself: the table is not a mailing list, and an opt-out
+/// outlives account deletion. `eventId` null means the whole organisation.
+/// `category` is a string from lib/email/categories.ts (not an enum, so a
+/// release can add one without a type the previous release cannot read); a
+/// CHECK allows only the categories people can opt out of, and an
+/// organisation-wide scope for `org_announcements`. One row per scope through
+/// two partial unique indexes declared in the migration, because Prisma cannot
+/// model them: `EmailPreference_organisation_scope_key` (eventId IS NULL) and
+/// `EmailPreference_event_scope_key`. No row means subscribed. The outbox worker
+/// checks it at delivery (lib/email/preferences.ts). Deleting the organisation
+/// or event removes its rows.
+model EmailPreference {
+  id             String   @id @default(cuid())
+  emailKey       String
+  organisationId String
+  eventId        String?
+  category       String
+  optedOutAt     DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  event        Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, optedOutAt])
+  @@index([eventId])
+  @@index([emailKey])
+}
+
 /// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one
 /// per event, so every check-in desk and the door station print the same
 /// badge. `design` is the badge designer's settings (the design file's
@@ -2376,4 +2490,22 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// A signed-in person's personal calendar feed link (docs/FEATURES.md,
+/// "Calendar feeds"): /cal/{token}.ics lists their own confirmed
+/// registrations and links to event pages, never to tickets. At most one per
+/// account. The token is random (256 bits), shown once and stored only as its
+/// SHA-256 digest; making a new link replaces the digest, so the old link
+/// stops working, and turning the feed off deletes the row.
+model PersonalCalendarFeed {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  /// Hex SHA-256 of the link's token (lib/calendarFeedToken.ts). Never log it.
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  /// When a calendar app last fetched the feed; written at most once an hour.
+  lastUsedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

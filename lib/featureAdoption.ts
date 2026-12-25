@@ -43,6 +43,7 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
   // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
   { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
+  { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
   { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },

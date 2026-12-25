@@ -323,6 +323,23 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
+  // Shared badge designs (20270201120000_event_badge_designs).
+  const [badgeDesignTables, badgeDesignConstraints, badgeDesignIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'EventBadgeDesign'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventBadgeDesign_design_object', 'EventBadgeDesign_design_size', 'EventBadgeDesign_version_positive', 'EventBadgeDesign_eventId_fkey', 'EventBadgeDesign_updatedByUserId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'EventBadgeDesign_eventId_key'`,
+  ]);
+  const badgeDesignConstraintNames = new Set(badgeDesignConstraints.map((row) => row.conname));
+  missing.push(
+    ...(badgeDesignTables.length > 0 ? [] : ["EventBadgeDesign"]),
+    ...["EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive"].filter((name) => !badgeDesignConstraintNames.has(name)),
+    ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventBadgeDesign_eventId_fkey:ON DELETE CASCADE"]),
+    ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
+    ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
+  );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);
   }

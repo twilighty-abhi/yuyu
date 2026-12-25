@@ -1112,6 +1112,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270204120000_calendar_feeds`
+
+- **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
+  `Event.calendarSequence INTEGER NOT NULL DEFAULT 0`, the
+  `PersonalCalendarFeed` table (one row per account that made a personal
+  feed link: user id, token SHA-256 digest with a 64-hex CHECK, creation and
+  last-read times; unique on `userId` and `tokenHash`; `ON DELETE CASCADE`
+  to `User`), and the `BEFORE UPDATE` trigger `Event_calendar_sequence`
+  (function `bump_event_calendar_sequence`), which adds 1 to
+  `calendarSequence` when an event's start, end, location, online flag or
+  status changes. No enum values, no backfill, no existing value changes.
+- **Locks.** `ADD COLUMN` with a constant default changes the catalogue only
+  (no table rewrite) but takes ACCESS EXCLUSIVE on `Event` until the file
+  commits; `CREATE TRIGGER` takes SHARE ROW EXCLUSIVE on `Event`, already
+  covered by that lock. The foreign key takes SHARE ROW EXCLUSIVE on `User`
+  while it validates the new, empty table. All of it is sub-second; run it
+  outside doors-open hours like every migration that touches `Event`.
+- **Mixed releases.** The previous release never reads the column or the
+  table. The trigger keeps working under it (it only touches
+  `calendarSequence` on that release's own event updates), so an image-only
+  rollback is safe; the feed addresses simply 404 there.
+- **Rollback.** To remove it: `DROP TRIGGER "Event_calendar_sequence" ON
+  "Event"; DROP FUNCTION "bump_event_calendar_sequence"(); DROP TABLE
+  "PersonalCalendarFeed"; ALTER TABLE "Event" DROP COLUMN
+  "calendarSequence";` (people's feed links stop working; subscribed
+  calendars keep their last copy).
+- **Check.** `npm run db:verify` reports the column, the trigger, the table,
+  its CHECK, both unique indexes and the cascading foreign key.
+
 ### `20270201141300_event_now_screen`
 
 - **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):

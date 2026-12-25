@@ -347,6 +347,30 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
+  // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
+  // its trigger on "Event", and the personal feed table.
+  const [calendarColumns, calendarFeedTables, calendarFeedConstraints, calendarFeedIndexes, calendarTriggers] = await Promise.all([
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Event' AND column_name = 'calendarSequence'`,
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'PersonalCalendarFeed'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('PersonalCalendarFeed_token_hash_shape', 'PersonalCalendarFeed_userId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('PersonalCalendarFeed_userId_key', 'PersonalCalendarFeed_tokenHash_key')`,
+    prisma.$queryRaw`
+      SELECT t.tgname FROM pg_trigger t INNER JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE NOT t.tgisinternal AND t.tgenabled <> 'D' AND c.relname = 'Event' AND t.tgname = 'Event_calendar_sequence'
+    `,
+  ]);
+  const calendarFeedIndexNames = new Set(calendarFeedIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(calendarColumns.length > 0 ? [] : ["Event.calendarSequence"]),
+    ...(calendarTriggers.length > 0 ? [] : ["Event.Event_calendar_sequence"]),
+    ...(calendarFeedTables.length > 0 ? [] : ["PersonalCalendarFeed"]),
+    ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_token_hash_shape") ? [] : ["PersonalCalendarFeed_token_hash_shape"]),
+    ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_userId_fkey" && row.confdeltype === "c") ? [] : ["PersonalCalendarFeed_userId_fkey:ON DELETE CASCADE"]),
+    ...["PersonalCalendarFeed_userId_key", "PersonalCalendarFeed_tokenHash_key"].filter((name) => !calendarFeedIndexNames.has(name)),
+  );
   // Retention policies (20270204120200_retention_policies).
   const [retentionColumns, retentionTables, retentionConstraints, retentionIndexes] = await Promise.all([
     prisma.$queryRaw`

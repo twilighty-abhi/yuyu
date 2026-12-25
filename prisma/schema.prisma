@@ -248,6 +248,7 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  calendarFeed                 PersonalCalendarFeed?
 }
 
 model Account {
@@ -617,6 +618,11 @@ model Event {
   /// months after it ends; never longer than the organisation's. Null
   /// follows the organisation. CHECK keeps it in the offered periods.
   retentionMonths                     Int?
+  /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
+  /// SEQUENCE, so subscribed calendars replace their copy. Written only by
+  /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
+  /// end, location, online flag or status changes; application code never sets it.
+  calendarSequence                    Int                @default(0)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -2472,4 +2478,22 @@ model RetentionState {
 
   @@index([organisationId])
   @@index([noticeBatch])
+}
+
+/// A signed-in person's personal calendar feed link (docs/FEATURES.md,
+/// "Calendar feeds"): /cal/{token}.ics lists their own confirmed
+/// registrations and links to event pages, never to tickets. At most one per
+/// account. The token is random (256 bits), shown once and stored only as its
+/// SHA-256 digest; making a new link replaces the digest, so the old link
+/// stops working, and turning the feed off deletes the row.
+model PersonalCalendarFeed {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  /// Hex SHA-256 of the link's token (lib/calendarFeedToken.ts). Never log it.
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  /// When a calendar app last fetched the feed; written at most once an hour.
+  lastUsedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

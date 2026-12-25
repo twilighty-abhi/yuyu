@@ -1,0 +1,77 @@
+Owners, admins and members cover most teams, but sometimes someone needs a little more than a member and much less than an admin: a comms volunteer who emails guests, a door manager who checks people in at every event, a treasurer who only reads analytics. A **custom role** gives a member exactly those permissions, across every event in the organisation.
+
+<Callout kind="permission">
+
+Only the owner creates, edits, archives and assigns custom roles. Owners and admins save co-organiser presets.
+
+</Callout>
+
+## Create a role
+
+<Steps>
+
+1. Open **Settings** and choose **Manage roles** in the **Roles and presets** card.
+2. Choose **New role**.
+3. Give it a name, such as "Door manager", and a short description if it helps.
+4. Tick what people with the role can do. Everyone with a role can also see the organisation, like any member.
+5. Choose **Create role**.
+
+</Steps>
+
+For security, Yuyu asks you to have signed in within the last 10 minutes before you create, change or assign a role. If you see "For security, sign in again before changing roles", sign out, sign back in and try again.
+
+## What a role can include
+
+The list follows the same permissions as the built-in roles:
+
+- **Organisation**: edit the organisation profile.
+- **Events**: create events, manage every event, publish events.
+- **Guests**: manage guests on every event, email guests, export guest data.
+- **Insights**: view analytics.
+- **People**: invite members, remove members.
+- **Integrations**: manage webhooks, design emails.
+
+Some permissions are greyed out and can never be in a custom role: deleting the organisation, handing over ownership, changing roles, managing API access and managing co-organisers. They're kept for the owner (or for admins) because whoever holds them could give themselves more access. A custom role can never do more than an admin.
+
+A few combinations are worth knowing:
+
+- **Manage every event** lets someone act on every event as if they were a co-organiser with every permission. **Manage guests on every event** covers registrations, attendee invites and check-in only.
+- Downloading guest CSV files needs **Export guest data**, even with **Manage every event**.
+- Setting an event Live or Offline needs **Publish events**. Without it, someone who manages events can still edit live events, but can't change whether they're live.
+- Cloning an event needs both **Manage every event** and **Create events**.
+
+## Give someone a role
+
+<Steps>
+
+1. Open **Members** and find the person in the **Team** list.
+2. Pick the role from the menu next to their name. Custom roles appear as **Member: Door manager**.
+3. Yuyu shows what they will gain and lose. Choose **Change role** to confirm.
+
+</Steps>
+
+The change applies straight away, on every event. Custom roles are for members: choosing **Admin** for someone replaces their custom role, because admins already hold everything a custom role can give.
+
+You can also choose a role when you create an invite link: pick it under **Joins as** in the **Invite people** card. The person joins with that role when they accept, as long as the role still exists then.
+
+## Change or archive a role
+
+Choose **Edit** on a role to rename it or change its permissions. Before you save, Yuyu lists who has the role and what they will gain or lose, and asks you to confirm when the change reaches people. If someone else changed the role while you were editing, Yuyu asks you to reload the page rather than overwrite their change.
+
+Choose **Archive** to retire a role. Everyone who has it goes back to the plain Member role straight away, and invite links that carried it will add a plain member instead. Archived roles are listed under **Archived roles**, where you can **Restore** one; restoring doesn't give it back to the people who had it.
+
+When someone loses **Invite members**, the invite links they made and nobody has used yet stop working.
+
+## Co-organiser presets
+
+A preset is a saved set of [co-organiser](/help/organisations/co-organisers) permissions, such as "Door volunteer: Check-in". Presets live on the same page, under **Co-organiser presets**. When you invite a co-organiser, pick one from **Start from a preset** to fill in the permissions, then adjust them if you like.
+
+Picking a preset only fills in the invite. Editing or deleting a preset later never changes what anyone already invited can do.
+
+## Good to know
+
+- Role names must be different from each other, and can't be "Owner", "Admin" or "Member".
+- An organisation can have up to 25 active roles and 30 presets.
+- Someone with a custom role that includes **Remove members** can remove plain members, but not admins or other people with a custom role.
+- Your own roles are listed in **Account** → **Organisations**, and your custom role is included when you download your data.
+- See [Roles and permissions](/help/organisations/roles) for what the built-in roles can do.

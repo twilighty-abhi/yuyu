@@ -5,7 +5,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { MAX_WALK_IN_PLACES } from "@/lib/walkInRules";
 import type { ActionResult } from "@/app/actions/org";
 
@@ -57,11 +57,11 @@ async function resolveEventForSetting(actorUserId: string | null, organisationSl
   return { ok: true as const, organisationId: organisation.id, eventId: event.id, actorUserId };
 }
 
-const NOT_ADMIN_ENTRY = "Only organisation owners and admins can change walk-in entry for this event.";
+const NOT_ADMIN_ENTRY = "Only people who manage every event can change walk-in entry for this event.";
 
+/** `events.manage` (owners, admins, or a custom role with it). */
 async function isOrganisationAdmin(userId: string, organisationId: string) {
-  const membership = await prisma.membership.findUnique({ where: { userId_organisationId: { userId, organisationId } }, select: { role: true } });
-  return Boolean(membership && isOrgAdmin(membership.role));
+  return hasOrgPermission(await getMembership(userId, organisationId), "events.manage");
 }
 
 /**
@@ -118,7 +118,7 @@ export async function setStationWalkInsForUser(actorUserId: string | null, input
   if (!parsed.success) return { ok: false, error: "Invalid station setting." };
   const ctx = await resolveEventForSetting(actorUserId, parsed.data.organisationSlug, parsed.data.eventId);
   if (!ctx.ok) return ctx;
-  if (!(await isOrganisationAdmin(ctx.actorUserId, ctx.organisationId))) return { ok: false, error: "Only organisation owners and admins can change what the door station may do." };
+  if (!(await isOrganisationAdmin(ctx.actorUserId, ctx.organisationId))) return { ok: false, error: "Only people who manage every event can change what the door station may do." };
   const admit = parsed.data.stationCanAdmitWalkIns;
   const override = admit && parsed.data.stationCanOverrideCapacity;
 

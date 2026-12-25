@@ -60,8 +60,8 @@ Dynamic segments are shown as `:name` for readability.
 | `/dashboard/security` | Legacy redirect to `/account/security` |
 | `/dashboard/org/new` | Create an organisation |
 | `/dashboard/:orgSlug` | Organisation events and series |
-| `/dashboard/:orgSlug/settings` | Organisation settings |
-| `/dashboard/:orgSlug/members` | Members, roles, and invitations |
+| `/dashboard/:orgSlug/settings` | Organisation settings: anyone holding a settings permission (`ORG_SETTINGS_PERMISSIONS`), each section shown only with its own permission |
+| `/dashboard/:orgSlug/members` | Members, roles (including custom roles, owner only), and invitations |
 | `/dashboard/:orgSlug/analytics` | Organisation analytics (owners and admins) in tabs `?view=overview\|audience\|timing\|events\|traffic`, for `?range=30d\|90d\|12m\|year\|lastyear\|all` (default `12m`) or `?from=YYYY-MM-DD&to=YYYY-MM-DD`, `tz` (IANA zone; default the organisation's most common event zone), `basis=held\|activity`, `compare=off\|previous\|year`, event filters `tag` (up to 3), `format`, `privacy`, `kind`, `group`, `reg`, `size`, `minPeople`, `maxPeople`, people filters `people`, `crew=exclude\|include`, `cohort=all\|new\|returning`, and table order `sort=date\|going\|turnout\|fill\|feedback`; unknown or invalid values fall back to the defaults (a bad date range with a notice); 120 loads a minute per user (`orgAnalyticsView`, then a notice instead of the numbers) |
 | `/dashboard/:orgSlug/event/:eventId` | Event dashboard with eight tabs: Overview, Guests, Event page, Emails, Check-in, Feedback, Analytics, and Settings (`?tab=` and `?sub=` deep links; old `?tab=details\|registration\|invites` links still work; the server renders only the tab in `?tab=`, and switching tabs navigates so the next panel is rendered on demand), plus **Judging** (`?tab=judging`) for hackathon submissions, rubric, judges, progress and automatic assignment (`&sub=judging-progress`), awards, and results, shown only once the event uses judging (until then owners and admins turn submissions on under Settings, and a link to `?tab=judging` opens Overview). A co-organiser whose only grant is `JUDGE` sees just the judging workspace. Guests → Crew (`?tab=guests&sub=crew`) manages the [event crew](CREW.md) and its sign-up link. The paged lists keep their filters in the query string too (saved views, allow-listed per list: People `status`/`kind`/`team`/`attendance`/`q`, Teams `status`/`q`, Submissions `status`/`q`, Results `scored`/`q`, Progress `show`; e.g. `?tab=guests&sub=people&status=waitlist`); the filters never grant access |
 | `/dashboard/:orgSlug/event/:eventId/schedule` | Standalone-event programme planning and live delay management, and the "Now and next" screen settings (notice; display link for owners and admins) |
@@ -71,6 +71,7 @@ Dynamic segments are shown as `:name` for readability.
 | `/dashboard/:orgSlug/groups` | [Event groups](EVENT_GROUPS.md) of the organisation, and **New event group** (owners and admins) |
 | `/dashboard/:orgSlug/groups/:groupId` | One event group: details and settings, its events with their role (add, change role, remove), the group questions, a **Page visits** card once the group page has counted visits, and delete (owners and admins; another organisation's id is a 404) |
 | `/dashboard/:orgSlug/settings/api` | Machine API clients (owners; fresh re-authentication for mutations) |
+| `/dashboard/:orgSlug/settings/roles` | [Custom roles](PERMISSIONS.md#custom-roles) (owner, `members.roles`; fresh re-authentication for changes) and co-organiser presets (`events.collaborators`); others are redirected to the organisation |
 | `/dashboard/:orgSlug/settings/email-templates` | [Organisation email templates](EMAIL_TEMPLATES.md): the layout and every organisation email with its status (owners and admins) |
 | `/dashboard/:orgSlug/settings/email-templates/:kind` | Template editor for `layout` or one kind: presets, HTML upload/download, live preview, test send, reset (owners and admins; an unknown kind is a 404) |
 | `/dashboard/:orgSlug/settings/webhooks` | Outgoing webhook endpoints (owners and admins); add, and the secret shown once |
@@ -147,6 +148,7 @@ Opaque ticket, certificate, team join, team management, submission, and crew sig
 | `/manifest.webmanifest` | PWA manifest (`app/manifest.ts`): name "Yuyu", `id` `/`, start URL `/dashboard` |
 | `/robots.txt` | Crawler rules (`app/robots.ts`); disallows `/dashboard/`, `/super-admin/`, `/ticket/`, `/team/`, `/{org}/{event}/team/`, `/submit/`, `/attend/`, `/join/`, `/crew/`, `/pass/` and `/display/` |
 | `/sitemap.xml` | Public sitemap (`app/sitemap.ts`) |
+| JSON-LD on public pages | Not a route: `/:orgSlug`, `/:orgSlug/:eventSlug`, `/:orgSlug/:eventSlug/sessions/:sessionSlug`, `/:orgSlug/g/:groupSlug` and `/:orgSlug/i/:instanceId` embed schema.org structured data only while the page may be indexed ([Features](FEATURES.md#structured-data-for-search-engines)) |
 | `/:orgSlug/:eventSlug/opengraph-image`, `/:orgSlug/i/:instanceId/opengraph-image` | Generated social share cards for events and occurrences |
 
 ## Health and scheduler APIs

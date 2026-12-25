@@ -1722,7 +1722,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
-### `20270206200500_email_bounce_mailbox`
+### `20270208020000_email_bounce_mailbox`
 
 - **What it adds.** Bounce handling, part 2, the bounce mailbox
   ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)): the

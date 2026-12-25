@@ -312,7 +312,7 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
   CHECK_IN: ["events.manage", "guests.manage"],
   PUBLISH_AND_SCHEDULE: ["events.manage"],
   JUDGE: ["events.manage"],
-  // Call for speakers review (docs/SPEAKER_CALL.md): owners and admins run the call.
+  // Proposal review (docs/SPEAKER_CALL.md): owners and admins run the call and see every review.
   REVIEW_PROPOSALS: ["events.manage"],
   MANAGE_SPONSORS: ["events.manage"],
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
@@ -321,11 +321,12 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
 
 /**
  * Event grants that exist in the database enum but cannot be given to anyone
- * yet. `REVIEW_PROPOSALS` (roadmap 4.4) becomes assignable with the proposal
- * review workspace; until then co-organiser invites, grant changes and
- * presets refuse it, so no row can hold it.
+ * yet: co-organiser invites, grant changes and presets refuse them, so no row
+ * can hold one. Empty today: `REVIEW_PROPOSALS` (roadmap 4.4) became
+ * assignable with the proposal review workspace (docs/SPEAKER_CALL.md). Keep
+ * the list for the next grant that ships its enum value before its screen.
  */
-export const RESERVED_EVENT_GRANTS: readonly EventPermission[] = Object.freeze(["REVIEW_PROPOSALS"] satisfies EventPermission[]);
+export const RESERVED_EVENT_GRANTS: readonly EventPermission[] = Object.freeze([] satisfies EventPermission[]);
 
 /** Whether a set of event grants avoids every reserved grant. */
 export function avoidsReservedEventGrants(grants: readonly EventPermission[]): boolean {

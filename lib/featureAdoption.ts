@@ -49,6 +49,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
   // Call for speakers (docs/SPEAKER_CALL.md): a call that has been opened at least once (a draft alone doesn't count).
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
+  // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.
+  { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },

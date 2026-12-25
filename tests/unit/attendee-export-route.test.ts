@@ -163,8 +163,8 @@ describe("full attendee CSV export route", () => {
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
     const [header, row] = (await response.text()).replace(/^\uFEFF/, "").split("\n");
 
-    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Check-in: Swag,Session: Keynote (not tracked),Session: Lunch,Session: Lunch (2),Attendance confirmation,Attendance note");
-    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,,2030-01-04T12:05:00.000Z,Not asked,");
+    expect(header).toBe("Name,Email,Status,Registration Date,Checked In At,Ticket URL,Check-in: Swag,Session: Keynote (not tracked),Session: Lunch,Session: Lunch (2),Attendance confirmation,Attendance note,Unsubscribed from event emails");
+    expect(row).toBe("Ada Lovelace,ada@example.test,CONFIRMED,2030-01-02T03:04:05.000Z,,https://events.example.test/ticket/secret-token,,,,2030-01-04T12:05:00.000Z,Not asked,,");
   });
 
   it("narrows the export to the People list's filters with the same columns, auditing filter names only", async () => {

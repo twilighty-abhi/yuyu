@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { EventContextHeader } from "./EventContextHeader";
 import { EventFooter } from "./SiteFooter";
 
-/** Venue check-in stations run as kiosks with no site chrome. */
+/** Venue check-in stations and "Now and next" screens run as kiosks with no site chrome. */
 function isKioskPath(pathname: string) {
-  return /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname);
+  return /^\/[^/]+\/[^/]+\/(?:check-in|now)\/?$/.test(pathname);
 }
 
 export function OrganiserChrome({ organisation, children }: { organisation: { name: string; slug: string; logoUrl: string | null } | null; children: ReactNode }) {

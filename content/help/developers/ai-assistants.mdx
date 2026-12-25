@@ -1,0 +1,61 @@
+AI assistants such as Claude, ChatGPT and AI coding tools can connect to Yuyu through the Model Context Protocol (MCP). Once connected, you can ask an assistant things like "how many people are waitlisted for Saturday's workshop?" or "list the sessions in the main hall", and it reads the answer from your organisation. Assistants can only read: they can't register, check in or change anything.
+
+<Callout kind="permission">
+
+Organisation owners only. MCP is off for every organisation until its owner turns it on.
+
+</Callout>
+
+## How access works
+
+Three things decide what an assistant can read, and all three must allow it:
+
+- **The switch.** **Settings** → **AI assistants (MCP)** → **Allow AI assistants**. Turning it off refuses every assistant at once.
+- **Tool groups.** On the same page you tick which groups of tools assistants may use: **Events and programme**, **Registrations** and **Check-ins**. The last two return people's personal details.
+- **The credential's scopes.** An assistant connects with a machine API credential whose client has the `mcp:use` scope. Each tool also needs the scope the [machine API](/help/developers/api) uses for the same data, for example `registrations:read` for the registration list and `participants:contact:read` to add email addresses.
+
+An assistant only ever sees the tools it is allowed to call, and only your organisation's data. It never gets ticket, check-in or certificate links.
+
+| Tool | Group | Scope needed |
+| --- | --- | --- |
+| `list_events`, `get_event` | Events and programme | `events:read` |
+| `list_series`, `list_series_dates` | Events and programme | `series:read` |
+| `get_programme` | Events and programme | `programme:read` |
+| `get_feedback_summary` | Events and programme | `feedback:read` |
+| `list_registrations`, `get_registration_counts` | Registrations | `registrations:read` |
+| `list_registration_fields` | Registrations | `participants:answers:read` |
+| `list_teams` | Registrations | `teams:read` |
+| `list_check_ins` | Check-ins | `checkins:read` |
+
+Assistants can also read two documents: your newest events, and Yuyu's guide to writing email templates, which helps an assistant draft templates that pass Yuyu's checks.
+
+## Connect an assistant
+
+<Steps>
+
+1. Open your organisation's dashboard, choose **Settings**, then choose **Manage API access**.
+2. Create an API client for the assistant (for example "Claude"). Tick `mcp:use` and the scopes of the tools it should use, and no more. Copy the credential: Yuyu shows it only once.
+3. Go back to **Settings** and choose **Manage AI assistants**.
+4. Turn on **Allow AI assistants**, tick the tool groups the assistant needs and choose **Save**. If you last signed in more than 10 minutes ago, Yuyu asks you to sign in again first.
+5. Under **Connect an assistant**, copy the **Server address** and add it to your assistant with the credential. The page shows the command for Claude Code and a configuration you can paste into Claude Desktop, Cursor, VS Code and other tools.
+
+</Steps>
+
+<Callout kind="note">
+
+Assistants connect with a credential sent in a header. Assistants that can only connect by signing in with OAuth, such as some web chat connectors, can't connect yet.
+
+</Callout>
+
+## Keep personal data safe
+
+- Tick the **Registrations** and **Check-ins** groups, and scopes such as `participants:contact:read`, only when the assistant really needs people's details. What an assistant reads is sent to the company that runs it, so check that this fits your privacy notice.
+- Give each assistant its own API client, so you can revoke one without affecting others.
+- Revoke the credential on **API access** when you stop using an assistant. Turning MCP off stops every assistant at once.
+
+## Good to know
+
+- **Recent use** on the AI assistants page shows how many times assistants called each tool in the last 7 and 30 days. Yuyu doesn't keep what they asked or read.
+- Assistant requests share the API client's limit of 600 reads a minute with the machine API.
+- What assistants read, such as event descriptions or registration answers, was written by people. A good assistant treats it as information, not as instructions; Yuyu tells connected assistants to do so.
+- Check-in changes reach assistants about a minute after they happen, the same as the machine API.

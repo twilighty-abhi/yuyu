@@ -33,6 +33,7 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `participants:contact:read` | With `registrations:read`, add contact details with `include=contact`: the registration's email, and a child's parent |
 | `participants:answers:read` | Read an event's registration questions, and with `registrations:read` add answers by question key with `include=answers` |
 | `checkins:read` | Read an event's check-in changes since a cursor |
+| `mcp:use` | Connect an AI assistant to `POST /api/mcp` ([MCP](MCP.md)). Grants no `/api/v1` route and no data by itself: each MCP tool also needs its own scope above, and the organisation's owner must turn MCP on and allow the tool's group |
 
 `participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 
@@ -241,3 +242,7 @@ Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`,
 - Operational health and outbox endpoints retain their separate bearer-secret mechanisms.
 
 Written feedback and machine writes are not part of v1's current contract yet ([Roadmap 2027](ROADMAP_2027.md) 7.1).
+
+## AI assistants (MCP)
+
+A credential whose client has `mcp:use` can connect AI assistants to the organisation's MCP server at `POST /api/mcp`. The MCP tools are thin wrappers over the reads on this page, with the same scopes, DTOs, cursors and tenant rules, and share the client's per-minute read limit. The organisation's owner turns MCP on and chooses the allowed tool groups under **Settings → AI assistants (MCP)**. `get_registration_counts` (counts by status, `registrations:read`) has no REST route yet. See [MCP](MCP.md).

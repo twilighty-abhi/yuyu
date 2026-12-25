@@ -5,7 +5,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
-import { revokeUserMobileSessions } from "@/lib/mobileAuth";
+import { revokeUserBoundCredentials } from "@/lib/core/accountSecurity";
 import { enqueueEmailChangedNotice, enqueueEmailChangeVerification } from "@/lib/accountLifecycleMail";
 import { maskEmailAddress } from "@/lib/email/accountLifecycle";
 import { generateLinkToken, hashLinkToken, isLinkTokenShape } from "@/lib/core/accountDeletion";
@@ -89,9 +89,9 @@ export async function confirmEmailChange(rawToken: unknown, now: Date = new Date
         where: { id: userId },
         data: { email: newEmail, emailVerified: now, pendingEmail: null, sessionVersion: { increment: 1 } },
       });
-      // Every issued session carries the old address: sign out everywhere, and retire links sent to it.
-      await tx.session.deleteMany({ where: { userId } });
-      await revokeUserMobileSessions(tx, userId);
+      // Every issued session carries the old address: sign out everywhere (sessions, app sessions,
+      // the personal calendar feed link), and retire links sent to it.
+      await revokeUserBoundCredentials(tx, userId);
       const oldEmail = user.email;
       await tx.verificationToken.deleteMany({
         where: { identifier: { in: [`mfa:${userId}`, `email-verification:${userId}`, ...(oldEmail ? [`reset:${oldEmail}`, `reset:${oldEmail.toLowerCase()}`] : [])] } },

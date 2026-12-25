@@ -24,8 +24,8 @@ Code: `lib/core/accountDeletion.ts`, `lib/core/accountEmail.ts`,
 2. **Blockers** (`checkAccountDeletion`), listed with links:
    - **Sole owner of an organisation with other members.** Owners whose own
      deletion is pending do not count. Yuyu has no ownership hand-over screen
-     yet, so the way out is making someone else an owner (by the instance
-     operator) or removing the other members. See [Decisions](DECISIONS.md).
+     yet, so the way out is removing the other members or deleting the
+     organisation from its settings. See [Decisions](DECISIONS.md).
    - **Sole member of an organisation.** Not a blocker: the page lists the
      organisation, and the person types its exact name to delete it with the
      account. It is deleted **straight away**, audited as
@@ -39,7 +39,9 @@ Code: `lib/core/accountDeletion.ts`, `lib/core/accountEmail.ts`,
    organisation the person owns (id order), re-checks the blockers under those
    locks, deletes confirmed organisations, sets `deleteRequestedAt` and
    `deleteScheduledAt` (now + 7 days), increments `sessionVersion`, deletes web
-   sessions, revokes app sessions, clears a pending email change, stores the
+   sessions, revokes app sessions, ends the personal calendar feed link
+   (`revokeUserBoundCredentials`, shared with Sign out everywhere and email
+   change), clears a pending email change, stores the
    Keep my account link digest, queues the `account-deletion-scheduled` email
    and audits `ACCOUNT_DELETION_REQUESTED` (source, organisations deleted,
    deletion time). Two co-owners asking at once serialise on the organisation
@@ -79,8 +81,13 @@ deletion is still pending, to the account's own address.
 Each outbox scheduler pass (`runOutboxScheduler`, every minute) calls
 `processDueAccountDeletions`, which takes up to 5 accounts whose
 `deleteScheduledAt` has passed (indexed) and runs `deleteAccountNow` for each.
-It never throws; a failure is reported as an operational alert and retried on
-the next pass. Keep my account stops working at the deletion time, so it never
+Before each attempt it records `deleteAttemptedAt` (which also stops two
+replicas working on one account in the same pass). An account that fails, or
+has to wait because an organisation would be left without an owner, is tried
+again only 30 minutes later (`ACCOUNT_DELETION_RETRY_MS`), after accounts not
+yet tried, so a few stuck accounts never hold up the others or re-run their
+long transaction every minute. It never throws; a failure is reported as an
+operational alert. Keep my account stops working at the deletion time, so it never
 races a running deletion; super-admin cancellation is refused from then on too.
 
 `deleteAccountNow`:
@@ -116,9 +123,12 @@ Email preferences (opt-outs keyed by an HMAC of the address) stay, so the
 person does not start getting those emails again. Event counts, analytics and
 status history stay correct because anonymised registrations keep their rows.
 
-Judge scores and reviews are deleted with the account, as before: results only
-ever count reviews by someone who can still judge the event, so a deleted
-judge's scores never affected them. See [Decisions](DECISIONS.md).
+Judge scores and reviews are still deleted with the account, as before this
+change: results count only reviews by someone who can still judge the event,
+so a deleted judge's scores stop counting once the account is deleted. The
+roadmap plans to keep them as "Removed account"; that is an open follow-up
+needing the owner's sign-off ([Roadmap 2027](ROADMAP_2027.md), 2.2;
+[Decisions](DECISIONS.md)).
 
 ## Super admin
 
@@ -149,7 +159,8 @@ Both need the fresh super-admin step-up and are rate limited per admin.
 2. `/confirm-email?token=…` shows a button (opening the page changes
    nothing). Confirming, under the `User` row lock, swaps the address, marks it
    verified, increments `sessionVersion` (every issued session carries the old
-   address), deletes web sessions, revokes app sessions, retires reset, MFA
+   address), deletes web sessions, revokes app sessions, ends the personal
+   calendar feed link (`revokeUserBoundCredentials`), retires reset, MFA
    setup and verification links, queues `email-changed-notice` to the old
    address with the new one masked (`p•••@example.org`), and audits
    `ACCOUNT_EMAIL_CHANGED`. A link is single use; an address taken meanwhile

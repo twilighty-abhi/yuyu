@@ -29,7 +29,7 @@ const HERE = "/account/security/delete";
 
 function blockerText(blocker: DeleteAccountBlocker) {
   if (blocker.kind === "sole-owner") {
-    return `You're the only owner of ${blocker.title}, which has ${blocker.otherMembers === 1 ? "another member" : `${blocker.otherMembers} other members`}. Make someone else an owner, or remove the other members, first.`;
+    return `You're the only owner of ${blocker.title}, which has ${blocker.otherMembers === 1 ? "another member" : `${blocker.otherMembers} other members`}. Remove the other members, or delete the organisation from its settings, first.`;
   }
   return `You have ${blocker.reviews === 1 ? "a judging review" : `${blocker.reviews} judging reviews`} for ${blocker.title} that you haven't submitted. Submit ${blocker.reviews === 1 ? "it" : "them"}, or ask an organiser to remove you as a judge.`;
 }

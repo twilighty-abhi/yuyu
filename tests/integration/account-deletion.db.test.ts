@@ -10,6 +10,8 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false
 import { prisma } from "@/lib/db";
 import {
   ACCOUNT_DELETION_GRACE_DAYS,
+  ACCOUNT_DELETION_RETRY_MS,
+  ACCOUNT_DELETIONS_PER_PASS,
   cancelAccountDeletionForSupport,
   checkAccountDeletion,
   deleteAccountNow,
@@ -141,6 +143,7 @@ describe.sequential("account deletion", () => {
   it("schedules the deletion, stops every sign-in at once and stores only a digest of the keep link", async () => {
     const person = await makeUser("person");
     await prisma.session.create({ data: { userId: person.id, sessionToken: `session-${suffix}`, expires: new Date(Date.now() + DAY) } });
+    await prisma.personalCalendarFeed.create({ data: { userId: person.id, tokenHash: sha256(`feed-${suffix}`) } });
     const before = await prisma.user.findUniqueOrThrow({ where: { id: person.id }, select: { sessionVersion: true } });
     const result = await requestAccountDeletion(person.id, confirm());
     expect(result.ok).toBe(true);
@@ -148,6 +151,8 @@ describe.sequential("account deletion", () => {
     expect(after.sessionVersion).toBe(before.sessionVersion + 1);
     expect(after.deleteScheduledAt!.getTime() - after.deleteRequestedAt!.getTime()).toBe(ACCOUNT_DELETION_GRACE_DAYS * DAY);
     expect(await prisma.session.count({ where: { userId: person.id } })).toBe(0);
+    // The personal calendar feed link lists the person's registrations: it stops at once, not after the grace period.
+    expect(await prisma.personalCalendarFeed.count({ where: { userId: person.id } })).toBe(0);
 
     const token = await keepTokenFor(person.id);
     expect(token).toMatch(/^[a-f0-9]{64}$/);
@@ -282,6 +287,40 @@ describe.sequential("account deletion", () => {
     const pass = await processDueAccountDeletions(due);
     expect(pass.failed).toBe(0);
     expect(await prisma.user.count({ where: { id: owner.id } })).toBe(1);
-    await prisma.user.update({ where: { id: owner.id }, data: { deleteScheduledAt: null, deleteRequestedAt: null } });
+    await prisma.user.update({ where: { id: owner.id }, data: { deleteScheduledAt: null, deleteRequestedAt: null, deleteAttemptedAt: null } });
+  });
+
+  it("backs off from accounts that cannot be deleted yet, so they never hold up the others", async () => {
+    // A full pass of stuck accounts (each the only owner of an organisation with another member),
+    // due before an ordinary account.
+    const stuck: string[] = [];
+    for (let index = 0; index < ACCOUNT_DELETIONS_PER_PASS; index += 1) {
+      const owner = await makeUser(`stuck-${index}`);
+      const member = await makeUser(`stuck-member-${index}`);
+      await makeOrg(`stuck-${index}`, [{ userId: owner.id, role: MembershipRole.OWNER }, { userId: member.id, role: MembershipRole.MEMBER }]);
+      await prisma.user.update({ where: { id: owner.id }, data: { deleteRequestedAt: new Date(Date.UTC(2000, 0, 1)), deleteScheduledAt: new Date(Date.UTC(2000, 0, 8, 0, index)) } });
+      stuck.push(owner.id);
+    }
+    const ordinary = await makeUser("ordinary");
+    await prisma.user.update({ where: { id: ordinary.id }, data: { deleteRequestedAt: new Date(Date.UTC(2000, 0, 2)), deleteScheduledAt: new Date(Date.UTC(2000, 0, 9)) } });
+
+    const due = new Date(Date.now() + (ACCOUNT_DELETION_GRACE_DAYS + 2) * DAY);
+    const first = await processDueAccountDeletions(due);
+    expect(first).toMatchObject({ blocked: ACCOUNT_DELETIONS_PER_PASS, failed: 0 });
+    expect(await prisma.user.count({ where: { id: { in: stuck }, deleteAttemptedAt: due } })).toBe(ACCOUNT_DELETIONS_PER_PASS);
+    expect(await prisma.user.count({ where: { id: ordinary.id } })).toBe(1);
+
+    // The next pass skips the stuck accounts (tried moments ago) and reaches the ordinary one.
+    const second = await processDueAccountDeletions(new Date(due.getTime() + 60_000));
+    expect(second.blocked).toBe(0);
+    expect(await prisma.user.count({ where: { id: ordinary.id } })).toBe(0);
+
+    // After the back-off they are tried again (earlier tests' pending accounts are cleared so they don't come first).
+    await prisma.user.updateMany({ where: { id: { in: userIds.filter((id) => !stuck.includes(id)) } }, data: { deleteScheduledAt: null, deleteRequestedAt: null, deleteAttemptedAt: null } });
+    const later = new Date(due.getTime() + ACCOUNT_DELETION_RETRY_MS + 60_000);
+    const third = await processDueAccountDeletions(later);
+    expect(third.blocked).toBe(ACCOUNT_DELETIONS_PER_PASS);
+    expect(await prisma.user.count({ where: { id: { in: stuck }, deleteAttemptedAt: later } })).toBe(ACCOUNT_DELETIONS_PER_PASS);
+    await prisma.user.updateMany({ where: { id: { in: stuck } }, data: { deleteScheduledAt: null, deleteRequestedAt: null, deleteAttemptedAt: null } });
   });
 });

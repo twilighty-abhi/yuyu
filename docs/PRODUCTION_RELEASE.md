@@ -1348,7 +1348,8 @@ if they really are invalid. A cleared image simply disappears from its page.
 
 - **What it adds.** Self-service account deletion and email change
   ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,
-  `User.deleteScheduledAt` and `User.pendingEmail` (no defaults) and the index
+  `User.deleteScheduledAt`, `User.deleteAttemptedAt` and `User.pendingEmail`
+  (no defaults) and the index
   `User_deleteScheduledAt_idx`. No enum values, no backfill. New outbox kinds
   `account-deletion-scheduled`, `email-change-verification`,
   `email-changed-notice` and `crew-removed-notice`, listed in

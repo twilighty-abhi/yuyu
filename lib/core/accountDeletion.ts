@@ -8,7 +8,7 @@ import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
 import { consumeMfaCode, consumeRecoveryCode, decryptMfaSecret } from "@/lib/mfa";
 import { attemptSecondFactor, mfaLockedMessage } from "@/lib/mfaLockout";
-import { revokeUserMobileSessions } from "@/lib/mobileAuth";
+import { revokeUserBoundCredentials } from "@/lib/core/accountSecurity";
 import { enqueueAccountDeletionScheduled, enqueueCrewRemovedNotices, type CrewRemovedNoticePayload } from "@/lib/accountLifecycleMail";
 import { purgeOrganisationUploads, releaseUploads } from "@/lib/uploadCleanup";
 import { anonymiseBookings, anonymiseRegistrations, deleteForUser } from "@/lib/personalData/run";
@@ -37,6 +37,8 @@ export const ACCOUNT_DELETION_GRACE_DAYS = 7;
 const DAY_MS = 86_400_000;
 /** Accounts the scheduler deletes per pass; each runs its own transactions. */
 export const ACCOUNT_DELETIONS_PER_PASS = 5;
+/** An account whose deletion failed or had to wait is tried again after this long, not on every pass. */
+export const ACCOUNT_DELETION_RETRY_MS = 30 * 60_000;
 /** Deleting an organisation or a long registration history inside one transaction can take a while. */
 const LONG_TRANSACTION = { timeout: 120_000, maxWait: 10_000 } as const;
 
@@ -71,7 +73,7 @@ export function deletionDueAt(requestedAt: Date): Date {
 /* ---------- Blockers ---------- */
 
 export type DeletionBlocker =
-  /** The only owner of an organisation that has other members: hand ownership over, or remove them, first. */
+  /** The only owner of an organisation that has other members: remove them, or delete the organisation, first (no ownership hand-over exists yet). */
   | { kind: "sole-owner"; organisationId: string; organisationSlug: string; organisationName: string; otherMembers: number }
   /** A judging review started and not submitted while judging is open on an event the person can still judge. */
   | { kind: "open-judging-review"; organisationSlug: string; eventId: string; eventTitle: string; reviews: number };
@@ -146,7 +148,7 @@ export async function checkAccountDeletion(userId: string, client: Client = pris
 
 export function describeBlocker(blocker: DeletionBlocker): string {
   if (blocker.kind === "sole-owner") {
-    return `You're the only owner of ${blocker.organisationName}, which has ${blocker.otherMembers === 1 ? "another member" : `${blocker.otherMembers} other members`}. Make someone else an owner or remove the other members first.`;
+    return `You're the only owner of ${blocker.organisationName}, which has ${blocker.otherMembers === 1 ? "another member" : `${blocker.otherMembers} other members`}. Remove the other members, or delete the organisation from its settings, first.`;
   }
   return `You have ${blocker.reviews === 1 ? "a judging review" : `${blocker.reviews} judging reviews`} for ${blocker.eventTitle} that you haven't submitted. Submit ${blocker.reviews === 1 ? "it" : "them"}, or ask an organiser to remove you as a judge.`;
 }
@@ -212,10 +214,10 @@ async function scheduleDeletion(userId: string, source: DeletionSource, confirme
     }
     await tx.user.update({
       where: { id: userId },
-      data: { deleteRequestedAt: now, deleteScheduledAt: deleteAt, pendingEmail: null, sessionVersion: { increment: 1 } },
+      data: { deleteRequestedAt: now, deleteScheduledAt: deleteAt, deleteAttemptedAt: null, pendingEmail: null, sessionVersion: { increment: 1 } },
     });
-    await tx.session.deleteMany({ where: { userId } });
-    await revokeUserMobileSessions(tx, userId);
+    // Web and app sessions and the personal calendar feed link stop at once.
+    await revokeUserBoundCredentials(tx, userId);
     await tx.verificationToken.deleteMany({ where: { identifier: { in: [`mfa:${userId}`, `email-change:${userId}`, keepAccountIdentifier(userId)] } } });
     await tx.verificationToken.create({ data: { identifier: keepAccountIdentifier(userId), token: hashLinkToken(keepToken), expires: deleteAt } });
     if (user.email) {
@@ -292,7 +294,7 @@ export async function keepAccount(rawToken: unknown, now: Date = new Date()): Pr
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const consumed = await tx.verificationToken.deleteMany({ where: { identifier: link.identifier, token: tokenHash, expires: { gt: now } } });
     if (consumed.count !== 1) return false;
-    const cleared = await tx.user.updateMany({ where: { id: userId, deleteScheduledAt: { gt: now } }, data: { deleteRequestedAt: null, deleteScheduledAt: null } });
+    const cleared = await tx.user.updateMany({ where: { id: userId, deleteScheduledAt: { gt: now } }, data: { deleteRequestedAt: null, deleteScheduledAt: null, deleteAttemptedAt: null } });
     if (cleared.count !== 1) return false;
     await recordAuditEvent({ action: "ACCOUNT_DELETION_CANCELLED", actorUserId: userId, targetType: "User", targetId: userId, metadata: { source: "link" }, client: tx });
     return true;
@@ -305,7 +307,7 @@ export async function cancelAccountDeletionForSupport(actorUserId: string, userI
   const cancelled = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     // Once the time has passed the scheduler may be part-way through: too late to stop.
-    const cleared = await tx.user.updateMany({ where: { id: userId, deleteScheduledAt: { gt: now } }, data: { deleteRequestedAt: null, deleteScheduledAt: null } });
+    const cleared = await tx.user.updateMany({ where: { id: userId, deleteScheduledAt: { gt: now } }, data: { deleteRequestedAt: null, deleteScheduledAt: null, deleteAttemptedAt: null } });
     if (cleared.count !== 1) return false;
     await tx.verificationToken.deleteMany({ where: { identifier: keepAccountIdentifier(userId) } });
     await recordAuditEvent({ action: "ACCOUNT_DELETION_CANCELLED", actorUserId, targetType: "User", targetId: userId, metadata: { source: "support" }, client: tx });
@@ -441,9 +443,21 @@ export async function deleteAccountNow(userId: string, now: Date = new Date()): 
 }
 
 /**
+ * Due deletions the scheduler may try now: never tried, or last tried longer
+ * than ACCOUNT_DELETION_RETRY_MS ago.
+ */
+function dueForAttempt(now: Date): Prisma.UserWhereInput {
+  return { deleteScheduledAt: { lte: now }, OR: [{ deleteAttemptedAt: null }, { deleteAttemptedAt: { lte: new Date(now.getTime() - ACCOUNT_DELETION_RETRY_MS) } }] };
+}
+
+/**
  * Scheduler step (lib/outboxWorker.ts): delete the accounts whose grace
  * period has ended, a few per pass. Never throws; one account failing does
- * not stop the others and is retried on the next pass.
+ * not stop the others. Each attempt is recorded first (`deleteAttemptedAt`),
+ * so an account that fails or has to wait is tried again only after a
+ * back-off, behind accounts not yet tried: a few stuck accounts never hold up
+ * every other deletion. Recording the attempt is also the claim that keeps two
+ * replicas from working on the same account in one pass.
  */
 export async function processDueAccountDeletions(now: Date = new Date()) {
   let deleted = 0;
@@ -451,13 +465,20 @@ export async function processDueAccountDeletions(now: Date = new Date()) {
   let failed = 0;
   let due: Array<{ id: string }> = [];
   try {
-    due = await prisma.user.findMany({ where: { deleteScheduledAt: { lte: now } }, select: { id: true }, orderBy: { deleteScheduledAt: "asc" }, take: ACCOUNT_DELETIONS_PER_PASS });
+    due = await prisma.user.findMany({
+      where: dueForAttempt(now),
+      select: { id: true },
+      orderBy: [{ deleteAttemptedAt: { sort: "asc", nulls: "first" } }, { deleteScheduledAt: "asc" }, { id: "asc" }],
+      take: ACCOUNT_DELETIONS_PER_PASS,
+    });
   } catch (error) {
     logOpsError("[account deletion] could not read due deletions", { level: "error", source: "account deletion", title: "Account deletion pass failed", error });
     return { deleted, blocked, failed: 1 };
   }
   for (const { id } of due) {
     try {
+      const claimed = await prisma.user.updateMany({ where: { id, ...dueForAttempt(now) }, data: { deleteAttemptedAt: now } });
+      if (claimed.count !== 1) continue;
       const outcome = await deleteAccountNow(id, now);
       if (outcome.status === "deleted") deleted += 1;
       else if (outcome.status === "blocked") blocked += 1;

@@ -15,9 +15,10 @@ choice was taken:
 
 - **Ownership hand-over does not exist yet** (`org.transferOwnership` is
   reserved in the permission catalogue). The "transfer ownership first"
-  blocker therefore links to the organisation's members page and says to make
-  someone else an owner or remove the other members. When a hand-over screen
-  ships, the blocker links to it; nothing else changes.
+  blocker therefore links to the organisation's members page and says to
+  remove the other members or delete the organisation from its settings, the
+  only ways out that exist (no screen can make another member an owner). When
+  a hand-over screen ships, the blocker links to it; nothing else changes.
 - **An organisation the person is the only member of is deleted at request
   time**, not after the grace period, once its exact name is typed. Deleting
   it later would let someone join through an old invite link during the grace
@@ -29,13 +30,18 @@ choice was taken:
   organisation the person owns, so two co-owners asking at once cannot both
   pass. The scheduler re-checks and waits, with an operational alert, rather
   than leave an organisation without an owner.
-- **Judge scores and reviews are deleted with the account** (unchanged), not
-  kept as "Removed account". Results already count only reviews by someone who
-  can still judge the event (a revoked judge drops out the same way), so a
-  deleted judge's scores never affected results. Keeping them would need a
-  nullable judge column that merges several removed judges into one null key
-  in the judging record and progress queries. The open-review blocker stops a
-  judge deleting mid-review while judging is open.
+- **Judge scores: not decided here, left open.** The roadmap says judge
+  scores stay, shown as "Removed account". This pull request does not build
+  that: scores and reviews are still deleted with the account, as they were
+  before it (the existing `User` cascade). This is **not** an owner decision
+  or an accepted recommended option; it is an open follow-up recorded in
+  [Roadmap 2027](ROADMAP_2027.md) (2.2) that needs the owner's sign-off.
+  Results count only reviews by someone who can still judge the event (a
+  revoked judge drops out the same way), so a deleted judge's scores count
+  until the account is deleted and stop counting from then on. Keeping them
+  would need a nullable judge column that merges several removed judges into
+  one null key in the judging record and progress queries. The open-review
+  blocker stops a judge deleting mid-review while judging is open.
 - **The open-review blocker** counts only unsubmitted reviews on events whose
   judging is open where the person can still judge, so an organiser removing
   them as a judge clears it ("submit or leave").

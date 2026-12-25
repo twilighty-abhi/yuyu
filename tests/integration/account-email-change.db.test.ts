@@ -47,6 +47,7 @@ describe.sequential("account email change", () => {
   it("sends a link to the new address, confirms once, signs out everywhere and tells the old address", async () => {
     const person = await makeUser("changer");
     await prisma.session.create({ data: { userId: person.id, sessionToken: `email-session-${suffix}`, expires: new Date(Date.now() + 86_400_000) } });
+    await prisma.personalCalendarFeed.create({ data: { userId: person.id, tokenHash: sha256(`email-feed-${suffix}`) } });
     expect((await requestEmailChange(person.id, { email: person.email })).ok).toBe(false);
     expect(await requestEmailChange(person.id, { email: ` ${address("New").toUpperCase()} ` })).toEqual({ ok: true, data: { pendingEmail: address("new") } });
     const { message, token } = await linkTokenFor(person.id);
@@ -62,6 +63,8 @@ describe.sequential("account email change", () => {
     expect(after.emailVerified).not.toBeNull();
     expect(after.sessionVersion).toBe(before.sessionVersion + 1);
     expect(await prisma.session.count({ where: { userId: person.id } })).toBe(0);
+    // The personal calendar feed link is a user-bound credential too: it ends with the sessions.
+    expect(await prisma.personalCalendarFeed.count({ where: { userId: person.id } })).toBe(0);
     expect((await confirmEmailChange(token)).ok).toBe(false);
 
     const notice = await prisma.outboxMessage.findFirstOrThrow({ where: { kind: "email-changed-notice", payload: { path: ["to"], equals: person.email! } } });

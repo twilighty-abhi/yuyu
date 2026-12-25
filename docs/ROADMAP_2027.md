@@ -199,10 +199,16 @@ from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
 **Signed-in accounts shipped** (`feat/account-deletion`): see
 [Account deletion](ACCOUNT_DELETION.md) and [Features](FEATURES.md). Deletion,
 the Keep my account link, the super-admin pending deletions list and email
-change are built. Judge scores are deleted with the account rather than kept
-as "Removed account" ([Decisions](DECISIONS.md), 2026-12-25).
+change are built.
 
 Still to build:
+
+**Judge scores as "Removed account"** (open: needs the owner's sign-off).
+The plan below keeps a deleted judge's scores, shown as "Removed account".
+Today they are still deleted with the account (the existing cascade), so they
+stop counting in results once the account is deleted. Keeping them needs a
+nullable judge column and changes to the judging record and progress queries
+([Decisions](DECISIONS.md), 2026-12-25).
 
 **Guests without an account.** `/my-data` takes an email and mails a one-hour
 link (same answer whether or not the address is known) to a page that lists

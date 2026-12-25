@@ -92,7 +92,7 @@ export const personalDataRegistry = {
   User: {
     personal: true,
     about: "The account holder.",
-    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt", "pendingEmail", "deleteRequestedAt", "deleteScheduledAt"],
+    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt", "pendingEmail", "deleteRequestedAt", "deleteScheduledAt", "deleteAttemptedAt"],
     exportForUser: {
       section: "user",
       // The runner loads the profile first (lib/personalData/run.ts); this hands it on.
@@ -390,7 +390,7 @@ export const personalDataRegistry = {
     about: "A judge's score.",
     fields: ["judgeUserId", "score"],
     exportForUser: { excluded: "The organisation's judging records." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account. Results only count reviews by someone who can still judge the event, so a deleted judge's scores never counted (docs/DECISIONS.md, 2026-12-25)." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account for now. Roadmap 2.2 plans to keep scores shown as \"Removed account\", which needs a schema change and owner sign-off (open follow-up in docs/ROADMAP_2027.md). Results count only reviews by someone who can still judge the event, so a deleted judge's scores stop counting once the account is deleted." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },

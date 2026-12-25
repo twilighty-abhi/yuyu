@@ -238,6 +238,9 @@ model User {
   /// scheduler deletes the account, after the grace period. Both null unless a deletion is pending.
   deleteRequestedAt  DateTime?
   deleteScheduledAt  DateTime?
+  /// When the scheduler last tried to delete the account (it retries after a back-off, so a stuck
+  /// account never holds up the others). Null until the first attempt.
+  deleteAttemptedAt  DateTime?
   /// A new address waiting to be confirmed from the emailed link (lowercase); not the sign-in
   /// address until then.
   pendingEmail       String?

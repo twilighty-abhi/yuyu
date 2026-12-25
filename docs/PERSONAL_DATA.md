@@ -144,7 +144,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `SubmissionLink` | excluded (digest) | anonymise | deleted | policy: with registration |
 | `AttendanceCheck` | in `registrations` | anonymise | deleted | policy: with registration |
 | `JudgeAssignment` | excluded | cascade | – | event lifetime |
-| `JudgeScore` | excluded | cascade (results never count a deleted judge; see [Decisions](DECISIONS.md)) | – | event lifetime |
+| `JudgeScore` | excluded | cascade for now (kept as "Removed account" is an open follow-up; see [Decisions](DECISIONS.md)) | – | event lifetime |
 | `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
 | `RsvpDeletionUndo` | excluded | cascade | – | expires |
 | `RsvpAnswer` | in `registrations` | anonymise | deleted | policy answers: deleted |

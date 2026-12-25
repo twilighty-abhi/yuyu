@@ -415,7 +415,7 @@ try {
     ...(integrationConstraints.some((row) => row.conname === "IntegrationSync_eventId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSync_eventId_fkey:ON DELETE CASCADE"]),
     ...["IntegrationSyncRow_syncId_rsvpId_key", "IntegrationSyncRow_rsvpId_idx"].filter((name) => !integrationIndexNames.has(name)),
   );
-  // Google Sheets sync (20270207170000_google_sheets_sync): the instance switch.
+  // Google Sheets sync (20270207210000_google_sheets_sync): the instance switch.
   const googleSheetsColumns = await prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name = 'googleSheetsSyncEnabled'`;
   if (googleSheetsColumns.length === 0) missing.push("InstanceSetting.googleSheetsSyncEnabled");
   // Wallet pass live updates (20270205153140_wallet_pass_updates): the switch,

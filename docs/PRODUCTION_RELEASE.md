@@ -1166,6 +1166,69 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
+### `20270203020000_speaker_call`
+
+- **What it adds.** [Call for speakers](SPEAKER_CALL.md), part 1 (roadmap 4.4):
+  the enums `SpeakerCallStatus`, `SpeakerProposalStatus`, `ProposalLevel` and
+  `ProposalRecommendation`; the **new `EventPermission` value
+  `REVIEW_PROPOSALS`**; and the tables `SpeakerCall` (unique `eventId`, CHECKs
+  `SpeakerCall_intro_length`, `_max_proposals_range`, `_window_order`),
+  `SpeakerCallFormat` (CHECKs `_name_length`, `_duration_range`,
+  `_description_length`), `SpeakerCallField` (unique `(callId, key)`),
+  `SpeakerProposal` (unique `manageTokenHash`, `eventSpeakerId` and
+  `eventSessionId`; CHECKs `_title_length`, `_text_length`,
+  `_submitter_shape`, `_manage_token_hash_shape`), `ProposalSpeaker` (CHECK
+  `ProposalSpeaker_shape`), `ProposalAnswer` and `ProposalReview` (unique
+  `(proposalId, reviewerUserId)`, CHECKs `_score_range`, `_comment_length`).
+  Foreign keys cascade from `Event` and `User` (reviews), set null from
+  `User` (proposals), `EventSpeaker` and `EventSession`, and use `NO ACTION`
+  from a proposal to its format (formats in use are archived, never
+  deleted). No existing column and no existing row changes; no backfill. The
+  release also adds the outbox kind `proposal-received` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so a receipt an older worker failed is
+  requeued once). `npm run db:verify` checks the tables, the main CHECKs and
+  unique indexes.
+- **Locks.** The tables are empty, so their indexes and CHECKs cost nothing.
+  `ALTER TYPE "EventPermission" ADD VALUE` changes the catalogue only.
+  Adding the foreign keys takes a brief SHARE ROW EXCLUSIVE lock on `Event`,
+  `User`, `EventSpeaker` and `EventSession` (reads go on; writes to those
+  tables wait for the catalogue change). No registration or check-in table
+  is touched.
+- **Ordering.** The name was reserved for this item and sorts before
+  `20270204100000_custom_roles`; neither depends on the other, and `npm run
+  db:deploy` applies whichever is pending.
+- **Rollback (new enum value).** The previous release's Prisma client cannot
+  read `REVIEW_PROPOSALS`. This release never lets anyone assign it (invites,
+  grant changes and presets refuse it), so no row should hold it; check
+  before an image-only rollback:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  SELECT count(*) FROM "EventCollaboratorInvite" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  SELECT count(*) FROM "CollaboratorPreset" WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  ```
+
+  When all are 0, the previous release keeps working on the migrated schema
+  and ignores the new tables: call pages and `/proposal/` links are not found
+  while it runs, its worker fails a queued `proposal-received` receipt (this
+  release requeues it once after the roll-forward, within seven days), and
+  calls and proposals come back unchanged after the roll-forward. If a row
+  does hold the value (only possible once a later release makes it
+  assignable), remove it first:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "EventCollaborator" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  DELETE FROM "EventCollaboratorInvite" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "EventCollaboratorInvite" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  DELETE FROM "CollaboratorPreset" WHERE permissions = ARRAY['REVIEW_PROPOSALS']::"EventPermission"[];
+  UPDATE "CollaboratorPreset" SET permissions = array_remove(permissions, 'REVIEW_PROPOSALS'::"EventPermission") WHERE 'REVIEW_PROPOSALS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  PostgreSQL cannot drop an enum value; the value and tables can stay.
+
 ### `20270204100000_custom_roles`
 
 - **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables

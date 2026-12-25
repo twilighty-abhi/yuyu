@@ -153,6 +153,10 @@ crew flag), so event counts, analytics and history stay correct.
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in; by account only, never by address) | – | event lifetime |
+| `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
+| `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
+| `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to
@@ -166,7 +170,9 @@ registration, feedback and group question definitions, `CheckInList`,
 custom roles and co-organiser presets (`OrganisationRole`,
 `CollaboratorPreset`: organiser-written labels and permission ids; who holds
 a role is on `Membership`),
-judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
+judging criteria and awards, `EventNowScreen`, the call for speakers'
+settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
+`SpeakerCallField`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the

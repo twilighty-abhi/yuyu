@@ -4,6 +4,61 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Call for speakers, part 1: owners run it, proposals are locked per call, `REVIEW_PROPOSALS` is reserved
+
+Roadmap item 4.4, first pull request (`feat/speaker-call`; [Call for
+speakers](SPEAKER_CALL.md)). It relies on no open question directly; the
+owner accepted the recommended options for the others (questions 1 to 10,
+recommended option accepted by the owner, 2026-12-25), and question 5
+(confirmed speakers get tickets outside capacity like crew) applies to part 3
+and the speaker portal, not here. Choices made where the plan left room or
+the code differed:
+
+- **The whole data model ships now.** All seven tables, including
+  `ProposalReview` and the `eventSpeakerId`/`eventSessionId` links, are in
+  this migration so the review and decision PRs need no schema change; the
+  unused columns are documented and empty.
+- **Owners and admins only.** "Owners and admins run the call" maps to
+  `events.manage` (custom roles holding it too); no co-organiser grant,
+  including `EDIT_DETAILS` and `PUBLISH_AND_SCHEDULE`, reaches it, because a
+  call collects people's personal data and emails them.
+- **`REVIEW_PROPOSALS` is added but reserved.** The enum value, its
+  catalogue mapping (`events.manage` covers it), its rollback note and its
+  `docs/PERMISSIONS.md` row are here, but nothing can assign it until the
+  review workspace exists: a reviewer-only collaborator would otherwise land
+  on a dashboard with nothing to do. It is isolated like `JUDGE` from day
+  one, so no organiser surface ever treats it as a grant.
+- **Signed in or by email, nothing in between.** A signed-in speaker's
+  proposal uses the account's email (a typed one is ignored) and is managed
+  on the call page; a proposal sent signed out gets the `/proposal/:token`
+  link, and only its digest is stored. A signed-in speaker also sees
+  proposals sent to their *verified* address, which is the way back for a
+  lost link without a new "send my link again" email kind.
+- **The per-person limit counts the account and the address** and every
+  status but a withdrawal, under the `SpeakerCall` row lock.
+- **Withdrawing outlives the call; editing doesn't.** Edits need the call to
+  be open; withdrawing a submitted proposal is allowed until a decision.
+- **Formats in use are archived, not deleted,** and an open call keeps at
+  least one; a call with proposals can't go back to a draft.
+- **Account deletion removes proposals sent signed in, matched by account
+  only.** Matching by address would let an account with an unverified copy of
+  someone's address delete their proposals; proposals sent signed out stay
+  until the event goes and can be withdrawn by their link.
+- **The receipt is essential mail** (`proposal-received`): the person just
+  submitted, as rule 6 allows; it is the only email in part 1. Co-speakers'
+  addresses are stored but never emailed yet.
+- **The call page is never indexed.** It follows the event page's visibility
+  but is `noindex`, since it is a working page for invited speakers rather
+  than event content.
+- **Migration name.** `20270203020000_speaker_call` was reserved for this item
+  by the build plan and sorts before `20270204100000_custom_roles`; the two
+  are independent.
+
+Revisit when proposal review ships (make `REVIEW_PROPOSALS` assignable and
+add the reviewer workspace), if organisers ask for co-organisers to run
+calls (that would be a new grant, not a reuse of `EDIT_DETAILS`), or if a
+lost-link email turns out to be needed.
+
 ## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
 
 Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),

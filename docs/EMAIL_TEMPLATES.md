@@ -28,6 +28,7 @@ for the preview) and the value each one cannot work without:
 | `submission-link` | `submission-link` | `submitUrl` |
 | `results-published` | `results-published` | `resultsUrl` |
 | `feedback-certificate` | `feedback-certificate` | `certificateUrl` |
+| `proposal-received` | `proposal-received` ([Call for speakers](SPEAKER_CALL.md#the-receipt)) | `manageUrl` (the private link, or the call page for a signed-in speaker; `privateLink` says which) |
 
 Not designable: account mail (password reset, email verification, two-step
 lockout notices) and co-organiser invitations, which belong to the instance

@@ -19,6 +19,10 @@ the roadmap left them open:
   announcements, after a later one-click unsubscribe from a follower email)
   is shown as "Partly unsubscribed" with both buttons. Revisit when 3.3 adds
   follower emails if people want per-category switches.
+- **"Unsubscribe from all" also ends following the organisation**, in the
+  same transaction, because it includes the `org_announcements` opt-out and
+  the followers decision below ends a follow on that opt-out. Both screens
+  say so; "Subscribe again" does not restore the follow.
 - **The preferences page changes nothing when opened.** Mail scanners open
   links; only a button press records a choice, as for one-click `GET`.
 - **Account → Email preferences needs a link to stop.** A signed-in person may

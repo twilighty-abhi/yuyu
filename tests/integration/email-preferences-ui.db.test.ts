@@ -152,6 +152,24 @@ describe("the preferences page behind a token", () => {
     expect(await rowsFor(email)).toEqual([{ organisationId: orgA, eventId: eventA1, category: "event_messages" }]);
   });
 
+  it("ends following the organisation when all its emails are stopped, and only for this address and organisation", async () => {
+    const email = address("page-follow");
+    const other = address("page-follow-other");
+    const follow = (organisationId: string, value: string) =>
+      prisma.organisationFollower.create({ data: { organisationId, email: value, emailKey: emailKey(value), source: "organisation_page", confirmedAt: new Date() } });
+    await follow(orgA, email);
+    await follow(orgB, email);
+    await follow(orgA, other);
+    expect(await changePreferenceWithToken(tokenFor(email, orgA, eventA1), { scope: "organisation", subscribed: false })).toMatchObject({ ok: true });
+    const remaining = await prisma.organisationFollower.findMany({ where: { emailKey: { in: [emailKey(email), emailKey(other)] } }, select: { organisationId: true, email: true } });
+    expect(remaining).toHaveLength(2);
+    expect(remaining).toEqual(expect.arrayContaining([{ organisationId: orgB, email }, { organisationId: orgA, email: other }]));
+    // Subscribing again does not restore the follow (docs/FOLLOWERS.md).
+    await changePreferenceWithToken(tokenFor(email, orgA, eventA1), { scope: "organisation", subscribed: true });
+    expect(await prisma.organisationFollower.count({ where: { organisationId: orgA, emailKey: emailKey(email) } })).toBe(0);
+    await prisma.organisationFollower.deleteMany({ where: { emailKey: { in: [emailKey(email), emailKey(other)] } } });
+  });
+
   it("shows the event as covered by an organisation-wide event_messages row alone, as delivery treats it", async () => {
     const email = address("page-covered");
     await optOutOfEmail({ emailKey: emailKey(email), organisationId: orgA, eventId: null, category: "event_messages" });
@@ -218,6 +236,14 @@ describe("Account → Email preferences", () => {
     expect((await loadAccountEmailPreferences(attendeeId)).state === "ready").toBe(true);
     expect(await changeAccountEmailPreference({ organisationId: orgA, eventId: null, subscribed: true })).toEqual({ ok: true });
     expect(await rowsFor(address("attendee"))).toEqual([{ organisationId: orgA, eventId: eventA1, category: "event_messages" }]);
+  });
+
+  it("ends following an organisation when its emails are stopped from the account", async () => {
+    identity.userId = attendeeId;
+    const email = address("attendee");
+    await prisma.organisationFollower.create({ data: { organisationId: orgA, userId: attendeeId, email, emailKey: emailKey(email), source: "organisation_page", confirmedAt: new Date() } });
+    expect(await changeAccountEmailPreference({ organisationId: orgA, eventId: null, subscribed: false })).toEqual({ ok: true });
+    expect(await prisma.organisationFollower.count({ where: { organisationId: orgA, emailKey: emailKey(email) } })).toBe(0);
   });
 
   it("refuses organisations and events the person has no registration with, and mismatched pairs", async () => {

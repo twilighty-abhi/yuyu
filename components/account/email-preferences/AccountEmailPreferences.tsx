@@ -94,7 +94,7 @@ function OrganisationPreferences({ organisation }: { organisation: Extract<Accou
         <div className="min-w-0 flex-1">
           <PreferenceRow
             title={<>All emails from {organisation.name}</>}
-            description="Every event's messages and announcements from this organiser."
+            description="Every event's messages and announcements from this organiser. Unsubscribing also stops following them; to follow again, use their organisation page."
             state={organisation.state}
             pending={pending}
             stopName={`Unsubscribe from all ${organisation.name} emails`}

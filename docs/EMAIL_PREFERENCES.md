@@ -18,11 +18,13 @@ surfaces](#what-organisers-see): the skipped count on the broadcast
 confirmation step, the "Unsubscribed from event emails" marker and CSV
 column, and the attendance card's "not asked" count.
 
-For part 2: opting out of an organisation's announcements (`org_announcements`)
-also ends following that organisation ([Following organisations](FOLLOWERS.md)),
-and resubscribing on the preferences page removes only the opt-out, not the
-ended follow. The page's copy for that category must say it unfollows the
-organisation and that following again happens from the organisation's page.
+Opting out of an organisation's announcements (`org_announcements`) also ends
+following that organisation ([Following organisations](FOLLOWERS.md)). That
+includes **Unsubscribe from all** on the preferences page and in Account →
+Email preferences, which deletes the follow in the same transaction as the
+opt-out rows. **Subscribe again** removes only the opt-out, not the ended
+follow; both screens say so, and following again happens from the
+organisation's page.
 
 ## Categories
 

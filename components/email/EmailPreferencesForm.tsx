@@ -58,7 +58,7 @@ export function EmailPreferencesForm({ token, initial }: { token: string; initia
         <div className="p-5">
           <PreferenceRow
             title={<>All emails from {organisationName}</>}
-            description="Every event's messages and announcements from this organiser."
+            description="Every event's messages and announcements from this organiser. Unsubscribing also stops following them; to follow again, use their organisation page."
             state={view.organisation}
             pending={pending}
             stopName={`Unsubscribe from all ${organisationName} emails`}

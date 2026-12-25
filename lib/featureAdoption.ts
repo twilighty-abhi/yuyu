@@ -55,6 +55,8 @@ export type FeatureRow = {
   organisations: number;
   /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
   recent: number | null;
+  /** For organisation features, what `recent` counts when not new items ("new" by default). */
+  recentLabel?: string;
 };
 
 export type AdoptionData = {
@@ -105,7 +107,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   );
 
   const recentItem = { createdAt: { gte: recentSince } };
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -114,12 +116,17 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.webhookEndpoint.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.apiClient.count({ where: recentItem }),
+    // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
+    // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
+    prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
+    prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+    { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
 
   return {

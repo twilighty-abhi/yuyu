@@ -66,7 +66,7 @@ export default async function SuperAdminAdoptionPage() {
                     <TD className="text-right tabular-nums">{feature.organisations.toLocaleString("en-GB")}</TD>
                     <TD className="text-right tabular-nums">{formatShare(feature.organisations, base)}</TD>
                     <TD className="text-right tabular-nums">
-                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} new` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
+                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} ${feature.recentLabel ?? "new"}` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
                     </TD>
                   </TR>
                 ))}

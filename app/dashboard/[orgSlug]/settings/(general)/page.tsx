@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ExternalLink, KeyRound, Mail, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { canDeleteOrg, requireOrgRole } from "@/lib/permissions";
+import { canDeleteOrg, canManageRetention, requireOrgRole } from "@/lib/permissions";
 import { EditOrgForm } from "@/components/org/EditOrgForm";
 import { CopyOrganisationUrl } from "@/components/org/CopyOrganisationUrl";
 import { DeleteOrganisationButton } from "@/components/dashboard/DeleteOrganisationButton";
@@ -10,6 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import { countWebhookEndpoints } from "@/lib/webhooks/management";
+import { RetentionPolicyForm } from "@/components/org/RetentionPolicyForm";
+import { HelpLink } from "@/components/help/HelpLink";
+import { loadInstanceRetention } from "@/lib/retention/settings";
 
 import type { Metadata } from "next";
 
@@ -28,7 +31,7 @@ export default async function OrgSettingsPage({ params }: Props) {
 
   const org = await prisma.organisation.findUnique({
     where: { id: organisation.id },
-    select: { name: true, description: true, logoUrl: true, slug: true },
+    select: { name: true, description: true, logoUrl: true, slug: true, retentionGuestMonths: true, retentionAnswerMonths: true, retentionFeedbackTextMonths: true },
   });
 
   if (!org) {
@@ -57,6 +60,8 @@ export default async function OrgSettingsPage({ params }: Props) {
   const webhooks = await countWebhookEndpoints(organisation.id);
   // Owners and admins design the organisation's emails too (canManageEmailTemplates).
   const designedEmails = await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } });
+  // Owners change the retention policy (org.retention); admins see it read-only.
+  const instanceRetention = await loadInstanceRetention();
 
   return (
     <div className="flex flex-col gap-7">
@@ -157,6 +162,22 @@ export default async function OrgSettingsPage({ params }: Props) {
               </Link>
             </Button>
           </div>
+        </section>
+
+        <section id="retention" aria-labelledby="retention-title" className={cn(sectionCard, "flex flex-col gap-4")}>
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="retention-title" className="text-h4 text-ink">Retention</h2>
+              <p className="mt-0.5 text-body-ui text-ink-muted">Remove guests&apos; personal details a while after each event ends. Off unless you choose a period.</p>
+            </div>
+            <HelpLink article="organisations/data-retention" />
+          </div>
+          <RetentionPolicyForm
+            organisationSlug={org.slug}
+            initial={{ guestMonths: org.retentionGuestMonths, answerMonths: org.retentionAnswerMonths, feedbackTextMonths: org.retentionFeedbackTextMonths }}
+            instanceMaxGuestMonths={instanceRetention.retentionMaxGuestMonths}
+            canEdit={canManageRetention(membership)}
+          />
         </section>
 
         {canDelete ? (

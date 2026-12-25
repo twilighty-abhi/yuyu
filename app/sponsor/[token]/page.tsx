@@ -10,6 +10,7 @@ import { Callout, Card, CardHeader, Chip } from "@/components/ui/display";
 import { ShareKitPanel } from "@/components/share-kit/ShareKitPanel";
 import { SponsorProfileForm } from "@/components/sponsor-portal/SponsorProfileForm";
 import { SponsorDeliverableItem } from "@/components/sponsor-portal/SponsorDeliverableItem";
+import { SponsorStaffPasses } from "@/components/sponsor-portal/SponsorStaffPasses";
 
 type Props = { params: Promise<{ token: string }> };
 
@@ -90,6 +91,16 @@ export default async function SponsorPortalPage({ params }: Props) {
           </ul>
         ) : null}
       </Card>
+
+      {view.staff ? (
+        <Card as="section" aria-labelledby="portal-staff-title">
+          <CardHeader
+            title={<span id="portal-staff-title">Staff passes</span>}
+            description="Name the people working at your stand. Each gets their own ticket by email, outside the event's guest places."
+          />
+          <SponsorStaffPasses token={raw} staff={view.staff} sponsorName={view.sponsor.name} />
+        </Card>
+      ) : null}
 
       <Card as="section" aria-labelledby="portal-share-title">
         <CardHeader

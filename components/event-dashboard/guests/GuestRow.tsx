@@ -58,8 +58,8 @@ export type GuestRowActions = {
   moveToTeam?: (guest: AttendeeRow) => void;
 };
 
-/** `isCrew` and `isWalkIn` come with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit them. */
-type GuestRowGuest = AttendeeRow & { isCrew?: boolean; isWalkIn?: boolean };
+/** `isCrew`, `staffSponsor` and `isWalkIn` come with dashboard rows (lib/eventDashboard/attendees.ts); other lists omit them. */
+type GuestRowGuest = AttendeeRow & { isCrew?: boolean; staffSponsor?: string | null; isWalkIn?: boolean };
 
 export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { guest: GuestRowGuest; timeZone: string; now: string; busy: boolean; disabled: boolean; actions: GuestRowActions }) {
   const [answersOpen, setAnswersOpen] = useState(false);
@@ -72,7 +72,9 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
   // Team members are approved, declined and promoted only with their whole team.
   const teamManaged = isManagedByTeam(guest);
   // Crew tickets are edited and removed only in Guests → Crew (the server refuses it here too).
-  const crew = guest.isCrew === true;
+  // Sponsor staff passes likewise only in Event page → Sponsors (docs/SPONSOR_PORTAL.md).
+  const staffSponsor = guest.staffSponsor ?? null;
+  const crew = guest.isCrew === true || staffSponsor !== null;
   const attendanceState = guest.attendance?.state ?? null;
   const attendanceNote = guest.attendance?.note ?? null;
   // A parent and the children they registered move together (docs/FEATURES.md, "Registering children").
@@ -92,9 +94,14 @@ export function GuestRow({ guest, timeZone, now, busy, disabled, actions }: { gu
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         <Chip size="sm" tone={CHIP_TONES[guest.status]}>{GUEST_STATUS_LABELS[guest.status]}</Chip>
-        {crew ? (
+        {guest.isCrew === true ? (
           <Chip size="sm" tone="accent" icon={<BadgeCheck />}>
             Crew
+          </Chip>
+        ) : null}
+        {staffSponsor ? (
+          <Chip size="sm" tone="accent" icon={<BadgeCheck />} className="max-w-[220px]">
+            <span className="truncate">Staff · {staffSponsor}</span>
           </Chip>
         ) : null}
         {attendanceState ? (

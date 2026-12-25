@@ -31,6 +31,7 @@ import {
   type SponsorTierValue,
 } from "@/lib/sponsorPortal";
 import type { SponsorDeliverableRow, SponsorPortalRow } from "@/lib/eventDashboard/sponsorPortal";
+import { SponsorStaffSection } from "./SponsorStaffSection";
 
 const CONTACT_STATUS: Record<SponsorContactStatus, { label: string; tone: ChipTone }> = {
   not_invited: { label: "Not invited", tone: "neutral" },
@@ -224,6 +225,8 @@ export function SponsorPortalCard({
             </form>
           ) : null}
         </section>
+
+        <SponsorStaffSection organisationSlug={organisationSlug} eventId={eventId} sponsor={sponsor} />
 
         <section aria-label="Deliverables" className="flex flex-col gap-3">
           <h4 className="text-label text-ink">Deliverables</h4>

@@ -2,7 +2,9 @@ import "server-only";
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import nodemailer from "nodemailer";
+import type Mail from "nodemailer/lib/mailer";
 import { getEmailSettings } from "@/lib/instanceSettings";
+import { mergeHeaders, referenceHeadersFor } from "@/lib/email/messageReference";
 import { plaintextAllowedFor } from "../../scripts/transport-relaxations.mjs";
 
 const SMTP_CONNECTION_TIMEOUT_MS = 30_000;
@@ -104,11 +106,24 @@ async function buildEmailTransport(options: { timeoutMs?: number; pool?: boolean
   // A pass's pooled transport keeps one connection (one login) open and reuses it.
   const pooling = options.pool ? { pool: true as const, maxConnections: 1 } : {};
   const common = { auth, disableFileAccess: true, disableUrlAccess: true, requireTLS, tls, ...timeouts, ...pooling };
-  return {
-    from: settings.from,
-    source: settings.source,
-    transporter: settings.service
-      ? nodemailer.createTransport({ service: settings.service, ...common })
-      : nodemailer.createTransport({ host: settings.host, port: settings.port, secure: settings.secure, ...common }),
-  };
+  const transporter = settings.service
+    ? nodemailer.createTransport({ service: settings.service, ...common })
+    : nodemailer.createTransport({ host: settings.host, port: settings.port, secure: settings.secure, ...common });
+  transporter.use("compile", addMessageReference);
+  return { from: settings.from, source: settings.source, transporter };
+}
+
+/**
+ * Nodemailer compile step: an outbox message gets its signed message
+ * reference headers (lib/email/messageReference.ts), so a provider's or
+ * mailbox's later bounce report can be matched to it. Never fails a send.
+ */
+export function addMessageReference(mail: { data: Mail.Options }, done: (error?: Error | null) => void) {
+  try {
+    const headers = referenceHeadersFor(mail.data);
+    if (headers) mail.data.headers = mergeHeaders(mail.data.headers, headers) as Mail.Options["headers"];
+  } catch {
+    // A message without the reference is still sent; its bounces are recorded without an organisation.
+  }
+  done();
 }

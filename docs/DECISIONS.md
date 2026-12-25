@@ -4,6 +4,99 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Provider bounce webhooks: a signed reference header, each provider checked its own way
+
+Roadmap item 1.3, part 3 ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
+Decisions it relies on:
+
+- **All three bounce sources are built; which one production uses is the
+  owner's configuration choice later** (open question 9, owner decision
+  2026-12-25). Every provider webhook is off until a super-admin turns it on.
+- The roadmap's rules for hard bounces, soft bounces and complaints are taken
+  as written (recommended options accepted by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap or the code left them
+open:
+
+- **A late report is matched through a signed header, not a stored list of
+  sent messages.** Delivered outbox rows are deleted, so nothing else knows
+  which organisation and broadcast a bounced message belonged to. Every
+  outbox message carries `X-Yuyu-Ref: <outbox id>.<organisation id>.<broadcast
+  id>.<mac>`, the MAC bound to the recipient's email key under its own
+  subkey. Storing one row per sent message (with the recipient's key) would
+  have kept a mailing list in all but name and grown with every broadcast;
+  the header stores nothing. Binding to the recipient means a reference
+  copied into a report about another address does not verify.
+- **Each provider also gets the reference in its own echo field** (SES
+  tags, Postmark metadata, SendGrid unique args, Mailgun variables, Brevo's
+  custom header), only for providers turned on, read once per outbox batch.
+  Postmark's 80-character metadata limit splits it over two fields. SES tag
+  values allow only letters, digits, `_` and `-`, so SES gets one tag per
+  part (`-` for an empty part) and the parser joins them again; a dotted
+  value would be dropped or make SES refuse the message.
+- **Postmark and Brevo are checked with a password or token, not a
+  signature**: neither signs its webhooks; HTTP Basic (Postmark) and a
+  bearer token or Basic password (Brevo) are what they offer. The secret is
+  chosen by the super-admin (24 to 256 URL-safe characters) and compared in
+  constant time.
+- **The same enhanced-code table as send time decides when a provider gives
+  a code**; the provider's own verdict decides only without one. Providers
+  label some policy blocks as permanent; a false hard bounce silently stops
+  someone's mail.
+- **Repeated reports count once per message** through `EmailFeedbackReceipt`
+  (message id and reason, 30 days), claimed in the transaction that counts.
+  The send-time hard bounce claims it too, so a provider's later report of a
+  refusal the server already gave counts nothing. Soft bounces already count
+  once per message.
+- **Without a verified reference, a hard bounce still suppresses the address**
+  (that needs no organisation) but moves no count; a soft bounce or complaint
+  is not recorded, because it could not be counted once or attributed to an
+  organisation.
+- **A late hard bounce moves a broadcast recipient from delivered to bounced
+  only on a broadcast of the organisation the reference names**, never below
+  zero.
+- **Signed timestamps may be a day old** (SNS, SendGrid, Mailgun), which
+  covers providers' retries; replaying a signed request is harmless because
+  every report is idempotent.
+- **Mailgun's token is claimed once per event.** Its HMAC covers only the
+  timestamp and token, not the event, so a seen signature could otherwise
+  carry a forged event for a day. A keyed digest of the token is stored as
+  a `VerificationToken` (unique across replicas, deleted by retention when
+  the day is up) together with a digest of the event: a retry of the same
+  event passes, any other event with that token is refused.
+- **Only SNS certificates that have verified a signature are cached for a
+  day.** The certificate URL is known before the signature can be checked,
+  so unverified and failed fetches wait in a separate short cache; unknown
+  URLs cannot push out the genuine certificate or force a fetch per
+  request. No separate per-address limit is added for the SES path: SNS
+  delivers from shared AWS addresses in bursts after a large send, and a
+  refused notification would only be retried later.
+- **Unknown and turned-off providers are one plain 404** checked before any
+  other work, so the endpoint does not say which providers are on.
+- **The receipt's `reason` is plain text with a CHECK**, not the suppression
+  enum: the table records which counted report a message had, not why an
+  address is suppressed, and a later source can add a reason without an
+  enum change.
+
+Revisit if a provider starts signing its webhooks (switch Postmark or Brevo
+to the signature), or if a provider stops echoing the fields above.
+
+## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
+
+Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
+
+- **An agenda belongs to a registration (`AgendaItem.rsvpId`), not to an account** (the roadmap's data shape). Guests without an account get one through their ticket, a cancelled registration takes its stars with it (cascade), and anonymising a registration deletes them (roadmap open question on past registrations: recommended option accepted by the owner). A signed-in person with several registrations for one event uses their own earliest one; children's registrations (no account) hold stars only through their own ticket.
+- **A ticket link may change its own registration's agenda, even an account's** (safest generic reading of "save to the server from their ticket page"). Cancelling and team changes need the owning account signed in because they are destructive; an agenda is a list of published sessions, and the ticket link already shows the ticket and QR itself, so it grants nothing more here. The ticket token is never returned, logged or audited by the agenda, and is never put in a URL by it.
+- **The programme pages use a ticket only if this browser already saved it** (`yuyu:rsvp:<org>:e:<event>`, written when an account registers in that browser). The ticket page does not save a guest's ticket to the browser, so opening a ticket on a shared computer leaves nothing behind. A guest's stars made before registering stay in the browser and are offered back on the ticket page, then cleared there.
+- **Off by default; organisers turn agendas on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change", as share kits do; the default was not one of the owner-settled open questions, so the owner may revisit it). Stars on the public programme and session pages and **My agenda** on the ticket would otherwise appear on every live event with a published programme without organiser action. `EventPage.agendaEnabled` defaults to false, existing events included; **Offer personal agendas** on the dashboard **Programme schedule** page turns it on and needs **Publish and schedule**, like the rest of that page. Turning it off hides stars, agendas, feed entries and the mobile agenda and refuses new stars, but keeps existing stars, so turning it on again restores guests' lists. Organiser counts keep showing on the schedule page either way (organisers only).
+- **Stars need the published programme of a live event.** Only published sessions of the registration's own event can be starred, and only while the event is published with its website released (the programme page's public rule) and agendas are turned on; declined registrations have no agenda. Unstarring always works. An unpublished session keeps its row (so stars return if it is republished) but is hidden from every agenda, feed and count shown to guests.
+- **Clashes use live times, including a session's own overrun.** Two starred sessions clash when they overlap after live delays (`lib/eventProgram.ts`, published sessions only, as on the programme page); sessions that only touch don't clash. A session's live delay (`delayMinutes`, "it overran") moves the sessions after it in its track but not its own shown end, so the agenda adds it to that session's end for clash checks only: a keynote marked 30 minutes over clashes with a starred talk in another track that starts at its planned end. The shown end stays the programme page's end, with a **Running N min over** chip, so the agenda and the programme never disagree about times.
+- **Organisers see counts only** (roadmap open question 2's principle applied to agendas: counts, never the list). The schedule editor shows **N starred** per session to anyone who can open it; declined registrations don't count. No new permission is needed (roadmap rule 9 applies to new grants only).
+- **Starring is not audited.** It is a personal bookmark with no effect on anyone else; auditing every star would flood the audit log. Changes are rate limited instead: `agenda`, 120 a minute per signed-in person or per ticket (keyed by a hash of the token), and for ticket holders also `agendaIp`, 3,000 a minute per client address. The address bucket is venue-sized because hundreds of guests on one venue network share a NAT address in the opening hour; ticket tokens are far too long to guess, so a tight address limit would protect nothing and would only make stars revert for guests.
+- **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
+- **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
+- **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
 ## 2026-12-25: Core mutations take an actor; API clients are scoped, draft-only for events, and quiet by default
 
 Roadmap item 7.1, first writes step (`lib/core/actor.ts`). Before the machine
@@ -41,7 +134,7 @@ signed-in user. Choices the plan left open or that the code forced:
   again so a caller that skipped the route is still bounded), with no
   address key. Webhooks fire exactly as for a user, after commit.
 - **The door log names the client** (`CheckInEvent.actorApiClientId`, source
-  `api`, migration `20270207160200_api_client_actor`) rather than writing an
+  `api`, migration `20270207200200_api_client_actor`) rather than writing an
   API check-in as `online` with no actor. Deleting a client clears the actor
   and keeps the row, like a deleted account. The door-operations card does
   not label API check-ins yet (they count with the desk); the write routes
@@ -99,22 +192,6 @@ client, not a person) and no email kind is added. Revisit when the write
 routes ship (they add the routes, the idempotency keys and the OpenAPI
 contract) or when custom roles (6.3) want API clients to hold role-based
 permissions instead of scopes.
-
-## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
-
-Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
-
-- **An agenda belongs to a registration (`AgendaItem.rsvpId`), not to an account** (the roadmap's data shape). Guests without an account get one through their ticket, a cancelled registration takes its stars with it (cascade), and anonymising a registration deletes them (roadmap open question on past registrations: recommended option accepted by the owner). A signed-in person with several registrations for one event uses their own earliest one; children's registrations (no account) hold stars only through their own ticket.
-- **A ticket link may change its own registration's agenda, even an account's** (safest generic reading of "save to the server from their ticket page"). Cancelling and team changes need the owning account signed in because they are destructive; an agenda is a list of published sessions, and the ticket link already shows the ticket and QR itself, so it grants nothing more here. The ticket token is never returned, logged or audited by the agenda, and is never put in a URL by it.
-- **The programme pages use a ticket only if this browser already saved it** (`yuyu:rsvp:<org>:e:<event>`, written when an account registers in that browser). The ticket page does not save a guest's ticket to the browser, so opening a ticket on a shared computer leaves nothing behind. A guest's stars made before registering stay in the browser and are offered back on the ticket page, then cleared there.
-- **Off by default; organisers turn agendas on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change", as share kits do; the default was not one of the owner-settled open questions, so the owner may revisit it). Stars on the public programme and session pages and **My agenda** on the ticket would otherwise appear on every live event with a published programme without organiser action. `EventPage.agendaEnabled` defaults to false, existing events included; **Offer personal agendas** on the dashboard **Programme schedule** page turns it on and needs **Publish and schedule**, like the rest of that page. Turning it off hides stars, agendas, feed entries and the mobile agenda and refuses new stars, but keeps existing stars, so turning it on again restores guests' lists. Organiser counts keep showing on the schedule page either way (organisers only).
-- **Stars need the published programme of a live event.** Only published sessions of the registration's own event can be starred, and only while the event is published with its website released (the programme page's public rule) and agendas are turned on; declined registrations have no agenda. Unstarring always works. An unpublished session keeps its row (so stars return if it is republished) but is hidden from every agenda, feed and count shown to guests.
-- **Clashes use live times, including a session's own overrun.** Two starred sessions clash when they overlap after live delays (`lib/eventProgram.ts`, published sessions only, as on the programme page); sessions that only touch don't clash. A session's live delay (`delayMinutes`, "it overran") moves the sessions after it in its track but not its own shown end, so the agenda adds it to that session's end for clash checks only: a keynote marked 30 minutes over clashes with a starred talk in another track that starts at its planned end. The shown end stays the programme page's end, with a **Running N min over** chip, so the agenda and the programme never disagree about times.
-- **Organisers see counts only** (roadmap open question 2's principle applied to agendas: counts, never the list). The schedule editor shows **N starred** per session to anyone who can open it; declined registrations don't count. No new permission is needed (roadmap rule 9 applies to new grants only).
-- **Starring is not audited.** It is a personal bookmark with no effect on anyone else; auditing every star would flood the audit log. Changes are rate limited instead: `agenda`, 120 a minute per signed-in person or per ticket (keyed by a hash of the token), and for ticket holders also `agendaIp`, 3,000 a minute per client address. The address bucket is venue-sized because hundreds of guests on one venue network share a NAT address in the opening hour; ticket tokens are far too long to guess, so a tight address limit would protect nothing and would only make stars revert for guests.
-- **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
-- **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
-- **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
 
 ## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
 

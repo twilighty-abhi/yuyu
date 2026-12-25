@@ -74,3 +74,16 @@ export async function removeGoogleWalletSettings(): Promise<void> {
     data: { googleWalletIssuerId: null, googleWalletAccountEmail: null, googleWalletKeyEncrypted: null },
   });
 }
+
+/**
+ * The live-updates switch (docs/WALLET_PASSES.md, "Live updates"). Turning it
+ * off stops new live passes, the web service and the worker; rows already
+ * recorded stay until their event has ended, so turning it back on resumes.
+ */
+export async function setWalletLiveUpdates(enabled: boolean): Promise<void> {
+  await prisma.instanceSetting.upsert({
+    where: { id: INSTANCE_SETTINGS_ID },
+    create: { id: INSTANCE_SETTINGS_ID, walletLiveUpdatesEnabled: enabled },
+    update: { walletLiveUpdatesEnabled: enabled },
+  });
+}

@@ -18,6 +18,7 @@ import {
   deleteSeekerProfiles,
   deleteSubmissionLinks,
   deleteTeamJoinRequests,
+  deleteWalletPasses,
   detachFeedbackResponses,
 } from "@/lib/personalData/anonymise";
 import {
@@ -516,4 +517,31 @@ export const personalDataRegistry = {
   ),
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  WalletPass: {
+    personal: true,
+    about: "A live wallet pass's delivery state: which ticket or group pass it is, the event's title and dates, and what devices were last told.",
+    fields: ["rsvpId", "passId"],
+    exportForUser: { excluded: "Delivery state of a wallet pass; the ticket itself is in the registrations section." },
+    deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
+    anonymise: { target: "registration", run: deleteWalletPasses, note: "Deleted, with its token digests and device registrations; the copy on the guest's phone stops updating." },
+    retention: { action: "expires", note: "Deleted 30 days after its event ends (lib/retention.ts)." },
+  },
+  WalletPassToken: {
+    personal: true,
+    about: "Authentication-token digests of a live wallet pass.",
+    fields: ["tokenHash", "lastUsedAt"],
+    exportForUser: { excluded: "Token digests." },
+    deleteForUser: { action: "cascade", from: "WalletPass", note: "Deleted with its wallet pass." },
+    anonymise: { action: "not-applicable", reason: "Deleted with its wallet pass, which anonymising the registration deletes." },
+    retention: { action: "expires", note: "Deleted with its wallet pass, 30 days after the event ends." },
+  },
+  WalletDeviceRegistration: {
+    personal: true,
+    about: "An Apple device that holds a live wallet pass: Wallet's device id and an encrypted push token.",
+    fields: ["deviceLibraryIdentifier", "pushTokenEncrypted"],
+    exportForUser: { excluded: "Device identifiers kept only to deliver pass updates." },
+    deleteForUser: { action: "cascade", from: "WalletPass", note: "Deleted with its wallet pass." },
+    anonymise: { action: "not-applicable", reason: "Deleted with its wallet pass, which anonymising the registration deletes." },
+    retention: { action: "expires", note: "Deleted when the device unregisters, when Apple reports the token gone, or with its wallet pass." },
+  },
 } satisfies PersonalDataRegistry;

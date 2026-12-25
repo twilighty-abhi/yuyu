@@ -405,6 +405,7 @@ a listed file no longer has one, or a listed file enforces a permission.
 | `components/account/organisations/data.ts` | none | Target rule: the only owner cannot leave |
 | `components/members/MemberRoleActions.tsx` | none | Display: the current choice in the role menu; the owner's row is never editable |
 | `components/members/memberSummary.ts` | none | Display: the "admins" filter |
+| `lib/accountLifecycleMail.ts` | none | Recipient rule: a crew removal notice goes only to someone who is still an owner or admin |
 | `lib/core/organisationRoles.ts` | none | Target rules: the owner's role never changes, custom roles are for members |
 | `lib/dashboardHome.ts` | none | Display: the role label on organisation cards |
 | `lib/help/access.ts` | none | Which help articles to show |

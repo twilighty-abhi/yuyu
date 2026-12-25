@@ -1,20 +1,28 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { MailCheck, MailWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout, Chip } from "@/components/ui/display";
-import { ReadOnlyValue } from "@/components/ui/field";
+import { Field, Input, ReadOnlyValue } from "@/components/ui/field";
 import { resendEmailVerification } from "@/app/actions/auth";
+import { cancelEmailChangeAction, requestEmailChangeAction } from "@/app/actions/account-email";
 import { AccountCard } from "@/components/account/AccountCard";
+import { reauthLoginHref } from "@/components/auth/useActionErrorToast";
 
 /**
  * Address and verification status. Confirming happens from the emailed link
  * (/verify-email); here an unverified password account can ask for a new one.
+ * Changing the address sends a link to the new one (/confirm-email); it takes
+ * over only once that link is used (docs/ACCOUNT_DELETION.md).
  */
-export function AccountEmailCard({ email, verified, canResend }: { email: string | null; verified: boolean; canResend: boolean }) {
+export function AccountEmailCard({ email, verified, canResend, pendingEmail }: { email: string | null; verified: boolean; canResend: boolean; pendingEmail: string | null }) {
+  const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [status, setStatus] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const [status, setStatus] = useState<{ tone: "success" | "danger"; text: string; reauth?: boolean } | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
 
   return (
     <AccountCard
@@ -29,10 +37,75 @@ export function AccountEmailCard({ email, verified, canResend }: { email: string
     >
       <div className="flex flex-col gap-4">
         <ReadOnlyValue value={email ?? "No email address"} />
-        <p className="text-caption text-ink-muted">Changing your email address is coming in a future update.</p>
+        {status ? (
+          <Callout tone={status.tone} role={status.tone === "danger" ? "alert" : "status"}>
+            {status.text}
+            {status.reauth ? (
+              <>
+                {" "}
+                <a href={reauthLoginHref("/account")} className="font-semibold underline underline-offset-4">Sign in again</a>
+              </>
+            ) : null}
+          </Callout>
+        ) : null}
+        {pendingEmail ? (
+          <div className="flex flex-col gap-2 rounded-xl border border-line p-3">
+            <p className="text-body-ui text-ink-secondary [overflow-wrap:anywhere]">
+              Waiting for you to confirm <strong className="text-ink">{pendingEmail}</strong>. Open the link we sent there within an hour.
+            </p>
+            <Button
+              variant="quiet"
+              size="sm"
+              className="self-start"
+              disabled={pending}
+              onClick={() => {
+                setStatus(null);
+                startTransition(async () => {
+                  let result;
+                  try { result = await cancelEmailChangeAction(); }
+                  catch { setStatus({ tone: "danger", text: "Email change is temporarily unavailable. Please try again." }); return; }
+                  if (!result.ok) setStatus({ tone: "danger", text: result.error });
+                  router.refresh();
+                });
+              }}
+            >
+              Cancel change
+            </Button>
+          </div>
+        ) : null}
+        {changing ? (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setStatus(null);
+              startTransition(async () => {
+                let result;
+                try { result = await requestEmailChangeAction({ email: newEmail }); }
+                catch { setStatus({ tone: "danger", text: "Email change is temporarily unavailable. Please try again." }); return; }
+                if (!result.ok) { setStatus({ tone: "danger", text: result.error, reauth: result.reauthRequired }); return; }
+                setStatus({ tone: "success", text: `If ${result.data?.pendingEmail ?? "that address"} can be used, a confirmation link is on its way to it. Your current address stays until you open the link.` });
+                setChanging(false);
+                setNewEmail("");
+                router.refresh();
+              });
+            }}
+          >
+            <Field label="New email address" helperText="We send a link to the new address. You'll be signed out everywhere once you confirm it.">
+              <Input type="email" value={newEmail} onChange={(event) => setNewEmail(event.target.value)} autoComplete="email" maxLength={254} required />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" disabled={pending || newEmail.trim().length === 0}>{pending ? "Sending…" : "Send confirmation link"}</Button>
+              <Button type="button" variant="quiet" disabled={pending} onClick={() => setChanging(false)}>Cancel</Button>
+            </div>
+          </form>
+        ) : (
+          <Button variant="secondary" className="self-start" disabled={pending} onClick={() => { setStatus(null); setChanging(true); }}>
+            Change email address
+          </Button>
+        )}
         {!verified && email ? (
           <div className="flex flex-col gap-3">
-            {status ? <Callout tone={status.tone} role={status.tone === "danger" ? "alert" : "status"}>{status.text}</Callout> : null}
             {canResend ? (
               <Button
                 variant="secondary"

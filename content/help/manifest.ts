@@ -50,6 +50,7 @@ export const helpSections = [
       { slug: "account/two-step-verification", title: "Two-step verification", summary: "Protect your account with an authenticator app and recovery codes." },
       { slug: "account/profile-and-security", title: "Profile, appearance and security", summary: "Change your name, photo and theme, see recent security activity, and sign out everywhere." },
       { slug: "account/your-data", title: "Your data and memberships", summary: "Download your personal data and leave organisations you no longer help run." },
+      { slug: "account/deleting-your-account", title: "Deleting your account", summary: "Delete your account, what happens to your registrations, and how to keep it within seven days." },
     ],
   },
   {

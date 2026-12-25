@@ -209,43 +209,26 @@ from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
 
 ### 2.2 Self-service account deletion · L
 
-**Flow** (Account → Security → **Delete account**):
-1. Re-authenticate (password or Google) and the TOTP code if MFA is on.
-2. **Blockers**, listed with links: sole owner of an organisation that has
-   other members (transfer ownership first); sole owner of an organisation
-   with no other members (offer to delete it too, with the typed-name
-   confirmation); an open judging review (submit or leave).
-3. Confirmation that lists what happens. Sign-in stops at once
-   (`sessionVersion` bump, mobile sessions and push devices revoked), and an
-   email to the address says deletion runs in **7 days** with a **Keep my
-   account** link. A scheduler job deletes after the grace period.
+**Signed-in accounts shipped** (`feat/account-deletion`): see
+[Account deletion](ACCOUNT_DELETION.md) and [Features](FEATURES.md). Deletion,
+the Keep my account link, the super-admin pending deletions list and email
+change are built.
 
-**What deletion does** (through the registry):
-- Upcoming registrations are cancelled through `lib/core/rsvpCancel.ts`, so the
-  waitlist, team handover and family rules apply. Crew tickets are removed and
-  the organisers told. Registrations made with the same verified address while
-  signed out are included.
-- Past registrations are **anonymised**, not deleted: name becomes "Deleted
-  person", the email is replaced with an unusable placeholder, answers, notes
-  and attendance replies are deleted, `userId` cleared. Event counts and
-  analytics stay correct.
-- Audit events keep their rows with the actor cleared ("Removed account", the
-  existing pattern). Judge scores stay, shown as "Removed account".
-- Memberships, sessions, accounts, MFA, saved views, drafts, followers, agenda
-  items and push devices are deleted.
-- Email preferences and suppressions stay (keyed by HMAC).
+Still to build:
+
+**Judge scores as "Removed account"** (open: needs the owner's sign-off).
+The plan below keeps a deleted judge's scores, shown as "Removed account".
+Today they are still deleted with the account (the existing cascade), so they
+stop counting in results once the account is deleted. Keeping them needs a
+nullable judge column and changes to the judging record and progress queries
+([Decisions](DECISIONS.md), 2026-12-25).
 
 **Guests without an account.** `/my-data` takes an email and mails a one-hour
 link (same answer whether or not the address is known) to a page that lists
 that address's registrations and lets the person cancel them or remove their
 details from past ones.
 
-**Correction.** Change the account email with verification of the new address.
-
-**Super-admin.** A list of pending deletions and the ability to start one on a
-support request, audited.
-
-**Branch** `feat/account-deletion`, `feat/guest-data-requests`.
+**Branch** `feat/guest-data-requests`.
 
 ### 2.3 Retention policies · M
 

@@ -287,6 +287,74 @@ Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
   `20270206180000_integrations_framework` landed first, so it is
   `20270206180100_organisation_followers`.
 
+## 2026-12-25: Account deletion: 7-day grace, past registrations anonymised, organisations never left without an owner
+
+Roadmap item 2.2 for signed-in accounts ([Account deletion](ACCOUNT_DELETION.md)).
+Two owner answers apply (open questions 3 and 4, recommended options accepted
+by the owner on 2026-12-25): past registrations are **anonymised**, not
+deleted, and deletion waits a **7-day grace period** with a Keep my account
+link. Where the plan was silent or the code differs, the safest generic
+choice was taken:
+
+- **Ownership hand-over does not exist yet** (`org.transferOwnership` is
+  reserved in the permission catalogue). The "transfer ownership first"
+  blocker therefore links to the organisation's members page and says to
+  remove the other members or delete the organisation from its settings, the
+  only ways out that exist (no screen can make another member an owner). When
+  a hand-over screen ships, the blocker links to it; nothing else changes.
+- **An organisation the person is the only member of is deleted at request
+  time**, not after the grace period, once its exact name is typed. Deleting
+  it later would let someone join through an old invite link during the grace
+  period and leave it ownerless. Keep my account does not restore it, and the
+  page says so. Super-admin support never deletes an organisation; it refuses
+  instead.
+- **Owners whose deletion is pending do not count as owners**, for the
+  deletion blocker and for leaving an organisation. The request locks every
+  organisation the person owns, so two co-owners asking at once cannot both
+  pass. The scheduler re-checks and waits, with an operational alert, rather
+  than leave an organisation without an owner.
+- **Judge scores: not decided here, left open.** The roadmap says judge
+  scores stay, shown as "Removed account". This pull request does not build
+  that: scores and reviews are still deleted with the account, as they were
+  before it (the existing `User` cascade). This is **not** an owner decision
+  or an accepted recommended option; it is an open follow-up recorded in
+  [Roadmap 2027](ROADMAP_2027.md) (2.2) that needs the owner's sign-off.
+  Results count only reviews by someone who can still judge the event (a
+  revoked judge drops out the same way), so a deleted judge's scores count
+  until the account is deleted and stop counting from then on. Keeping them
+  would need a nullable judge column that merges several removed judges into
+  one null key in the judging record and progress queries. The open-review
+  blocker stops a judge deleting mid-review while judging is open.
+- **The open-review blocker** counts only unsubmitted reviews on events whose
+  judging is open where the person can still judge, so an organiser removing
+  them as a judge clears it ("submit or leave").
+- **Crew organisers are told by email** (`crew-removed-notice`, essential) to
+  the organisation's owners and admins, naming the event and the crew role,
+  not the person, whose details are about to be anonymised.
+- **Cancellations use the ordinary cancellation** (`cancelRsvpForUser`) and
+  record the existing `guest-cancel` status-history reason; a dedicated reason
+  would need a CHECK constraint change for no behavioural gain. A registration
+  that cannot be cancelled (checked in meanwhile, a project in judging, a
+  declined one) is anonymised instead.
+- **Registrations made while signed out are included only for a verified
+  account email**, as the plan says; for an unverified address they are left
+  alone, since anyone could have typed it.
+- **Sign-in while pending** says the account is scheduled for deletion only
+  after a correct password and second factor (as `email_verification_required`
+  does), so it reveals nothing to someone without the password. The mobile app
+  gets the existing `INVALID_REQUEST` code with that message: no contract
+  change.
+- **Email change confirms from the new address only** and signs out
+  everywhere, because every issued session carries the old address. An address
+  another account uses gets the same answer and no email. The old address gets
+  a notice with the new one masked.
+- **Keep-account and email-change links live in `VerificationToken`**
+  (`keep-account:`, `email-change:` identifiers, SHA-256 digests), so the
+  existing hourly purge and the account-deletion handler cover them without a
+  new table.
+- Guests without an account (`/my-data`) are the next pull request
+  (`feat/guest-data-requests`).
+
 ## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
 
 Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the

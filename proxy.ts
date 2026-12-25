@@ -132,8 +132,9 @@ function isNoStorePage(pathname: string): boolean {
     // links (?c=<signed claim>) carry a capability that the page renders.
     || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)
     // Signed-in areas and the remaining capability links: organisation and
-    // co-organiser invitations, password reset and email verification.
-    || /^\/(?:dashboard|account|super-admin|super-admin-mfa|join|reset-password|verify-email|login)(?:\/|$)/.test(pathname);
+    // co-organiser invitations, password reset, email verification, a new
+    // address's confirmation and the Keep my account link of a pending deletion.
+    || /^\/(?:dashboard|account|super-admin|super-admin-mfa|join|reset-password|verify-email|confirm-email|keep-account|login)(?:\/|$)/.test(pathname);
 }
 
 /**

@@ -115,7 +115,8 @@ test("an owner grants registrations with contact details, and the credential rea
   }
 
   await page.getByRole("textbox", { name: /^Application name/ }).fill("Badge printer");
-  await page.getByRole("textbox", { name: /^Credential label/ }).fill("Print station");
+  // The earlier test's client has its own "Credential label" field for a new credential; fill the create form's.
+  await page.getByRole("textbox", { name: /^Credential label/ }).and(page.locator('input[name="credentialName"]')).fill("Print station");
   await scopes.getByRole("checkbox", { name: /^events:read/ }).click();
   await scopes.getByRole("checkbox", { name: /^registrations:read/ }).click();
   await scopes.getByRole("checkbox", { name: /^participants:contact:read/ }).click();

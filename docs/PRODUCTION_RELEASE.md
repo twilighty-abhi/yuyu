@@ -298,6 +298,14 @@ Registration form counting adds the tables `EventFormDailyStat` and
 both tables and the `funnel` field of a registration request, so an
 image-only rollback past it is safe; form use is not counted while the older image runs.
 
+Retention policies (`20270202100000_retention_policies`) add nullable columns
+and the `RetentionState` table, but no enum values. An older image ignores
+them, so an image-only rollback past it is safe: no retention job runs while
+it is in place (nothing is removed, no notices are sent), and the saved
+policies apply again after the roll-forward. Personal details already
+removed stay removed. A `retention-notice` email queued just before the
+rollback fails once on the older worker and is requeued by this release.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1051,3 +1059,39 @@ if they really are invalid. A cleared image simply disappears from its page.
   browser, exactly as before, and the shared design is used again after the
   roll-forward. Nothing needs to be removed.
 
+### `20270202100000_retention_policies`
+
+- **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by
+  default): nullable `Organisation.retentionGuestMonths`,
+  `retentionAnswerMonths` and `retentionFeedbackTextMonths` (CHECK
+  `Organisation_retention_months_offered`), `Event.retentionMonths` (CHECK
+  `Event_retention_months_offered`), `InstanceSetting.retentionMaxGuestMonths`
+  and `auditLogRetentionMonths` (CHECKs `InstanceSetting_retention_max_offered`
+  and `InstanceSetting_audit_retention_offered`), and the table
+  `RetentionState` (CHECK `RetentionState_one_target`; unique `eventId`,
+  `eventGroupId` and `eventInstanceId`; every foreign key `ON DELETE
+  CASCADE`). No enum values, no backfill and no existing row changes. The
+  release also adds the outbox kind `retention-notice` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`) and the `OperationalHeartbeat` row
+  `retention-policies`, written on the first scheduler pass. `npm run
+  db:verify` checks the columns, the table, its CHECKs, indexes and keys.
+- **Locks.** Each `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on
+  `Event`, `Organisation` or the one-row `InstanceSetting` until commit; the
+  `Event` and `Organisation` CHECKs are added `NOT VALID` and validated in the
+  same transaction over all-NULL columns, so registration waits only for the
+  scan of `Event` (run it outside doors-open hours on a very large instance).
+  The new table's foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `Organisation`, `Event`, `EventGroup` and `EventInstance`.
+- **After the upgrade.** Nothing changes until an owner or the super-admin
+  chooses a period. The first daily run happens on the first scheduler pass;
+  Super admin → Operations shows when it last completed.
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback keeps working (no retention runs while it is in place).
+  Remove the schema only if you must, after rolling back the image:
+  `DROP TABLE "RetentionState"; ALTER TABLE "Event" DROP COLUMN "retentionMonths";
+  ALTER TABLE "Organisation" DROP COLUMN "retentionGuestMonths", DROP COLUMN
+  "retentionAnswerMonths", DROP COLUMN "retentionFeedbackTextMonths"; ALTER
+  TABLE "InstanceSetting" DROP COLUMN "retentionMaxGuestMonths", DROP COLUMN
+  "auditLogRetentionMonths";` and delete the migration's row from
+  `_prisma_migrations`. Removed personal details cannot be restored except
+  from a backup.

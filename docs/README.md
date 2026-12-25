@@ -15,6 +15,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Separate check-in for each day](DAILY_CHECK_IN.md) | Design contract for per-day entry check-in on multi-day events: operating days and the day start, the day check-in rows, undo per day, the setting and its rules |
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
+| [Retention policies](RETENTION.md) | Design contract for removing guests' personal details after events: the organisation, event and instance settings, the 14-day notice, what each part removes, the daily job and its audit |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |
 | [Configuration](CONFIGURATION.md) | Environment-variable reference for development and production |

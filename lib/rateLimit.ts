@@ -74,7 +74,8 @@ export type Bucket =
   | "walletPass"
   | "walletImage"
   | "ogImage"
-  | "certificateMail";
+  | "certificateMail"
+  | "crewShiftEmail";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -235,6 +236,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): "Send shift schedule" and a
+  // shift edit with "Email the crew on this shift" each queue crew emails.
+  crewShiftEmail: { max: 20, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

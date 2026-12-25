@@ -4,12 +4,14 @@ import { loadAttendeesFirstPage, loadGroupChoiceQuestions } from "@/lib/eventDas
 import { loadEventInvitesFirstPage } from "@/lib/eventDashboard/invites";
 import { loadEventTeams } from "@/lib/eventDashboard/teams";
 import { loadEventCrew } from "@/lib/eventDashboard/crew";
+import { loadEventShiftBoard } from "@/lib/eventDashboard/shifts";
 import { loadSavedViewsForDashboard } from "@/lib/eventDashboard/savedViews";
 import { EventInvitePanel } from "@/components/invites/EventInvitePanel";
 import { SubTabs, type SubTab } from "../SubTabs";
 import { GuestsPeople } from "./GuestsPeople";
 import { GuestsTeams } from "./GuestsTeams";
 import { GuestsCrew } from "./GuestsCrew";
+import { GuestsShifts } from "./GuestsShifts";
 import { NoPermission } from "./shared";
 
 export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -17,7 +19,7 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const teamMode = event.registrationMode === "TEAM";
   const teamsAllowed = teamMode && permissions.canManageRegistrations;
   // Every list here is paged on the server; only first pages load with the panel.
-  const [attendees, fields, invites, teamsPage, savedViews, crew, groupChoiceQuestions] = await Promise.all([
+  const [attendees, fields, invites, teamsPage, savedViews, crew, groupChoiceQuestions, shiftBoard] = await Promise.all([
     permissions.canManageRegistrations ? loadAttendeesFirstPage(ctx) : Promise.resolve(null),
     loadRegistrationFields(event.id),
     permissions.canManageInvitations ? loadEventInvitesFirstPage(event.id, organisation.id) : Promise.resolve(null),
@@ -25,7 +27,32 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
     loadSavedViewsForDashboard(ctx),
     permissions.canManageRegistrations ? loadEventCrew(ctx) : Promise.resolve(null),
     permissions.canManageRegistrations ? loadGroupChoiceQuestions(ctx) : Promise.resolve([]),
+    permissions.canManageVolunteers ? loadEventShiftBoard(ctx) : Promise.resolve(null),
   ]);
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): only for people who manage
+  // them. A volunteer coordinator without the guest list starts here.
+  const shiftsTab: SubTab[] = shiftBoard
+    ? [
+        {
+          value: "shifts",
+          label: "Shifts",
+          count: shiftBoard.shifts.length,
+          content: (
+            <GuestsShifts
+              organisationSlug={organisation.slug}
+              eventId={event.id}
+              timeZone={event.timezone}
+              now={ctx.now.toISOString()}
+              eventStart={event.startDateTime.toISOString()}
+              eventEnd={event.endDateTime.toISOString()}
+              eventCancelled={event.status === "CANCELLED"}
+              board={shiftBoard}
+            />
+          ),
+        },
+      ]
+    : [];
+  const shiftsFirst = shiftsTab.length > 0 && !permissions.canManageRegistrations;
   const teamsTab: SubTab[] = teamMode
     ? [
         {
@@ -50,6 +77,7 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
     <SubTabs
       label="Guests sections"
       items={[
+        ...(shiftsFirst ? shiftsTab : []),
         {
           value: "people",
           label: "People",
@@ -82,6 +110,7 @@ export async function GuestsPanel({ ctx }: { ctx: EventDashboardContext }) {
             <NoPermission>You do not have permission to manage the crew for this event.</NoPermission>
           ),
         },
+        ...(shiftsFirst ? [] : shiftsTab),
         {
           value: "invites",
           label: "Invites",

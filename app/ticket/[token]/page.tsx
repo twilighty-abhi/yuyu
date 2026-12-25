@@ -40,6 +40,8 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { shareDateLine } from "@/lib/shareKitData";
 import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { loadTicketShifts } from "@/lib/core/crewShifts";
+import { TicketCrewShifts } from "@/components/ticket/TicketCrewShifts";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -233,7 +235,9 @@ export default async function TicketPage({ params }: Props) {
     !isCrew && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
       ? rsvp.event
       : null;
-  const session = teamEvent || submissionsEvent ? await auth() : null;
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): a confirmed crew ticket shows My shifts.
+  const crewShifts = isCrew && confirmed && rsvp.eventId ? await loadTicketShifts(rsvp.id) : null;
+  const session = teamEvent || submissionsEvent || crewShifts ? await auth() : null;
   const viewerId = session?.user?.id ?? null;
   let teamSection: ReactNode = null;
   if (teamEvent && rsvp.eventId) {
@@ -455,6 +459,10 @@ export default async function TicketPage({ params }: Props) {
         ) : null}
 
         {shareKit}
+
+        {crewShifts ? (
+          <TicketCrewShifts ticketToken={rsvp.checkInToken} shifts={crewShifts} canAct={!rsvp.userId || rsvp.userId === viewerId} now={new Date().toISOString()} />
+        ) : null}
 
         {teamSection}
 

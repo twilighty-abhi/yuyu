@@ -1,6 +1,6 @@
 import { EventPermission } from "@prisma/client";
 import { judgingPermissionsFor } from "@/lib/judgingPermissions";
-import type { EventPermissionsDto } from "@/lib/mobile/schemas";
+import { eventPermissionSchema, type EventPermissionsDto } from "@/lib/mobile/schemas";
 
 /*
  * Pure permission flags for the mobile organiser UI. The web derives its
@@ -30,4 +30,21 @@ export function eventPermissionsFor(isAdmin: boolean, grant: readonly EventPermi
 /** Guests and counts are visible to registration managers and to the check-in desk (which already sees the roster). */
 export function canSeeGuests(permissions: EventPermissionsDto) {
   return permissions.manageRegistrations || permissions.checkIn;
+}
+
+type MobileEventPermission = (typeof eventPermissionSchema.options)[number];
+const MOBILE_EVENT_PERMISSIONS: ReadonlySet<string> = new Set(eventPermissionSchema.options);
+
+/**
+ * Grants the mobile contract knows. JUDGE (docs/HACKATHON.md) and
+ * MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md) are web-only: the DTOs leave
+ * them out, and a grant made only of them opens no organiser route.
+ */
+export function isMobileEventPermission(permission: EventPermission): permission is EventPermission & MobileEventPermission {
+  return MOBILE_EVENT_PERMISSIONS.has(permission);
+}
+
+/** Whether a grant carries anything the mobile organiser routes act on. */
+export function hasMobileOrganiserPermission(grant: readonly EventPermission[]): boolean {
+  return grant.some(isMobileEventPermission);
 }

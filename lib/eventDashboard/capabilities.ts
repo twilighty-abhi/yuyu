@@ -57,6 +57,8 @@ export type EventCapabilities = {
   canDeleteEvent: boolean;
   /** Co-organiser invites, grants and removal. */
   canManageCollaborators: boolean;
+  /** Volunteer shifts: the shift board, assignments, shift check-in, hours CSV and shift emails (`MANAGE_VOLUNTEERS`, docs/VOLUNTEER_SHIFTS.md). */
+  canManageVolunteers: boolean;
   /** Judging workspace: org owner/admin or a `JUDGE` collaborator (docs/HACKATHON.md). */
   canJudge: boolean;
   /** Judging settings, rubric, assignments, awards, and results: org owner/admin only. */
@@ -124,6 +126,7 @@ export function eventCapabilities(
     canEmbedEvent: isAdmin,
     canDeleteEvent: isAdmin,
     canManageCollaborators: isAdmin,
+    canManageVolunteers: has(EventPermission.MANAGE_VOLUNTEERS),
     canJudge: judging.canJudge,
     canManageJudging: judging.canManageJudging,
     isJudgeOnly: judging.isJudgeOnly,

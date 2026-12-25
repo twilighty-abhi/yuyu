@@ -4,6 +4,38 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Organisation permissions are a catalogue; self-escalating permissions are never grantable
+
+Roadmap item 1.1 (scope accepted by the owner with the roadmap; it relies on
+no open question). Organisation-level checks are named once in
+`lib/permissionCatalogue.ts` and the built-in roles are permission sets that
+reproduce the old rules exactly, so custom roles (6.3) become data. Choices
+made while building it:
+
+- The list is finer than the roadmap's example where today's rules already
+  differ: inviting members, removing members and changing roles are three
+  permissions (admins invite and remove members; only the owner changes
+  roles or removes admins), managing co-organisers is its own permission,
+  and `org.view` names what a plain member may do. `org.transferOwnership`
+  is reserved for the account-deletion work (2.2); there is no screen yet.
+- Not grantable to a future custom role: every owner-only permission
+  (`org.delete`, `org.transferOwnership`, `members.roles`, `api.manage`)
+  and `events.collaborators`, because a holder could invite themselves as a
+  co-organiser with any grant. This is the safest reading of "no role
+  escalates"; revisit only with a design that bounds what a delegated
+  co-organiser manager may hand out.
+- Call sites keep their helpers, which now wrap `hasOrgPermission`. The one
+  exception is API access: it used the role-change helper
+  (`canManageMembers`), so it now calls `canManageApiAccess` (same answer,
+  owner only), keeping `api.manage` meaningful when the two diverge. Checks
+  that still call `isOrgAdmin` or `requireOrgRole` directly are listed per
+  permission in [Permissions](PERMISSIONS.md#organisation-permission-catalogue)
+  and move to `hasOrgPermission` with custom roles.
+- Target rules (nobody changes or removes the owner, an admin removes only
+  members, invite links create members) stay next to their checks rather
+  than becoming permissions.
+- An unknown role value fails closed: it holds no permission.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

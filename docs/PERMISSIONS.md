@@ -222,6 +222,57 @@ scoped, so data the person may not see is never loaded.
 | Stats: sign-ups, check-ins, turnout, feedback counts, and the "N people signed up" greeting sentence | the same rules, counted only over the events the person may see; "—" when there are none | Yes | — | Yes | Check-ins only | — |
 | Needs you (pending approvals, drafts), management and check-in links | organisation owner/admin | Yes | — | — | — | — |
 
+## Organisation permission catalogue
+
+Organisation-level rules are named once, in `lib/permissionCatalogue.ts`:
+each permission has a stable id, a label and a description, and each
+built-in role is a set of permissions (`BUILT_IN_ROLE_PERMISSIONS`). Checks
+ask `hasOrgPermission(membership, permission)`; the older helpers in
+`lib/permissions.ts` (`canManageEvents`, `canCreateEvent`,
+`canPublishEvents`, `canManageWebhooks`, `canManageEmailTemplates`,
+`canManageMembers`, `canManageApiAccess`, `canDeleteOrg`) are one-line
+wrappers around it. The membership is read from the database for each
+request, so a role change applies at once. Collaborator grants
+(`EventPermission`, above) are a separate per-event model and are not in the
+catalogue; a non-member holds no organisation permission.
+
+**Custom roles** says whether a future custom role (roadmap item 6.3) may
+include the permission. Owner-only permissions are never grantable, and
+neither is managing co-organisers, because its holder could give themselves
+any grant; so no custom role can reach more than an admin.
+**Checked today by** names the server checks that enforce the permission now.
+Several still call `isOrgAdmin` or `requireOrgRole` directly; those call
+sites move to `hasOrgPermission` when custom roles arrive, and until then the
+catalogue gives exactly the same answer.
+`tests/unit/permission-catalogue.test.ts` pins this table to the catalogue,
+and `tests/integration/permission-catalogue.db.test.ts` checks it against
+the real server checks for every role.
+
+| Permission | Label | Owner | Admin | Member | Custom roles | Checked today by |
+| --- | --- | --- | --- | --- | --- | --- |
+| `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership`/`requireOrgRole(MEMBER)`, `requireOrgDashboardAccess`; members open every event dashboard read-only (`loadEventDashboard`) |
+| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, Settings layout `guardOrgRole(ADMIN)` |
+| `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
+| `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
+| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`, `uploadEventCoverImage`: `canCreateEvent`; `createEventGroupAction`: `canManageEvents` |
+| `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents`; `canAccessEvent` and `eventCapabilities` (an owner/admin passes every grant check); `requireOrgRole(ADMIN)` in the registration form, feedback form, certificate and door station actions; `resolveJudgingOrganiser` |
+| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a non-draft status in `createEvent`/`updateEvent`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction`: `canManageEvents` |
+| `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`: `isOrgAdmin` |
+| `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | `canAccessEvent`/`canManageRegistrationsFor` (`lib/eventAccess.ts`): `isOrgAdmin`, or the event grant |
+| `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`: `canManageEvents`; results email: `resolveJudgingOrganiser` |
+| `exports.attendees` | Export guest data | Yes | Yes | — | Grantable | `/api/exports/events/:id/*` routes: `isOrgAdmin`, or `MANAGE_REGISTRATIONS` on that event for the attendee and team files |
+| `analytics.view` | View analytics | Yes | Yes | — | Grantable | Analytics page `requireOrgRole(ADMIN)`, `/api/exports/orgs/:orgSlug/analytics` and the report PDF routes: `isOrgAdmin`; event comparisons: `permissions.isAdmin` |
+| `members.invite` | Invite members | Yes | Yes | — | Grantable | `createOrgInvite`, `revokeOrgInvite`: `isOrgAdmin` |
+| `members.remove` | Remove members | Yes | Yes | — | Grantable | `removeMember`: `isOrgAdmin`; an admin may remove only someone with the Member role |
+| `members.roles` | Change roles | Yes | — | — | Never | `updateMemberRole`: `canManageMembers` and a fresh sign-in; `removeMember` for an admin target |
+| `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; pages `requireOrgRole(ADMIN)` |
+| `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; pages `requireOrgRole(OWNER)` |
+| `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; pages `requireOrgRole(ADMIN)` |
+
+Target rules stay next to the check and are not permissions: nobody removes
+or changes the owner, an admin removes only members, and invite links always
+create members.
+
 ## Organisation-level screens
 
 Creating events, series and event groups, organisation settings, members and invitations,

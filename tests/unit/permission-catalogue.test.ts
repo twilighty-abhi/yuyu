@@ -27,6 +27,7 @@ import {
   canManageEmailTemplates,
   canManageEvents,
   canManageMembers,
+  canManageRetention,
   canManageWebhooks,
   canPublishEvents,
 } from "@/lib/permissions";
@@ -44,6 +45,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "org.view": { roles: "OAM", grantable: true },
   "org.settings": { roles: "OA", grantable: true },
   "org.delete": { roles: "O", grantable: false },
+  "org.retention": { roles: "O", grantable: false },
   "org.transferOwnership": { roles: "O", grantable: false },
   "events.create": { roles: "OA", grantable: true },
   "events.manage": { roles: "OA", grantable: true },
@@ -119,7 +121,7 @@ describe("organisation permission catalogue", () => {
       // Anything an admin cannot do is owner-only, and owner-only is never grantable.
       if (!BUILT_IN_ROLE_PERMISSIONS.ADMIN.has(permission)) expect(definition.grantable, permission).toBe(false);
     }
-    for (const permission of ["org.delete", "org.transferOwnership", "api.manage", "members.roles"] as const) {
+    for (const permission of ["org.delete", "org.retention", "org.transferOwnership", "api.manage", "members.roles"] as const) {
       expect(isGrantableOrgPermission(permission)).toBe(false);
     }
   });
@@ -157,6 +159,8 @@ describe("legacy permission helpers are catalogue wrappers with unchanged answer
     ["canManageMembers", canManageMembers, (role) => role === "OWNER"],
     ["canManageApiAccess", canManageApiAccess, (role) => role === "OWNER"],
     ["canDeleteOrg", canDeleteOrg, (role) => role === "OWNER"],
+    // New with retention policies (roadmap 2.3): owner only from the start.
+    ["canManageRetention", canManageRetention, (role) => role === "OWNER"],
   ];
 
   it.each(LEGACY)("%s", (_name, helper, before) => {

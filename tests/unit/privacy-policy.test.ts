@@ -34,7 +34,7 @@ const render = (policy: ReturnType<typeof resolvePrivacyPolicy>) =>
 
 describe("privacy page with nothing saved", () => {
   it("keeps the built-in wording byte for byte (changing it must be deliberate)", () => {
-    expect(createHash("sha256").update(JSON.stringify(BASE_PRIVACY_SECTIONS)).digest("hex")).toBe("203d212ea4a74cccbfd2143c670b03362ccb2b84e2ebc945728554f6ef53acec");
+    expect(createHash("sha256").update(JSON.stringify(BASE_PRIVACY_SECTIONS)).digest("hex")).toBe("a47f602d16462b6c58c80b5400e08068bf319eaebd58ffc46024485f4b532562");
     expect(BASE_PRIVACY_UPDATED).toBe("25 December 2026");
   });
 

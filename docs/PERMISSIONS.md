@@ -459,10 +459,11 @@ catalogue above ([API](API.md#writes-the-core-actor-no-routes-yet),
 
 | Core mutation | User actor (unchanged) | API-client actor |
 | --- | --- | --- |
-| Organiser-side registration (`addManualRsvpForActor`) | owner/admin or `MANAGE_REGISTRATIONS` on the event | `registrations:write` |
-| Cancel on the guest's behalf, approve, reject, promote | owner/admin or `MANAGE_REGISTRATIONS` on the event or series | `registrations:manage` |
-| Check in by registration id, undo | owner/admin or `CHECK_IN` on the event | `checkins:write` |
-| Create or edit an event | `events.create` (plus `events.publish` for any status but draft) | `events:write`, drafts only |
+| Organiser-side registration (`addManualRsvpForActor`) | `events.manage` (owners, admins, custom roles) or `MANAGE_REGISTRATIONS` on the event | `registrations:write` |
+| Cancel on the guest's behalf, approve, reject, promote | `events.manage` or `MANAGE_REGISTRATIONS` on the event or series | `registrations:manage` |
+| Check in by registration id, undo | `events.manage` or `CHECK_IN` on the event | `checkins:write` |
+| Create an event | `events.create` (plus `events.publish` for any status but draft) | `events:write`, drafts only |
+| Edit an event | `events.manage` (plus `events.publish` to change its status) | `events:write`, drafts only |
 | Publish an event | `events.publish` | `events:publish` |
 
 The write scopes are not grantable until the write routes ship, so no client

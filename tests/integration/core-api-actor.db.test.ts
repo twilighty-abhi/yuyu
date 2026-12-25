@@ -368,7 +368,7 @@ describe.sequential("core mutations with an API client actor", () => {
     it("keeps the user publish rules: a member is refused, a missing user must sign in", async () => {
       const draft = await makeEvent(ids.orgA, { status: EventStatus.DRAFT });
       expect(await publishEventForUser(null, { organisationSlug: slugs.a, eventSlug: draft.slug })).toEqual({ ok: false, error: "You must be signed in." });
-      expect(await publishEventForUser(ids.member, { organisationSlug: slugs.a, eventSlug: draft.slug })).toEqual({ ok: false, error: "Only owners and admins can publish." });
+      expect(await publishEventForUser(ids.member, { organisationSlug: slugs.a, eventSlug: draft.slug })).toEqual({ ok: false, error: "You do not have permission to publish events." });
       expect(await publishEventForUser(ids.owner, { organisationSlug: slugs.a, eventSlug: draft.slug })).toEqual({ ok: true });
       expect(await prisma.auditEvent.findFirst({ where: { action: "EVENT_PUBLISHED", targetId: draft.id } })).toMatchObject({ actorUserId: ids.owner, actorApiClientId: null });
     });

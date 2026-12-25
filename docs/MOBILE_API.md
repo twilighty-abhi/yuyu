@@ -285,15 +285,16 @@ soonest first, each with `clashesWith`, the ids of the other starred sessions
 it overlaps at live times. A session the organisers marked as overrunning
 counts as ending that much later for clashes; its `endDateTime` stays the
 programme page's end. `open` is `false`, with no sessions, while the
-event isn't live (draft, offline, cancelled or website not released), for a
-series date and for a declined registration.
+event isn't live (draft, offline, cancelled or website not released) or its
+organisers haven't turned personal agendas on (they are off by default),
+for a series date and for a declined registration.
 
 #### `PUT /me/registrations/:rsvpId/agenda/:sessionId` (auth)
 
 Stars a published session of the registration's event and answers the
 updated `Agenda`. Idempotent. An unknown or unpublished session, another
 event's session and anyone else's RSVP are `NOT_FOUND`; an event that isn't
-live is `CONFLICT`; too many changes are `RATE_LIMITED` (`agenda`, 120 a
+live, or has personal agendas turned off, is `CONFLICT`; too many changes are `RATE_LIMITED` (`agenda`, 120 a
 minute per person).
 
 #### `DELETE /me/registrations/:rsvpId/agenda/:sessionId` (auth)

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import {
   createOrganisationSchema,
@@ -57,7 +58,9 @@ export type ActionErrorCode =
   | "NOT_REGISTERED"
   | "INSUFFICIENT_SCOPE"
   | "CONFIRMATION_EMAIL_LIMIT"
-  | "DRAFT_ONLY";
+  | "DRAFT_ONLY"
+  /** Add walk-in: the email already holds a registration for the event (docs/FEATURES.md, "On-the-spot registration"). */
+  | "ALREADY_REGISTERED";
 
 export async function createOrganisation(
   input: unknown,
@@ -167,21 +170,9 @@ export async function updateOrganisation(
   });
   if (!org) return { ok: false, error: "Organisation not found." };
 
-  const membership = await prisma.membership.findUnique({
-    where: {
-      userId_organisationId: {
-        userId: session.user.id,
-        organisationId: org.id,
-      },
-    },
-    select: { role: true },
-  });
-
-  if (
-    !membership ||
-    (membership.role !== "OWNER" && membership.role !== "ADMIN")
-  ) {
-    return { ok: false, error: "Only organisation admins can edit settings." };
+  const membership = await getMembership(session.user.id, org.id);
+  if (!hasOrgPermission(membership, "org.settings")) {
+    return { ok: false, error: "You do not have permission to edit the organisation profile." };
   }
   if (
     logoUrl &&

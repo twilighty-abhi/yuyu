@@ -30,6 +30,7 @@ export default async function SuperAdminAdoptionPage() {
         <StatTile className="rounded-2xl" label={`Events, last ${RECENT_DAYS} days`} value={data.recentEvents.toLocaleString("en-GB")} hint="Started in that time" />
         <StatTile className="rounded-2xl" label="Active organisers" value={data.activeOrganisers.week.toLocaleString("en-GB")} hint={`Changed something this week · ${data.activeOrganisers.month.toLocaleString("en-GB")} in 4 weeks`} />
         <StatTile className="rounded-2xl" label="App users" value={data.appUsers.toLocaleString("en-GB")} hint={`Used the Yuyu app in the last ${ACTIVE_DAYS} days`} />
+        <StatTile className="rounded-2xl" label="Personal calendar feeds" value={data.calendarFeeds.links.toLocaleString("en-GB")} hint={`${data.calendarFeeds.used.toLocaleString("en-GB")} read by a calendar app in the last ${ACTIVE_DAYS} days`} />
       </div>
 
       <p className="text-body-ui text-ink-muted">
@@ -66,7 +67,7 @@ export default async function SuperAdminAdoptionPage() {
                     <TD className="text-right tabular-nums">{feature.organisations.toLocaleString("en-GB")}</TD>
                     <TD className="text-right tabular-nums">{formatShare(feature.organisations, base)}</TD>
                     <TD className="text-right tabular-nums">
-                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} new` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
+                      {feature.recent == null ? "—" : group === "Organisation" ? `${feature.recent.toLocaleString("en-GB")} ${feature.recentLabel ?? "new"}` : `${feature.recent.toLocaleString("en-GB")} · ${formatShare(feature.recent, data.recentEvents)}`}
                     </TD>
                   </TR>
                 ))}

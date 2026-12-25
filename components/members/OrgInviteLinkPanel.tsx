@@ -9,6 +9,7 @@ import { Chip } from "@/components/ui/display";
 import { createOrgInvite, revokeOrgInvite } from "@/app/actions/org-invites";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
+import { Dropdown, Field } from "@/components/ui/field";
 
 export type OrgInviteRow = {
   id: string;
@@ -21,8 +22,8 @@ function lowerFirst(text: string) {
 }
 
 /**
- * Single-use organisation invite links (OWNER/ADMIN only; the actions
- * re-check the role). Only a digest of each link is stored, so a link's URL
+ * Single-use organisation invite links (`members.invite`; the actions
+ * re-check it, and a custom role on the link needs `members.roles`). Only a digest of each link is stored, so a link's URL
  * is shown once, right after it is created in this browser; open links are
  * listed by creation time for revoking.
  */
@@ -30,8 +31,11 @@ export function OrgInviteLinkPanel(props: {
   organisationSlug: string;
   baseUrl: string;
   invites: OrgInviteRow[];
+  /** Active custom roles the new member may join with; only passed to the owner (`members.roles`). */
+  customRoles?: Array<{ id: string; name: string }>;
 }) {
-  const { organisationSlug, baseUrl } = props;
+  const { organisationSlug, baseUrl, customRoles = [] } = props;
+  const [joinRole, setJoinRole] = useState("");
   const router = useRouter();
   const [invites, setInvites] = useState<OrgInviteRow[]>(props.invites);
   const [pending, startTransition] = useTransition();
@@ -43,7 +47,7 @@ export function OrgInviteLinkPanel(props: {
 
   function createLink() {
     startTransition(async () => {
-      const res = await createOrgInvite({ organisationSlug });
+      const res = await createOrgInvite({ organisationSlug, customRoleId: joinRole || null });
       if (!res.ok) {
         showToast(res.error, "error");
         return;
@@ -62,9 +66,24 @@ export function OrgInviteLinkPanel(props: {
         <DotFace mood="cheering" size={52} className="shrink-0" />
         <div className="min-w-0">
           <h2 id="invite-title" className="text-h4 text-ink">Invite people</h2>
-          <p className="text-body-ui text-ink-secondary">Each link adds one person as a member. Make them an admin after they join.</p>
+          <p className="text-body-ui text-ink-secondary">
+            {customRoles.length > 0
+              ? "Each link adds one person as a member, with the role you choose."
+              : "Each link adds one person as a member. Make them an admin after they join."}
+          </p>
         </div>
       </div>
+
+      {customRoles.length > 0 ? (
+        <Field label="Joins as">
+          <Dropdown value={joinRole} disabled={pending} onChange={(event) => setJoinRole(event.target.value)} className="py-2 text-sm">
+            <option value="">Member</option>
+            {customRoles.map((role) => (
+              <option key={role.id} value={role.id}>Member: {role.name}</option>
+            ))}
+          </Dropdown>
+        </Field>
+      ) : null}
 
       <div className="flex flex-col gap-2">
         <label htmlFor="org-invite-url" className="text-label text-ink">New link</label>

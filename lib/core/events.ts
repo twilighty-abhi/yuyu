@@ -6,7 +6,7 @@ import { effectiveEntryMode } from "@/lib/walkInRules";
 import { isGroupCompatible } from "@/lib/eventGroupRules";
 import { eventDayCheckInGuard } from "@/lib/core/checkInDays";
 import { prisma } from "@/lib/db";
-import { canCreateEvent, canPublishEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
+import { canCreateEvents, canManageEvents, canPublishEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
 import { isReservedEventSlug, slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import { createEventSchema, normalizedTeamSettings, updateEventSchema } from "@/lib/validators";
 import { countConfirmedForCapacity } from "@/lib/teamUnits";
@@ -105,10 +105,10 @@ export async function createEventForActor(
   }
 
   const membership = actor.kind === "user" ? await getMembership(actor.userId, org.id) : null;
-  if (!(await actorMayAct(actor, org.id, "events:write", async () => canCreateEvent(membership)))) {
+  if (!(await actorMayAct(actor, org.id, "events:write", async () => canCreateEvents(membership)))) {
     return {
       ok: false,
-      error: "Only owners and admins can create events.",
+      error: "You do not have permission to create events.",
     };
   }
   if (
@@ -123,7 +123,7 @@ export async function createEventForActor(
   if (actor.kind === "user" && data.status !== EventStatus.DRAFT && !canPublishEvents(membership)) {
     return {
       ok: false,
-      error: "Only owners and admins can publish or hide events.",
+      error: "You do not have permission to publish or hide events.",
     };
   }
 
@@ -201,8 +201,8 @@ export async function updateEventForUser(actorUserId: string | null, input: unkn
 }
 
 /**
- * Edit an event. A user needs `events.create` (and `events.publish` to set
- * any status but DRAFT), as before. A machine API client needs the
+ * Edit an event. A user needs `events.manage` (and `events.publish` to
+ * change whether it is live, offline or a draft), as before. A machine API client needs the
  * events:write scope and edits draft events only, keeping them drafts
  * (DRAFT_ONLY, checked again under the Event row lock).
  */
@@ -226,24 +226,26 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = actor.kind === "user" ? await getMembership(actor.userId, org.id) : null;
-  if (!(await actorMayAct(actor, org.id, "events:write", async () => canCreateEvent(membership)))) {
+  if (!(await actorMayAct(actor, org.id, "events:write", async () => canManageEvents(membership)))) {
     return { ok: false, error: "You do not have permission to edit events." };
   }
 
   if (actor.kind === "apiClient" && data.status !== EventStatus.DRAFT) {
     return { ok: false, error: API_DRAFT_ONLY_EDIT, code: "DRAFT_ONLY" };
   }
-  if (actor.kind === "user" && data.status !== EventStatus.DRAFT && !canPublishEvents(membership)) {
-    return {
-      ok: false,
-      error: "Only owners and admins can change visibility.",
-    };
-  }
 
   const event = await prisma.event.findFirst({
     where: { id: data.eventId, organisationId: org.id },
   });
   if (!event) return { ok: false, error: "Event not found." };
+  // Changing whether the event is Live, Offline or a draft is publishing
+  // (events.publish); saving a live event without changing that is editing.
+  if (actor.kind === "user" && data.status !== event.status && !canPublishEvents(membership)) {
+    return {
+      ok: false,
+      error: "You do not have permission to change visibility.",
+    };
+  }
   // The form submits whole minutes. An unchanged time keeps the stored value
   // (seconds included); a changed start must not be in the past.
   const sameMinute = (a: Date, b: Date) => Math.floor(a.getTime() / 60_000) === Math.floor(b.getTime() / 60_000);
@@ -289,6 +291,9 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
       if (!locked) return "missing" as const;
       // An API client edits drafts only; re-checked here so a publish racing the edit wins.
       if (actor.kind === "apiClient" && locked.status !== EventStatus.DRAFT) return "notDraft" as const;
+      // Re-checked against the locked status: a publish that landed after the
+      // read above must not be undone by someone without events.publish.
+      if (actor.kind === "user" && data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
       // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
       if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
         return "grouped" as const;
@@ -318,6 +323,8 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
         if (teamSettings.registrationMode !== locked.registrationMode && (await tx.rSVP.count({ where: { eventId: event.id } })) > 0) {
           return "mode" as const;
         }
+        // Walk-ins outside a group are individual only (docs/FEATURES.md, "On-the-spot registration").
+        if (teamSettings.registrationMode === RegistrationMode.TEAM && locked.entryMode !== EventEntryMode.REGISTRATION_ONLY) return "walkInTeam" as const;
         if (teamSettings.registrationMode === RegistrationMode.TEAM && teamSettings.teamMaxSize != null) {
           const largest = await tx.rSVP.groupBy({
             by: ["teamId"],
@@ -396,6 +403,7 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
     });
     if (saved === "missing") return { ok: false, error: "Event not found." };
     if (saved === "notDraft") return { ok: false, error: API_DRAFT_ONLY_EDIT, code: "DRAFT_ONLY" };
+    if (saved === "visibility") return { ok: false, error: "You do not have permission to change visibility." };
     if (saved === "capacity")
       return {
         ok: false,
@@ -411,6 +419,11 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
       return {
         ok: false,
         error: "Capacity cannot be lower than the number of teams and solo registrants who already have a place.",
+      };
+    if (saved === "walkInTeam")
+      return {
+        ok: false,
+        error: "This event takes walk-ins, which work with individual registration only. Set Check-in → Entry to Registration only before turning on team registration.",
       };
     if (saved === "mode")
       return {
@@ -477,7 +490,7 @@ export async function publishEventForActor(actor: CoreActor, input: unknown): Pr
 
   const membership = actor.kind === "user" ? await getMembership(actor.userId, org.id) : null;
   if (!(await actorMayAct(actor, org.id, "events:publish", async () => canPublishEvents(membership)))) {
-    return { ok: false, error: "Only owners and admins can publish." };
+    return { ok: false, error: "You do not have permission to publish events." };
   }
 
   const event = await prisma.event.findUnique({

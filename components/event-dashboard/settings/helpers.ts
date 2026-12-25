@@ -10,6 +10,8 @@ export const PERMISSION_OPTIONS: ReadonlyArray<{ value: EventPermission; label: 
   { value: "CHECK_IN", label: "Check-in", description: "Operate check-in" },
   { value: "PUBLISH_AND_SCHEDULE", label: "Publish and schedule", description: "Publish and manage schedule" },
   { value: "JUDGE", label: "Judge", description: "Score hackathon submissions (judging workspace only)" },
+  { value: "MANAGE_SPONSORS", label: "Sponsors", description: "Manage sponsor contacts, portal links, profile changes and deliverables" },
+  { value: "MANAGE_VOLUNTEERS", label: "Volunteers", description: "Plan volunteer shifts, assign crew, check crew in to shifts and send shift emails" },
 ];
 
 /** Chip labels in canonical order; duplicates and unknown values are dropped. */

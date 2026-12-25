@@ -416,9 +416,10 @@ export function eventPageTakesRegistration(input: {
   groupPagePublished: boolean;
   walkInOnly: boolean;
 }): boolean {
-  if (!input.published || input.ended || input.registrationClosed) return false;
+  // Walk-in only events, in a group or not, take nobody online (docs/FEATURES.md, "On-the-spot registration").
+  if (!input.published || input.ended || input.registrationClosed || input.walkInOnly) return false;
   if (!input.grouped) return true;
-  return input.groupPagePublished && !input.walkInOnly;
+  return input.groupPagePublished;
 }
 
 /** The event page's meta description is the event description cut to this length. */

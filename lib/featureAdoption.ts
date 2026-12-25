@@ -35,6 +35,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
   { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
   { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): at least one shift planned.
+  { key: "volunteerShifts", label: "Volunteer shifts", group: "Organising", where: { crewShifts: { some: {} } } },
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
@@ -45,15 +47,21 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
+  { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
+  { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },
+  { key: "doorRegistration", label: "Door registration QR", group: "On the day", where: { doorRegistration: { isNot: null } } },
   // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
   // doesn't count; opening /now records nothing.
   { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },
   // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
   { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
   { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
+  { key: "badgePrint", label: "Bulk badge printing", group: "On the day", where: { badgePrints: { some: {} } } },
   { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },
@@ -70,6 +78,8 @@ export type FeatureRow = {
   organisations: number;
   /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
   recent: number | null;
+  /** For organisation features, what `recent` counts when not new items ("new" by default). */
+  recentLabel?: string;
 };
 
 export type AdoptionData = {
@@ -83,6 +93,8 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
+  calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
@@ -119,9 +131,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     }),
   );
 
+  // Counts only: the table holds nothing but digests and dates.
+  const [calendarFeedLinks, calendarFeedsUsed] = await Promise.all([
+    prisma.personalCalendarFeed.count(),
+    prisma.personalCalendarFeed.count({ where: { lastUsedAt: { gte: activeSince } } }),
+  ]);
+
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -137,6 +155,10 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
+    // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
+    // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
+    prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
+    prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -146,7 +168,19 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
+  // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
+  const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([
+    prisma.organisationRole.groupBy({ by: ["organisationId"], where: { archivedAt: null } }).then((rows) => rows.length),
+    prisma.organisationRole.count({ where: recentItem }),
+    prisma.collaboratorPreset.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.collaboratorPreset.count({ where: recentItem }),
+  ]);
+  organisationRows.push(
+    { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
+    { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
+  );
 
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
@@ -154,6 +188,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };

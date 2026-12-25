@@ -15,8 +15,9 @@ import { SubTabs } from "../SubTabs";
 import { NoPermission } from "./shared";
 import { shareDateLine, shareKitAvailability } from "@/lib/shareKitData";
 import { shareKitBackground } from "@/lib/shareKits";
-import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { takesOnlineRegistration, takesStandaloneWalkIns } from "@/lib/walkInRules";
 import type { ShareKitContext } from "../event-page/ShareKits";
+import { SponsorPortalPanel } from "../sponsors/SponsorPortalPanel";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now } = ctx;
@@ -96,6 +97,12 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
           ),
         },
         {
+          // Sponsor portal (docs/SPONSOR_PORTAL.md): MANAGE_SPONSORS.
+          value: "sponsors",
+          label: "Sponsors",
+          content: <SponsorPortalPanel ctx={ctx} />,
+        },
+        {
           value: "registration",
           label: "Registration form",
           content: event.eventGroupId ? (
@@ -110,9 +117,9 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
               )}
             </Callout>
           ) : permissions.canEditRegistrationForm ? (
-            <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} />
+            <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} walkIns={takesStandaloneWalkIns(event)} />
           ) : (
-            <NoPermission>Only organisation owners and admins can change the registration form.</NoPermission>
+            <NoPermission>Only owners, admins and roles that manage every event can change the registration form.</NoPermission>
           ),
         },
       ]}

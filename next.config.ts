@@ -86,6 +86,16 @@ const nextConfig: NextConfig = {
         source: "/api/feedback/certificate/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Personal calendar feeds (docs/FEATURES.md, "Calendar feeds"): the
+      // public /cal/{token}.ics address and the route the proxy rewrites it to.
+      {
+        source: "/cal/:file",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/api/calendar/personal/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Ticket, team management and join links are bearer capabilities too
       // (docs/TEAMS.md); the pages also set a no-referrer meta tag, but the
       // header covers the request before the document is parsed.
@@ -111,6 +121,12 @@ const nextConfig: NextConfig = {
         source: "/:orgSlug/:eventSlug/feedback/certificate",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Door registration links (docs/FEATURES.md, "On-the-spot
+      // registration") carry their key in the query string (?k=).
+      {
+        source: "/:orgSlug/:eventSlug/door",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Solo submission links (docs/HACKATHON.md) are bearer capabilities.
       {
         source: "/submit/:token",
@@ -119,6 +135,11 @@ const nextConfig: NextConfig = {
       // Crew sign-up links (docs/CREW.md) are bearer capabilities.
       {
         source: "/crew/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // Sponsor portal links (docs/SPONSOR_PORTAL.md) are bearer capabilities.
+      {
+        source: "/sponsor/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Attendance confirmation links ("Are you still coming?") carry their

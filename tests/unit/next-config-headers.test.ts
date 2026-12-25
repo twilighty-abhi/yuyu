@@ -46,7 +46,7 @@ describe("capability link referrer policy", () => {
     const rules = await nextConfig.headers!();
     const noReferrer = (source: string) =>
       rules.some((rule) => rule.source === source && rule.headers.some((h) => h.key === "Referrer-Policy" && h.value === "no-referrer"));
-    for (const source of ["/join/:kind/:token", "/reset-password", "/verify-email", "/ticket/:token", "/team/:token", "/submit/:token", "/attend/:token", "/pass/:path*", "/display/:token", "/api/display/:token"]) {
+    for (const source of ["/join/:kind/:token", "/reset-password", "/verify-email", "/ticket/:token", "/team/:token", "/submit/:token", "/attend/:token", "/pass/:path*", "/display/:token", "/api/display/:token", "/sponsor/:token", "/:orgSlug/:eventSlug/door"]) {
       expect(noReferrer(source), source).toBe(true);
     }
   });
@@ -64,11 +64,14 @@ describe("capability link referrer policy", () => {
       `/api/pass/${"p".repeat(43)}/wallet/google`,
       `/api/feedback/certificate/${token}`,
       `/ticket/${token}`,
+      `/api/ticket/${token}/calendar`,
+      `/cal/${"c".repeat(43)}.ics`,
+      `/api/calendar/personal/${"c".repeat(43)}`,
     ]) {
       expect(headerFor(rules, pathname, "Referrer-Policy"), pathname).toBe("no-referrer");
     }
     // Ordinary pages and routes keep the default.
-    for (const pathname of ["/acme", "/acme/launch", "/api/rsvp", "/api/health", "/ticket"]) {
+    for (const pathname of ["/acme", "/acme/launch", "/api/rsvp", "/api/health", "/ticket", "/acme/calendar.ics", "/acme/launch/schedule.ics"]) {
       expect(headerFor(rules, pathname, "Referrer-Policy"), pathname).toBe("strict-origin-when-cross-origin");
     }
   });

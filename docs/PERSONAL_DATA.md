@@ -18,7 +18,7 @@ has to act, a handler:
 | What goes in the personal export? | `exportForUser`: owns a section (`section` + `load`), is part of one (`includedIn`), or is `excluded` with the reason | `load(client, { userId, user })` |
 | What does account deletion do? | `deleteForUser`: `cascade` from a parent, `set-null` (row stays, link cleared), `delete` (handler), `anonymise` (through the anonymise rules), `none` (with what does remove it), or `account` (the `User` row itself) | `run(client, { userId, email })` for `delete` |
 | What does anonymising a registration or booking do? | `anonymise`: a handler for the `registration` or `booking` target, `keep` (with the reason), or `not-applicable` | `run(client, ids, now)` |
-| What does retention remove? | `retention`: `remove` (scoped handlers), `expires` (an existing clean-up job deletes it), or `keep` (with the reason) | `eventGroup: { counter, count, run }` |
+| What does retention remove? | `retention`: `remove` (scoped handlers), `anonymised` (through its registration's or booking's anonymise rule when a retention policy runs), `expires` (an existing clean-up job deletes it), or `keep` (with the reason) | `eventGroup: { counter, count, run }`; `policy: [{ target, stage, run }]` for [retention policies](RETENTION.md) |
 
 Handlers take the database client as an argument and never import it, so the
 registry can be read and checked without a database, and every handler runs in
@@ -37,10 +37,16 @@ order, so a model added to the registry is covered without changing callers:
   the organiser's **Remove personal details** after an event group ends
   (`lib/core/groupPersonalData.ts`, [Event groups](EVENT_GROUPS.md#removing-personal-details)),
   which keeps the access rule, end check, locks and audit.
+- `runPolicyRetention(client, { target, targetId, stage }, limit, now)`:
+  one batch of an organisation [retention policy](RETENTION.md) step, through
+  every model's `policy` handlers for that target (`event`, `eventGroup`,
+  `occurrence`) and part (`answers`, `feedbackText`, `guests`). Used by the
+  daily retention job (`lib/retention/job.ts`), which owns the notice, the
+  locks and the audit.
 - `anonymiseRegistrations(client, rsvpIds, now)` and
   `anonymiseBookings(client, bookingIds, now)`: keep each row for counts and
-  drop the person. Not called from any user action yet; account deletion and
-  retention policies will call them.
+  drop the person. Retention policies call them (the `guests` part);
+  account deletion will.
 - `deleteForUser(client, { userId, email })`: the rows no foreign key reaches
   (keyed by email, or the user id inside a text column). Run it in the
   transaction that deletes the `User` row; the database then applies the
@@ -66,7 +72,10 @@ when:
 - a `registration` handler is on a model not keyed by a registration, or a
   `booking` handler on a model not keyed by a booking; a personal model that
   hangs off a registration or booking says `not-applicable`;
-- the event-group removal gains or loses a model.
+- the event-group removal gains or loses a model;
+- a retention policy step gains or loses a model, a model marked `anonymised`
+  has no registration or booking handler, or a model such a handler removes
+  is marked `keep`.
 
 The same test checks that this page names every personal model, so update the
 table below too. If the new table holds personal data, describe what the
@@ -97,8 +106,8 @@ crew flag), so event counts, analytics and history stay correct.
   working (the token and the name-bearing template snapshot are cleared).
   Answers to email and phone questions are deleted, since they would still
   name the person; other answers, free text included, stay with the anonymous
-  response. Removing free text is left to the organisation retention setting
-  (roadmap 2.3).
+  response. Removing free text is the organisation retention policy's
+  **Feedback free text** period ([Retention policies](RETENTION.md)).
 - A booking is marked `dataRemovedAt` (the first time is kept).
 
 ## Classification
@@ -114,33 +123,37 @@ crew flag), so event counts, analytics and history stay correct.
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
 | `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
-| `Membership` | `memberships` | cascade | – | while a member |
-| `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent |
-| `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian |
-| `PassAnswer` | in `passBookings` | anonymise | deleted | group removal: deleted |
+| `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
+| `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
+| `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian; policy: with booking |
+| `PassAnswer` | in `passBookings` | anonymise | deleted | group removal and policy answers: deleted |
 | `EventBroadcast` | excluded | set null (sender) | – | event lifetime |
 | `EventBroadcastDraft` | excluded | cascade | – | until sent |
-| `EventInvite` | excluded | delete (by email) | – | event lifetime |
+| `EventInvite` | excluded | delete (by email) | – | policy guests: deleted |
 | `EventCollaborator` | `collaborations` | cascade | – | while granted |
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
 | `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
-| `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
+| `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
+| `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |
+| `EventSponsorContact` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventSponsorRevision` | excluded (sponsor content) | set null (reviewer) | – | event lifetime |
+| `EventSponsorDeliverableSubmission` | excluded (sponsor material) | set null (reviewer) | – | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
-| `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |
+| `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | policy guests: anonymised |
 | `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |
-| `TeamSeekerProfile` | excluded (not yet) | anonymise | deleted | event lifetime |
-| `TeamJoinRequest` | excluded (not yet) | anonymise | deleted | event lifetime |
+| `TeamSeekerProfile` | excluded (not yet) | anonymise | deleted | policy: with registration |
+| `TeamJoinRequest` | excluded (not yet) | anonymise | deleted | policy: with registration |
 | `Submission` | in `registrations` (projects) | anonymise | kept (results) | event lifetime |
-| `SubmissionLink` | excluded (digest) | anonymise | deleted | event lifetime |
-| `AttendanceCheck` | in `registrations` | anonymise | deleted | event lifetime |
+| `SubmissionLink` | excluded (digest) | anonymise | deleted | policy: with registration |
+| `AttendanceCheck` | in `registrations` | anonymise | deleted | policy: with registration |
 | `JudgeAssignment` | excluded | cascade | – | event lifetime |
 | `JudgeScore` | excluded | cascade (2.2 plans "Removed account") | – | event lifetime |
 | `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
 | `RsvpDeletionUndo` | excluded | cascade | – | expires |
-| `RsvpAnswer` | in `registrations` | anonymise | deleted | event lifetime |
-| `EventFeedbackResponse` | `feedback` | anonymise | detached, email and phone answers deleted, certificate stops | event lifetime |
-| `EventFeedbackAnswer` | in `feedback` | anonymise | email and phone answers deleted, others kept (anonymous) | event lifetime |
-| `AuditEvent` | excluded (security) | set null ("Removed account") | – | kept (2.3 adds a limit) |
+| `RsvpAnswer` | in `registrations` | anonymise | deleted | policy answers: deleted |
+| `EventFeedbackResponse` | `feedback` | anonymise | detached, email and phone answers deleted, certificate stops | policy: with registration |
+| `EventFeedbackAnswer` | in `feedback` | anonymise | email and phone answers deleted, others kept (anonymous) | policy feedback text: text, email, phone deleted; guests: email, phone deleted |
+| `AuditEvent` | excluded (security) | set null ("Removed account") | – | instance audit retention when set |
 | `CheckInEvent` | excluded (door log) | set null (actor) | kept | event lifetime |
 | `RsvpDayCheckIn` | in `registrations` | set null (actor) | kept | event lifetime |
 | `CheckInListRecord` | excluded | set null (actor) | kept | event lifetime |
@@ -153,6 +166,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `BadgePrint` | excluded | set null (printer) | – | event lifetime |
+| `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
+| `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to
@@ -163,11 +179,15 @@ follow-up that needs no registry change beyond moving the rule to
 Organisation and event configuration and content (`Organisation`, `Event`,
 `EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
 registration, feedback and group question definitions, `CheckInList`,
-judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
+custom roles and co-organiser presets (`OrganisationRole`,
+`CollaboratorPreset`: organiser-written labels and permission ids; who holds
+a role is on `Membership`),
+judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address
-is a machine identity), `RsvpStatusChange` (opaque ids only, see
+is a machine identity, and `RetentionState`, retention policy progress in ids
+and times), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

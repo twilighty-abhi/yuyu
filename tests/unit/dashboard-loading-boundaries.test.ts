@@ -30,16 +30,16 @@ type Boundary = {
 const boundaries: Record<string, Boundary> = {
   "app/dashboard/(home)": { guardLayout: "app/dashboard/layout.tsx", guard: /redirect\("\/login"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/(overview)": { guardLayout: "app/dashboard/[orgSlug]/layout.tsx", guard: /await guardOrgDashboard\(orgSlug\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/analytics": { guardLayout: "app/dashboard/[orgSlug]/analytics/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/members": { guardLayout: "app/dashboard/[orgSlug]/members/layout.tsx", guard: /await guardOrgRole\(orgSlug, "MEMBER"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/analytics": { guardLayout: "app/dashboard/[orgSlug]/analytics/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "analytics\.view"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/members": { guardLayout: "app/dashboard/[orgSlug]/members/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "org\.view"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/series/[seriesId]": { guardLayout: "app/dashboard/[orgSlug]/series/[seriesId]/layout.tsx", guard: /await guardSeriesDashboard\(orgSlug, seriesId\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/settings/(general)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/settings/api": { guardLayout: "app/dashboard/[orgSlug]/settings/api/layout.tsx", guard: /await guardOrgRole\(orgSlug, "OWNER"\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/settings/email-templates/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/settings/webhooks/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/(general)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgPermission\(orgSlug, ORG_SETTINGS_PERMISSIONS\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/api": { guardLayout: "app/dashboard/[orgSlug]/settings/api/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "api\.manage"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/email-templates/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/email-templates/(list)/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "emailTemplates\.manage"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/webhooks/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/(list)/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "webhooks\.manage"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]/layout.tsx", guard: /await guardWebhookEndpoint\(orgSlug, endpointId\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/event/[eventId]/(overview)": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/layout.tsx", guard: /await guardEventDashboard\(orgSlug, eventId\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/event/[eventId]/check-in": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/check-in/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.CHECK_IN\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/event/[eventId]/check-in": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/check-in/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.CHECK_IN\)/, wraps: ["badges/page.tsx", "page.tsx"] },
   "app/dashboard/[orgSlug]/event/[eventId]/schedule": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/schedule/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.PUBLISH_AND_SCHEDULE\)/, wraps: ["page.tsx"] },
 };
 

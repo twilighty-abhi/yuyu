@@ -222,7 +222,7 @@ function actorFailure(ctx: { error: string; code?: "INSUFFICIENT_SCOPE" }): { ok
   return ctx.code ? { ok: false, error: ctx.error, code: ctx.code } : { ok: false, error: ctx.error };
 }
 
-function attendeeLabel(r: {
+export function attendeeLabel(r: {
   user: { name: string | null; email: string | null } | null;
   guestName?: string | null;
   guestEmail: string | null;
@@ -783,7 +783,7 @@ export async function downloadOfflineCheckInRosterForUser(
       // outside any group, as the online desk does (lib/core/passScan.ts).
       isGrouped: ctx.event.eventGroupId != null,
       // Walk-ins are never queued offline: they need the Event lock to count places.
-      walkIns: allowsWalkIns(ctx.event),
+      walkIns: ctx.event.eventGroupId != null && allowsWalkIns(ctx.event),
       rows: rsvps.map((r) => {
         const user = r.userId ? { name: r.userName, email: r.userEmail } : null;
         const rsvpAnswers = answersByRsvp.get(r.id) ?? [];
@@ -1309,7 +1309,7 @@ export async function fastScanForUser(actorUserId: string | null, input: unknown
 
   // A pass at an event that takes walk-ins: admitWalkIn handles every case
   // (registered, waitlisted, not registered) under the Event lock.
-  if (allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
+  if (ctx.event.eventGroupId && allowsWalkIns(ctx.event) && isScanCodeShape(token)) {
     const admitted = await admitWalkInInContext(ctx, token, day, false);
     // Not this group's pass: fall through to the ordinary answer below.
     if (admitted.ok || admitted.error !== "No matching ticket found.") return admitted;

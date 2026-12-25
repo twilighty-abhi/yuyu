@@ -326,6 +326,8 @@ const snapshotSchema = z.object({
   passId: z.string().min(1).max(128).nullable().optional(),
   /** Added at the door (docs/EVENT_GROUPS.md, "Walk-in entry"); optional for older snapshots. */
   isWalkIn: z.boolean().optional(),
+  /** Registered through the door registration link (docs/FEATURES.md, "On-the-spot registration"). */
+  registeredAtDoor: z.boolean().optional(),
   answers: z.array(z.object({
     fieldId: z.string().min(1),
     valueText: z.string().nullable(),
@@ -414,6 +416,7 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
     ...(teamEvent ? { teamId: rsvp.teamId } : {}),
     ...(rsvp.passId ? { passId: rsvp.passId } : {}),
     ...(rsvp.isWalkIn ? { isWalkIn: true } : {}),
+    ...(rsvp.registeredAtDoor ? { registeredAtDoor: true } : {}),
     ...(rsvp.guardianEmail ? { guardianName: rsvp.guardianName, guardianEmail: rsvp.guardianEmail, guardianConsentAt: rsvp.guardianConsentAt?.toISOString() ?? null, guardianConsentVersion: rsvp.guardianConsentVersion } : {}),
     // A child removed on their own: Undo links them to their parent again (if the parent is still registered here).
     ...(rsvp.guardianRsvpId ? { guardianRsvpId: rsvp.guardianRsvpId } : {}),
@@ -638,7 +641,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
         // A family comes back whole or not at all.
         const places = [snapshot.data.status, ...(snapshot.data.children ?? []).map((child) => child.status)].filter((status) => status === RsvpStatus.CONFIRMED).length;
         const target = snapshot.data.eventId ? { eventId: snapshot.data.eventId } : { eventInstanceId: snapshot.data.eventInstanceId! };
-        if (places > 0 && !(await hasCapacityToRestoreConfirmedRsvp(tx, target, { walkIn: Boolean(snapshot.data.passId && snapshot.data.isWalkIn), places }))) return null;
+        if (places > 0 && !(await hasCapacityToRestoreConfirmedRsvp(tx, target, { walkIn: restoresWalkIn(snapshot.data), places }))) return null;
       }
       // A child removed alone goes back under their parent when the parent is
       // still registered for this event; otherwise they come back on their own,
@@ -658,7 +661,7 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
           status,
           ...(teamId ? { teamId } : {}),
           ...(snapshot.data.passId ? { passId: snapshot.data.passId } : {}),
-          ...(snapshot.data.passId && snapshot.data.isWalkIn ? { isWalkIn: true } : {}),
+          ...(restoresWalkIn(snapshot.data) ? { isWalkIn: true, ...(snapshot.data.registeredAtDoor && !snapshot.data.passId ? { registeredAtDoor: true } : {}) } : {}),
           attendeeKey: snapshot.data.attendeeKey,
           checkInToken: snapshot.data.checkInToken,
           checkedInAt: snapshot.data.checkedInAt ? new Date(snapshot.data.checkedInAt) : null,
@@ -767,4 +770,14 @@ export async function restoreRsvpForUser(actorUserId: string | null, input: unkn
   await recordAuditEvent({ action: "RSVP_RESTORED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: restoredId });
   // The parent is no longer registered: the child came back on their own (the UI says so).
   return restoredAlone ? { ok: true, data: { restoredWithoutParent: true } } : { ok: true };
+}
+
+/**
+ * Whether Undo restores a removed registration as a walk-in: a pass walk-in
+ * (docs/EVENT_GROUPS.md) or, outside a group, an event walk-in that isn't a
+ * child (the RSVP_walk_in_shape CHECK).
+ */
+function restoresWalkIn(data: { isWalkIn?: boolean; passId?: string | null; eventId?: string | null; guardianRsvpId?: string | null }): boolean {
+  if (!data.isWalkIn) return false;
+  return Boolean(data.passId) || (Boolean(data.eventId) && !data.guardianRsvpId);
 }

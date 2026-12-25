@@ -11,12 +11,16 @@ This directory is the source of truth for the current product, its operation, an
 | [Features](FEATURES.md) | Current user-facing and administrative capabilities |
 | [Team registration](TEAMS.md) | Design contract for team events: settings, capacity units, team status, join links, the team page, looking for a team, and organiser team actions |
 | [Event crew](CREW.md) ([test conditions](CREW_TEST_CONDITIONS.md)) | Design contract for an event's organising team: crew tickets outside capacity, the crew join link, the public Crew section, and what the guest flows refuse |
+| [Volunteer shifts](VOLUNTEER_SHIFTS.md) | Design contract for crew shifts: the shift board, the `MANAGE_VOLUNTEERS` grant, My shifts and sign-up on the crew ticket, the desk's Crew shifts mode, hours and shift emails |
 | [Event groups](EVENT_GROUPS.md) | Design contract for event groups: main entry and activities, group settings and questions, which events can join, what is locked once grouped, passes and registering children, scanning and publishing, walk-in entry, fast scan, and removing personal details |
 | [Separate check-in for each day](DAILY_CHECK_IN.md) | Design contract for per-day entry check-in on multi-day events: operating days and the day start, the day check-in rows, undo per day, the setting and its rules |
+| [Sponsor portal](SPONSOR_PORTAL.md) | Design contract for the sponsor portal: sponsor contacts and their private links, profile changes that wait for approval, the deliverables checklist and private files, share kit emails, and the `MANAGE_SPONSORS` grant |
 | [Wallet passes](WALLET_PASSES.md) | Design contract for Apple and Google Wallet passes: who gets one, the wallet routes, the write-only instance settings, how passes are signed, privacy, venue coordinates |
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
 | [Unsubscribe and email preferences](EMAIL_PREFERENCES.md) | Design contract for email categories, opt-outs keyed by an HMAC of the address, the never-expiring unsubscribe token, RFC 8058 one-click headers and endpoint, and enforcement at delivery |
+| [Agent references](agents/README.md) | References written for AI agents, starting with [email templates](agents/email-templates.md): the exact template rules, every kind and value (generated from the catalogue), worked examples that pass the check, and how to validate a draft |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
+| [Retention policies](RETENTION.md) | Design contract for removing guests' personal details after events: the organisation, event and instance settings, the 14-day notice, what each part removes, the daily job and its audit |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |
 | [Configuration](CONFIGURATION.md) | Environment-variable reference for development and production |

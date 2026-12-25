@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { EventPermission } from "@prisma/client";
-import { isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
+import { orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
 import { canAccessEvent } from "@/lib/eventAccess";
 import { eventCapabilities } from "@/lib/eventDashboard/capabilities";
 import { EventCheckInClient } from "@/components/checkin/EventCheckInClient";
@@ -14,20 +14,23 @@ import { loadCheckInListRosterPage, loadCheckInLists } from "@/lib/eventDashboar
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
-import { allowsWalkIns } from "@/lib/walkInRules";
+import { allowsWalkIns, takesStandaloneWalkIns } from "@/lib/walkInRules";
+import { loadDoorQuestions } from "@/lib/core/standaloneWalkIns";
 import { isStationExpired } from "@/lib/checkInStation";
 import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
+import { eventHasShifts } from "@/lib/core/crewShifts";
+import { ShiftCheckInDesk } from "@/components/checkin/ShiftCheckInDesk";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
-  searchParams: Promise<{ list?: string | string[]; day?: string | string[] }>;
+  searchParams: Promise<{ list?: string | string[]; day?: string | string[]; mode?: string | string[] }>;
 };
 
 export const metadata = { title: "Event check-in", robots: { index: false, follow: false } };
 
 export default async function EventCheckInPage({ params, searchParams }: Props) {
   const { orgSlug, eventId } = await params;
-  const { list: listParam, day: dayParam } = await searchParams;
+  const { list: listParam, day: dayParam, mode: modeParam } = await searchParams;
   const access = await requireOrgDashboardAccess(orgSlug);
   const { organisation } = access;
 
@@ -42,13 +45,14 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
     }),
   ]);
   if (!event) notFound();
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  if (!isAdmin && !(await canAccessEvent({ userId: access.userId, organisationId: organisation.id, eventId: event.id, permission: EventPermission.CHECK_IN }))) notFound();
+  // canAccessEvent: an organisation permission covering CHECK_IN (events.manage, guests.manage) or the grant.
+  if (!(await canAccessEvent({ userId: access.userId, organisationId: organisation.id, eventId: event.id, permission: EventPermission.CHECK_IN }))) notFound();
 
-  const grant = isAdmin
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : null;
+  const grant = orgPermissions?.has("events.manage")
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId: access.userId }, select: { permissions: true } });
-  const capabilities = eventCapabilities(access.membership?.role ?? null, grant?.permissions ?? []);
+  const capabilities = eventCapabilities(orgPermissions, grant?.permissions ?? []);
   const header = (
     <EventManageHeader
       back={{ href: `/dashboard/${organisation.slug}/event/${event.id}`, label: "Back to event" }}
@@ -58,19 +62,32 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
 
   // Custom check-in lists: "Entry" is the unchanged desk below; a selected
   // open list swaps in its own desk. Archived lists are hidden from the desk.
-  const lists = await loadCheckInLists(event.id);
+  const [lists, hasShifts] = await Promise.all([loadCheckInLists(event.id), eventHasShifts(event.id)]);
   const openLists = lists.filter((list) => !list.archived);
   const selectedId = typeof listParam === "string" ? listParam : null;
   const selectedList = selectedId ? openLists.find((list) => list.id === selectedId) ?? null : null;
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): scanning crew tickets into their shifts.
+  const shiftMode = hasShifts && modeParam === "shifts" && !selectedList;
   const deskPath = `/dashboard/${organisation.slug}/event/${event.id}/check-in`;
-  const switcher = openLists.length > 0 || capabilities.canManageCheckInLists ? (
+  const switcher = openLists.length > 0 || capabilities.canManageCheckInLists || hasShifts ? (
     <CheckInListSwitcher
       deskPath={deskPath}
       lists={openLists}
       selectedId={selectedList?.id ?? null}
       manage={capabilities.canManageCheckInLists ? { organisationSlug: organisation.slug, eventId: event.id, lists, perDayAvailable: event.dailyCheckIn } : null}
+      shifts={hasShifts ? { active: shiftMode } : null}
     />
   ) : null;
+
+  if (shiftMode) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        {switcher}
+        <ShiftCheckInDesk organisationSlug={organisation.slug} eventId={event.id} timeZone={event.timezone} />
+      </div>
+    );
+  }
 
   if (selectedList) {
     const roster = await loadCheckInListRosterPage(event.id, selectedList);
@@ -134,10 +151,12 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         recent={recentPage.rows}
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
-        walkIns={allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
+        walkIns={event.eventGroupId && allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
+        standaloneWalkIns={takesStandaloneWalkIns(event) && event.status === "PUBLISHED" ? { canOverride: capabilities.canManageRegistrations, questions: await loadDoorQuestions(event.id) } : null}
         capacity={event.capacity}
         sharedBadgeDesign={sharedBadgeDesign}
         canSaveBadgeDesign
+        badgePrintHref={`${deskPath}/badges`}
       />
       {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash) && !stationExpired} expired={stationExpired} /> : null}
     </div>

@@ -22,6 +22,23 @@ enum EventPermission {
   /// Hackathon judging workspace only (docs/HACKATHON.md). A collaborator with
   /// just this grant sees no guests, answers, emails, check-in, or editing.
   JUDGE
+  /// Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift board, crew
+  /// assignments, shift check-in, hours and shift emails. One-off events only.
+  MANAGE_VOLUNTEERS
+  /// The sponsor portal (docs/SPONSOR_PORTAL.md): sponsor contacts and their
+  /// portal links, profile change approval, deliverables and share kit emails.
+  /// One-off events only. Web only: the mobile API never lists it.
+  MANAGE_SPONSORS
+}
+
+/// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
+enum CrewShiftAssignmentStatus {
+  /// Put on the shift by an organiser.
+  ASSIGNED
+  /// Signed themselves up from their crew ticket.
+  SIGNED_UP
+  /// Removed by an organiser or withdrawn by the crew member; kept for history.
+  CANCELLED
 }
 
 enum EventStatus {
@@ -57,6 +74,20 @@ enum SponsorTier {
   SILVER
   PARTNER
   COMMUNITY_PARTNER
+}
+
+/// A sponsor's proposed profile change (docs/SPONSOR_PORTAL.md).
+enum SponsorRevisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Where one sponsor is on one deliverable (docs/SPONSOR_PORTAL.md).
+enum SponsorDeliverableStatus {
+  SUBMITTED
+  ACCEPTED
+  CHANGES_REQUESTED
 }
 
 enum EventPrivacyType {
@@ -248,6 +279,10 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
+  badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
+  calendarFeed                 PersonalCalendarFeed?
 }
 
 model Account {
@@ -334,16 +369,24 @@ model VerificationToken {
 }
 
 model Organisation {
-  id                  String   @id @default(cuid())
-  name                String
-  slug                String   @unique
-  description         String   @default("")
-  logoUrl             String?
-  createdAt           DateTime @default(now())
+  id                          String   @id @default(cuid())
+  name                        String
+  slug                        String   @unique
+  description                 String   @default("")
+  logoUrl                     String?
+  /// Retention policy (docs/RETENTION.md), owner only. Months after an
+  /// event ends before guests' personal details are removed; null is off
+  /// (the default). CHECKs keep each in its list of offered periods.
+  retentionGuestMonths        Int?
+  /// Registration answers may go sooner than the rest; null follows the above.
+  retentionAnswerMonths       Int?
+  /// Free-text and contact answers to feedback; null keeps them.
+  retentionFeedbackTextMonths Int?
+  createdAt                   DateTime @default(now())
   /// Show Apple and Google Wallet buttons on this organisation's tickets,
   /// passes and confirmation emails (docs/WALLET_PASSES.md). Off until an
   /// owner or admin turns it on; the instance must also hold wallet credentials.
-  walletPassesEnabled Boolean  @default(false)
+  walletPassesEnabled         Boolean  @default(false)
 
   memberships       Membership[]
   invites           OrganisationInvite[]
@@ -358,6 +401,47 @@ model Organisation {
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
   emailPreferences  EmailPreference[]
+  retentionStates   RetentionState[]
+  customRoles       OrganisationRole[]
+  grantPresets      CollaboratorPreset[]
+}
+
+/// A custom organisation role (docs/PERMISSIONS.md#custom-roles): a named set
+/// of grantable catalogue permissions (lib/permissionCatalogue.ts) that a
+/// MEMBER may hold on top of `org.view`. Owners and admins keep their fixed
+/// sets. Unknown or non-grantable ids grant nothing. Archived roles grant
+/// nothing and can't be assigned.
+model OrganisationRole {
+  id             String    @id @default(cuid())
+  organisationId String
+  name           String
+  description    String    @default("")
+  permissions    String[]  @default([])
+  archivedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organisation Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+  invites      OrganisationInvite[]
+
+  @@index([organisationId, archivedAt])
+}
+
+/// A saved set of event co-organiser grants to start from when inviting a
+/// co-organiser. Choosing a preset only fills in the invite; nothing links
+/// the grant back to it.
+model CollaboratorPreset {
+  id             String            @id @default(cuid())
+  organisationId String
+  name           String
+  permissions    EventPermission[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, name])
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -416,15 +500,18 @@ model OrganisationInvite {
   /// SHA-256 hex digest of the link token (lib/organisationInviteToken.ts).
   tokenHash       String?        @unique
   role            MembershipRole @default(MEMBER)
+  /// Custom role the new member joins with (owner-created invites only); ignored once archived.
+  customRoleId    String?
   createdByUserId String
   createdAt       DateTime       @default(now())
   expiresAt       DateTime?
   usedAt          DateTime?
   usedByUserId    String?
 
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  createdBy    User         @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
-  usedBy       User?        @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+  createdBy    User              @relation("OrgInviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  usedBy       User?             @relation("OrgInviteUsedBy", fields: [usedByUserId], references: [id], onDelete: SetNull)
 
   @@index([organisationId])
   @@index([organisationId, createdAt])
@@ -436,13 +523,17 @@ model Membership {
   userId         String
   organisationId String
   role           MembershipRole
+  /// Custom role (MEMBER only, a CHECK enforces it); must belong to the same organisation.
+  customRoleId   String?
   createdAt      DateTime       @default(now())
 
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole   OrganisationRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
 
   @@unique([userId, organisationId])
   @@index([organisationId])
+  @@index([customRoleId])
 }
 
 model Event {
@@ -541,10 +632,12 @@ model Event {
   /// When a new check-in day starts, in minutes after local midnight in the
   /// event's time zone (240 = 04:00). A CHECK constraint keeps it in 0..720.
   checkInDayStartMinute               Int                @default(240)
-  /// Grouped events only (docs/EVENT_GROUPS.md, "Walk-in entry"): whether a
-  /// pass holder can be added at the door by a scan. REGISTRATION_ONLY (the
-  /// default, and the only mode used outside a group) never adds anyone by
-  /// scan; WALK_IN takes no online registration; BOTH takes both.
+  /// How people get in (docs/EVENT_GROUPS.md, "Walk-in entry", and
+  /// docs/FEATURES.md, "On-the-spot registration"). REGISTRATION_ONLY (the
+  /// default) adds nobody at the door; WALK_IN takes no online registration;
+  /// BOTH takes both. Grouped events add pass holders by a scan; individual
+  /// events outside a group add walk-ins at the desk and through the door
+  /// registration link. Team events stay REGISTRATION_ONLY.
   entryMode                           EventEntryMode     @default(REGISTRATION_ONLY)
   /// BOTH only: places held back from online registration for the door.
   /// A CHECK keeps it in 1..1000000 and null outside BOTH.
@@ -558,6 +651,18 @@ model Event {
   allowChildren                       Boolean            @default(false)
   /// Most children one parent may register in one go. CHECK keeps it in 1..10.
   maxChildrenPerRegistration          Int                @default(3)
+  /// A shorter retention period for this event only (docs/RETENTION.md), in
+  /// months after it ends; never longer than the organisation's. Null
+  /// follows the organisation. CHECK keeps it in the offered periods.
+  retentionMonths                     Int?
+  /// Crew may sign themselves up for open volunteer shifts from their crew
+  /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
+  crewShiftSignupEnabled              Boolean            @default(false)
+  /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
+  /// SEQUENCE, so subscribed calendars replace their copy. Written only by
+  /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
+  /// end, location, online flag or status changes; application code never sets it.
+  calendarSequence                    Int                @default(0)
   createdAt                           DateTime           @default(now())
 
   organisation        Organisation              @relation(fields: [organisationId], references: [id], onDelete: Cascade)
@@ -573,6 +678,7 @@ model Event {
   sessions            EventSession[]
   speakers            EventSpeaker[]
   sponsors            EventSponsor[]
+  sponsorDeliverables EventSponsorDeliverable[]
   venue               EventVenue?
   faqs                EventFaq[]
   resources           EventResource[]
@@ -593,10 +699,15 @@ model Event {
   emailPreferences    EmailPreference[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
+  crewShifts          CrewShift[]
   /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  retentionState      RetentionState?
+  badgePrints         BadgePrint[]
+  /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
+  doorRegistration    EventDoorRegistration?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -659,6 +770,7 @@ model EventGroup {
   passes         Pass[]
   pageStats      EventGroupPageDailyStat[]
   trafficSources EventGroupTrafficSource[]
+  retentionState RetentionState?
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -950,22 +1062,22 @@ model EventScheduleItem {
 }
 
 model EventPage {
-  id          String   @id @default(cuid())
-  eventId     String   @unique
+  id                 String   @id @default(cuid())
+  eventId            String   @unique
   /// Website visibility follows the owning event's published status.
-  isPublished Boolean  @default(false)
-  tagline     String   @default("")
-  logoUrl     String?
-  accentColor String?
-  aboutHtml   String   @default("")
+  isPublished        Boolean  @default(false)
+  tagline            String   @default("")
+  logoUrl            String?
+  accentColor        String?
+  aboutHtml          String   @default("")
   /// Speaker, sponsor and attendee share kits (docs/FEATURES.md, "Share
   /// kits"). Off by default; an organiser turns them on for the event.
-  shareKitsEnabled   Boolean @default(false)
+  shareKitsEnabled   Boolean  @default(false)
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
-  shareKitBackground String  @default("ink")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  shareKitBackground String   @default("ink")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   event    Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sections EventPageSection[]
@@ -1133,11 +1245,68 @@ model EventCrewMember {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  rsvp  RSVP  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  event            Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rsvp             RSVP                  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  shiftAssignments CrewShiftAssignment[]
 
   @@unique([eventId, email])
+  /// Target of CrewShiftAssignment's (crewMemberId, eventId) foreign key.
+  @@unique([id, eventId])
   @@index([eventId, sortOrder])
+}
+
+/// A volunteer shift on a one-off event (docs/VOLUNTEER_SHIFTS.md):
+/// organiser-written title, role, place and description, with times and the
+/// number of crew it needs. CHECKs keep `endsAt` after `startsAt` (at most
+/// 24 hours later) and `peopleNeeded` in 1..500.
+model CrewShift {
+  id           String   @id @default(cuid())
+  eventId      String
+  title        String
+  /// Groups the board, such as "Registration desk".
+  role         String   @default("")
+  place        String   @default("")
+  description  String   @default("")
+  startsAt     DateTime
+  endsAt       DateTime
+  peopleNeeded Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  event       Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assignments CrewShiftAssignment[]
+
+  /// Target of CrewShiftAssignment's (shiftId, eventId) foreign key.
+  @@unique([id, eventId])
+  @@index([eventId, startsAt])
+}
+
+/// A crew member on a shift. Both foreign keys carry `eventId`, so the shift
+/// and the crew member always belong to the same event. CHECKs: a check-out
+/// needs a check-in and is not before it; `hoursOverrideMinutes` is 0..1440.
+model CrewShiftAssignment {
+  id                   String                    @id @default(cuid())
+  eventId              String
+  shiftId              String
+  crewMemberId         String
+  status               CrewShiftAssignmentStatus @default(ASSIGNED)
+  checkedInAt          DateTime?
+  checkedOutAt         DateTime?
+  /// Hours recorded by an organiser instead of the check-in times, in minutes.
+  hoursOverrideMinutes Int?
+  /// Set when an organiser took this person off the shift (status CANCELLED);
+  /// null for a self-withdrawal. Crew can't sign back up for a shift an
+  /// organiser took them off; assigning them again clears it.
+  removedByOrganiserAt DateTime?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+
+  shift      CrewShift       @relation(fields: [shiftId, eventId], references: [id, eventId], onDelete: Cascade)
+  crewMember EventCrewMember @relation(fields: [crewMemberId, eventId], references: [id, eventId], onDelete: Cascade)
+
+  @@unique([shiftId, crewMemberId])
+  @@index([crewMemberId])
+  @@index([eventId])
 }
 
 /// The shareable crew sign-up link for one event. Like a team join link the
@@ -1180,9 +1349,113 @@ model EventSponsor {
   visibility  ContentVisibility @default(DRAFT)
   sortOrder   Int               @default(0)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contacts    EventSponsorContact[]
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
 
   @@index([eventId, tier, sortOrder])
+}
+
+/// A person at a sponsor who may use the sponsor portal (docs/SPONSOR_PORTAL.md).
+/// Organisers add contacts by hand; a contact is not an account. The portal
+/// link token is 256 random bits, emailed once, and stored only as its
+/// SHA-256 digest: null until the first invitation and after access is
+/// turned off, replaced by every new invitation.
+model EventSponsorContact {
+  id              String    @id @default(cuid())
+  sponsorId       String
+  name            String
+  /// Lower case.
+  email           String
+  portalTokenHash String?   @unique
+  invitedAt       DateTime?
+  lastOpenedAt    DateTime?
+  createdAt       DateTime  @default(now())
+
+  sponsor     EventSponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@unique([sponsorId, email])
+}
+
+/// A profile change a sponsor sent through the portal. Nothing on the public
+/// page changes until an organiser approves it; at most one is PENDING per
+/// sponsor (partial unique index `EventSponsorRevision_one_pending`), and a
+/// newer submission replaces it.
+model EventSponsorRevision {
+  id                   String                @id @default(cuid())
+  sponsorId            String
+  status               SponsorRevisionStatus @default(PENDING)
+  logoUrl              String?
+  description          String                @default("")
+  websiteUrl           String?
+  submittedByContactId String?
+  submittedAt          DateTime              @default(now())
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                @default("")
+
+  sponsor     EventSponsor         @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact? @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                @relation("SponsorRevisionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([sponsorId, submittedAt])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
+}
+
+/// One item on an event's sponsor checklist, such as "Banner logo, vector".
+/// `tiers` empty means every sponsor; otherwise only sponsors in those tiers.
+model EventSponsorDeliverable {
+  id           String        @id @default(cuid())
+  eventId      String
+  title        String
+  description  String        @default("")
+  /// A calendar date in the event's time zone ("by 10 January").
+  dueOn        DateTime?     @db.Date
+  requiresFile Boolean       @default(false)
+  tiers        SponsorTier[] @default([])
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@index([eventId, sortOrder])
+}
+
+/// One sponsor's progress on one deliverable: what they sent (a note and an
+/// optional file in private storage) and the organiser's review. The file is
+/// never public: organisers download it through an authorised route.
+model EventSponsorDeliverableSubmission {
+  id                   String                   @id @default(cuid())
+  deliverableId        String
+  sponsorId            String
+  status               SponsorDeliverableStatus
+  note                 String                   @default("")
+  /// Private storage key (`organisations/<id>/sponsor-files/<uuid>`), never a URL.
+  fileKey              String?
+  fileName             String?
+  fileType             String?
+  fileSize             Int?
+  submittedByContactId String?
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                   @default("")
+  updatedAt            DateTime                 @updatedAt
+
+  deliverable EventSponsorDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  sponsor     EventSponsor            @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact?    @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                   @relation("SponsorSubmissionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([deliverableId, sponsorId])
+  @@index([sponsorId])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
 }
 
 model EventFaq {
@@ -1235,8 +1508,9 @@ model EventInstance {
   endDateTime   DateTime
   createdAt     DateTime @default(now())
 
-  series EventSeries @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
-  rsvps  RSVP[]
+  series         EventSeries     @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
+  rsvps          RSVP[]
+  retentionState RetentionState?
 
   @@index([eventSeriesId, startDateTime])
 }
@@ -1264,10 +1538,17 @@ model RSVP {
   /// Pass registrations use attendeeKey `pass:<passId>`, so people in one
   /// booking can share the contact's email. One RSVP per pass per event.
   passId                 String?
-  /// Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry").
-  /// Always a pass registration (RSVP_walk_in_needs_pass). Undoing its only
-  /// check-in deletes it, which frees the place.
+  /// Added at the door: by a pass scan (docs/EVENT_GROUPS.md, "Walk-in
+  /// entry"), at the desk, or through the door registration link of an event
+  /// outside a group (docs/FEATURES.md, "On-the-spot registration"). Never
+  /// crew or a child (RSVP_walk_in_shape). Undoing the only check-in of one
+  /// added at the desk deletes it, which frees the place.
   isWalkIn               Boolean    @default(false)
+  /// A walk-in who registered on their own phone through the door
+  /// registration link and shows the ticket at the desk. Always a walk-in
+  /// outside a group (RSVP_door_registration_shape); undoing its check-in
+  /// keeps the registration.
+  registeredAtDoor       Boolean    @default(false)
   /// A guest's own sign-up on a public form (no account, not added by an
   /// organiser, not a pass or crew registration). Counted per event and hour
   /// to spread confirmation emails of a flooded event (lib/outbox.ts).
@@ -1304,6 +1585,7 @@ model RSVP {
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
+  badgePrintItems    BadgePrintItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
@@ -1964,6 +2246,9 @@ model OperationalHeartbeat {
   lastSent        Int       @default(0)
   lastFailed      Int       @default(0)
   lastError       String?
+  /// Retention job only (lib/retention/job.ts): the last organisation a
+  /// pass finished before handing over, so the next pass resumes after it.
+  resumeAfter     String?
   updatedAt       DateTime  @updatedAt
 }
 
@@ -2044,6 +2329,13 @@ model InstanceSetting {
   googleWalletAccountEmail    String?
   /// JSON { clientEmail, privateKey }, encrypted.
   googleWalletKeyEncrypted    String?
+  /// Retention (docs/RETENTION.md): the longest any organisation may keep
+  /// guests' personal details after an event ends, in months. Null sets no
+  /// limit (the default). CHECK keeps it in the offered periods.
+  retentionMaxGuestMonths     Int?
+  /// Audit log entries older than this many months are deleted daily. Null
+  /// keeps them (the default). CHECK: at least 12, in the offered periods.
+  auditLogRetentionMonths     Int?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2332,6 +2624,47 @@ model EventBadgeDesign {
   updatedBy User? @relation("EventBadgeDesignUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 }
 
+/// One bulk badge print run (docs/FEATURES.md, "Bulk badge printing"): who
+/// printed which registrations' badges, and when, for reprints and the "Not
+/// printed yet" filter. The run never stores a ticket token: the browser
+/// fetches each batch's badges (with their QR values) from the server while
+/// the run is open to the person who started it (lib/core/badgePrints.ts).
+model BadgePrint {
+  id              String   @id @default(cuid())
+  eventId         String
+  /// The person who printed; cleared when their account is deleted (audit has the history).
+  printedByUserId String?
+  /// Badges in the run (1 to 5,000; `BadgePrint_badge_count_range`).
+  badgeCount      Int
+  /// `single` (one badge per page), `a4` or `letter` (several per sheet with
+  /// crop marks); `BadgePrint_known_layout`.
+  layout          String
+  /// `firstName`, `lastName`, `team` or `registration`; `BadgePrint_known_sort`.
+  sort            String
+  createdAt       DateTime @default(now())
+
+  event     Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  printedBy User?            @relation("BadgePrintPrintedBy", fields: [printedByUserId], references: [id], onDelete: SetNull)
+  items     BadgePrintItem[]
+
+  @@index([eventId, createdAt])
+}
+
+/// One registration's badge in a print run, at its place in the run's order.
+model BadgePrintItem {
+  badgePrintId String
+  rsvpId       String
+  /// 0-based place in the run; the browser prints the run in batches by place.
+  position     Int
+
+  badgePrint BadgePrint @relation(fields: [badgePrintId], references: [id], onDelete: Cascade)
+  rsvp       RSVP       @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+
+  @@id([badgePrintId, position])
+  @@unique([badgePrintId, rsvpId])
+  @@index([rsvpId])
+}
+
 /// Visits to one event group's public page (/{orgSlug}/g/{groupSlug}) on one
 /// UTC day, counted exactly like EventPageDailyStat (docs/EVENT_GROUPS.md,
 /// "Page visits"). CHECK constraints keep every count at zero or more.
@@ -2368,4 +2701,77 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// Retention policies (docs/RETENTION.md): the progress of one event, event
+/// group or series date through its organisation's retention policy. Created
+/// when the owners are told its guests' personal details will be removed;
+/// nothing is removed until 14 days after `noticeAt`. Ids and times only.
+/// A CHECK keeps exactly one of the three targets set.
+model RetentionState {
+  id                    String    @id @default(cuid())
+  organisationId        String
+  eventId               String?   @unique
+  eventGroupId          String?   @unique
+  eventInstanceId       String?   @unique
+  /// When the owners' notice was queued; null when none stands (a policy
+  /// change withdraws it, so the owners are told again).
+  noticeAt              DateTime?
+  /// Random id of the notice that `noticeAt` records; the outbox email
+  /// carries it, so only the current notice counts as delivered.
+  noticeBatch           String?
+  /// When the notice reached the first owner (the outbox accepted it). The
+  /// 14 days run from here, not from `noticeAt`.
+  noticeDeliveredAt     DateTime?
+  /// When each part was removed; null until then.
+  answersRemovedAt      DateTime?
+  feedbackTextRemovedAt DateTime?
+  guestsRemovedAt       DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  event         Event?         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventGroup    EventGroup?    @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
+  eventInstance EventInstance? @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+  @@index([noticeBatch])
+}
+
+/// A signed-in person's personal calendar feed link (docs/FEATURES.md,
+/// "Calendar feeds"): /cal/{token}.ics lists their own confirmed
+/// registrations and links to event pages, never to tickets. At most one per
+/// account. The token is random (256 bits), shown once and stored only as its
+/// SHA-256 digest; making a new link replaces the digest, so the old link
+/// stops working, and turning the feed off deletes the row.
+model PersonalCalendarFeed {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  /// Hex SHA-256 of the link's token (lib/calendarFeedToken.ts). Never log it.
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  /// When a calendar app last fetched the feed; written at most once an hour.
+  lastUsedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// The door registration link of an individual event outside a group
+/// (docs/FEATURES.md, "On-the-spot registration"): guests at the venue scan a
+/// QR (`/{org}/{event}/door?k=...`) and register on their phone, from
+/// `opensMinutesBefore` before the start until the end, places permitting.
+/// The row exists only while a link is on; turning it off deletes it.
+model EventDoorRegistration {
+  eventId            String   @id
+  /// Hex SHA-256 of the link key (lib/doorRegistrationKey.ts). The raw key
+  /// is shown once; never log, audit or return it. A CHECK keeps the shape.
+  keyHash            String   @unique
+  /// Minutes before the start that the link starts working. CHECK 0..1440.
+  opensMinutesBefore Int      @default(60)
+  keyCreatedAt       DateTime @default(now())
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }

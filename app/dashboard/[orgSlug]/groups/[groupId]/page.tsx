@@ -3,7 +3,7 @@ import { groupPagePath } from "@/lib/passTokens";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { getEventGroupForOrganiser, listGroupCandidates } from "@/lib/core/eventGroups";
 import { formatDayTime } from "@/lib/format/datetime";
 import { zonedDatetimeLocalValue } from "@/lib/timeZone";
@@ -14,6 +14,8 @@ import { DeleteEventGroupButton } from "@/components/event-groups/DeleteEventGro
 import { PublishEventGroupButton } from "@/components/event-groups/PublishEventGroupButton";
 import { RemoveGroupPersonalDataButton } from "@/components/event-groups/RemoveGroupPersonalDataButton";
 import { getGroupPersonalDataStatus } from "@/lib/core/groupPersonalData";
+import { getGroupRetention } from "@/lib/retention/settings";
+import { formatDate } from "@/lib/format/datetime";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 import { GroupLinkShare } from "@/components/event-groups/GroupLinkShare";
 import { GroupAnalyticsSection } from "@/components/event-groups/GroupAnalyticsSection";
@@ -32,16 +34,23 @@ const STATUS_LABELS: Record<string, string> = { DRAFT: "Draft", PUBLISHED: "Publ
 /** One event group (docs/EVENT_GROUPS.md). Owners and admins only; another organisation's group is a 404. */
 export default async function EventGroupPage({ params }: Props) {
   const { orgSlug, groupId } = await params;
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "events.manage");
   const group = await getEventGroupForOrganiser(organisation.id, groupId);
   if (!group) notFound();
-  const [candidates, personalData, visits, countingOn] = await Promise.all([
+  const [candidates, personalData, visits, countingOn, retention] = await Promise.all([
     listGroupCandidates(organisation.id),
     getGroupPersonalDataStatus(organisation.id, group.id),
     // Page visits (docs/EVENT_GROUPS.md): owners and admins only, as this whole page is.
     loadGroupPageVisits(group.id, new Date()),
     isPageAnalyticsEnabled(),
+    // The organisation's retention policy (docs/RETENTION.md), counted from the group's end.
+    getGroupRetention(organisation.id, group.id),
   ]);
+  const retentionLine = retention?.next
+    ? ` Under your retention policy, bookings' personal details will be removed on ${formatDate(retention.next.removeOn, group.timezone)}.`
+    : retention?.progress.guestsRemovedAt
+      ? ` Bookings' personal details were removed under your retention policy on ${formatDate(retention.progress.guestsRemovedAt, group.timezone)}.`
+      : "";
   if (!personalData) notFound();
   const storedDetails = personalData.guardianDetails + personalData.consents + personalData.answers;
   const registered = group.events.reduce((sum, event) => sum + event.registrations, 0);
@@ -145,7 +154,7 @@ export default async function EventGroupPage({ params }: Props) {
 
       <DangerZone
         title="Remove personal details"
-        description={
+        description={(
           !personalData.ended
             ? `After the group ends (${formatDayTime(personalData.endsAt, group.timezone)}), you can delete guardian details, minor flags, consent records and answers to the group's questions. Attendance and check-ins are kept.`
             : storedDetails > 0
@@ -153,7 +162,7 @@ export default async function EventGroupPage({ params }: Props) {
               : personalData.removedAt
                 ? `Removed ${formatDayTime(personalData.removedAt, group.timezone)}. Attendance and check-ins are kept.`
                 : "This group holds no guardian details or answers to remove."
-        }
+        ) + retentionLine}
         action={<RemoveGroupPersonalDataButton organisationSlug={organisation.slug} groupId={group.id} disabled={!personalData.ended || storedDetails === 0} />}
       />
 

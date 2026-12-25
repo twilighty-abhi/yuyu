@@ -8,6 +8,7 @@ import {
 } from "@/lib/eventVisibility";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
+import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
 import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -20,8 +21,10 @@ import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
 import { groupPagePath } from "@/lib/passPaths";
-import { JsonLd } from "@/components/seo/JsonLd";
+import { addToCalendarLinks, publicEventLocation } from "@/lib/calendarLinks";
+import { eventCalendarPath, programmeFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { EVENT_META_DESCRIPTION_MAX, eventJsonLd, eventPageDescriptionSource, eventPageEmitsStructuredData, eventPageTakesRegistration } from "@/lib/structuredData";
 import { richTextSummarySource } from "@/lib/structuredDataPages";
 
@@ -169,8 +172,32 @@ export default async function EventPage({ params }: Props) {
   ]);
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
+  // Add to calendar and the programme feed (docs/FEATURES.md, "Calendar
+  // feeds"): live, upcoming events only. The programme feed is public, so an
+  // invite-only event never offers it.
+  const origin = await getRequestOrigin();
+  const live = event.status === "PUBLISHED" && release?.isPublished === true && event.endDateTime > new Date();
+  const calendarLinks = live
+    ? addToCalendarLinks(
+        {
+          title: event.title,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: publicEventLocation(event),
+          details: `${origin}/${org.slug}/${event.slug}`,
+        },
+        eventCalendarPath(org.slug, event.slug),
+      )
+    : null;
+  const programmeFeedUrl =
+    event.status === "PUBLISHED" && release?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && sessions.length > 0
+      ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
+      : null;
   const sections = normalizeSections(page?.sections);
-  const registrationFull = event.capacity != null && confirmed >= event.capacity;
+  // "Registration and walk-in" events stop online registration at their online share (docs/FEATURES.md, "On-the-spot registration").
+  const registrationFull = event.registrationMode === RegistrationMode.TEAM ? event.capacity != null && confirmed >= event.capacity : await publicRegistrationFull(event, confirmed);
+  const walkInOnly = !event.eventGroupId && event.entryMode === "WALK_IN";
   const ended = event.endDateTime <= new Date();
   const signUpsClosed = isRegistrationClosed(event);
   const registrationOpen =
@@ -178,6 +205,8 @@ export default async function EventPage({ params }: Props) {
     !ended &&
     // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
     !event.eventGroupId &&
+    // A walk-in only event takes people at the door, never online.
+    !walkInOnly &&
     !signUpsClosed;
   // Structured data (docs/FEATURES.md, "Structured data for search engines"):
   // only where search engines may index the page, and only what it shows.
@@ -287,6 +316,7 @@ export default async function EventPage({ params }: Props) {
         crewCount={crewCount}
         registrationOpen={registrationOpen}
         registrationFull={registrationFull}
+        walkInOnly={walkInOnly}
         groupEntry={
           group
             ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }
@@ -296,6 +326,8 @@ export default async function EventPage({ params }: Props) {
         team={publicTeamRegistrationConfig(event)}
         funnelEventId={countVisit ? event.id : null}
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
+        calendarLinks={calendarLinks}
+        programmeFeedUrl={programmeFeedUrl}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,

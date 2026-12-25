@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getRequestOrigin } from "@/lib/publicUrl";
-import { isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
+import { orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
 import { canViewEventDashboard } from "@/lib/eventAccess";
 import { seriesCapabilities } from "@/lib/eventDashboard/capabilities";
 import { EditSeriesForm } from "@/components/series/EditSeriesForm";
@@ -48,13 +48,13 @@ export default async function SeriesManagePage({ params }: Props) {
   });
   if (!series) notFound();
   if (!access.membership && !(await canViewEventDashboard({ userId: access.userId, organisationId: organisation.id, eventSeriesId: series.id }))) notFound();
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  const currentGrant = isAdmin ? null : await prisma.eventCollaborator.findFirst({
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : null;
+  const currentGrant = orgPermissions?.has("events.manage") ? null : await prisma.eventCollaborator.findFirst({
     where: { eventSeriesId: series.id, userId: access.userId },
     select: { permissions: true },
   });
   // One capability object drives every control below; the actions re-check it.
-  const can = seriesCapabilities(access.membership?.role ?? null, currentGrant?.permissions ?? []);
+  const can = seriesCapabilities(orgPermissions, currentGrant?.permissions ?? []);
   const canManageRegistrations = can.canManageRegistrations;
 
   const invites = can.canManageInvitations

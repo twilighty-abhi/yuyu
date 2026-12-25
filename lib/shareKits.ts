@@ -174,12 +174,12 @@ export function sharePostText({ kind, eventTitle, dateLine, link, sessionTitle, 
 }
 
 /**
- * Hook for emailing a kit to its speaker or sponsor. Speakers get a private
- * email address with the speaker portal (roadmap 4.5) and sponsors with
- * sponsor contacts (6.2). Until then no record has one, so this returns null
- * and the dashboard shows no email button. When those land, pass the stored
- * address in and add an organiser-pressed send (never automatic) that queues
- * a categorised outbox kind with the kit's tracked link and image links.
+ * Who a kit is emailed to. Sponsors are emailed through their sponsor
+ * portal contacts (roadmap 6.2, docs/SPONSOR_PORTAL.md: Event page →
+ * Sponsors → **Email share kit**, organiser-pressed, outbox kind
+ * `sponsor-share-kit`). Speakers get a private email address with the
+ * speaker portal (roadmap 4.5); until then no speaker has one, so this
+ * returns null for them and the dashboard shows no email button.
  */
 export function shareKitEmailRecipient(record: { kind: ShareKitKind; id: string; email?: string | null }): string | null {
   const email = record.email?.trim();

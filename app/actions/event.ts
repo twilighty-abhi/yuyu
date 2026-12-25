@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
-  canCreateEvent,
+  canCreateEvents,
+  canManageEvents,
   getMembership,
   isUserEmailVerified,
 } from "@/lib/permissions";
@@ -60,7 +61,8 @@ export async function uploadEventCoverImage(
   });
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  // New events (events.create) and existing ones or event groups (events.manage) take covers.
+  if (!canCreateEvents(membership) && !canManageEvents(membership)) {
     return {
       ok: false,
       error: "You do not have permission to upload cover images.",
@@ -121,7 +123,7 @@ export async function deleteEvent(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canManageEvents(membership)) {
     return { ok: false, error: "You do not have permission to delete events." };
   }
 
@@ -177,7 +179,7 @@ export async function updateEventSlug(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canManageEvents(membership)) {
     return { ok: false, error: "You do not have permission to edit events." };
   }
 
@@ -255,8 +257,9 @@ export async function cloneEvent(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
-    return { ok: false, error: "Only owners and admins can create events." };
+  // A clone is a new event that copies an existing one: events.manage and events.create.
+  if (!canManageEvents(membership) || !canCreateEvents(membership)) {
+    return { ok: false, error: "You do not have permission to clone events." };
   }
 
   const source = await prisma.event.findFirst({

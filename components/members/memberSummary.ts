@@ -1,14 +1,18 @@
 import type { MembershipRole } from "@prisma/client";
 
-/** Client-safe row for the team list. `email` is present only for OWNER/ADMIN viewers. */
+/** Client-safe row for the team list. `email` is present only for viewers holding `members.invite`. */
 export type TeamMemberRow = {
   id: string;
   userId: string;
   name: string | null;
   email?: string | null;
-  /** Owner/admin view only: co-organiser grants on this organisation's events and series. */
+  /** Only for viewers who may remove this person: co-organiser grants on this organisation's events and series. */
   coOrganiserRoles?: number;
   role: MembershipRole;
+  /** The member's active custom role (docs/PERMISSIONS.md#custom-roles). */
+  customRole?: { id: string; name: string } | null;
+  /** The viewer may remove this person (lib/memberRemoval.ts). */
+  canRemove?: boolean;
   joinedLabel: string;
   isYou: boolean;
 };

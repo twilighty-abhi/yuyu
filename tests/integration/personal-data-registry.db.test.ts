@@ -110,7 +110,13 @@ describe("anonymising registrations", () => {
     const response = await prisma.eventFeedbackResponse.create({
       data: {
         formId: feedbackField.formId, rsvpId: ada.id, certificateToken: token(), certificateTemplate: { name: "Ada Example" },
-        answers: { create: [{ fieldId: feedbackField.id, fieldKey: "comments", fieldLabel: "Comments", fieldType: RegistrationFieldType.TEXTAREA, valueText: "Great day" }] },
+        answers: {
+          create: [
+            { fieldId: feedbackField.id, fieldKey: "comments", fieldLabel: "Comments", fieldType: RegistrationFieldType.TEXTAREA, valueText: "Great day" },
+            { fieldKey: "contact_email", fieldLabel: "Email for follow-up", fieldType: RegistrationFieldType.EMAIL, valueText: adaEmail },
+            { fieldKey: "contact_phone", fieldLabel: "Phone", fieldType: RegistrationFieldType.PHONE, valueText: "+447700900123" },
+          ],
+        },
       },
     });
     responseId = response.id;
@@ -142,7 +148,8 @@ describe("anonymising registrations", () => {
 
     const response = await prisma.eventFeedbackResponse.findUniqueOrThrow({ where: { id: responseId }, include: { answers: true } });
     expect(response).toMatchObject({ rsvpId: null, certificateToken: null, certificateTemplate: null });
-    expect(response.answers).toHaveLength(1);
+    // Email and phone answers would still name the person; free text stays with the anonymous response.
+    expect(response.answers.map((answer) => [answer.fieldType, answer.valueText])).toEqual([[RegistrationFieldType.TEXTAREA, "Great day"]]);
 
     expect(await prisma.rsvpDayCheckIn.count({ where: { rsvpId: adaRsvp } })).toBe(1);
     expect(await prisma.checkInEvent.count({ where: { rsvpId: adaRsvp } })).toBe(1);

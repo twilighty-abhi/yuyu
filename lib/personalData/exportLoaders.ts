@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import type { ExportContext, PersonalDataClient } from "@/lib/personalData/types";
 

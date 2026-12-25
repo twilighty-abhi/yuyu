@@ -1,3 +1,5 @@
+import "server-only";
+
 import {
   deleteCollaboratorInvitesToEmail,
   deleteEventInvitesToEmail,
@@ -389,7 +391,7 @@ export const personalDataRegistry = {
     fields: ["rsvpId", "certificateToken", "certificateTemplate"],
     exportForUser: { section: "feedback", load: loadFeedback, note: "Feedback given while matched to the person's registration, and whether a certificate was issued. Never the certificate link." },
     deleteForUser: { action: "anonymise", note: "Detached when the registration is anonymised." },
-    anonymise: { target: "registration", run: detachFeedbackResponses, note: "Detached from the registration; the certificate token and its name-bearing snapshot are cleared, so the certificate stops working." },
+    anonymise: { target: "registration", run: detachFeedbackResponses, note: "Detached from the registration; its email and phone answers are deleted, and the certificate token and its name-bearing snapshot are cleared, so the certificate stops working." },
     retention: EVENT_LIFETIME,
   },
   EventFeedbackAnswer: {
@@ -397,8 +399,10 @@ export const personalDataRegistry = {
     about: "Feedback answers, including free text.",
     fields: ["valueText", "valueBool", "valueNumber", "valueDate"],
     exportForUser: { includedIn: "feedback", note: "Each answer with its question." },
-    deleteForUser: { action: "anonymise", note: "Stays with its detached, anonymous response." },
-    anonymise: { action: "keep", reason: "Stays with its response, which no longer points at anyone." },
+    deleteForUser: { action: "anonymise", note: "Email and phone answers are deleted; the rest stays with its detached, anonymous response." },
+    // Deleted or kept by the EventFeedbackResponse handler (detachFeedbackResponses): answers have no
+    // registration link of their own, so they are matched through the response before it is detached.
+    anonymise: { action: "keep", reason: "Email and phone answers are deleted with the detach (EventFeedbackResponse's handler); other answers, free text included, stay with the response, which no longer points at anyone. Removing free text is left to the organisation retention setting (roadmap 2.3)." },
     retention: EVENT_LIFETIME,
   },
   AuditEvent: {

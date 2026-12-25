@@ -1,5 +1,8 @@
-import { Prisma } from "@prisma/client";
+import "server-only";
+
+import { Prisma, RegistrationFieldType } from "@prisma/client";
 import { SQL_UTC_NOW, sqlUtcTimestamp } from "@/lib/sqlTimestamp";
+import { ANONYMISED_EMAIL_DOMAIN, ANONYMISED_NAME } from "@/lib/personalData/placeholder";
 import type { AnonymiseHandler } from "@/lib/personalData/types";
 
 /**
@@ -12,23 +15,7 @@ import type { AnonymiseHandler } from "@/lib/personalData/types";
  * writes the same values), and runs inside the caller's transaction.
  */
 
-/** The name an anonymised person is shown as. */
-export const ANONYMISED_NAME = "Deleted person";
-
-/**
- * The reserved top-level domain `.invalid` (RFC 2606) never resolves, so a
- * placeholder address can never receive mail. The row id keeps placeholders
- * unique where an email column is unique per event or group.
- */
-export const ANONYMISED_EMAIL_DOMAIN = "anonymised.invalid";
-
-export function anonymisedEmail(rowId: string) {
-  return `removed+${rowId}@${ANONYMISED_EMAIL_DOMAIN}`;
-}
-
-export function isAnonymisedEmail(email: string | null | undefined) {
-  return Boolean(email && email.toLowerCase().endsWith(`@${ANONYMISED_EMAIL_DOMAIN}`));
-}
+export { ANONYMISED_EMAIL_DOMAIN, ANONYMISED_NAME, anonymisedEmail, isAnonymisedEmail } from "@/lib/personalData/placeholder";
 
 const ids = (list: readonly string[]) => [...new Set(list)];
 
@@ -79,15 +66,32 @@ export const deleteSubmissionLinks: AnonymiseHandler = async (client, rsvpIds) =
   (await client.submissionLink.deleteMany({ where: { rsvpId: { in: ids(rsvpIds) } } })).count;
 
 /**
- * Feedback is detached from the registration, so it stays in the event's
- * feedback counts but no longer points at anyone. The certificate stops
- * working: its token and the name-bearing template snapshot are cleared.
+ * Feedback answers whose question type asks for contact details. An email
+ * address or phone number would still name the person after the response is
+ * detached, so these answers are deleted. Other answers, free text included,
+ * stay with the anonymous response; whether free text is removed later is
+ * the organisation retention setting's job (roadmap 2.3).
  */
-export const detachFeedbackResponses: AnonymiseHandler = async (client, rsvpIds) =>
-  (await client.eventFeedbackResponse.updateMany({
-    where: { rsvpId: { in: ids(rsvpIds) } },
+export const FEEDBACK_CONTACT_FIELD_TYPES = [RegistrationFieldType.EMAIL, RegistrationFieldType.PHONE] as const;
+
+/**
+ * Feedback is detached from the registration, so it stays in the event's
+ * feedback counts but no longer points at anyone. Its email and phone answers
+ * are deleted first (they are matched through the registration link that the
+ * detach clears). The certificate stops working: its token and the
+ * name-bearing template snapshot are cleared.
+ */
+export const detachFeedbackResponses: AnonymiseHandler = async (client, rsvpIds) => {
+  const list = ids(rsvpIds);
+  if (list.length === 0) return 0;
+  await client.eventFeedbackAnswer.deleteMany({
+    where: { response: { rsvpId: { in: list } }, fieldType: { in: [...FEEDBACK_CONTACT_FIELD_TYPES] } },
+  });
+  return (await client.eventFeedbackResponse.updateMany({
+    where: { rsvpId: { in: list } },
     data: { rsvpId: null, certificateToken: null, certificateTemplate: Prisma.DbNull },
   })).count;
+};
 
 /**
  * A crew member keeps their place in the crew count and their public role;

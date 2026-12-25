@@ -1,3 +1,5 @@
+import "server-only";
+
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import { loadProfile } from "@/lib/personalData/exportLoaders";
 import { personalDataRegistry } from "@/lib/personalData/registry";

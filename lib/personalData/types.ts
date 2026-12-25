@@ -30,9 +30,21 @@ export type ExportContext = {
   user: AccountExportSource["user"];
 };
 
+/**
+ * This model owns an export section and loads it. Distributive over the
+ * section keys, so a loader must return its own section's shape: pairing
+ * `memberships` with the feedback loader does not compile.
+ */
+export type ExportSectionRule = {
+  [Section in ExportSectionKey]: {
+    section: Section;
+    load: (client: PersonalDataClient, context: ExportContext) => Promise<AccountExportSource[Section]>;
+    note: string;
+  };
+}[ExportSectionKey];
+
 export type ExportRule =
-  /** This model owns an export section and loads it. */
-  | { section: ExportSectionKey; load: (client: PersonalDataClient, context: ExportContext) => Promise<unknown>; note: string }
+  | ExportSectionRule
   /** The model's rows are part of another model's section (loaded there). */
   | { includedIn: ExportSectionKey; note: string }
   /** Deliberately not exported, with the reason. */

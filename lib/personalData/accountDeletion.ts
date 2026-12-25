@@ -1,3 +1,5 @@
+import "server-only";
+
 import { OutboxStatus, type Prisma } from "@prisma/client";
 import type { DeleteForUserHandler } from "@/lib/personalData/types";
 

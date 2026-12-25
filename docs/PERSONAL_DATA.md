@@ -82,7 +82,10 @@ crew flag), so event counts, analytics and history stay correct.
 - Emails become `removed+<row id>@anonymised.invalid`. `.invalid` is reserved
   (RFC 2606) and never resolves, so the address can never receive mail, and
   the row id keeps it unique where an email column is unique per event or
-  group. `isAnonymisedEmail()` recognises one.
+  group. `isAnonymisedEmail()` (lib/personalData/placeholder.ts) recognises
+  one, and Yuyu never mails it: broadcast recipient lists and counts skip it,
+  and outbox delivery drops any queued message addressed to it before it uses
+  the per-minute send allowance (counted as skipped on a broadcast).
 - A registration's dedupe key built from an account or email (`user:…`,
   `guest:…`) becomes `removed:<id>`, so the person can register again. Pass
   (`pass:<passId>`) and child (`child:<parentRsvpId>:<n>`) keys hold only ids
@@ -91,8 +94,11 @@ crew flag), so event counts, analytics and history stay correct.
   since the child's registration holds the parent's name and email. The
   consent time and wording version stay (required on child registrations).
 - Feedback is detached from the registration and its certificate stops
-  working (the token and the name-bearing template snapshot are cleared); the
-  answers stay, anonymous.
+  working (the token and the name-bearing template snapshot are cleared).
+  Answers to email and phone questions are deleted, since they would still
+  name the person; other answers, free text included, stay with the anonymous
+  response. Removing free text is left to the organisation retention setting
+  (roadmap 2.3).
 - A booking is marked `dataRemovedAt` (the first time is kept).
 
 ## Classification
@@ -132,8 +138,8 @@ crew flag), so event counts, analytics and history stay correct.
 | `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
 | `RsvpDeletionUndo` | excluded | cascade | – | expires |
 | `RsvpAnswer` | in `registrations` | anonymise | deleted | event lifetime |
-| `EventFeedbackResponse` | `feedback` | anonymise | detached, certificate stops | event lifetime |
-| `EventFeedbackAnswer` | in `feedback` | anonymise | kept (anonymous) | event lifetime |
+| `EventFeedbackResponse` | `feedback` | anonymise | detached, email and phone answers deleted, certificate stops | event lifetime |
+| `EventFeedbackAnswer` | in `feedback` | anonymise | email and phone answers deleted, others kept (anonymous) | event lifetime |
 | `AuditEvent` | excluded (security) | set null ("Removed account") | – | kept (2.3 adds a limit) |
 | `CheckInEvent` | excluded (door log) | set null (actor) | kept | event lifetime |
 | `RsvpDayCheckIn` | in `registrations` | set null (actor) | kept | event lifetime |

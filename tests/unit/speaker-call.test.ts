@@ -128,15 +128,15 @@ describe("manage links", () => {
 });
 
 describe("REVIEW_PROPOSALS grant", () => {
-  it("is covered by events.manage and reserved", () => {
+  it("is covered by events.manage and assignable since proposal review shipped", () => {
     expect(ORG_PERMISSIONS_COVERING_GRANT.REVIEW_PROPOSALS).toEqual(["events.manage"]);
-    expect(RESERVED_EVENT_GRANTS).toEqual([EventPermission.REVIEW_PROPOSALS]);
+    expect(RESERVED_EVENT_GRANTS).toEqual([]);
     expect(avoidsReservedEventGrants([EventPermission.CHECK_IN])).toBe(true);
-    expect(avoidsReservedEventGrants([EventPermission.CHECK_IN, EventPermission.REVIEW_PROPOSALS])).toBe(false);
+    expect(avoidsReservedEventGrants([EventPermission.CHECK_IN, EventPermission.REVIEW_PROPOSALS])).toBe(true);
   });
 
-  it("can't go into a co-organiser preset yet", () => {
+  it("can go into a co-organiser preset", () => {
     expect(createPresetSchema.safeParse({ organisationSlug: "org", name: "Door", permissions: [EventPermission.CHECK_IN] }).success).toBe(true);
-    expect(createPresetSchema.safeParse({ organisationSlug: "org", name: "Review", permissions: [EventPermission.REVIEW_PROPOSALS] }).success).toBe(false);
+    expect(createPresetSchema.safeParse({ organisationSlug: "org", name: "Review", permissions: [EventPermission.REVIEW_PROPOSALS] }).success).toBe(true);
   });
 });

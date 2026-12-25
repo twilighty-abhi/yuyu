@@ -84,7 +84,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const programme = permissions.isAdmin ? (
     <div className="flex flex-col gap-4">
       {programmeCard}
-      <SpeakerCallCard href={`/dashboard/${organisation.slug}/event/${event.id}/speaker-call`} phase={speakerCall ? callPhase(speakerCall, now) : null} submitted={speakerCall?._count.proposals ?? 0} />
+      <SpeakerCallCard href={`/dashboard/${organisation.slug}/event/${event.id}/speaker-call`} reviewHref={`/dashboard/${organisation.slug}/event/${event.id}/proposals`} phase={speakerCall ? callPhase(speakerCall, now) : null} submitted={speakerCall?._count.proposals ?? 0} />
     </div>
   ) : (
     programmeCard

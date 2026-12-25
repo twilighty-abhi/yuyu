@@ -223,6 +223,24 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "speakerCall").recent! - feature(before, "speakerCall").recent!).toBe(1);
   });
 
+  it("counts proposal review once a review is written, not for proposals alone", async () => {
+    const before = await loadFeatureAdoption();
+    const reviewer = await prisma.user.create({ data: { email: `adoption-reviewer-${suffix}@example.test` } });
+    userIds.push(reviewer.id);
+    const proposal = (call: { id: string }, title: string) => ({ callId: call.id, title, submitterName: "Sam Example", submitterEmail: `sam-${randomUUID()}@example.test`, submittedAt: new Date() });
+    const reviewed = await organisation();
+    const reviewedCall = await prisma.speakerCall.create({ data: { eventId: (await event(reviewed)).id, status: "CLOSED" } });
+    const reviewedProposal = await prisma.speakerProposal.create({ data: proposal(reviewedCall, "Reviewed talk") });
+    await prisma.proposalReview.create({ data: { proposalId: reviewedProposal.id, reviewerUserId: reviewer.id, score: 4 } });
+    const unreviewed = await organisation();
+    const unreviewedCall = await prisma.speakerCall.create({ data: { eventId: (await event(unreviewed)).id, status: "OPEN" } });
+    await prisma.speakerProposal.create({ data: proposal(unreviewedCall, "Waiting talk") });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "proposalReview")).toMatchObject({ label: "Proposal review", group: "Organising" });
+    expect(feature(after, "proposalReview").organisations - feature(before, "proposalReview").organisations).toBe(1);
+  });
+
   it("says whether page visit counting is on, read fresh from the instance settings", async () => {
     const saved = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } });
     try {

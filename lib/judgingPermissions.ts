@@ -9,9 +9,9 @@ import { EventPermission } from "@prisma/client";
  * grants, and a collaborator whose only grant is JUDGE is a "judge-only"
  * viewer who must see no guests, answers, emails, check-in, or editing.
  *
- * REVIEW_PROPOSALS (call for speakers review, docs/SPEAKER_CALL.md) is
- * isolated in the same way: it never counts as an organiser grant. It is
- * reserved and cannot be assigned yet (RESERVED_EVENT_GRANTS).
+ * REVIEW_PROPOSALS (proposal review, docs/SPEAKER_CALL.md) is isolated in
+ * the same way: it opens the proposal review pages and never counts as an
+ * organiser grant.
  */
 
 /** Grants that open one isolated workspace and satisfy no other check. */

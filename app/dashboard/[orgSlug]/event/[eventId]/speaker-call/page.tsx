@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ClipboardCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { EventManageHeader } from "@/components/dashboard/EventManageHeader";
 import { HelpLink } from "@/components/help/HelpLink";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
@@ -36,7 +39,24 @@ export default async function SpeakerCallPage({ params }: { params: Promise<{ or
         back={{ href: `/dashboard/${access.organisation.slug}/event/${event.id}?tab=page&sub=page`, label: "Back to event" }}
         event={{ title: event.title, status: event.status, privacyType: event.privacyType, startDateTime: event.startDateTime, endDateTime: event.endDateTime, timezone: event.timezone, checkInDayStartMinute: event.checkInDayStartMinute, accentColor: event.page?.accentColor }}
       />
-      <SectionHeading as="h2" title="Call for speakers" description="Collect talk proposals on a public page. Speakers get a receipt and can edit or withdraw while the call is open." action={<HelpLink article="event-page/call-for-speakers" />} />
+      <SectionHeading
+        as="h2"
+        title="Call for speakers"
+        description="Collect talk proposals on a public page. Speakers get a receipt and can edit or withdraw while the call is open."
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            {call && call.total > 0 ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link href={`/dashboard/${access.organisation.slug}/event/${event.id}/proposals`}>
+                  <ClipboardCheck aria-hidden className="size-4" />
+                  Review proposals
+                </Link>
+              </Button>
+            ) : null}
+            <HelpLink article="event-page/call-for-speakers" />
+          </div>
+        }
+      />
       {call ? (
         <>
           <SpeakerCallManager

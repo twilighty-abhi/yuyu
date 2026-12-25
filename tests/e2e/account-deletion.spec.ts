@@ -85,7 +85,7 @@ test("delete account, refused sign-in while pending, keep it with the emailed li
   await expect(page).not.toHaveURL(/\/login/);
   await page.goto(`/keep-account?token=${token}`);
   await page.getByRole("button", { name: "Keep my account" }).click();
-  await expect(page.getByRole("alert")).toContainText("invalid or has expired");
+  await expect(page.getByRole("alert").filter({ hasText: "invalid or has expired" })).toBeVisible();
 });
 
 test("change the account email from its confirmation link", async ({ page }) => {

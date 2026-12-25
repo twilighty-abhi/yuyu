@@ -191,13 +191,18 @@ export async function updateEventSeriesMeta(
 
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EventSeries" WHERE "id" = ${series.id} FOR UPDATE`;
+    // Re-checked under the lock: a publish that landed after the read above
+    // must not be undone by someone without events.publish.
+    const locked = await tx.eventSeries.findUnique({ where: { id: series.id }, select: { status: true } });
+    if (!locked) return "missing" as const;
+    if (data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
     if (data.capacity != null) {
       const counts = await tx.rSVP.groupBy({
         by: ["eventInstanceId"],
         where: { eventInstance: { eventSeriesId: series.id }, status: RsvpStatus.CONFIRMED },
         _count: { _all: true },
       });
-      if (counts.some((row) => row._count._all > data.capacity!)) return false;
+      if (counts.some((row) => row._count._all > data.capacity!)) return "capacity" as const;
     }
     await tx.eventSeries.update({
       where: { id: series.id },
@@ -210,9 +215,11 @@ export async function updateEventSeriesMeta(
         privacyType: data.privacyType,
       },
     });
-    return true;
+    return "saved" as const;
   });
-  if (!saved) return { ok: false, error: "Capacity cannot be lower than confirmed attendance for an occurrence." };
+  if (saved === "missing") return { ok: false, error: "Series not found." };
+  if (saved === "visibility") return { ok: false, error: "You do not have permission to publish events." };
+  if (saved === "capacity") return { ok: false, error: "Capacity cannot be lower than confirmed attendance for an occurrence." };
 
   await recordAuditEvent({
     action: "EVENT_SERIES_UPDATED",

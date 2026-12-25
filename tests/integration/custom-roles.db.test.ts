@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EventPermission, MembershipRole } from "@prisma/client";
+import { EventPermission, EventPrivacyType, EventStatus, MembershipRole, type Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -14,6 +14,7 @@ vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: id
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("@/lib/reauth", () => ({ hasRecentAuthentication: async () => identity.recent }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers({ host: "events.example.test" }) }));
 
 import { prisma } from "@/lib/db";
@@ -31,6 +32,7 @@ import {
 } from "@/lib/core/organisationRoles";
 import { archiveRoleAction, createPresetAction, createRoleAction, updateRoleAction } from "@/app/actions/organisation-roles";
 import { removeMember, updateMemberRole } from "@/app/actions/membership";
+import { updateEvent } from "@/app/actions/event";
 import { createOrgInvite } from "@/app/actions/org-invites";
 import { updateOrganisation } from "@/app/actions/org";
 import { acceptOrganisationInviteToken } from "@/lib/inviteAcceptance";
@@ -282,6 +284,97 @@ describe("removing members with a custom role", () => {
     // Without the permission (a plain member), nothing.
     identity.id = orgA.member;
     expect(await removeMember({ organisationSlug: orgA.slug, targetUserId: peer })).toEqual({ ok: false, error: "You do not have permission to remove members." });
+  });
+});
+
+/** Waits until some session of this database is blocked on a lock (the action under test reached its row lock). */
+async function untilLockWaiter() {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const [row] = await prisma.$queryRaw<Array<{ waiting: number }>>`SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (row.waiting > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("the action never waited on the lock");
+}
+
+/** Holds a transaction open (with its row locks) until `release` is called. */
+function holdTransaction(work: (tx: Prisma.TransactionClient) => Promise<void>) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let ready!: () => void;
+  const locked = new Promise<void>((resolve) => (ready = resolve));
+  const done = prisma.$transaction(
+    async (tx) => {
+      await work(tx);
+      ready();
+      await gate;
+    },
+    { timeout: 20_000 },
+  );
+  return { locked, release, done };
+}
+
+describe("checks repeated under the row lock", () => {
+  it("refuses a removal when the target gains a custom role while the removal waits", async () => {
+    const removers = await role(orgA, "Late removers", ["members.remove"]);
+    const remover = await addMember(orgA, "a-late-remover", removers.id);
+    const target = await addMember(orgA, "a-late-target");
+    // The owner's role change (which takes the target's User row lock) is in flight.
+    const held = holdTransaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${target} FOR UPDATE`;
+      await tx.membership.update({ where: { userId_organisationId: { userId: target, organisationId: orgA.id } }, data: { customRoleId: removers.id } });
+    });
+    await held.locked;
+    identity.id = remover;
+    const removal = removeMember({ organisationSlug: orgA.slug, targetUserId: target });
+    await untilLockWaiter();
+    held.release();
+    await held.done;
+    expect(await removal).toEqual({ ok: false, error: "You can only remove members who don't have a custom role." });
+    expect(await prisma.membership.count({ where: { userId: target, organisationId: orgA.id } })).toBe(1);
+  });
+
+  it("does not let an editor without events.publish undo a publish that landed while the save waited", async () => {
+    const editors = await role(orgA, "Late editors", ["events.manage"]);
+    const editor = await addMember(orgA, "a-late-editor", editors.id);
+    const start = new Date(Date.now() + 7 * 86_400_000);
+    const event = await prisma.event.create({
+      data: {
+        organisationId: orgA.id,
+        title: "Late publish",
+        slug: `late-publish-${suffix}`,
+        startDateTime: start,
+        endDateTime: new Date(start.getTime() + 2 * 3_600_000),
+        timezone: "UTC",
+        status: EventStatus.DRAFT,
+        privacyType: EventPrivacyType.PUBLIC,
+        page: { create: { isPublished: false } },
+      },
+    });
+    // The owner publishes (under the Event row lock) after the editor's form was read as a draft.
+    const held = holdTransaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
+      await tx.event.update({ where: { id: event.id }, data: { status: EventStatus.PUBLISHED } });
+      await tx.eventPage.update({ where: { eventId: event.id }, data: { isPublished: true } });
+    });
+    await held.locked;
+    identity.id = editor;
+    const save = updateEvent({
+      organisationSlug: orgA.slug,
+      eventId: event.id,
+      title: "Renamed while publishing",
+      startDateTime: event.startDateTime.toISOString(),
+      endDateTime: event.endDateTime.toISOString(),
+      timezone: "UTC",
+      location: "Main hall",
+      status: "DRAFT",
+      privacyType: "PUBLIC",
+    });
+    await untilLockWaiter();
+    held.release();
+    await held.done;
+    expect(await save).toEqual({ ok: false, error: "You do not have permission to change visibility." });
+    await expect(prisma.event.findUniqueOrThrow({ where: { id: event.id }, include: { page: true } })).resolves.toMatchObject({ status: EventStatus.PUBLISHED, title: "Late publish", page: { isPublished: true } });
   });
 });
 

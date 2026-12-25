@@ -330,6 +330,9 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
       const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
       if (!locked) return "missing" as const;
+      // Re-checked against the locked status: a publish that landed after the
+      // read above must not be undone by someone without events.publish.
+      if (data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
       // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
       if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
         return "grouped" as const;
@@ -430,6 +433,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       return { previousStatus: locked.status };
     });
     if (saved === "missing") return { ok: false, error: "Event not found." };
+    if (saved === "visibility") return { ok: false, error: "You do not have permission to change visibility." };
     if (saved === "capacity")
       return {
         ok: false,

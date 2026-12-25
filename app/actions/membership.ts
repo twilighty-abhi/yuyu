@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
@@ -22,6 +23,7 @@ import { hasRecentAuthentication } from "@/lib/reauth";
 import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
 import { memberRemovalRefusal } from "@/lib/memberRemoval";
+import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 
 /**
  * Change a member's role: Admin, or Member with an optional custom role
@@ -107,9 +109,26 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
   const refusal = memberRemovalRefusal(actor, target);
   if (refusal) return { ok: false, error: refusal };
 
-  await prisma.$transaction(async (tx) => {
-    await lockUserRow(tx, target.userId);
-    await tx.membership.delete({ where: { id: target.id } });
+  const actorUserId = session.user.id;
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Both people's User rows (in id order, so two removals can't deadlock),
+    // the lock role changes and leaving take, then their custom roles FOR
+    // SHARE, so neither side's role or permissions change between the check
+    // below and the delete.
+    for (const userId of [actorUserId, target.userId].sort()) await lockUserRow(tx, userId);
+    const memberKey = (userId: string) => ({ userId_organisationId: { userId, organisationId: org.id } });
+    const assigned = await tx.membership.findMany({ where: { organisationId: org.id, userId: { in: [actorUserId, target.userId] }, customRoleId: { not: null } }, select: { customRoleId: true } });
+    const roleIds = [...new Set(assigned.map((row) => row.customRoleId!))].sort();
+    if (roleIds.length) await tx.$queryRaw`SELECT "id" FROM "OrganisationRole" WHERE "id" IN (${Prisma.join(roleIds)}) ORDER BY "id" FOR SHARE`;
+    const [lockedActor, lockedTarget] = await Promise.all([
+      tx.membership.findUnique({ where: memberKey(actorUserId), include: { customRole: CUSTOM_ROLE_GRANT_SELECT } }),
+      tx.membership.findUnique({ where: memberKey(target.userId), include: { customRole: CUSTOM_ROLE_GRANT_SELECT } }),
+    ]);
+    if (!lockedTarget) return { ok: false as const, error: "Member not found." };
+    if (!lockedActor || !hasOrgPermission(lockedActor, "members.remove")) return { ok: false as const, error: "You do not have permission to remove members." };
+    const lockedRefusal = memberRemovalRefusal(lockedActor, lockedTarget);
+    if (lockedRefusal) return { ok: false as const, error: lockedRefusal };
+    await tx.membership.delete({ where: { id: lockedTarget.id } });
     // Invite links and co-organiser invites the removed person created stop working with them.
     const revoked = await revokeInvitesCreatedBy(tx, org.id, target.userId);
     // Removing someone ends all their access here, co-organiser grants included (docs/PERMISSIONS.md).
@@ -117,7 +136,7 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
     const access = await removeCoOrganiserAccess(tx, org.id, { id: target.userId, email: user?.email ?? null });
     await recordAuditEvent({
       action: "MEMBER_REMOVED",
-      actorUserId: session.user.id,
+      actorUserId: actorUserId,
       organisationId: org.id,
       targetType: "membership",
       targetId: target.id,
@@ -127,7 +146,9 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
       },
       client: tx,
     });
+    return { ok: true as const };
   });
+  if (!outcome.ok) return outcome;
 
   revalidatePath(`/dashboard/${org.slug}/members`);
   revalidatePath(`/dashboard/${org.slug}`);

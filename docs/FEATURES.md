@@ -148,6 +148,16 @@ Roadmap 4.1. Off by default (roadmap rule 1): an organiser with **Publish and sc
 - Organisers see counts only: the **Followers** card on organisation analytics (following now, new in 30 days, per month) and the count in the publish dialog and Emails tab; never addresses.
 - **Account → Organisations → Organisations you follow** lists follows with **Unfollow**; the mobile API has `GET /me/following` and `PUT`/`DELETE /me/following/:orgSlug`. Follows are in the personal data export and removed on account deletion; unconfirmed requests expire after 7 days.
 
+### Push notifications
+
+[Push notifications](PUSH_NOTIFICATIONS.md) (roadmap 5.4, part 1: web push). Off until a super admin generates a key pair and turns it on in **Super admin → Settings → Push notifications**.
+
+- People turn notifications on in their browser or the installed web app: **Account → Notifications** for an account (this browser, and every device with its own categories and **Remove**), or **Notifications** on the ticket page for a guest without an account (owner decision). Signing out removes the account's device in that browser; **Sign out everywhere** stops every browser.
+- **What is pushed**: you're in (approved or off the waitlist); an event cancelled or moved (a live event's date, time or place); a starred session moved or running late; an organiser's **Send push**; a new event from an organisation you follow (with the organiser's announcement); and, for organisers, new sign-ups waiting for approval (hourly digest). Each device chooses categories (**Your registrations**, **Messages from organisers**, **Organisations you follow**, **For organisers**), separate from email preferences.
+- **Send push** on the event's Emails tab: up to 180 characters to the chosen guests' devices, titled with the event and opening its page; `guests.email`, shows the reach first, confirmed, audited with counts only.
+- Its own queue (`PushMessage`), outside the email send rate, taking turns between organisations; encrypted to each browser (RFC 8291) and signed with VAPID; devices the push service reports gone, or that fail five messages in a row, are removed. Short text and a link on this site only, never a ticket link.
+- Devices are in the personal data export (never the endpoint) and deleted with the account; ticket devices go 7 days after the event. The Android and iOS apps follow in part 2.
+
 ### Bounce and complaint handling
 
 [Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, parts 1 and 3):

@@ -1,0 +1,39 @@
+Push notifications let people get notifications in their browser or the installed web app: you're in, an event cancelled or moved, a starred session moved, organisers' **Send push** messages, new events from organisations they follow, and new sign-ups for organisers to approve. They are off until you turn them on here; until then nobody sees any change.
+
+## Turn on push notifications
+
+<Steps>
+
+1. Open **Super admin** → **Settings** → **Push notifications**.
+2. Choose **Generate key pair**. Yuyu creates the key pair browsers subscribe with. Only the public key is shown; the private key is stored encrypted and never displayed.
+3. Optionally enter a **Contact for push services**, a `mailto:` address or an `https://` link the browsers' push services can use to reach you about problems, and choose **Save contact**. Blank uses the site's public address.
+4. Turn on **Push notifications are on**.
+
+</Steps>
+
+People can now turn notifications on in **Account** → **Notifications** and, as guests without an account, on their ticket page. Organisers get **Send push** on each event's **Emails** tab.
+
+<Callout kind="warning">
+
+**Replace key pair** and **Remove key pair** forget every browser that turned notifications on, because a browser's subscription only works with the key it was made with. People have to turn notifications on again.
+
+</Callout>
+
+Turning the switch off stops sending and hides the options, but keeps the devices people turned on, so turning it back on resumes.
+
+## What the server needs
+
+- Outgoing HTTPS to the browsers' push services: `fcm.googleapis.com` (Chrome, Edge on Android and most Android browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari) and hosts under `notify.windows.com` (Edge on Windows). Allow them if your server's outgoing traffic is filtered. Yuyu sends to no other address.
+- The same `MFA_ENCRYPTION_KEY` on every replica. If it changes, the saved key can't be read and nothing is sent; the settings card says so, and generating a new key pair fixes it.
+- The scheduler that sends email also sends notifications, once a minute, outside the email sending rate.
+
+## How sending works
+
+Each notification is encrypted for the one browser it is for, so the push service carrying it can't read it, and holds short text and a link to a page of this site, never a ticket. Notifications that can't be delivered in time are dropped (a session change after a few hours, others after one to three days). A device the push service reports as gone is removed at once; one that fails five notifications in a row is removed too.
+
+Every change on this card is recorded in the audit log as `WEB_PUSH_SETTINGS_UPDATED`, without any key. **Adoption** shows how many devices have notifications on and how many organisations used **Send push**.
+
+## Good to know
+
+- Apps for Android and iOS will use the same notifications through their own push services in a later release.
+- See [Personal data in Yuyu](/help/instance/personal-data) for what is kept about devices and for how long.

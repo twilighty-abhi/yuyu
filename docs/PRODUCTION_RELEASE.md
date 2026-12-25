@@ -1829,3 +1829,39 @@ if they really are invalid. A cleared image simply disappears from its page.
   which makes the migration a no-op.
 - **Rollback.** The previous release never uses it; image-only rollback is
   safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.
+
+### `20270208160000_push_notifications`
+
+- **What it adds.** Push notifications, part 1 ([Push notifications](PUSH_NOTIFICATIONS.md)):
+  the tables `PushSubscription` (one browser or app per account or guest
+  registration; CHECKs `PushSubscription_one_owner`, `_known_platform`,
+  `_app_session`, `_endpoint_hash_shape`, `_known_categories`,
+  `_label_length`, `_failure_count`; unique `(endpointHash, userId)` and
+  `(endpointHash, rsvpId)`; cascading foreign keys to `User`, `RSVP` and
+  `MobileSession`) and `PushMessage` (the queue; CHECKs
+  `PushMessage_known_category`, `_site_path`, `_text_length`, `_kind_shape`;
+  unique `(subscriptionId, dedupeKey)`; cascading key to `PushSubscription`),
+  and four columns on `InstanceSetting` (`webPushEnabled` default false,
+  `webPushPublicKey`, `webPushPrivateKeyEncrypted`, `webPushSubject`). No
+  enum values (the queue reuses `OutboxStatus`), no backfill, no outbox kind.
+- **Locks.** The `ALTER TABLE` on the one-row `InstanceSetting` adds columns
+  with constant defaults: a catalogue change under a brief ACCESS EXCLUSIVE
+  lock. The four foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `User`, `RSVP`, `MobileSession` and the new `PushSubscription` while the
+  catalogue changes; the new tables are empty, so nothing is validated. Reads
+  continue; writes to those tables wait only for that moment.
+- **Configuration.** None by default: push is off. To use it, a super admin
+  generates a key pair and turns it on in Super admin → Settings → Push
+  notifications (optionally with a `mailto:` or `https:` contact; blank uses
+  `NEXT_PUBLIC_BASE_URL`). The instance must reach the browsers' push
+  services over HTTPS (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `web.push.apple.com` and `*.push.apple.com`, `*.notify.windows.com`);
+  allow them in an egress firewall. The private key is encrypted with
+  `MFA_ENCRYPTION_KEY`; rotating that key makes it unreadable (generate a new
+  pair; browsers turn notifications on again). Delivery runs in the existing
+  scheduler pass (the worker or `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores both tables and the columns:
+  nothing is pushed while it runs, and notifications queued before the
+  rollback expire unsent (the clean-up drops them after the roll-forward).
+  An image-only rollback is safe. To remove everything after rolling back for
+  good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.

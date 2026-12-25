@@ -26,10 +26,12 @@ speaker, not a registration. Choices made where the plan left room:
 - **Reviews stay open until the decision is sent.** Reviews freeze when the
   status leaves `SUBMITTED`, as part 2 built it; an unsent decision doesn't
   freeze them, so reviewers learn nothing from a closed form.
-- **Sending checks the count the organiser saw.** Two organisers can decide
-  at once; the button sends the number it showed or nothing ("The decisions
-  changed"), under the call lock, so nobody emails a decision they didn't
-  see and two presses send once.
+- **Sending checks the decisions the organiser saw.** Two organisers can
+  decide at once; the button sends exactly the decisions it showed or
+  nothing ("The decisions changed"). It carries a fingerprint of the pending
+  `id:decision` pairs, compared under the call lock, so a flipped or swapped
+  decision is caught even when the total stays the same. Nobody emails a
+  decision they didn't see, and two presses send once.
 - **A sent acceptance or rejection is final; a waitlist is not.** Taking
   back an emailed acceptance or rejection would mean a second, contradicting
   email; organisers who must do that write to the speaker themselves. A
@@ -48,8 +50,13 @@ speaker, not a registration. Choices made where the plan left room:
   acceptance links to the call page, as their receipt does.
 - **Confirming creates one draft programme speaker for the submitter.**
   Named as on the proposal, hidden until an organiser completes and
-  publishes it. Co-speakers have no account link and may have no address,
-  so organisers add them by hand. Answers close when the event ends.
+  publishes it. A submitter who confirms several accepted talks in one call
+  (same account or same address) keeps one programme speaker with several
+  sessions, so the programme never lists them twice. The draft is organiser
+  content: it stays after the submitter deletes their account (the proposal
+  and its link to it go), like any speaker an organiser entered.
+  Co-speakers have no account link and may have no address, so organisers
+  add them by hand. Answers close when the event ends.
 - **Nobody decides on a proposal they are a speaker on.** The review rule
   carries over; another organiser decides. An organiser running a call
   alone can still add themselves to the programme by hand.

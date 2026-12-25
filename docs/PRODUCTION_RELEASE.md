@@ -1501,8 +1501,11 @@ if they really are invalid. A cleared image simply disappears from its page.
   `SpeakerProposal_responseTokenHash_key`, CHECK
   `SpeakerProposal_response_token_hash_shape`), plus CHECK
   `SpeakerProposal_decision_pending_only` (a decision only while the status
-  is `SUBMITTED` or `WAITLISTED`). No backfill; no existing row changes. The
-  release also adds the outbox kinds `proposal-accepted`,
+  is `SUBMITTED` or `WAITLISTED`). It also swaps the unique index
+  `SpeakerProposal_eventSpeakerId_key` for the plain index
+  `SpeakerProposal_eventSpeakerId_idx`: one submitter's confirmed proposals
+  in a call now share one programme speaker. No backfill; no existing row
+  changes. The release also adds the outbox kinds `proposal-accepted`,
   `proposal-waitlisted` and `proposal-rejected` (essential, listed in
   `OUTBOX_KINDS_ADDED_AFTER_1_1`). `npm run db:verify` checks the two CHECKs
   and the index.
@@ -1511,8 +1514,9 @@ if they really are invalid. A cleared image simply disappears from its page.
   `NOT VALID` and then validated (SHARE UPDATE EXCLUSIVE: reads and writes
   go on). The unique index is built in the migration transaction (SHARE
   lock on `SpeakerProposal`, so proposal writes wait while it builds; the
-  table holds hundreds of rows per call, so milliseconds). No registration,
-  check-in or event table is touched.
+  table holds hundreds of rows per call, so milliseconds); the plain
+  `eventSpeakerId` index is built the same way before the unique one is
+  dropped. No registration, check-in or event table is touched.
 - **Ordering.** Named to sort after every migration on the integration
   branch and the open pull requests when it was written
   (`scripts/check-migration-order.mjs`); it depends only on
@@ -1528,7 +1532,8 @@ if they really are invalid. A cleared image simply disappears from its page.
   page, though the older release has no Confirm button), and a queued
   decision email fails once in the older worker and is requeued after the
   roll-forward (within seven days). The columns, enum and constraints can
-  stay.
+  stay. Don't recreate the unique `eventSpeakerId` index once two proposals
+  share a speaker; the older release never relies on it.
 
 ### `20270204100000_custom_roles`
 

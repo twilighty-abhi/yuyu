@@ -93,11 +93,12 @@ export const setDecisionSchema = organiserTarget
 export const sendDecisionsSchema = organiserTarget
   .extend({
     /**
-     * How many pending decisions the organiser saw when they pressed the
-     * button. Sending refuses when the number changed meanwhile (another
-     * organiser decided more), so nobody emails decisions they didn't see.
+     * The fingerprint of the pending decisions the organiser saw when they
+     * pressed the button (`DecisionSummary.pendingDigest`). Sending refuses
+     * when any pending decision changed meanwhile (added, cleared or flipped
+     * by another organiser), so nobody emails decisions they didn't see.
      */
-    expected: z.number().int().min(1).max(100_000),
+    expected: z.string().regex(/^[0-9a-f]{64}$/),
   })
   .strict();
 
@@ -151,6 +152,12 @@ export type DecisionSummary = {
   /** Unsent decisions by kind. */
   pending: Record<ProposalDecision, number>;
   pendingTotal: number;
+  /**
+   * SHA-256 of the pending `id:decision` pairs (lib/core/proposalDecisions.ts,
+   * `pendingDecisionDigest`). Send decisions passes it back so the server
+   * sends exactly what the panel showed.
+   */
+  pendingDigest: string;
   /** What speakers have been told. */
   sent: { accepted: number; waitlisted: number; rejected: number; confirmed: number; declined: number };
   /** Submitted proposals with no decision yet. */

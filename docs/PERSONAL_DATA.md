@@ -162,7 +162,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventInvite` | excluded | delete (by email) | – | policy guests: deleted |
 | `EventCollaborator` | `collaborations` | cascade | – | while granted |
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
-| `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventSpeaker` | excluded (not an account; includes the hidden draft a confirmed proposal creates) | none (organiser manages; a draft created from a deleted account's proposal stays, its proposal link removed) | – | event lifetime |
 | `AgendaItem` | in `registrations` (starred sessions) | anonymise (cascade with a cancelled registration) | deleted | policy: with registration |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
 | `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |

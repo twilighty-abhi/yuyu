@@ -145,8 +145,10 @@ Registered in `lib/personalData/registry.ts` (see
   address (with their co-speakers, answers and reviews). While the address
   is unverified only proposals sent signed in are matched. A programme
   speaker or session created from a proposal (a confirmation, a placement
-  in the schedule, or by hand) is organiser content and stays; the
-  proposal's links to it are removed with the proposal.
+  in the schedule, or by hand) is organiser content and stays, even while
+  still a draft; the proposal's links to it are removed with the proposal.
+  Organisers edit or remove it like any speaker (`EventSpeaker` in the
+  registry).
 - Reviews are deleted with the reviewer's account. They are the
   organisation's review records, so neither the reviewer's nor the speaker's
   personal export includes them (`ProposalReview` in the registry). A
@@ -310,9 +312,12 @@ no decision, what was sent so far, and a link to the email templates.
 **Send decisions** asks for confirmation, then `sendProposalDecisions`, in
 one transaction under the call lock:
 
-1. reads every proposal with a pending decision, and refuses when their
-   number differs from what the organiser saw on the page (another
-   organiser decided meanwhile), so nobody sends a decision they didn't see;
+1. reads every proposal with a pending decision, and refuses when they
+   differ in any way from what the organiser saw on the page: the panel
+   carries a fingerprint (`pendingDigest`, SHA-256 of the sorted
+   `id:decision` pairs) and the server recomputes it under the lock, so a
+   decision another organiser added, cleared or flipped meanwhile is never
+   sent unseen, even when the total stays the same;
 2. sets each status to its decision, clears `decision` and stamps
    `decisionSentAt`;
 3. for an acceptance of a proposal sent without signing in, creates a fresh
@@ -362,6 +367,11 @@ limited per link or account (`proposalManage`).
   submitter's name, a unique slug, hidden until an organiser completes and
   publishes it), links it as `eventSpeakerId`, adds it to the proposal's
   session if it was already placed, and sets `CONFIRMED` and `respondedAt`.
+  When the same submitter (the same account or the same email address)
+  already confirmed another proposal in this call, the existing speaker is
+  reused instead, so a person with several accepted talks (a call with
+  **Proposals per person** above 1) is one speaker on the programme with
+  several sessions.
 - **Decline**: sets `DECLINED` and `respondedAt`. Nothing else changes; a
   session already placed stays for the organisers to remove.
 

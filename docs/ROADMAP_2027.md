@@ -14,7 +14,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 1 | Foundations | 1.1 Permission catalogue · 1.2 Unsubscribe and email preferences · 1.3 Bounce and complaint handling | – |
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
-| 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.4 Call for speakers · 4.5 Speaker portal | 1.1, 2.1, 3.2 |
+| 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.5 Speaker portal (4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
 | 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
 | 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |

@@ -1281,9 +1281,10 @@ model EventSpeaker {
   visibility   ContentVisibility @default(DRAFT)
   sortOrder    Int               @default(0)
 
-  event    Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  sessions EventSessionSpeaker[]
-  proposal SpeakerProposal?
+  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  sessions  EventSessionSpeaker[]
+  /// Confirmed proposals this programme entry came from (one submitter's talks share it).
+  proposals SpeakerProposal[]
 
   @@unique([eventId, slug])
   @@index([eventId, sortOrder])
@@ -3289,8 +3290,10 @@ model SpeakerProposal {
   userId            String?
   /// Hex SHA-256 of the `/proposal/{token}` link (email proposals only).
   manageTokenHash   String?               @unique
-  /// What the proposal became once accepted (roadmap 4.4, part 3).
-  eventSpeakerId    String?               @unique
+  /// What the proposal became once accepted (roadmap 4.4, part 3). Not
+  /// unique: one submitter's confirmed proposals in a call share one
+  /// programme speaker.
+  eventSpeakerId    String?
   eventSessionId    String?               @unique
   /// The organisers' decision, not yet emailed (part 3). Speakers never see
   /// it: `status` changes only when **Send decisions** emails it.
@@ -3321,6 +3324,7 @@ model SpeakerProposal {
   @@index([submitterEmail])
   @@index([userId])
   @@index([formatId])
+  @@index([eventSpeakerId])
 }
 
 /// A co-speaker the submitter names on a proposal (up to 4).

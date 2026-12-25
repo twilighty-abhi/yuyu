@@ -74,9 +74,11 @@ describe("decision schemas", () => {
     expect(setDecisionSchema.safeParse({ ...target, proposalId: "p\u0000", decision: "ACCEPTED" }).success).toBe(false);
   });
 
-  it("needs the number of decisions the organiser saw", () => {
-    expect(sendDecisionsSchema.safeParse({ ...target, expected: 3 }).success).toBe(true);
-    expect(sendDecisionsSchema.safeParse({ ...target, expected: 0 }).success).toBe(false);
+  it("needs the fingerprint of the decisions the organiser saw", () => {
+    expect(sendDecisionsSchema.safeParse({ ...target, expected: "a".repeat(64) }).success).toBe(true);
+    expect(sendDecisionsSchema.safeParse({ ...target, expected: 3 }).success).toBe(false);
+    expect(sendDecisionsSchema.safeParse({ ...target, expected: "A".repeat(64) }).success).toBe(false);
+    expect(sendDecisionsSchema.safeParse({ ...target, expected: "a".repeat(63) }).success).toBe(false);
     expect(sendDecisionsSchema.safeParse({ ...target }).success).toBe(false);
   });
 

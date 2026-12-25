@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { Prisma, type ProposalDecision, type SpeakerCallStatus, type SpeakerProposalStatus } from "@prisma/client";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
@@ -143,34 +144,53 @@ export async function setProposalDecision(actorUserId: string | null, input: unk
   }
 }
 
+/** Which proposals Send decisions sends: a pending decision on a proposal that can still take one. */
+function pendingDecisionWhere(callId: string): Prisma.SpeakerProposalWhereInput {
+  return { callId, decision: { not: null }, status: { in: [...DECIDABLE_STATUSES] } };
+}
+
+/**
+ * A fingerprint of the pending decisions: SHA-256 over the sorted
+ * `id:decision` pairs. The panel shows it and Send decisions compares it
+ * under the call lock, so a decision added, cleared or flipped by someone
+ * else after the page loaded is never sent unseen, even when the total
+ * stays the same.
+ */
+export function pendingDecisionDigest(rows: ReadonlyArray<{ id: string; decision: ProposalDecision | null }>): string {
+  const pairs = rows.map((row) => `${row.id}:${row.decision ?? ""}`).sort();
+  return createHash("sha256").update(pairs.join("\n")).digest("hex");
+}
+
 /** Pending and sent decisions for the call's Send decisions panel. */
 export async function loadDecisionSummary(eventId: string): Promise<DecisionSummary | null> {
   const call = await prisma.speakerCall.findUnique({ where: { eventId }, select: { id: true } });
   if (!call) return null;
-  const [byStatus, byDecision] = await Promise.all([
+  const [byStatus, pendingRows, undecided] = await Promise.all([
     prisma.speakerProposal.groupBy({ by: ["status"], where: { callId: call.id }, _count: { _all: true } }),
-    prisma.speakerProposal.groupBy({ by: ["decision"], where: { callId: call.id, decision: { not: null } }, _count: { _all: true } }),
+    prisma.speakerProposal.findMany({ where: pendingDecisionWhere(call.id), select: { id: true, decision: true } }),
+    prisma.speakerProposal.count({ where: { callId: call.id, status: "SUBMITTED", decision: null } }),
   ]);
   const status = (value: SpeakerProposalStatus) => byStatus.find((row) => row.status === value)?._count._all ?? 0;
   const pending: Record<ProposalDecision, number> = { ACCEPTED: 0, WAITLISTED: 0, REJECTED: 0 };
-  for (const row of byDecision) if (row.decision) pending[row.decision] = row._count._all;
-  const undecided = await prisma.speakerProposal.count({ where: { callId: call.id, status: "SUBMITTED", decision: null } });
+  for (const row of pendingRows) if (row.decision) pending[row.decision] += 1;
   return {
     pending,
-    pendingTotal: pending.ACCEPTED + pending.WAITLISTED + pending.REJECTED,
+    pendingTotal: pendingRows.length,
+    pendingDigest: pendingDecisionDigest(pendingRows),
     sent: { accepted: status("ACCEPTED"), waitlisted: status("WAITLISTED"), rejected: status("REJECTED"), confirmed: status("CONFIRMED"), declined: status("DECLINED") },
     undecided,
   };
 }
 
 export type SendDecisionsOutcome = { sent: number; accepted: number; waitlisted: number; rejected: number };
+type SentDecisions = SendDecisionsOutcome & { callId: string };
 
 /**
  * **Send decisions**: every pending decision becomes the proposal's status
  * and queues its email, in one transaction under the call lock. Refuses
- * when the number of pending decisions differs from what the organiser saw
- * (`expected`), so a decision set meanwhile by someone else is never sent
- * unseen. An accepted proposal sent without signing in gets a fresh
+ * when the pending decisions differ in any way from what the organiser saw
+ * (`expected`, the panel's `pendingDigest`), so a decision set, cleared or
+ * changed meanwhile by someone else is never sent unseen. An accepted proposal sent without signing in gets a fresh
  * response link; the raw token exists only in its queued email.
  */
 export async function sendProposalDecisions(actorUserId: string | null, input: unknown, opts: { now?: Date } = {}): Promise<ActionResult<SendDecisionsOutcome>> {
@@ -180,17 +200,17 @@ export async function sendProposalDecisions(actorUserId: string | null, input: u
   if (!ctx) return { ok: false, error: NO_PERMISSION };
   const now = opts.now ?? new Date();
   try {
-    const outcome = await prisma.$transaction(
-      async (tx) => {
+    const { callId, ...outcome } = await prisma.$transaction(
+      async (tx): Promise<SentDecisions> => {
         const call = await lockCallOfEvent(tx, ctx.event.id);
         if (!call) throw new DecisionRefusal("Set up the call for speakers first.");
         const pending = await tx.speakerProposal.findMany({
-          where: { callId: call.id, decision: { not: null }, status: { in: [...DECIDABLE_STATUSES] } },
+          where: pendingDecisionWhere(call.id),
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           select: { id: true, decision: true, userId: true, submitterEmail: true },
         });
         if (pending.length === 0) throw new DecisionRefusal("There are no decisions to send.");
-        if (pending.length !== parsed.data.expected) throw new DecisionRefusal("The decisions changed since you opened this page. Check them and press Send decisions again.");
+        if (pendingDecisionDigest(pending) !== parsed.data.expected) throw new DecisionRefusal("The decisions changed since you opened this page. Check them and press Send decisions again.");
         const payloads: Array<{ kind: (typeof DECISION_OUTBOX_KINDS)[ProposalDecision]; payload: ProposalDecisionPayload }> = [];
         const plain: Record<ProposalDecision, string[]> = { ACCEPTED: [], WAITLISTED: [], REJECTED: [] };
         for (const proposal of pending) {
@@ -211,7 +231,7 @@ export async function sendProposalDecisions(actorUserId: string | null, input: u
         }
         await enqueueProposalDecisions(tx, ctx.org.id, payloads);
         const count = (decision: ProposalDecision) => pending.filter((proposal) => proposal.decision === decision).length;
-        return { sent: pending.length, accepted: count("ACCEPTED"), waitlisted: count("WAITLISTED"), rejected: count("REJECTED") };
+        return { callId: call.id, sent: pending.length, accepted: count("ACCEPTED"), waitlisted: count("WAITLISTED"), rejected: count("REJECTED") };
       },
       { timeout: 30_000 },
     );
@@ -220,7 +240,7 @@ export async function sendProposalDecisions(actorUserId: string | null, input: u
       actorUserId: ctx.userId,
       organisationId: ctx.org.id,
       targetType: "SpeakerCall",
-      targetId: ctx.event.id,
+      targetId: callId,
       metadata: { eventId: ctx.event.id, ...outcome },
     });
     return { ok: true, data: outcome };
@@ -253,6 +273,33 @@ function isUniqueViolation(error: unknown) {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
+/**
+ * The programme entry an earlier confirmation by the same submitter (same
+ * account, or the same email address) already created in this call, so one
+ * person with several accepted talks stays one speaker on the programme.
+ * Runs under the call lock, so two confirmations by one person can't both
+ * miss it.
+ */
+async function confirmedSpeakerOfSubmitter(tx: Prisma.TransactionClient, proposal: LockedProposal): Promise<{ id: string } | null> {
+  const sameSubmitter: Prisma.SpeakerProposalWhereInput[] = [{ submitterEmail: { equals: proposal.submitterEmail, mode: "insensitive" } }];
+  if (proposal.userId) sameSubmitter.push({ userId: proposal.userId });
+  const earlier = await tx.speakerProposal.findFirst({
+    where: { callId: proposal.callId, id: { not: proposal.id }, status: "CONFIRMED", eventSpeakerId: { not: null }, OR: sameSubmitter },
+    orderBy: [{ respondedAt: "asc" }, { id: "asc" }],
+    select: { eventSpeakerId: true },
+  });
+  return earlier?.eventSpeakerId ? { id: earlier.eventSpeakerId } : null;
+}
+
+/** A draft programme entry named as on the proposal; organisers complete and publish it. */
+async function createDraftSpeaker(tx: Prisma.TransactionClient, eventId: string, name: string): Promise<{ id: string }> {
+  const max = await tx.eventSpeaker.aggregate({ where: { eventId }, _max: { sortOrder: true } });
+  return tx.eventSpeaker.create({
+    data: { eventId, name, slug: await uniqueSpeakerSlug(tx, eventId, name), visibility: "DRAFT", sortOrder: (max._max.sortOrder ?? 0) + 1 },
+    select: { id: true },
+  });
+}
+
 export type RespondOutcome = { status: "CONFIRMED" | "DECLINED" };
 
 /**
@@ -283,11 +330,7 @@ export async function respondToProposal(handle: ProposalHandle, input: unknown, 
           await tx.speakerProposal.update({ where: { id: proposal.id }, data: { status: "DECLINED", respondedAt: now } });
           return;
         }
-        const max = await tx.eventSpeaker.aggregate({ where: { eventId: target.eventId }, _max: { sortOrder: true } });
-        const speaker = await tx.eventSpeaker.create({
-          data: { eventId: target.eventId, name: proposal.submitterName, slug: await uniqueSpeakerSlug(tx, target.eventId, proposal.submitterName), visibility: "DRAFT", sortOrder: (max._max.sortOrder ?? 0) + 1 },
-          select: { id: true },
-        });
+        const speaker = (await confirmedSpeakerOfSubmitter(tx, proposal)) ?? (await createDraftSpeaker(tx, target.eventId, proposal.submitterName));
         if (proposal.eventSessionId) {
           await tx.eventSessionSpeaker.create({ data: { eventSessionId: proposal.eventSessionId, speakerId: speaker.id, sortOrder: 0 } });
         }

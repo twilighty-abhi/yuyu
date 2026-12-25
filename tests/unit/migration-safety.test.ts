@@ -393,10 +393,14 @@ describe("production migration safety contracts", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["SpeakerCall", "SpeakerProposal", "ProposalReview", "SpeakerProposal_manage_token_hash_shape", "SpeakerProposal_manageTokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
-  it("adds proposal decisions as one enum and four nullable SpeakerProposal columns, nothing destructive", () => {
+  it("adds proposal decisions as one enum and four nullable SpeakerProposal columns and loosens one index, nothing destructive", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20270209060000_proposal_decisions/migration.sql"), "utf8");
     const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
-    expect(code).not.toMatch(/\bDROP\b/i);
+    // The only drop loosens a uniqueness rule, after its plain replacement index exists.
+    const drops = [...code.matchAll(/^.*\bDROP\b.*$/gim)].map((match) => match[0].trim());
+    expect(drops).toEqual([`DROP INDEX "SpeakerProposal_eventSpeakerId_key";`]);
+    expect(code.indexOf(`CREATE INDEX "SpeakerProposal_eventSpeakerId_idx" ON "SpeakerProposal"("eventSpeakerId");`)).toBeGreaterThan(-1);
+    expect(code.indexOf(`CREATE INDEX "SpeakerProposal_eventSpeakerId_idx"`)).toBeLessThan(code.indexOf(`DROP INDEX "SpeakerProposal_eventSpeakerId_key"`));
     expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
     expect(code).not.toMatch(/NOT NULL/);
     expect(code).not.toMatch(/ALTER TYPE/);

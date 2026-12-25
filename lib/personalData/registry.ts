@@ -278,10 +278,10 @@ export const personalDataRegistry = {
   EventSession: { personal: false, reason: "A programme session." },
   EventSpeaker: {
     personal: true,
-    about: "A speaker, as the organiser published them.",
+    about: "A speaker on the programme: entered by the organiser, or created as a hidden draft (the submitter's name only) when a speaker confirms an accepted proposal (docs/SPEAKER_CALL.md).",
     fields: ["name", "photoUrl", "headline", "organisation", "bioHtml", "websiteUrl", "linkedinUrl", "xUrl"],
-    exportForUser: { excluded: "Not linked to an account: organisers enter speaker profiles for the programme." },
-    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser edits or removes it." },
+    exportForUser: { excluded: "Not linked to an account: organisers enter speaker profiles for the programme. A draft created from a confirmed proposal is organiser content too; the proposal itself is in speakerProposals." },
+    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser edits or removes it. A draft created from a confirmed proposal stays after account deletion (the proposal and its link to it are deleted), as does any session placed from the proposal." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Published programme content the organiser manages; deleted with the event." },
     disclosures: [

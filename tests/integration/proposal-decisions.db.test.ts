@@ -34,8 +34,8 @@ import { clearOutboxQueue } from "../helpers/queues";
  * Call for speakers, part 3 (docs/SPEAKER_CALL.md, "Decisions"): only call
  * organisers decide, never on their own proposal, never across tenants;
  * pending decisions stay invisible to speakers and reviewers until Send
- * decisions; sending is all-or-nothing under the call lock with the
- * expected count; acceptance links are digests; the speaker confirms once
+ * decisions; sending is all-or-nothing under the call lock and only for
+ * exactly the decisions the organiser saw; acceptance links are digests; the speaker confirms once
  * (a draft EventSpeaker) or declines; the Unscheduled tray places a draft
  * session once; stale decision emails are dropped.
  */
@@ -122,8 +122,16 @@ async function decide(eventId: string, proposalId: string, decision: "ACCEPTED" 
   return setProposalDecision(actor, { organisationSlug: orgASlug, eventId, proposalId, decision });
 }
 
-async function send(eventId: string, expected: number, actor = users.owner!) {
-  return sendProposalDecisions(actor, { organisationSlug: orgASlug, eventId, expected });
+/** The fingerprint of the pending decisions, as the Decisions panel shows it. */
+async function seen(eventId: string): Promise<string> {
+  const summary = await loadDecisionSummary(eventId);
+  if (!summary) throw new Error("no call");
+  return summary.pendingDigest;
+}
+
+/** Send decisions with what the organiser saw (by default, what is pending now). */
+async function send(eventId: string, expected?: string, actor = users.owner!) {
+  return sendProposalDecisions(actor, { organisationSlug: orgASlug, eventId, expected: expected ?? (await seen(eventId)) });
 }
 
 describe.sequential("proposal decisions", () => {
@@ -232,21 +240,23 @@ describe.sequential("proposal decisions", () => {
 
   describe("sending decisions", () => {
     it("turns every pending decision into the status, with one email each and a link only for signed-out acceptances", async () => {
-      const { event, make } = await seed();
+      const { event, callId, make } = await seed();
       const byEmail = await make("Accepted by email");
       const signedIn = await make("Accepted signed in", { userId: users.speaker!, submitterEmail: emailOf("speaker") });
       const waitlisted = await make("Waitlisted");
       const rejected = await make("Rejected");
       const undecided = await make("Undecided");
-      for (const [id, decision] of [[byEmail, "ACCEPTED"], [signedIn, "ACCEPTED"], [waitlisted, "WAITLISTED"], [rejected, "REJECTED"]] as const) await decide(event.id, id, decision);
+      for (const [id, decision] of [[byEmail, "ACCEPTED"], [signedIn, "ACCEPTED"], [waitlisted, "WAITLISTED"]] as const) await decide(event.id, id, decision);
+      const stale = await seen(event.id);
+      await decide(event.id, rejected, "REJECTED");
       expect(await loadDecisionSummary(event.id)).toMatchObject({ pendingTotal: 4, pending: { ACCEPTED: 2, WAITLISTED: 1, REJECTED: 1 }, undecided: 1 });
 
-      // The organiser saw a different number: nothing is sent.
-      expect(await send(event.id, 3)).toMatchObject({ ok: false });
+      // The organiser saw fewer decisions: nothing is sent.
+      expect(await send(event.id, stale)).toMatchObject({ ok: false, error: expect.stringContaining("changed since you opened this page") });
       expect(await prisma.outboxMessage.count({ where: { kind: { startsWith: "proposal-" } } })).toBe(0);
-      expect(await send(event.id, 4, users.member!)).toMatchObject({ ok: false });
+      expect(await send(event.id, undefined, users.member!)).toMatchObject({ ok: false });
 
-      const result = await send(event.id, 4);
+      const result = await send(event.id);
       expect(result).toMatchObject({ ok: true, data: { sent: 4, accepted: 2, waitlisted: 1, rejected: 1 } });
       const rows = await prisma.speakerProposal.findMany({ where: { id: { in: [byEmail, signedIn, waitlisted, rejected, undecided] } } });
       const byId = new Map(rows.map((row) => [row.id, row]));
@@ -266,25 +276,25 @@ describe.sequential("proposal decisions", () => {
       for (const message of await prisma.outboxMessage.findMany({ where: { kind: { startsWith: "proposal-" } } })) expect(message.organisationId).toBe(orgAId);
 
       // The audit row has counts only.
-      const audit = await prisma.auditEvent.findFirstOrThrow({ where: { organisationId: orgAId, action: PROPOSAL_DECISION_AUDIT.decisionsSent, targetId: event.id } });
+      const audit = await prisma.auditEvent.findFirstOrThrow({ where: { organisationId: orgAId, action: PROPOSAL_DECISION_AUDIT.decisionsSent, targetType: "SpeakerCall", targetId: callId } });
       expect(JSON.stringify(audit.metadata)).not.toContain(token);
       expect(JSON.stringify(audit.metadata)).not.toContain("@");
 
       // A sent acceptance or rejection is final; nothing is pending any more.
       expect(await decide(event.id, byEmail, "REJECTED")).toMatchObject({ ok: false });
       expect(await decide(event.id, rejected, "ACCEPTED")).toMatchObject({ ok: false });
-      expect(await send(event.id, 1)).toMatchObject({ ok: false, error: "There are no decisions to send." });
+      expect(await send(event.id)).toMatchObject({ ok: false, error: "There are no decisions to send." });
     });
 
     it("moves a waitlisted proposal on to accepted with a new email", async () => {
       const { event, make } = await seed();
       const id = await make("From the waiting list");
       await decide(event.id, id, "WAITLISTED");
-      await send(event.id, 1);
+      await send(event.id);
       expect(await decide(event.id, id, "WAITLISTED")).toMatchObject({ ok: false });
       expect((await decide(event.id, id, "ACCEPTED")).ok).toBe(true);
       identity.id = users.owner!;
-      expect(await sendProposalDecisionsAction({ ...target(event), expected: 1 })).toMatchObject({ ok: true, data: { accepted: 1 } });
+      expect(await sendProposalDecisionsAction({ ...target(event), expected: await seen(event.id) })).toMatchObject({ ok: true, data: { accepted: 1 } });
       const kinds = (await decisionMessages(id)).map((message) => message.kind).sort();
       expect(kinds).toEqual(["proposal-accepted", "proposal-waitlisted"]);
     });
@@ -293,9 +303,39 @@ describe.sequential("proposal decisions", () => {
       const { event, make } = await seed();
       const ids = await Promise.all(["One", "Two", "Three"].map((title) => make(title)));
       for (const id of ids) await decide(event.id, id, "REJECTED");
-      const results = await Promise.all([send(event.id, 3), send(event.id, 3, users.admin!)]);
+      const digest = await seen(event.id);
+      const results = await Promise.all([send(event.id, digest), send(event.id, digest, users.admin!)]);
       expect(results.filter((result) => result.ok)).toHaveLength(1);
       expect(await prisma.outboxMessage.count({ where: { kind: "proposal-rejected" } })).toBe(3);
+    });
+
+    it("refuses when another organiser flipped or swapped decisions without changing the total", async () => {
+      const { event, make } = await seed();
+      const [first, second, third] = await Promise.all(["Flip one", "Flip two", "Flip three"].map((title) => make(title)));
+      await decide(event.id, first!, "ACCEPTED");
+      await decide(event.id, second!, "REJECTED");
+      const shown = await seen(event.id);
+
+      // Another organiser flips one decision: still 2 pending, 1 accepted and 1 not selected.
+      await decide(event.id, first!, "REJECTED", users.admin!);
+      await decide(event.id, second!, "ACCEPTED", users.admin!);
+      expect(await loadDecisionSummary(event.id)).toMatchObject({ pendingTotal: 2, pending: { ACCEPTED: 1, WAITLISTED: 0, REJECTED: 1 } });
+      expect(await send(event.id, shown)).toMatchObject({ ok: false, error: expect.stringContaining("changed since you opened this page") });
+
+      // Or clears one and decides another: still 2 pending.
+      const shownAgain = await seen(event.id);
+      await decide(event.id, first!, null, users.admin!);
+      await decide(event.id, third!, "REJECTED", users.admin!);
+      expect(await send(event.id, shownAgain)).toMatchObject({ ok: false });
+      expect(await prisma.outboxMessage.count({ where: { kind: { startsWith: "proposal-" } } })).toBe(0);
+      const rows = await prisma.speakerProposal.findMany({ where: { id: { in: [first!, second!, third!] } }, select: { status: true } });
+      expect(rows.every((row) => row.status === "SUBMITTED")).toBe(true);
+
+      // What the page shows after a refresh is sent.
+      expect(await send(event.id)).toMatchObject({ ok: true, data: { sent: 2, accepted: 1, rejected: 1 } });
+      expect((await decisionMessages(second!))[0]?.kind).toBe("proposal-accepted");
+      expect((await decisionMessages(third!))[0]?.kind).toBe("proposal-rejected");
+      expect(await decisionMessages(first!)).toHaveLength(0);
     });
   });
 
@@ -308,11 +348,11 @@ describe.sequential("proposal decisions", () => {
       await decide(event.id, byEmail, "ACCEPTED");
       await decide(event.id, signedIn, "ACCEPTED");
       await decide(event.id, waitlistedThenAccepted, "WAITLISTED");
-      await send(event.id, 3);
+      await send(event.id);
       const token = await responseToken(byEmail);
       // Before the waitlist email goes, the proposal is accepted: the waitlist email is no longer true.
       await decide(event.id, waitlistedThenAccepted, "ACCEPTED");
-      await send(event.id, 1);
+      await send(event.id);
       await deliverOutboxBatch(50);
       const calls = mocks.sendProposalDecisionEmail.mock.calls.map((call) => (call as unknown[])[0] as { decision: string; respondPath?: string; privateLink?: boolean; proposalTitle: string });
       expect(calls).toHaveLength(3);
@@ -329,7 +369,7 @@ describe.sequential("proposal decisions", () => {
       const { event, make } = await seed();
       const id = await make("Replaced link");
       await decide(event.id, id, "ACCEPTED");
-      await send(event.id, 1);
+      await send(event.id);
       await prisma.speakerProposal.update({ where: { id }, data: { responseTokenHash: "c".repeat(64) } });
       await deliverOutboxBatch(50);
       expect(mocks.sendProposalDecisionEmail).not.toHaveBeenCalled();
@@ -343,7 +383,7 @@ describe.sequential("proposal decisions", () => {
       const manageToken = generateProposalManageToken().raw;
       const id = await make("Confirmed talk", { submitterName: "Sam Example", manageToken });
       await decide(event.id, id, "ACCEPTED");
-      await send(event.id, 1);
+      await send(event.id);
       const token = await responseToken(id);
       // Both of the speaker's links open the proposal and offer the answer.
       expect((await loadProposalByManageToken(token))?.canRespond).toBe(true);
@@ -360,11 +400,43 @@ describe.sequential("proposal decisions", () => {
       expect(JSON.stringify(audit.metadata)).not.toContain(token);
     });
 
+    it("keeps one programme speaker for a submitter with several confirmed talks", async () => {
+      const { event, make, track } = await seed();
+      const email = `repeat-${randomUUID()}@example.test`;
+      const first = await make("First talk", { submitterName: "Kim Example", submitterEmail: email });
+      const second = await make("Second talk", { submitterName: "Kim Example", submitterEmail: email });
+      const namesake = await make("Namesake's talk", { submitterName: "Kim Example" });
+      const ownFirst = await make("Account talk one", { userId: users.speaker!, submitterEmail: emailOf("speaker"), submitterName: "Pat Example" });
+      const ownSecond = await make("Account talk two", { userId: users.speaker!, submitterEmail: `old-${randomUUID()}@example.test`, submitterName: "Pat Example" });
+      for (const id of [first, second, namesake, ownFirst, ownSecond]) await decide(event.id, id, "ACCEPTED");
+      expect((await send(event.id)).ok).toBe(true);
+
+      // The second talk is placed before its speaker confirms.
+      const start = event.startDateTime;
+      const placed = await scheduleProposal(users.owner!, { ...target(event), proposalId: second, trackId: track.id, startDateTime: start.toISOString(), endDateTime: new Date(start.getTime() + 1_800_000).toISOString() });
+      if (!placed.ok) throw new Error(placed.error);
+
+      for (const id of [first, second, namesake]) expect((await respondToProposal({ kind: "token", token: await responseToken(id) }, { response: "CONFIRM" })).ok).toBe(true);
+      for (const id of [ownFirst, ownSecond]) expect((await respondToProposal({ kind: "own", userId: users.speaker!, proposalId: id }, { response: "CONFIRM" })).ok).toBe(true);
+
+      const rows = await prisma.speakerProposal.findMany({ where: { id: { in: [first, second, namesake, ownFirst, ownSecond] } }, select: { id: true, eventSpeakerId: true } });
+      const speakerOf = new Map(rows.map((row) => [row.id, row.eventSpeakerId]));
+      // Same email address: one speaker. Same account (even with another address): one speaker. Same name only: a different person.
+      expect(speakerOf.get(first)).toBeTruthy();
+      expect(speakerOf.get(second)).toBe(speakerOf.get(first));
+      expect(speakerOf.get(ownSecond)).toBe(speakerOf.get(ownFirst));
+      expect(new Set([speakerOf.get(first), speakerOf.get(namesake), speakerOf.get(ownFirst)]).size).toBe(3);
+      const speakers = await prisma.eventSpeaker.findMany({ where: { eventId: event.id }, select: { id: true, slug: true } });
+      expect(speakers).toHaveLength(3);
+      // The reused speaker joined the session placed earlier.
+      expect(await prisma.eventSessionSpeaker.findMany({ where: { eventSessionId: placed.data!.sessionId }, select: { speakerId: true } })).toEqual([{ speakerId: speakerOf.get(first) }]);
+    });
+
     it("lets a signed-in speaker answer their own proposal only, and decline", async () => {
       const { event, make } = await seed();
       const id = await make("Signed-in talk", { userId: users.speaker!, submitterEmail: emailOf("speaker") });
       await decide(event.id, id, "ACCEPTED");
-      await send(event.id, 1);
+      await send(event.id);
       expect(await respondToProposal({ kind: "own", userId: users.outsider!, proposalId: id }, { response: "DECLINE" })).toMatchObject({ ok: false, error: "This proposal was not found." });
       expect((await loadOwnProposal(users.speaker!, id))?.canRespond).toBe(true);
       identity.id = users.speaker!;
@@ -380,7 +452,7 @@ describe.sequential("proposal decisions", () => {
       await decide(event.id, pending, "ACCEPTED");
       expect(await respondToProposal({ kind: "token", token: manageToken }, { response: "CONFIRM" })).toMatchObject({ ok: false });
       await decide(event.id, pending, "WAITLISTED");
-      await send(event.id, 1);
+      await send(event.id);
       expect(await respondToProposal({ kind: "token", token: manageToken }, { response: "CONFIRM" })).toMatchObject({ ok: false });
       expect(await respondToProposal({ kind: "token", token: "x".repeat(43) }, { response: "CONFIRM" })).toMatchObject({ ok: false, error: "This proposal was not found." });
       expect(await respondToProposal({ kind: "token", token: "short" }, { response: "CONFIRM" })).toMatchObject({ ok: false });
@@ -388,7 +460,7 @@ describe.sequential("proposal decisions", () => {
       const past = await seed({ endsInDays: 30 });
       const late = await past.make("Late");
       await decide(past.event.id, late, "ACCEPTED");
-      await send(past.event.id, 1);
+      await send(past.event.id);
       const token = await responseToken(late);
       expect(await respondToProposal({ kind: "token", token }, { response: "CONFIRM" }, { now: new Date(Date.now() + 31 * DAY) })).toMatchObject({ ok: false });
     });
@@ -401,7 +473,7 @@ describe.sequential("proposal decisions", () => {
       const waitlisted = await make("Not in the tray");
       await decide(event.id, accepted, "ACCEPTED");
       await decide(event.id, waitlisted, "WAITLISTED");
-      await send(event.id, 2);
+      await send(event.id);
       expect((await loadUnscheduledProposals(event.id)).map((row) => row.title)).toEqual(["Tray talk"]);
 
       const start = new Date(event.startDateTime.getTime() + 3_600_000);
@@ -437,7 +509,7 @@ describe.sequential("proposal decisions", () => {
       const { event, make, track } = await seed();
       const id = await make("Confirmed first", { userId: users.speaker!, submitterEmail: emailOf("speaker") });
       await decide(event.id, id, "ACCEPTED");
-      await send(event.id, 1);
+      await send(event.id);
       await respondToProposal({ kind: "own", userId: users.speaker!, proposalId: id }, { response: "CONFIRM" });
       const start = event.startDateTime;
       const result = await scheduleProposal(users.manager!, { ...target(event), proposalId: id, trackId: track.id, startDateTime: start.toISOString(), endDateTime: new Date(start.getTime() + 1_800_000).toISOString() });

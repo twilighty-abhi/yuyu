@@ -22,8 +22,8 @@ type Props = {
 /**
  * Decisions at a glance and the **Send decisions** button
  * (docs/SPEAKER_CALL.md, "Decisions"). Nothing is emailed until it is
- * pressed and confirmed; the server refuses when the number of pending
- * decisions changed since this page loaded.
+ * pressed and confirmed; the server refuses when any pending decision
+ * changed since this page loaded (it compares `pendingDigest`).
  */
 export function SendDecisionsPanel({ organisationSlug, eventId, summary, templatesHref }: Props) {
   const router = useRouter();
@@ -35,7 +35,7 @@ export function SendDecisionsPanel({ organisationSlug, eventId, summary, templat
   const send = () => {
     setConfirm(false);
     startTransition(async () => {
-      const result = await sendProposalDecisionsAction({ organisationSlug, eventId, expected: pendingTotal });
+      const result = await sendProposalDecisionsAction({ organisationSlug, eventId, expected: summary.pendingDigest });
       if (!result.ok) {
         showToast(result.error, "error");
         router.refresh();

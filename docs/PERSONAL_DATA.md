@@ -155,6 +155,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailSuppression` | `emailSuppressions` (verified address, by its email key; never the key) | none: a suppression is about the mailbox and outlives the account | – | soft bounces expire after seven days; others until a super-admin removes them (complaints also go with their organisation) |
 | `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `BadgePrint` | excluded | set null (printer) | – | event lifetime |
+| `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
+| `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

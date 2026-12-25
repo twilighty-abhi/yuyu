@@ -15,7 +15,7 @@ The 22 features the owner chose, grouped into seven phases:
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
 | 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.4 Call for speakers · 4.5 Speaker portal | 1.1, 2.1, 3.2 |
-| 5 | Venue day | 5.1 On-the-spot registration · 5.2 Bulk badge pre-printing · 5.3 Apple and Google Wallet passes · 5.4 Push notifications | 1.2, 4.1 |
+| 5 | Venue day | 5.1 On-the-spot registration · 5.3 Apple and Google Wallet passes · 5.4 Push notifications | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
 | 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |
 
@@ -271,6 +271,8 @@ support request, audited.
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
 
+**Built** in `feat/calendar-feeds` (see [Features](FEATURES.md#calendar-feeds) and [Decisions](DECISIONS.md)). The personal feed lists confirmed registrations; 4.1 adds starred sessions (hook: `loadPersonalFeed` in `lib/calendarFeeds.ts`, reusing `calendarUid("session", id)`).
+
 - **Add to calendar** on the event page, ticket and confirmation: Google and
   Outlook links and an `.ics` download (reusing `lib/calendarInvite.ts`).
 - **Organisation feed** `/:orgSlug/calendar.ics` (also offered as `webcal://`):
@@ -455,24 +457,6 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
   walk-in endpoint.
 
 **Branch** `feat/standalone-walk-ins`.
-
-### 5.2 Bulk badge pre-printing · L
-
-1. **Badge designs on the server.** Built (`feat/badge-designs-server`): see
-   "Shared badge designs" in [Features](FEATURES.md).
-2. **Print badges** page (owners, admins, `CHECK_IN`): filter (status, crew,
-   checked in or not, team, list, "new since the last print run"), sort (first
-   name, last name, team, registration number), sheet layouts (one per page,
-   or several per A4 or Letter sheet with crop marks).
-3. **Output.** Browser printing in chunks of 200, or a server PDF built with
-   `pdf-lib` in a background job, stored privately and deleted after 24 hours.
-4. `BadgePrint` records who printed which badges and when, for reprints and
-   "new since last run".
-
-Badges carry the check-in QR, so a PDF is a list of bearer secrets: audited,
-short-lived download, never emailed.
-
-**Branch** `feat/badge-designs-server`, `feat/bulk-badge-print`.
 
 ### 5.3 Apple and Google Wallet passes · L
 

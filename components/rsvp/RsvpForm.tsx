@@ -16,6 +16,8 @@ import { TeamRegistrationFields, useTeamRegistration, type TeamRegistrationConfi
 import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/ChildrenFields";
 import { readVisitSource, visitKey } from "@/components/analytics/visitSource";
 import { useFormFunnel } from "@/components/analytics/useFormFunnel";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 
 type ChildTicket = { name: string; ticketToken: string | null };
 
@@ -111,6 +113,13 @@ export function RsvpForm(props: {
    * never an organiser's preview, a team join link or a series date).
    */
   funnelEventId?: string | null;
+  /**
+   * "Add to calendar" on the confirmation (docs/FEATURES.md, "Calendar
+   * feeds"), built by the page; shown once a registration is confirmed.
+   */
+  calendarLinks?: AddToCalendarLinks | null;
+  /** The event's title, for the calendar menu's accessible name. */
+  calendarTitle?: string;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, registrationFields, team, onRsvpSaved, refreshPageOnSave = false } = props;
   // Children: one-off individual events only (never teams or series dates).
@@ -290,6 +299,9 @@ export function RsvpForm(props: {
             <Button asChild variant="secondary" size="sm">
               <Link href={href}>View ticket</Link>
             </Button>
+          ) : null}
+          {isConfirmed && props.calendarLinks ? (
+            <AddToCalendarMenu links={props.calendarLinks} eventTitle={props.calendarTitle ?? "this event"} size="sm" align="start" />
           ) : null}
         </div>
         {childTickets.length > 0 ? (

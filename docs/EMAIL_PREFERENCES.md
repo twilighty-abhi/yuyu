@@ -30,7 +30,7 @@ is missing, so a new email kind cannot ship without a category.
 
 | Category | Kinds | Opt out? |
 | --- | --- | --- |
-| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test` | Never; no unsubscribe link or header |
+| `essential` | `rsvp-confirmation`, `rsvp-status`, `registration-sign-in`, `group-booking`, `team-created`, `team-member-added`, `submission-received`, `submission-link`, `feedback-certificate`, `follower-confirm`, `password-reset`, `email-verification`, `mfa-lockout-notice`, `collaborator-invite`, `event-broadcast-test`, `email-template-test`, `retention-notice`, `sponsor-portal-invite`, `sponsor-share-kit` | Never; no unsubscribe link or header |
 | `event_messages` | `event-broadcast`, `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule`, `crew-shift-change` | Per event, or for the whole organisation |
 | `org_announcements` | `follower-new-event` (an organiser telling followers about a new event, [Followers](FOLLOWERS.md)) | Per organisation only; opting out also ends the follow |
 

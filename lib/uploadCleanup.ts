@@ -2,7 +2,7 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { deleteFile, deleteOrganisationObjects, isPublicDerivativeKey } from "@/lib/storage";
+import { deleteFile, deleteOrganisationObjects, isPrivateSponsorFileKey, isPublicDerivativeKey, isStoredUploadKey } from "@/lib/storage";
 import { uploadKeyFromUrl } from "@/lib/uploadUrl";
 
 /*
@@ -28,6 +28,8 @@ const SWEEP_BATCH = 200;
 
 function keyOf(value: string | null | undefined) {
   if (!value) return null;
+  // Private sponsor files are stored as bare keys, never as URLs.
+  if (isPrivateSponsorFileKey(value)) return value;
   const key = isPublicDerivativeKey(value) ? value : uploadKeyFromUrl(value);
   return key && isPublicDerivativeKey(key) ? key : null;
 }
@@ -47,6 +49,10 @@ const IMAGE_COLUMNS: ReadonlyArray<{ table: string; column: string; certificates
   { table: "EventSpeaker", column: "photoUrl" },
   { table: "EventCrewMember", column: "photoUrl" },
   { table: "EventSponsor", column: "logoUrl" },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md): a logo waiting for approval, and
+  // deliverable files (private keys, deleted by the same rules).
+  { table: "EventSponsorRevision", column: "logoUrl" },
+  { table: "EventSponsorDeliverableSubmission", column: "fileKey" },
   { table: "InstanceSetting", column: "instanceLogoKey" },
   // The design, and the snapshot every issued certificate keeps.
   { table: "EventFeedbackForm", column: "certificateTemplate", certificatesOnly: true },
@@ -83,7 +89,7 @@ export async function referencedUploadKeys(keys: string[]): Promise<Set<string>>
 
 /** Delete the uploads among `keys` that nothing uses any more. Returns how many were deleted. */
 export async function deleteUnreferencedUploads(keys: string[]): Promise<number> {
-  const candidates = [...new Set(keys.filter((key) => isPublicDerivativeKey(key)))];
+  const candidates = [...new Set(keys.filter((key) => isStoredUploadKey(key)))];
   if (candidates.length === 0) return 0;
   const referenced = await referencedUploadKeys(candidates);
   let deleted = 0;

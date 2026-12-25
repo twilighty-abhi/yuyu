@@ -45,6 +45,147 @@ Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
   resubscribe an address to announcements; without a follow there is nothing
   to send, so the person follows again from the organisation page.
 
+## 2026-12-25: Sponsor portal part 1: contacts are not accounts, links expire, changes wait for approval, files stay private
+
+Roadmap 2027 item 6.2, part 1 ([Sponsor portal](SPONSOR_PORTAL.md)): sponsor
+contacts with a portal link, profile changes that wait for approval,
+deliverables, the `MANAGE_SPONSORS` grant and emailing the share kit.
+
+- **Sponsor leads are attendee-initiated only** (open question 6;
+  recommended option accepted by the owner). Nothing in this part collects
+  leads; the later `feat/sponsor-leads` part builds on that answer.
+- **Contacts are people an organiser adds, not accounts.** A contact never
+  signs in; the emailed link is the only credential, like crew and
+  attendance links. Because a contact is not linked to an account, the
+  personal export leaves contacts out and account deletion does nothing to
+  them (the same answer as speaker profiles); the organiser removes a
+  contact, and it goes with its sponsor or event. Revisit when the speaker
+  portal (4.5) links verified accounts to profiles: sponsor contacts could
+  then do the same.
+- **Portal links stop 90 days after the event ends** (safest generic
+  choice; the roadmap is silent). Bearer links that never expire are the
+  riskier default, and the later sponsor report needs some weeks after the
+  event. The event's status does not close the portal: organisers often
+  collect logos before an event is published, and they can turn any link
+  off at once.
+- **A proposed change stores the logo only when a new one was sent.** The
+  description and website are copied as a whole on approval; a null logo
+  means "keep the current logo", so approving never undoes a logo an
+  organiser changed meanwhile. **A newer proposal replaces a pending one by
+  deleting it and creating a new row** under the sponsor row lock, so an
+  organiser can only approve content they have seen (the old id answers
+  "already reviewed or replaced"); approval itself is a compare-and-set
+  from `PENDING`.
+- **`MANAGE_SPONSORS` is a separate grant from `EDIT_DETAILS`.** Adding,
+  editing and publishing sponsors on the page stays `EDIT_DETAILS`, as
+  before; the portal (contacts, links, approvals, deliverables, share kit
+  emails) needs `MANAGE_SPONSORS`, so an organiser can hand sponsor
+  relations to someone without giving them the whole page. Approving a
+  change does update the public sponsor profile; that is the point of the
+  grant. Like `JUDGE` it is refused on a series (sponsors belong to one-off
+  events) and is web-only: the mobile DTO enum is unchanged, and the mobile
+  API drops the grant instead of failing to parse it.
+- **Deliverable files are stored as sent, checked by their bytes, and only
+  organisers download them.** Vector logos (SVG, EPS, AI) cannot go through
+  the image re-encoding pipeline, so files are kept as uploaded in private
+  storage with the type read from their first bytes (a short allow-list) and
+  a cleaned name, and are only ever served as an attachment with a sandbox
+  CSP and `nosniff` to `MANAGE_SPONSORS` holders. Contacts do not download
+  files back (they see the name and size), which keeps the public surface
+  to two Server Actions. The 5 MB cap follows the 6 MB Server Action body
+  limit; raising it needs an upload route with its own size and origin
+  checks.
+- **Both emails are organiser-pressed and transactional.** The portal
+  invitation goes to one contact; the share kit to a sponsor's few contacts.
+  Neither is automatic or a bulk audience send, so neither is in
+  `BULK_OUTBOX_KINDS`. Both are re-checked at delivery and dropped when they
+  no longer apply. **Both are `essential` in the email categories**
+  (`lib/email/categories.ts`; recommended option accepted by the owner). The
+  invitation carries the contact's portal link, which they need. The share
+  kit is business correspondence to a sponsor's own contacts, pressed by an
+  organiser for one sponsor: it is not a message to an event's audience, so
+  `event_messages` (opt-out per event, built for attendees) does not fit, and
+  a contact who no longer wants it is removed by the organiser. Revisit if
+  share kit emails ever become automatic or go to many sponsors at once. The
+  kinds are listed in `OUTBOX_KINDS_ADDED_AFTER_1_1` (roadmap rule 5), not the
+  1.0 list.
+## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
+
+Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this
+change relies on:
+
+- **Off until an owner turns it on** (open question 10, **recommended option
+  accepted by the owner**, 2026-12-25). New and existing organisations keep
+  every guest's details until their owner chooses a period; nothing is
+  backfilled. The instance limit and the audit log retention are off too.
+- **Past registrations are anonymised, not deleted** (open question 3,
+  **recommended option accepted by the owner**, 2026-12-25). Retention uses the
+  registry's anonymise handlers, so counts, check-ins, status history and
+  analytics stay correct.
+- **Nothing is removed sooner than 14 days after the owners were told.** The
+  roadmap asked for "one email 14 days before an event's first removal"; we
+  made it a guarantee rather than a best effort: a part is removed only when
+  it is due *and* its notice is 14 days old, and the date shown is the later
+  of the two. "Told" means the email was delivered: the 14 days run from
+  when the outbox handed the first owner's notice to the mail server, not
+  from when it was queued, so an SMTP outage or a refused address delays
+  removal instead of letting it happen unannounced. A notice still
+  undelivered 14 days after it was queued is sent again. The one exception
+  is an organisation with no owner who can receive email (every owner
+  account deleted): nobody can be told, so the notice counts as delivered
+  when it is recorded rather than the policy never applying. Turning a
+  policy on for events that ended years ago therefore
+  gives two weeks to download what is needed instead of an immediate,
+  irreversible removal. The notice is one email per owner per organisation
+  per day listing every newly affected event, group and series date, not one
+  email per event, so an owner turning on a policy for hundreds of past
+  events gets one message.
+- **A policy change withdraws pending notices.** Any change to the
+  organisation's policy, an event's period or the instance limit withdraws
+  every notice that still has a part left to remove, including where an
+  earlier part (answers, feedback text) was already removed, so the owners
+  are told again under the new policy and the 14 days start again. Saving the
+  same values again is not a change. Simpler and safer than tracking which
+  notice announced which date; the cost is that repeated changes postpone
+  removal, which errs towards keeping data a little longer rather than
+  removing it without notice.
+- **The instance limit is a maximum for every organisation.** The roadmap's
+  "the longest any organisation may keep guests' personal details" is read
+  literally: an organisation whose own policy is off is still capped. Owners
+  see the limit in their settings, and the change follows the same 14-day
+  notice.
+- **Who may change what.** The organisation's policy is owner only (new
+  catalogue permission `org.retention`, never grantable to a future custom
+  role, because it removes data from every event). One event's shorter period
+  is for owners and admins (`events.manage`), not co-organisers: shortening
+  removes data sooner, and the owners are still told 14 days ahead. Grouped
+  events follow their group's end and cannot set their own period, because
+  bookings span the group's events.
+- **Scope beyond one-off events.** Event groups (bookings, passes, group
+  answers) and recurring-series dates (their registrations) are covered too,
+  so a policy means what it says for every guest of the organisation. A
+  series' invite list stays while the series exists.
+- **Feedback free text is removed only on its own setting.** Anonymised
+  feedback no longer names anyone, so its free text stays unless the owner
+  chooses a period; email and phone answers to feedback go with the guests
+  either way, because they would still identify someone.
+- **Daily, in batches, one replica at a time.** The job rides the existing
+  one-minute scheduler pass (no new process or cron), claims the day's run on
+  its `OperationalHeartbeat` row, works 15 seconds per pass in 200-row
+  transactions under the target's row lock, and hands over to the next pass
+  until done. When nothing is configured a pass costs one read.
+- **New outbox kind `retention-notice`** in the new
+  `OUTBOX_KINDS_ADDED_AFTER_1_1` list (the same list roadmap item 1.2 adds; the
+  two merge as one). Its category under 1.2 is `essential`: an owner notice
+  about their own organisation's data, not organiser mail to an audience. It
+  is an automatic send allowed by roadmap rule 6, because it goes to the
+  organisation's owners only, never to an audience.
+
+To revisit: a default period for new organisations needs a new owner
+decision (open question 10's second option); per-event notices or a
+different notice length would change `RETENTION_NOTICE_DAYS` and the
+schedule rule in `lib/retention/policy.ts`.
+
 ## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
 
 Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules

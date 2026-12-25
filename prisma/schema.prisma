@@ -25,6 +25,10 @@ enum EventPermission {
   /// Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift board, crew
   /// assignments, shift check-in, hours and shift emails. One-off events only.
   MANAGE_VOLUNTEERS
+  /// The sponsor portal (docs/SPONSOR_PORTAL.md): sponsor contacts and their
+  /// portal links, profile change approval, deliverables and share kit emails.
+  /// One-off events only. Web only: the mobile API never lists it.
+  MANAGE_SPONSORS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -70,6 +74,20 @@ enum SponsorTier {
   SILVER
   PARTNER
   COMMUNITY_PARTNER
+}
+
+/// A sponsor's proposed profile change (docs/SPONSOR_PORTAL.md).
+enum SponsorRevisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Where one sponsor is on one deliverable (docs/SPONSOR_PORTAL.md).
+enum SponsorDeliverableStatus {
+  SUBMITTED
+  ACCEPTED
+  CHANGES_REQUESTED
 }
 
 enum EventPrivacyType {
@@ -262,6 +280,8 @@ model User {
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
   organisationsFollowed        OrganisationFollower[]
+  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
@@ -350,16 +370,24 @@ model VerificationToken {
 }
 
 model Organisation {
-  id                  String   @id @default(cuid())
-  name                String
-  slug                String   @unique
-  description         String   @default("")
-  logoUrl             String?
-  createdAt           DateTime @default(now())
+  id                          String   @id @default(cuid())
+  name                        String
+  slug                        String   @unique
+  description                 String   @default("")
+  logoUrl                     String?
+  /// Retention policy (docs/RETENTION.md), owner only. Months after an
+  /// event ends before guests' personal details are removed; null is off
+  /// (the default). CHECKs keep each in its list of offered periods.
+  retentionGuestMonths        Int?
+  /// Registration answers may go sooner than the rest; null follows the above.
+  retentionAnswerMonths       Int?
+  /// Free-text and contact answers to feedback; null keeps them.
+  retentionFeedbackTextMonths Int?
+  createdAt                   DateTime @default(now())
   /// Show Apple and Google Wallet buttons on this organisation's tickets,
   /// passes and confirmation emails (docs/WALLET_PASSES.md). Off until an
   /// owner or admin turns it on; the instance must also hold wallet credentials.
-  walletPassesEnabled Boolean  @default(false)
+  walletPassesEnabled         Boolean  @default(false)
 
   memberships       Membership[]
   invites           OrganisationInvite[]
@@ -375,6 +403,7 @@ model Organisation {
   emailTemplates    OrganisationEmailTemplate[]
   emailPreferences  EmailPreference[]
   followers         OrganisationFollower[]
+  retentionStates   RetentionState[]
   customRoles       OrganisationRole[]
   grantPresets      CollaboratorPreset[]
 }
@@ -627,6 +656,10 @@ model Event {
   followersNotifiedAt                 DateTime?
   /// How many follower emails that send queued.
   followersNotifiedCount              Int?
+  /// A shorter retention period for this event only (docs/RETENTION.md), in
+  /// months after it ends; never longer than the organisation's. Null
+  /// follows the organisation. CHECK keeps it in the offered periods.
+  retentionMonths                     Int?
   /// Crew may sign themselves up for open volunteer shifts from their crew
   /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
   crewShiftSignupEnabled              Boolean            @default(false)
@@ -650,6 +683,7 @@ model Event {
   sessions            EventSession[]
   speakers            EventSpeaker[]
   sponsors            EventSponsor[]
+  sponsorDeliverables EventSponsorDeliverable[]
   venue               EventVenue?
   faqs                EventFaq[]
   resources           EventResource[]
@@ -675,6 +709,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  retentionState      RetentionState?
   badgePrints         BadgePrint[]
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
@@ -738,6 +773,7 @@ model EventGroup {
   passes         Pass[]
   pageStats      EventGroupPageDailyStat[]
   trafficSources EventGroupTrafficSource[]
+  retentionState RetentionState?
 
   @@unique([organisationId, slug])
   @@index([organisationId, startDateTime])
@@ -1029,22 +1065,22 @@ model EventScheduleItem {
 }
 
 model EventPage {
-  id          String   @id @default(cuid())
-  eventId     String   @unique
+  id                 String   @id @default(cuid())
+  eventId            String   @unique
   /// Website visibility follows the owning event's published status.
-  isPublished Boolean  @default(false)
-  tagline     String   @default("")
-  logoUrl     String?
-  accentColor String?
-  aboutHtml   String   @default("")
+  isPublished        Boolean  @default(false)
+  tagline            String   @default("")
+  logoUrl            String?
+  accentColor        String?
+  aboutHtml          String   @default("")
   /// Speaker, sponsor and attendee share kits (docs/FEATURES.md, "Share
   /// kits"). Off by default; an organiser turns them on for the event.
-  shareKitsEnabled   Boolean @default(false)
+  shareKitsEnabled   Boolean  @default(false)
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
-  shareKitBackground String  @default("ink")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  shareKitBackground String   @default("ink")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   event    Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sections EventPageSection[]
@@ -1316,9 +1352,113 @@ model EventSponsor {
   visibility  ContentVisibility @default(DRAFT)
   sortOrder   Int               @default(0)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contacts    EventSponsorContact[]
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
 
   @@index([eventId, tier, sortOrder])
+}
+
+/// A person at a sponsor who may use the sponsor portal (docs/SPONSOR_PORTAL.md).
+/// Organisers add contacts by hand; a contact is not an account. The portal
+/// link token is 256 random bits, emailed once, and stored only as its
+/// SHA-256 digest: null until the first invitation and after access is
+/// turned off, replaced by every new invitation.
+model EventSponsorContact {
+  id              String    @id @default(cuid())
+  sponsorId       String
+  name            String
+  /// Lower case.
+  email           String
+  portalTokenHash String?   @unique
+  invitedAt       DateTime?
+  lastOpenedAt    DateTime?
+  createdAt       DateTime  @default(now())
+
+  sponsor     EventSponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@unique([sponsorId, email])
+}
+
+/// A profile change a sponsor sent through the portal. Nothing on the public
+/// page changes until an organiser approves it; at most one is PENDING per
+/// sponsor (partial unique index `EventSponsorRevision_one_pending`), and a
+/// newer submission replaces it.
+model EventSponsorRevision {
+  id                   String                @id @default(cuid())
+  sponsorId            String
+  status               SponsorRevisionStatus @default(PENDING)
+  logoUrl              String?
+  description          String                @default("")
+  websiteUrl           String?
+  submittedByContactId String?
+  submittedAt          DateTime              @default(now())
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                @default("")
+
+  sponsor     EventSponsor         @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact? @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                @relation("SponsorRevisionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([sponsorId, submittedAt])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
+}
+
+/// One item on an event's sponsor checklist, such as "Banner logo, vector".
+/// `tiers` empty means every sponsor; otherwise only sponsors in those tiers.
+model EventSponsorDeliverable {
+  id           String        @id @default(cuid())
+  eventId      String
+  title        String
+  description  String        @default("")
+  /// A calendar date in the event's time zone ("by 10 January").
+  dueOn        DateTime?     @db.Date
+  requiresFile Boolean       @default(false)
+  tiers        SponsorTier[] @default([])
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@index([eventId, sortOrder])
+}
+
+/// One sponsor's progress on one deliverable: what they sent (a note and an
+/// optional file in private storage) and the organiser's review. The file is
+/// never public: organisers download it through an authorised route.
+model EventSponsorDeliverableSubmission {
+  id                   String                   @id @default(cuid())
+  deliverableId        String
+  sponsorId            String
+  status               SponsorDeliverableStatus
+  note                 String                   @default("")
+  /// Private storage key (`organisations/<id>/sponsor-files/<uuid>`), never a URL.
+  fileKey              String?
+  fileName             String?
+  fileType             String?
+  fileSize             Int?
+  submittedByContactId String?
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                   @default("")
+  updatedAt            DateTime                 @updatedAt
+
+  deliverable EventSponsorDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  sponsor     EventSponsor            @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact?    @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                   @relation("SponsorSubmissionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([deliverableId, sponsorId])
+  @@index([sponsorId])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
 }
 
 model EventFaq {
@@ -1371,8 +1511,9 @@ model EventInstance {
   endDateTime   DateTime
   createdAt     DateTime @default(now())
 
-  series EventSeries @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
-  rsvps  RSVP[]
+  series         EventSeries     @relation(fields: [eventSeriesId], references: [id], onDelete: Cascade)
+  rsvps          RSVP[]
+  retentionState RetentionState?
 
   @@index([eventSeriesId, startDateTime])
 }
@@ -2097,6 +2238,9 @@ model OperationalHeartbeat {
   lastSent        Int       @default(0)
   lastFailed      Int       @default(0)
   lastError       String?
+  /// Retention job only (lib/retention/job.ts): the last organisation a
+  /// pass finished before handing over, so the next pass resumes after it.
+  resumeAfter     String?
   updatedAt       DateTime  @updatedAt
 }
 
@@ -2177,6 +2321,13 @@ model InstanceSetting {
   googleWalletAccountEmail    String?
   /// JSON { clientEmail, privateKey }, encrypted.
   googleWalletKeyEncrypted    String?
+  /// Retention (docs/RETENTION.md): the longest any organisation may keep
+  /// guests' personal details after an event ends, in months. Null sets no
+  /// limit (the default). CHECK keeps it in the offered periods.
+  retentionMaxGuestMonths     Int?
+  /// Audit log entries older than this many months are deleted daily. Null
+  /// keeps them (the default). CHECK: at least 12, in the offered periods.
+  auditLogRetentionMonths     Int?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2542,6 +2693,42 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// Retention policies (docs/RETENTION.md): the progress of one event, event
+/// group or series date through its organisation's retention policy. Created
+/// when the owners are told its guests' personal details will be removed;
+/// nothing is removed until 14 days after `noticeAt`. Ids and times only.
+/// A CHECK keeps exactly one of the three targets set.
+model RetentionState {
+  id                    String    @id @default(cuid())
+  organisationId        String
+  eventId               String?   @unique
+  eventGroupId          String?   @unique
+  eventInstanceId       String?   @unique
+  /// When the owners' notice was queued; null when none stands (a policy
+  /// change withdraws it, so the owners are told again).
+  noticeAt              DateTime?
+  /// Random id of the notice that `noticeAt` records; the outbox email
+  /// carries it, so only the current notice counts as delivered.
+  noticeBatch           String?
+  /// When the notice reached the first owner (the outbox accepted it). The
+  /// 14 days run from here, not from `noticeAt`.
+  noticeDeliveredAt     DateTime?
+  /// When each part was removed; null until then.
+  answersRemovedAt      DateTime?
+  feedbackTextRemovedAt DateTime?
+  guestsRemovedAt       DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  event         Event?         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventGroup    EventGroup?    @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
+  eventInstance EventInstance? @relation(fields: [eventInstanceId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+  @@index([noticeBatch])
 }
 
 /// A signed-in person's personal calendar feed link (docs/FEATURES.md,

@@ -4,6 +4,20 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
+
+Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
+
+- **An agenda belongs to a registration (`AgendaItem.rsvpId`), not to an account** (the roadmap's data shape). Guests without an account get one through their ticket, a cancelled registration takes its stars with it (cascade), and anonymising a registration deletes them (roadmap open question on past registrations: recommended option accepted by the owner). A signed-in person with several registrations for one event uses their own earliest one; children's registrations (no account) hold stars only through their own ticket.
+- **A ticket link may change its own registration's agenda, even an account's** (safest generic reading of "save to the server from their ticket page"). Cancelling and team changes need the owning account signed in because they are destructive; an agenda is a list of published sessions, and the ticket link already shows the ticket and QR itself, so it grants nothing more here. The ticket token is never returned, logged or audited by the agenda, and is never put in a URL by it.
+- **The programme pages use a ticket only if this browser already saved it** (`yuyu:rsvp:<org>:e:<event>`, written when an account registers in that browser). The ticket page does not save a guest's ticket to the browser, so opening a ticket on a shared computer leaves nothing behind. A guest's stars made before registering stay in the browser and are offered back on the ticket page, then cleared there.
+- **Stars need the published programme of a live event.** Only published sessions of the registration's own event can be starred, and only while the event is published with its website released (the programme page's public rule); declined registrations have no agenda. Unstarring always works. An unpublished session keeps its row (so stars return if it is republished) but is hidden from every agenda, feed and count shown to guests.
+- **Clashes use live times.** Two starred sessions clash when they overlap after live delays (`lib/eventProgram.ts`, published sessions only, as on the programme page); sessions that only touch don't clash.
+- **Organisers see counts only** (roadmap open question 2's principle applied to agendas: counts, never the list). The schedule editor shows **N starred** per session to anyone who can open it; declined registrations don't count. No new permission is needed (roadmap rule 9 applies to new grants only).
+- **Starring is not audited.** It is a personal bookmark with no effect on anyone else; auditing every star would flood the audit log. Changes are rate limited instead (`agenda`, 120 a minute).
+- **The migration is named `20270205160000_personal_agenda`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
+- **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
 ## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
 
 Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:

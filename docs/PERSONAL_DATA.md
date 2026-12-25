@@ -124,6 +124,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCollaborator` | `collaborations` | cascade | – | while granted |
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
 | `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `AgendaItem` | in `registrations` (starred sessions) | anonymise (cascade with a cancelled registration) | deleted | event lifetime |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
 | `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |

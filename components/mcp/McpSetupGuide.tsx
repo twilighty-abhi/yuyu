@@ -53,7 +53,10 @@ export function McpSetupGuide({ organisationSlug, serverUrl, enabled, connectabl
   usage: { last7Days: number; last30Days: number; byTool: Array<{ tool: string; calls: number }> };
 }) {
   const claudeCode = `claude mcp add --transport http yuyu ${serverUrl} \\\n  --header "Authorization: Bearer ${CREDENTIAL}"`;
-  const jsonConfig = JSON.stringify({ mcpServers: { yuyu: { type: "http", url: serverUrl, headers: { Authorization: `Bearer ${CREDENTIAL}` } } } }, null, 2);
+  const server = { type: "http", url: serverUrl, headers: { Authorization: `Bearer ${CREDENTIAL}` } };
+  // Cursor and most JSON-configured clients use `mcpServers`; VS Code's mcp.json uses `servers`.
+  const jsonConfig = JSON.stringify({ mcpServers: { yuyu: server } }, null, 2);
+  const vsCodeConfig = JSON.stringify({ servers: { yuyu: server } }, null, 2);
 
   return (
     <>
@@ -61,7 +64,7 @@ export function McpSetupGuide({ organisationSlug, serverUrl, enabled, connectabl
         <div className="min-w-0">
           <h2 id="mcp-connect-title" className="text-h4 text-ink">Connect an assistant</h2>
           <p className="mt-0.5 text-body-ui text-ink-muted">
-            Any assistant or editor that supports remote MCP servers over Streamable HTTP with a custom header can connect. Assistants that only sign in with OAuth can&apos;t connect yet.
+            Any assistant or editor that supports remote MCP servers over Streamable HTTP with a custom header can connect. Assistants that only sign in with OAuth, such as Claude Desktop and web chat connectors, can&apos;t connect yet.
           </p>
         </div>
         <ol className="flex list-decimal flex-col gap-2 pl-5 text-body-ui text-ink-secondary">
@@ -84,7 +87,8 @@ export function McpSetupGuide({ organisationSlug, serverUrl, enabled, connectabl
         </div>
         <CodeBlock label="Server address" value={serverUrl} />
         <CodeBlock label="Claude Code" value={claudeCode} />
-        <CodeBlock label="JSON configuration (Claude Desktop, Cursor, VS Code and others)" value={jsonConfig} />
+        <CodeBlock label="JSON configuration (Cursor and other clients that use mcpServers)" value={jsonConfig} />
+        <CodeBlock label="VS Code (mcp.json)" value={vsCodeConfig} />
         <p className="text-caption text-ink-muted">
           Keep the credential in the assistant&apos;s settings only. Anyone holding it can read what its scopes allow, so revoke it on API access when you stop using the assistant.
         </p>

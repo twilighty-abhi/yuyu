@@ -26,7 +26,7 @@ export type McpToolGroupDefinition = {
 export const MCP_TOOL_GROUP_DEFINITIONS: Record<McpToolGroup, McpToolGroupDefinition> = {
   events: {
     label: "Events and programme",
-    description: "Events, recurring series and their dates, the published programme and feedback totals.",
+    description: "Events, recurring series and their dates, the published programme with published speaker profiles, and feedback totals.",
     personalData: false,
   },
   registrations: {

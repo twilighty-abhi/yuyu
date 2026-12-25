@@ -56,13 +56,17 @@ checks in order before the SDK sees the body:
    read bucket (`apiRead`, 600 a minute per client, shared with `/api/v1`, so
    MCP never adds to a client's budget). Production fails closed when Redis is
    unavailable. Past it: `429 RATE_LIMITED` with `Retry-After: 60`. The proxy's
-   per-address ceiling applies before this, as for every `/api/` route.
+   per-address ceiling applies before this, as for every `/api/` route; for
+   `/api/mcp` its `429` is JSON-RPC-shaped too (`-32029`, `data.code`
+   `RATE_LIMITED`).
 5. **Organisation switch.** MCP off (or never set up): `403 MCP_DISABLED`.
    Settings are read on every request, never cached, so switching off refuses
    the next call.
 
 HTTP-level refusals use the JSON-RPC error shape with the API's code in
-`data`:
+`data`. An unexpected failure before the SDK answers (for example the
+database or Redis being down while checking the credential, limit or
+settings) is `500 INTERNAL_ERROR` (`-32603`) in the same shape:
 
 ```json
 { "jsonrpc": "2.0", "id": null, "error": { "code": -32001, "message": "A valid API credential is required.", "data": { "code": "INVALID_CREDENTIAL" } } }
@@ -74,7 +78,8 @@ HTTP-level refusals use the JSON-RPC error shape with the API's code in
 owner-only (`mcp.manage`, [Permissions](PERMISSIONS.md)). It is off by default
 (`OrganisationMcpSettings`, no row = off). When on, the owner ticks the tool
 groups assistants may use. The page shows the server address, setup steps for
-Claude Code and JSON-configured clients (Claude Desktop, Cursor, VS Code), the
+Claude Code, clients configured with an `mcpServers` JSON key (Cursor and
+others) and VS Code (`mcp.json`, top-level `servers` key), the
 number of API clients that could connect, and recent use (calls per tool over 7
 and 30 days, counts only).
 
@@ -148,6 +153,11 @@ collection, `cursor` with `since`, an inverted date range),
 ids answer identically) and `INTERNAL_ERROR`. A failure inside a tool is never
 passed on: the SDK would copy an exception's message into the result, so every
 tool catches and answers a fixed message (`run` in `lib/mcp/server.ts`).
+Operators still see it: the log line names the tool and a non-sensitive
+classifier (the error's class name and, for database errors, Prisma's code,
+never the message), and the request counts as an error for `POST /api/mcp`
+on the operations page's API monitor, although JSON-RPC answers it with
+HTTP 200. Failed resource reads are logged and counted the same way.
 Arguments that fail the tool's input schema (unknown keys included: every
 schema is strict) get the SDK's validation message.
 

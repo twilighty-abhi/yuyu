@@ -37,13 +37,13 @@ Assistants can also read two documents: your newest events, and Yuyu's guide to 
 2. Create an API client for the assistant (for example "Claude"). Tick `mcp:use` and the scopes of the tools it should use, and no more. Copy the credential: Yuyu shows it only once.
 3. Go back to **Settings** and choose **Manage AI assistants**.
 4. Turn on **Allow AI assistants**, tick the tool groups the assistant needs and choose **Save**. If you last signed in more than 10 minutes ago, Yuyu asks you to sign in again first.
-5. Under **Connect an assistant**, copy the **Server address** and add it to your assistant with the credential. The page shows the command for Claude Code and a configuration you can paste into Claude Desktop, Cursor, VS Code and other tools.
+5. Under **Connect an assistant**, copy the **Server address** and add it to your assistant with the credential. The page shows the command for Claude Code, a configuration for Cursor and other tools that use `mcpServers`, and one for VS Code's `mcp.json`.
 
 </Steps>
 
 <Callout kind="note">
 
-Assistants connect with a credential sent in a header. Assistants that can only connect by signing in with OAuth, such as some web chat connectors, can't connect yet.
+Assistants connect with a credential sent in a header. Assistants that can only connect by signing in with OAuth, such as Claude Desktop and web chat connectors, can't connect yet.
 
 </Callout>
 

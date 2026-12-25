@@ -11,6 +11,7 @@ import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
 import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
+import { runIntegrationSyncBatch, type IntegrationPassResult } from "@/lib/integrations/worker";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
 import { createSendBudget, getEmailSendRate, redisSendCounter, sendSpacingMs, type SendCounter } from "@/lib/email/sendRate";
 
@@ -89,10 +90,15 @@ type OutboxWorkerState = {
   running?: boolean;
   timer?: ReturnType<typeof setInterval>;
   webhookTimer?: ReturnType<typeof setInterval>;
+  integrationTimer?: ReturnType<typeof setInterval>;
 };
 
 function workerState() {
-  return globalThis as typeof globalThis & { __yuyuOutboxWorker?: OutboxWorkerState; __yuyuWebhookPass?: Promise<WebhookPassResult> };
+  return globalThis as typeof globalThis & {
+    __yuyuOutboxWorker?: OutboxWorkerState;
+    __yuyuWebhookPass?: Promise<WebhookPassResult>;
+    __yuyuIntegrationPass?: Promise<IntegrationPassResult>;
+  };
 }
 
 type WebhookPassResult = { delivered: number; failed: number };
@@ -120,26 +126,49 @@ export function runWebhookPass(): Promise<WebhookPassResult> {
 }
 
 /**
+ * One integration sync pass (lib/integrations/worker.ts, docs/INTEGRATIONS.md),
+ * never more than one at a time in this process. It never throws. Like
+ * webhooks it runs beside the email drain: a slow outside service must never
+ * delay email.
+ */
+export function runIntegrationPass(): Promise<IntegrationPassResult> {
+  const runtime = workerState();
+  if (runtime.__yuyuIntegrationPass) return runtime.__yuyuIntegrationPass;
+  const pass = runIntegrationSyncBatch()
+    .catch((error: unknown): IntegrationPassResult => {
+      logOpsError("[integrations] sync pass failed", { level: "error", source: "integrations", title: "Integration sync pass failed", error });
+      return { synced: 0, failed: 0, written: 0, deleted: 0 };
+    })
+    .finally(() => {
+      runtime.__yuyuIntegrationPass = undefined;
+    });
+  runtime.__yuyuIntegrationPass = pass;
+  return pass;
+}
+
+/**
  * Runs one complete delivery/retention pass and records its operational
  * state. `POST /api/internal/outbox` runs webhooks in the same call (beside
  * the email drain); the in-process worker gives webhooks their own timer.
  */
-export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
+export async function runOutboxScheduler(options: { webhooks?: boolean; integrations?: boolean } = {}) {
   // Heartbeat persistence is observability, not part of the delivery commit.
   // A heartbeat-table issue must not stop otherwise healthy queue processing.
   await recordOutboxSchedulerStarted().catch(() => undefined);
   const webhookPass = options.webhooks === false ? null : runWebhookPass();
+  const integrationPass = options.integrations === false ? null : runIntegrationPass();
   try {
     const result = await drainOutbox();
-    // Organisation webhooks never fail the email pass.
+    // Organisation webhooks and integration syncs never fail the email pass.
     const webhooks = webhookPass ? await webhookPass : undefined;
+    const integrations = integrationPass ? await integrationPass : undefined;
     const purged = await purgeExpiredOperationalData();
     // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
     const pageVisits = await flushPageAnalytics();
     // Registration form counters (lib/formAnalytics/flush.ts) never fail the pass either.
     const formFunnel = await flushFormAnalytics();
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(integrations ? { integrations } : {}), purged, pageVisits, formFunnel };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;
@@ -149,7 +178,7 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
 /**
  * Start one polling worker per Node.js process. Queue row claims make this safe
  * across replicas; the singleton guard avoids duplicate timers during dev HMR.
- * Email and webhooks have separate timers, so neither waits for the other.
+ * Email, webhooks and integration syncs have separate timers, so none waits for another.
  */
 export function startOutboxWorker() {
   const runtime = workerState();
@@ -162,7 +191,7 @@ export function startOutboxWorker() {
     if (state.running) return;
     state.running = true;
     try {
-      await runOutboxScheduler({ webhooks: false });
+      await runOutboxScheduler({ webhooks: false, integrations: false });
     } catch (error) {
       // Failure metadata is persisted separately without exception text.
       logOpsError("[outbox worker] scheduler run failed", { level: "error", source: "outbox worker", title: "Scheduler run failed", error });
@@ -173,6 +202,7 @@ export function startOutboxWorker() {
 
   void tick();
   void runWebhookPass();
+  void runIntegrationPass();
   state.timer = setInterval(() => {
     void tick();
   }, OUTBOX_WORKER_INTERVAL_MS);
@@ -181,4 +211,8 @@ export function startOutboxWorker() {
     void runWebhookPass();
   }, OUTBOX_WORKER_INTERVAL_MS);
   state.webhookTimer.unref?.();
+  state.integrationTimer = setInterval(() => {
+    void runIntegrationPass();
+  }, OUTBOX_WORKER_INTERVAL_MS);
+  state.integrationTimer.unref?.();
 }

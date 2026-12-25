@@ -29,6 +29,7 @@ import {
   loadSignInProviders,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
+import { markIntegrationRowsDirty } from "@/lib/integrations/dirty";
 import type { AnonymiseRule, PersonalDataRegistry, PersonalEntry, RetentionRule } from "@/lib/personalData/types";
 
 /**
@@ -516,4 +517,33 @@ export const personalDataRegistry = {
   ),
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  IntegrationConnection: {
+    personal: true,
+    about: "An outside account a member connected for the organisation (docs/INTEGRATIONS.md).",
+    fields: ["connectedByUserId", "accountLabel", "credentialsEncrypted"],
+    exportForUser: { excluded: "Organisation settings; the credentials are secrets." },
+    deleteForUser: { action: "set-null", from: "User", note: "The connection belongs to the organisation and stays; who connected it is cleared. Owners and admins disconnect it from Settings → Integrations." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: ORGANISATION_LIFETIME,
+  },
+  IntegrationSync: actorLink(
+    "The member who set up an integration sync.",
+    ["createdByUserId"],
+    "Organisation settings: which columns of an event are copied, never a value.",
+    "The sync stays; its creator is cleared.",
+  ),
+  IntegrationSyncRow: {
+    personal: true,
+    about: "Which outside row holds a registration; no personal values.",
+    fields: ["rsvpId", "externalId"],
+    exportForUser: { excluded: "A mapping to the organisation's outside copy; holds no values." },
+    deleteForUser: { action: "none", reason: "The person's registrations are anonymised (RSVP rule), and that marks these rows so the next sync rewrites the outside copy." },
+    anonymise: {
+      target: "registration",
+      run: (client, ids) => markIntegrationRowsDirty(client, ids),
+      note: "Marked for the next sync, which writes the anonymised registration over the outside row. Copies already taken from the outside service are beyond Yuyu.",
+    },
+    retention: { action: "keep", reason: "Kept with its sync; a deleted registration's row is deleted outside and here by the next sync." },
+  },
+  IntegrationQuotaWindow: { personal: false, reason: "Request counts per provider or connection in the current minute." },
 } satisfies PersonalDataRegistry;

@@ -158,6 +158,13 @@ field, constraint, or cascade from a component alone.
 - For schema changes, create and review a Prisma migration. Inspect generated
   SQL for indexes, nullability, backfills, constraints, and cascades. Do not
   use `db:push` for deployable changes.
+- Every Prisma model has an entry in the personal data registry
+  (`lib/personalData/registry.ts`, `docs/PERSONAL_DATA.md`): not personal
+  with the reason, or personal with what the export, account deletion,
+  anonymising and retention do. Add it in the same change as the model;
+  `tests/unit/personal-data-registry.test.ts` fails otherwise. The personal
+  export and the event-group personal-data removal load and remove through
+  its handlers.
 - Keep migration application separate from application startup: production uses
   `npm run db:deploy` as a release/migration job, including the Helm migration
   job where applicable.

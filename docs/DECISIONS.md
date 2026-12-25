@@ -61,13 +61,57 @@ and are flagged for the owner in the pull request:
   The token is the authorisation.
 - **The personal export lists opt-outs of the verified address only**, since an
   unverified address may belong to someone else. Opt-outs survive account
-  deletion (roadmap).
+  deletion (roadmap). In the personal data registry `EmailPreference` owns the
+  `emailPreferences` export section, and account deletion does nothing to it
+  (`action: "none"`).
 - **`OUTBOX_KINDS_ADDED_AFTER_1_1` is created here, empty** (roadmap rule 5):
   this part adds no email kind, and later roadmap kinds go in it.
 
 Revisit the one-click scope if mailbox providers start treating event-scoped
 unsubscribes as ignored; changing it means organisation-wide tokens for some
 kinds, not a migration.
+
+## 2026-12-25: Personal data registry: every model classified, handlers take the client, deletion primitives ship unwired
+
+Roadmap item 2.1 ([Personal data registry](PERSONAL_DATA.md)). `lib/personalData/registry.ts`
+is typed over `Prisma.ModelName`, so a missing model fails TypeScript, and a
+unit test reads the DMMF so a model added to the schema fails until it is
+classified. The test also checks the claims it can: listed columns exist,
+models that reference an account, registration, booking or pass are personal,
+and every "cascade" or "set null" answer matches the real foreign key, so the
+registry cannot silently drift from the schema. Handlers take the database
+client as an argument and never import it: the registry is readable without a
+database, and every handler runs in its caller's transaction. Handlers never
+audit or check access; callers keep those.
+
+The personal export and the event-group personal-data removal now load and
+remove through the registry. Their behaviour is deliberately unchanged:
+export format version 1 with the same sections, selects and caps; the group
+removal still clears only guardian details, consent and answers, under the
+same locks, with the same audit counts. Personal data the export leaves out
+today (crew card details, "Looking for a team" listings, team requests) is
+marked "not in the export yet" rather than silently missing; adding it is a
+follow-up.
+
+The anonymise handlers and `deleteForUser` ship now, tested on PostgreSQL,
+but nothing calls them from a route or action: self-service account deletion
+(2.2) and retention policies (2.3) will, with their own access checks,
+grace period and audit. They rely on the recommended option the owner
+accepted for open question 3 (**recommended option accepted by the owner**,
+2026-12-25): past registrations are anonymised on account deletion, not
+deleted, so counts and analytics stay correct. Anonymised names read
+"Deleted person"; emails become `removed+<row id>@anonymised.invalid` (a
+reserved domain that never receives mail, unique per row); an email- or
+account-based dedupe key becomes `removed:<id>`, while pass and child keys
+(ids only, required by CHECKs) stay; a parent's child registrations are
+anonymised with it; feedback is detached, its email and phone answers are
+deleted and its certificate stops working. Placeholder addresses are never
+mailed: broadcast recipient lists skip them and outbox delivery drops any
+message queued to one before it uses the send allowance.
+The registry records today's behaviour for judge scores (deleted with the
+account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
+schema change in that item. Revisit the classification whenever a table's
+contents change, not only when one is added.
 
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 

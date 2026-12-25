@@ -203,6 +203,7 @@ export const helpSections = [
       { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
+      { slug: "instance/personal-data", title: "Personal data in Yuyu", summary: "What Yuyu stores about people, what people can download, and what goes away on its own." },
     ],
   },
   {

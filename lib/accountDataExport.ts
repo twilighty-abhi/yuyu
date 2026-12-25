@@ -2,13 +2,10 @@ import "server-only";
 
 import type { AttendanceResponse, EventPermission, MembershipRole, RsvpStatus, SubmissionStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
+import { ACCOUNT_EXPORT_LIMIT } from "@/lib/personalData/exportLoaders";
+import { loadPersonalExport } from "@/lib/personalData/run";
 
-/**
- * Per-collection safety cap. A personal export is the user's own data, so the
- * caps are generous; `truncated` tells the reader when one was reached.
- */
-export const ACCOUNT_EXPORT_LIMIT = 2000;
+export { ACCOUNT_EXPORT_LIMIT };
 
 export const ACCOUNT_EXPORT_FORMAT_VERSION = 1;
 
@@ -268,125 +265,14 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
 
 export type AccountDataExport = ReturnType<typeof buildAccountDataExport>;
 
-const answerSelect = { valueText: true, valueBool: true, valueNumber: true, valueDate: true } as const;
-
-// Explicit project fields only; `disqualifiedReason` is organiser-only and never read.
-const submissionSelect = {
-  title: true,
-  summary: true,
-  repoUrl: true,
-  demoUrl: true,
-  videoUrl: true,
-  status: true,
-  submittedAt: true,
-  createdAt: true,
-  updatedAt: true,
-} as const;
-
 /**
- * Load only the signed-in user's own rows. Every query is keyed on `userId`
- * (directly or through the user's own RSVP), except event-group bookings,
- * which also match the user's verified email as their contact (the contact
- * manages them). Each fetches one row beyond the cap so truncation can be
- * reported. Selects are explicit; no secret column is read.
+ * Load only the signed-in user's own rows, through the personal data
+ * registry (lib/personalData/registry.ts): the owner model of each export
+ * section loads it (lib/personalData/exportLoaders.ts). Every query is keyed
+ * on `userId` (directly or through the user's own RSVP), except event-group
+ * bookings, which also match the user's verified email as their contact.
+ * Selects are explicit; no secret column is read.
  */
 export async function loadAccountExportSource(userId: string): Promise<AccountExportSource | null> {
-  const take = ACCOUNT_EXPORT_LIMIT + 1;
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { name: true, email: true, emailVerified: true, createdAt: true, mfaEnabledAt: true },
-  });
-  if (!user) return null;
-  // Booking contact emails are stored lower-cased (lib/core/groupPasses.ts).
-  const contactEmail = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
-  // Opt-outs are keyed by an HMAC of the address, so only the verified address finds them.
-  const preferenceKey = contactEmail && emailKeysConfigured() ? emailKey(contactEmail) : null;
-  const [signInProviders, memberships, registrations, feedback, collaborations, passBookings, emailPreferences] = await Promise.all([
-    prisma.account.findMany({ where: { userId }, select: { provider: true }, take: 20 }),
-    prisma.membership.findMany({
-      where: { userId },
-      orderBy: { createdAt: "asc" },
-      take,
-      select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } } },
-    }),
-    prisma.rSVP.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-      take,
-      select: {
-        id: true,
-        status: true,
-        createdAt: true,
-        checkedInAt: true,
-        // Team name, leader, and the team's project only; join and management tokens are never read.
-        team: { select: { name: true, leaderRsvpId: true, submission: { select: submissionSelect } } },
-        submission: { select: submissionSelect },
-        // The reply, its time and note; the check's token hash is never read.
-        attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
-        dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
-        event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
-        eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
-        answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
-      },
-    }),
-    prisma.eventFeedbackResponse.findMany({
-      where: { rsvp: { is: { userId } } },
-      orderBy: { submittedAt: "desc" },
-      take,
-      select: {
-        submittedAt: true,
-        // Read only to report whether a certificate exists; the value is never exported.
-        certificateToken: true,
-        form: { select: { event: { select: { title: true, organisation: { select: { name: true } } } } } },
-        answers: { select: { ...answerSelect, fieldLabel: true }, orderBy: { createdAt: "asc" }, take: 200 },
-      },
-    }),
-    prisma.eventCollaborator.findMany({
-      where: { userId },
-      orderBy: { createdAt: "asc" },
-      take,
-      select: {
-        permissions: true,
-        createdAt: true,
-        event: { select: { title: true, organisation: { select: { name: true } } } },
-        series: { select: { title: true, organisation: { select: { name: true } } } },
-      },
-    }),
-    prisma.passBooking.findMany({
-      where: contactEmail ? { OR: [{ userId }, { contactEmail }] } : { userId },
-      orderBy: { createdAt: "desc" },
-      take,
-      select: {
-        contactName: true,
-        contactEmail: true,
-        createdAt: true,
-        guardianConsentAt: true,
-        dataRemovedAt: true,
-        eventGroup: { select: { title: true, organisation: { select: { name: true } } } },
-        answers: { select: { ...answerSelect, passId: true, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 2000 },
-        passes: {
-          orderBy: { sortOrder: "asc" },
-          take: 50,
-          select: {
-            id: true,
-            name: true,
-            isMinor: true,
-            guardianName: true,
-            guardianPhone: true,
-            age: true,
-            rsvps: { select: { status: true, checkedInAt: true, event: { select: { title: true, startDateTime: true } } }, take: 500 },
-          },
-        },
-      },
-    }),
-    preferenceKey
-      ? prisma.emailPreference.findMany({
-          where: { emailKey: preferenceKey },
-          orderBy: { optedOutAt: "desc" },
-          take,
-          select: { category: true, optedOutAt: true, organisation: { select: { name: true } }, event: { select: { title: true } } },
-        })
-      : Promise.resolve([]),
-  ]);
-  return { user, signInProviders, memberships, registrations, feedback, collaborations, passBookings, emailPreferences };
+  return loadPersonalExport(prisma, userId);
 }

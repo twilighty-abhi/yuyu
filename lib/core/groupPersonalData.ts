@@ -1,7 +1,8 @@
 import "server-only";
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
+import { countRetention, runRetention } from "@/lib/personalData/run";
 import type { GroupResult, OrganiserGroupContext } from "@/lib/core/eventGroups";
 
 /**
@@ -15,6 +16,10 @@ import type { GroupResult, OrganiserGroupContext } from "@/lib/core/eventGroups"
  * the group's questions. What stays: bookings, passes and names,
  * registrations, check-ins (including per-day and list check-ins) and their
  * history, so attendance counts and reports are unchanged.
+ *
+ * What is removed is declared by the personal data registry: each model's
+ * `retention.eventGroup` handler (lib/personalData/groupRetention.ts). This
+ * module owns the access rule, the end-of-group check, the locks and audit.
  */
 
 const NOT_FOUND = "Event group not found.";
@@ -51,23 +56,10 @@ async function groupEnd(client: Prisma.TransactionClient | typeof prisma, organi
   return { endsAt, removedAt: group.personalDataRemovedAt };
 }
 
-const guardianWhere = (groupId: string): Prisma.PassWhereInput => ({
-  eventGroupId: groupId,
-  OR: [{ isMinor: true }, { guardianName: { not: null } }, { guardianPhone: { not: null } }, { age: { not: null } }],
-});
-const consentWhere = (groupId: string): Prisma.PassBookingWhereInput => ({
-  eventGroupId: groupId,
-  OR: [{ guardianConsentAt: { not: null } }, { consentTextVersion: { not: null } }],
-});
-
 export async function getGroupPersonalDataStatus(organisationId: string, groupId: string, now: Date = new Date()): Promise<GroupPersonalDataStatus | null> {
   const end = await groupEnd(prisma, organisationId, groupId);
   if (!end) return null;
-  const [guardianDetails, consents, answers] = await Promise.all([
-    prisma.pass.count({ where: guardianWhere(groupId) }),
-    prisma.passBooking.count({ where: consentWhere(groupId) }),
-    prisma.passAnswer.count({ where: { booking: { eventGroupId: groupId } } }),
-  ]);
+  const { guardianDetails, consents, answers } = await countRetention(prisma, { kind: "eventGroup", groupId });
   return {
     endsAt: end.endsAt.toISOString(),
     ended: end.endsAt.getTime() <= now.getTime(),
@@ -101,15 +93,14 @@ export async function removeGroupPersonalData(ctx: OrganiserGroupContext, groupI
       if (!end) throw new Refusal(NOT_FOUND);
       if (end.endsAt.getTime() > now.getTime()) throw new Refusal(GROUP_NOT_ENDED);
 
-      const guardian = await tx.pass.updateMany({ where: guardianWhere(groupId), data: { isMinor: false, guardianName: null, guardianPhone: null, age: null } });
-      const consent = await tx.passBooking.updateMany({ where: consentWhere(groupId), data: { guardianConsentAt: null, consentTextVersion: null } });
-      const answers = await tx.passAnswer.deleteMany({ where: { booking: { eventGroupId: groupId } } });
+      // Through the personal data registry: every model's `eventGroup` retention handler.
+      const removed = await runRetention(tx, { kind: "eventGroup", groupId });
       // Mark every booking, so exports say "removed" rather than showing blanks as if never asked.
       await tx.passBooking.updateMany({ where: { eventGroupId: groupId, dataRemovedAt: null }, data: { dataRemovedAt: now } });
-      const changed = guardian.count + consent.count + answers.count > 0;
+      const changed = removed.guardianDetails + removed.consents + removed.answers > 0;
       const removedAt = changed || !end.removedAt ? now : end.removedAt;
       if (changed || !end.removedAt) await tx.eventGroup.update({ where: { id: groupId }, data: { personalDataRemovedAt: removedAt } });
-      return { guardianDetails: guardian.count, consents: consent.count, answers: answers.count, removedAt: removedAt.toISOString() };
+      return { ...removed, removedAt: removedAt.toISOString() };
     });
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, error: error.message };

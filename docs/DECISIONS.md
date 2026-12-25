@@ -88,6 +88,64 @@ client, not a person) and no email kind is added. Revisit when the write
 routes ship (they add the routes, the idempotency keys and the OpenAPI
 contract) or when custom roles (6.3) want API clients to hold role-based
 permissions instead of scopes.
+
+## 2026-12-25: Bounces: enhanced status codes only, hard bounces never retried, rates per UTC day
+
+Roadmap item 1.3, part 1 ([Bounce handling](EMAIL_BOUNCES.md)). Decisions it
+relies on:
+
+- **All three bounce sources are built; production's choice is the owner's
+  configuration later** (open question 9, owner decision 2026-12-25). This
+  part builds the SMTP source and the shared recorder the other two call.
+- The remaining roadmap rules (hard bounce instance-wide with essential mail
+  still attempted, three soft bounces in seven days suppress for seven days,
+  complaints per organisation, a typed-in lookup, alerts at 0.3% complaints
+  or 5% bounces in a day) are taken as written (recommended options accepted
+  by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap left them open:
+
+- **Only the RFC 3463 enhanced status code decides**, in a reply to
+  `RCPT TO` or `DATA`. A bare `550` is also how servers refuse spam and
+  policy violations, and reading the reply's wording would be guesswork in
+  every language and server; a false hard bounce silently stops someone's
+  mail. A refusal without an enhanced code stays an ordinary failure. Hard:
+  `5.1.1`, `5.1.2`, `5.1.3`, `5.1.6`, `5.1.10`, `5.2.1`; soft: `4.2.1`,
+  `4.2.2`, `5.2.2` (mailbox full is temporary even when sent as 5xx).
+- **A hard bounce finishes the message at once** (it used to be retried up to
+  eight times over hours) and is kept failed with `Hard bounce (<code>)` only;
+  the super-admin retry leaves it alone, and it counts in the broadcast's new
+  `bouncedCount`, not `failedCount`. No per-message alert: a dead address is
+  the recipient's problem, and the daily rate alert is the operational signal.
+  Soft bounces are retried as before, also without per-message alerts.
+- **Suppressed recipients count as skipped** on a broadcast, like opt-outs:
+  nothing was sent to them.
+- **Rates are hard bounces / sent and complaints / sent per UTC day**, where
+  sent includes messages refused as a hard bounce (both reached a verdict).
+  Soft bounces are shown but not in the rate. An alert needs at least 100
+  emails in the day from that scope (the instance or one organisation), so a
+  handful of emails cannot raise one; it fires once per scope and day, at
+  level `error` so it reaches channels that leave out warnings. The two
+  thresholds are instance settings (defaults 5% and 0.3%); the minimum is
+  fixed.
+- **Sent counts are tallied per worker batch** and written once at its end,
+  never per message; a crash mid-batch loses a few counts (rates read
+  slightly high), never mail.
+- **The organiser's marker covers hard and active soft bounces only.**
+  Complaints are about one organisation and already work like an
+  unsubscribe (1.2 part 2 marks those); manual suppressions are an operator's
+  decision about a person, not a fact about the address. The marker is
+  instance-wide (a dead mailbox is dead for everyone) and says nothing else.
+- **A super-admin can also suppress an address by hand** (`MANUAL`), for a
+  person who asks the operator to stop all non-essential mail; removal of a
+  bounce suppression forgets the address's soft bounces so the count starts
+  over.
+- **Suppressions are in the personal export and survive account deletion**,
+  like opt-outs: they are about the mailbox, keyed by an HMAC.
+
+Revisit if a provider is found that sends mailbox-specific refusals without
+enhanced codes in volume, or if instances need per-organisation thresholds.
+
 ## 2026-12-25: The agent email template reference is generated where it lists code values and tested where it teaches
 
 Roadmap item 8.1 ([agent reference](agents/email-templates.md)), built as the

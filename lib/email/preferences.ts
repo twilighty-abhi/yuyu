@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { emailCategoryOf, isOptOutCategory, ORGANISATION_WIDE_CATEGORIES, type OptOutCategory } from "@/lib/email/categories";
 import { emailKey, emailKeysConfigured, normaliseEmailAddress } from "@/lib/email/emailKey";
+import { isSuppressed } from "@/lib/email/suppressions";
 import { unsubscribeLinksFor, type UnsubscribeLinks } from "@/lib/email/unsubscribeLinks";
 import type { UnsubscribeScope } from "@/lib/email/unsubscribeToken";
 
@@ -71,8 +72,10 @@ export async function optedOutAddresses(
 }
 
 export type DeliveryPreference = {
-  /** The recipient opted out: drop the message instead of sending it. */
+  /** The recipient opted out, or the address is suppressed: drop the message instead of sending it. */
   optedOut: boolean;
+  /** Set when the drop is a suppression (a bounce, a complaint or a super-admin's), not the recipient's opt-out. */
+  suppressed?: true;
   /** Links and headers to send with the message; null for essential mail or when they cannot be made here. */
   unsubscribe: UnsubscribeLinks | null;
 };
@@ -82,18 +85,23 @@ const SEND_WITHOUT_LINKS: DeliveryPreference = { optedOut: false, unsubscribe: n
 /**
  * What the outbox worker does with one message at delivery time. Essential
  * kinds are always sent, without unsubscribe links. Other kinds are dropped
- * when the recipient opted out for the event or the whole organisation, and
- * otherwise carry their unsubscribe links. `eventId` is the event the message
- * is about (ignored for organisation-wide categories).
+ * when the address is suppressed (a hard bounce, a soft-bounce suppression,
+ * a manual suppression, or a complaint about this organisation's email:
+ * docs/EMAIL_BOUNCES.md) or the recipient opted out for the event or the
+ * whole organisation, and otherwise carry their unsubscribe links. `eventId`
+ * is the event the message is about (ignored for organisation-wide categories).
  */
 export async function deliveryPreference(
   input: { kind: string; to: string; organisationId: string | null | undefined; eventId?: string | null },
   client: Client = prisma,
 ): Promise<DeliveryPreference> {
   const category = emailCategoryOf(input.kind);
-  if (!isOptOutCategory(category) || !input.organisationId || !emailKeysConfigured()) return SEND_WITHOUT_LINKS;
+  if (!isOptOutCategory(category) || !emailKeysConfigured()) return SEND_WITHOUT_LINKS;
+  const key = emailKey(input.to);
+  if (await isSuppressed(client, { emailKey: key, organisationId: input.organisationId ?? null })) return { optedOut: true, suppressed: true, unsubscribe: null };
+  if (!input.organisationId) return SEND_WITHOUT_LINKS;
   const scope: UnsubscribeScope = {
-    emailKey: emailKey(input.to),
+    emailKey: key,
     organisationId: input.organisationId,
     eventId: ORGANISATION_WIDE_CATEGORIES.includes(category) ? null : (input.eventId ?? null),
     category,

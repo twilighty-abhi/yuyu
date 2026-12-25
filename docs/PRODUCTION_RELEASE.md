@@ -1113,6 +1113,48 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270207160100_agenda_switch`
+
+- **What it adds.** The organiser's personal agenda switch
+  ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
+  NOT NULL DEFAULT false`. Agendas are off on every existing event until an
+  organiser turns them on. No enum values, no backfill, no existing row
+  change.
+- **Locks.** `ADD COLUMN` with a constant default is catalogue-only (no
+  rewrite, no scan) but takes ACCESS EXCLUSIVE on `EventPage` until the file
+  commits; the wait is sub-second.
+- **Mixed releases.** The previous release never reads the column. While both
+  run, the old release shows no agenda at all (it predates it) and the new one
+  shows agendas only where turned on. An image-only rollback is safe.
+- **Rollback.** To remove it: `ALTER TABLE "EventPage" DROP COLUMN
+  "agendaEnabled";` (organisers' choices are lost; guests' stars stay in
+  `AgendaItem`).
+- **Check.** `npm run db:verify` reports the column.
+
+### `20270207160000_personal_agenda`
+
+- **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
+  the `AgendaItem` table (one row per starred session: registration id,
+  session id, creation time; primary key `(rsvpId, sessionId)`, an index on
+  `sessionId`, and foreign keys `ON DELETE CASCADE` to `RSVP` and
+  `EventSession`). No enum values, no backfill, no change to an existing
+  column, row or outbox kind.
+- **Locks.** `CREATE TABLE` and its index touch no existing table. Each
+  foreign key takes SHARE ROW EXCLUSIVE on `RSVP` and on `EventSession` while
+  it validates the new, empty table, held until the file commits: reads
+  continue, registrations, check-ins and programme edits wait a sub-second
+  moment. Run it outside doors-open hours, like every migration that touches
+  `RSVP`.
+- **Mixed releases.** The previous release never reads the table; while both
+  run, stars made on the new release are simply not shown by the old one, and
+  deleting a registration or a session on either release still cascades. An
+  image-only rollback is safe.
+- **Rollback.** To remove it: `DROP TABLE "AgendaItem";` (every guest's
+  starred sessions are lost; subscribed calendars drop the session entries at
+  their next refresh).
+- **Check.** `npm run db:verify` reports the table, its primary key, the
+  session index and both cascading foreign keys.
+
 ### `20270204150000_standalone_walk_ins`
 
 - **What it adds.** On-the-spot registration
@@ -1604,7 +1646,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
-### `20270206180300_api_client_actor`
+### `20270207160200_api_client_actor`
 
 - **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index

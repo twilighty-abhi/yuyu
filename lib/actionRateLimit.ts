@@ -30,6 +30,19 @@ export async function isActionRateLimited(bucket: Bucket, subject?: string) {
 }
 
 /**
+ * A limit for actions authorised by a high-entropy link token (a ticket) that
+ * many guests use from one venue network at once: `bucket` per token, and the
+ * separate, much wider `ipBucket` per client address. The token key bounds
+ * one link; the address key only stops one client flooding, since guessing a
+ * token is not practical. Both are hashed or address keys, never the token.
+ */
+export async function isTokenActionRateLimited(bucket: Bucket, ipBucket: Bucket, token: string) {
+  const ip = getClientIpFromHeaders(await headers());
+  const checks = await Promise.all([checkRateLimitById(ipBucket, `ip:${ip}`), checkRateLimitById(bucket, `token:${fingerprint(token.trim())}`)]);
+  return checks.some((allowed) => !allowed);
+}
+
+/**
  * Public sign-up limits for a Server Action: `rsvpIp` per client address,
  * `rsvpEmail` per mailbox and the daily `rsvpIpDaily` cap. False when
  * allowed, otherwise the message to show (the daily cap says it lasts the day).

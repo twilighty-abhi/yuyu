@@ -176,6 +176,8 @@ try {
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
     // Share kits (20270201120500_share_kits).
     ...["shareKitsEnabled", "shareKitBackground"].filter((column) => !eventPageColumnNames.has(column)).map((column) => `EventPage.${column}`),
+    // Personal agenda switch (20270207160100_agenda_switch).
+    ...(eventPageColumnNames.has("agendaEnabled") ? [] : ["EventPage.agendaEnabled"]),
     ...["delayMinutes"].filter((column) => !eventSessionColumnNames.has(column)),
     ...["smtpPasswordEncrypted", "googleClientSecretEncrypted", "opsWebhookUrlEncrypted", "opsWebhookEnabled", "opsWebhookIncludeWarnings", "hostingCreditEnabled", "hostingCreditName", "hostingCreditUrl", "hostingCreditDescription", "hostingCreditShowLogo", "emailSendRatePerMinute"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Wallet passes (20270201140000_wallet_passes).
@@ -355,7 +357,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // API-client check-ins (20270206180300_api_client_actor): the actor column,
+  // API-client check-ins (20270207160200_api_client_actor): the actor column,
   // its SET NULL foreign key, and 'api' in both known-source CHECKs.
   const [apiActorColumns, apiActorConstraints] = await Promise.all([
     prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'actorApiClientId'`,
@@ -500,6 +502,22 @@ try {
       .filter(([name, action]) => !badgePrintConstraints.some((row) => row.conname === name && row.confdeltype === action))
       .map(([name, action]) => `${name}:ON DELETE ${action === "c" ? "CASCADE" : "SET NULL"}`),
     ...badgePrintIndexNames.filter((name) => !badgePrintIndexSet.has(name)),
+  );
+  // Personal agenda (20270207160000_personal_agenda): the starred-sessions
+  // table, its session index and both cascading foreign keys.
+  const [agendaTables, agendaConstraints, agendaIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'AgendaItem'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('AgendaItem_pkey', 'AgendaItem_rsvpId_fkey', 'AgendaItem_sessionId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'AgendaItem_sessionId_idx'`,
+  ]);
+  missing.push(
+    ...(agendaTables.length > 0 ? [] : ["AgendaItem"]),
+    ...(agendaConstraints.some((row) => row.conname === "AgendaItem_pkey") ? [] : ["AgendaItem_pkey"]),
+    ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
   );
   // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.

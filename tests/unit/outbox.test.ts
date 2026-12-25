@@ -40,7 +40,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/email/passwordReset", () => ({ sendPasswordResetEmail: mocks.passwordReset }));
 vi.mock("@/lib/email/emailVerification", () => ({ sendEmailVerificationEmail: mocks.verification }));
 
-import { deliverOutboxBatch } from "@/lib/outbox";
+import { deliverOutboxBatch, deliverOutboxBatchWithCount } from "@/lib/outbox";
 
 // Expected links below use this base URL; pin it so a release environment's
 // NEXT_PUBLIC_BASE_URL cannot change them.
@@ -130,6 +130,25 @@ describe("outbox delivery", () => {
 
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 1 });
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
+  });
+
+  it("drops a message to an anonymised placeholder address before it uses the send allowance", async () => {
+    // Anonymising keeps the registration with a placeholder address (docs/PERSONAL_DATA.md).
+    const placeholder = "removed+rsvp_1@anonymised.invalid";
+    mocks.rsvpFind.mockResolvedValue({ status: RsvpStatus.CONFIRMED, guestEmail: placeholder });
+    mocks.findMany.mockResolvedValue([
+      message({ kind: "rsvp-confirmation", payload: { to: placeholder, eventTitle: "Event", status: RsvpStatus.CONFIRMED, checkInToken: "ticket-secret" } }),
+      message({ id: "msg_2", kind: "group-booking", payload: { to: "Removed+booking_1@Anonymised.Invalid", bookingId: "booking_1", manageToken: "manage-secret", reason: "booked" } }),
+    ]);
+    const reserve = vi.fn().mockResolvedValue(true);
+
+    await expect(deliverOutboxBatchWithCount(20, { reserve })).resolves.toMatchObject({ sent: 0, failed: 0, stopped: null });
+    expect(reserve).not.toHaveBeenCalled();
+    expect(mocks.rsvp).not.toHaveBeenCalled();
+    expect(mocks.rsvpFind).not.toHaveBeenCalled();
+    for (const id of ["msg_1", "msg_2"]) {
+      expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { id, status: OutboxStatus.PROCESSING, lockedAt: expect.any(Date) } });
+    }
   });
 
   it("drops a stale RSVP confirmation instead of sending an out-of-date status", async () => {
@@ -299,6 +318,17 @@ describe("event broadcast delivery", () => {
     await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
+  });
+
+  it("counts a recipient anonymised after queuing as skipped and sends nothing", async () => {
+    const placeholder = "removed+rsvp_1@anonymised.invalid";
+    mocks.rsvpFind.mockResolvedValue({ eventId: "event_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Deleted person", guestEmail: placeholder, user: null });
+    mocks.findMany.mockResolvedValue([message({ kind: "event-broadcast", payload: { to: placeholder, broadcastId: "broadcast_1", rsvpId: "rsvp_1" } })]);
+
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "msg_1", status: OutboxStatus.PROCESSING }) });
+    expect(mocks.broadcastTally).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "broadcast_1" }) }));
   });
 
   it("drops a recipient whose registration belongs to a different event than the broadcast", async () => {

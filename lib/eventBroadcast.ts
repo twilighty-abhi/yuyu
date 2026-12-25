@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import type { BroadcastBrand } from "@/lib/email/broadcastDesigns";
 import { formatBroadcastEventDate } from "@/lib/broadcastTemplate";
 import { withBroadcastUtm } from "@/lib/broadcastLinks";
+import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 
 type BroadcastClient = Prisma.TransactionClient | typeof prisma;
 
@@ -56,7 +57,9 @@ export async function resolveBroadcastRecipients(
   const byEmail = new Map<string, BroadcastRecipient & { confirmed: boolean; child: boolean }>();
   for (const rsvp of rsvps) {
     const email = (rsvp.user?.email ?? rsvp.guestEmail ?? "").trim().toLowerCase();
-    if (!email) continue;
+    // An anonymised registration's placeholder address never receives mail
+    // (docs/PERSONAL_DATA.md), so it is not a recipient and not counted.
+    if (!email || isAnonymisedEmail(email)) continue;
     const confirmed = rsvp.status === "CONFIRMED";
     // Children a parent registered share the parent's address: one email per
     // family, addressed through the parent's own registration when it is in

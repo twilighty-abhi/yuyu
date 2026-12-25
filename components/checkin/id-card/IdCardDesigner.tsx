@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Download, Eye, Grid3x3, Plus, Printer, Redo2, RotateCcw, Undo2, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CloudUpload, Download, Eye, Grid3x3, Plus, Printer, Redo2, RotateCcw, Undo2, Upload, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { SegmentedControl, Switch } from "@/components/ui/choice";
 import { Callout } from "@/components/ui/display";
@@ -33,6 +33,8 @@ import {
   useIdCardSettings,
 } from "./shared";
 import { HelpLink } from "@/components/help/HelpLink";
+import { SharedDesignNotices, sharedDesignStatusText, useSharedDesignSave } from "./SharedDesignControls";
+import type { SharedBadgeDesign } from "@/lib/badgeDesign";
 
 const TEMPLATES = [
   { key: "classic", label: "Classic", hint: "Thin frame, hairline under the heading" },
@@ -45,13 +47,17 @@ type Sample = "short" | "long" | "attendee";
 /**
  * Badge designer: style, paper and content on the left, the card drawn to
  * scale in the middle, and the selected item's properties on the right.
- * Everything saves to this browser for this event as you go.
+ * Everything saves to this browser for this event as you go; "Save for all
+ * desks" makes it the event's shared design (docs/FEATURES.md).
  */
 export function IdCardDesigner({
   eventId,
   eventTitle,
+  organisationSlug,
   organisationName,
   organisationLogoUrl,
+  sharedDesign,
+  canSaveSharedDesign,
   attendee,
   registrationFields,
   teamEvent = false,
@@ -59,15 +65,20 @@ export function IdCardDesigner({
 }: {
   eventId: string;
   eventTitle: string;
+  organisationSlug: string;
   organisationName: string;
   organisationLogoUrl: string | null;
+  sharedDesign: SharedBadgeDesign | null;
+  canSaveSharedDesign: boolean;
   attendee: IdCardAttendee | null;
   registrationFields: RegistrationField[];
   /** TEAM event: offers the Team line and the {{team}} merge field. */
   teamEvent?: boolean;
   onClose: () => void;
 }) {
-  const { settings, update, checkpoint, undo, redo, canUndo, canRedo } = useIdCardSettings(eventId, eventTitle, organisationName);
+  const store = useIdCardSettings({ eventId, eventTitle, organisationName, sharedDesign, canSaveSharedDesign });
+  const { settings, update, checkpoint, undo, redo, canUndo, canRedo } = store;
+  const sharing = useSharedDesignSave(store, { organisationSlug, eventId });
   const [selected, setSelected] = useState<IdCardLayoutElement>("name");
   const [sample, setSample] = useState<Sample>(attendee ? "attendee" : "short");
   const [guides, setGuides] = useState(true);
@@ -126,7 +137,7 @@ export function IdCardDesigner({
       <header className="flex items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
         <div className="min-w-0 flex-1">
           <h2 id="id-card-designer-title" className="text-h4 text-ink">Badge designer</h2>
-          <p className="truncate text-caption text-ink-muted">{eventTitle} · saved on this device as you go</p>
+          <p className="truncate text-caption text-ink-muted" data-testid="badge-design-status">{eventTitle} · {sharedDesignStatusText(store.status, canSaveSharedDesign)}</p>
         </div>
         <HelpLink article="check-in/badges" />
         <Tooltip content="Undo (⌘Z)">
@@ -247,6 +258,10 @@ export function IdCardDesigner({
         </aside>
       </div>
 
+      <div className="px-4 pt-2 empty:hidden">
+        <SharedDesignNotices store={store} sharing={sharing} canSave={canSaveSharedDesign} />
+      </div>
+
       {notice ? (
         <div className="px-4 pt-2">
           <Callout tone={notice.tone} role={notice.tone === "danger" ? "alert" : "status"} action={<Button size="sm" variant="quiet" onClick={() => setNotice(null)}>Dismiss</Button>}>{notice.text}</Callout>
@@ -264,7 +279,19 @@ export function IdCardDesigner({
           }}
           onError={(text) => setNotice({ tone: "danger", text })}
         />
-        <span className="hidden text-caption text-ink-muted md:inline">Print at 100% (actual size), no headers or footers.</span>
+        {canSaveSharedDesign && store.status !== "shared" ? (
+          <Tooltip content="Make this the event's badge design, so every check-in desk prints it">
+            <span>
+              <Button size="sm" variant="secondary" startIcon={<CloudUpload />} disabled={sharing.saving} onClick={() => void sharing.save()}>
+                {sharing.saving ? "Saving…" : "Save for all desks"}
+              </Button>
+            </span>
+          </Tooltip>
+        ) : null}
+        {store.status === "changed" ? (
+          <Button size="sm" variant="quiet" startIcon={<RotateCcw />} onClick={store.revertToShared}>Use shared design</Button>
+        ) : null}
+        <span className="hidden text-caption text-ink-muted xl:inline">Print at 100% (actual size), no headers or footers.</span>
         <div className="ml-auto flex flex-wrap gap-2">
           <Button variant="secondary" startIcon={<Printer />} disabled={printing} onClick={() => runPrint(sampleAttendee(registrationFields, false, teamEvent))}>
             Print test card

@@ -6,6 +6,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { IdCardDesigner } from "./id-card/IdCardDesigner";
 import { QuickPrintSheet } from "./id-card/QuickPrintSheet";
 import type { IdCardAttendee, RegistrationField } from "./id-card/shared";
+import type { SharedBadgeDesign } from "@/lib/badgeDesign";
 
 /**
  * Badge printing at the check-in desk. With an attendee it opens the quick
@@ -23,6 +24,11 @@ export function IdCardPrintDialog(props: {
   registrationFields: RegistrationField[];
   /** TEAM event: the designer offers the Team line and the {{team}} merge field. */
   teamEvent?: boolean;
+  organisationSlug: string;
+  /** The event's shared badge design (docs/FEATURES.md, "Badge printing"), or null when none is saved. */
+  sharedDesign?: SharedBadgeDesign | null;
+  /** The signed-in desk may save the shared design; the PIN station only reads it. */
+  canSaveSharedDesign?: boolean;
 }) {
   const { open, onClose, attendee } = props;
   const [designing, setDesigning] = useState(false);
@@ -55,8 +61,11 @@ export function IdCardPrintDialog(props: {
           <IdCardDesigner
             eventId={props.eventId}
             eventTitle={props.eventTitle}
+            organisationSlug={props.organisationSlug}
             organisationName={props.organisationName}
             organisationLogoUrl={props.organisationLogoUrl}
+            sharedDesign={props.sharedDesign ?? null}
+            canSaveSharedDesign={props.canSaveSharedDesign ?? false}
             attendee={attendee}
             registrationFields={props.registrationFields}
             teamEvent={props.teamEvent}
@@ -66,7 +75,10 @@ export function IdCardPrintDialog(props: {
           <QuickPrintSheet
             eventId={props.eventId}
             eventTitle={props.eventTitle}
+            organisationSlug={props.organisationSlug}
             organisationName={props.organisationName}
+            sharedDesign={props.sharedDesign ?? null}
+            canSaveSharedDesign={props.canSaveSharedDesign ?? false}
             organisationLogoUrl={props.organisationLogoUrl}
             attendee={attendee}
             onEditDesign={() => setDesigning(true)}

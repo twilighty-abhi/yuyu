@@ -4,11 +4,11 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
-## 2026-12-25: Share kits are on by default, tracked through page visits, and not emailed yet
+## 2026-12-25: Share kits are off by default, tracked through page visits, and not emailed yet
 
 Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relies on:
 
-- **On by default, with an off switch** (recommended option accepted by the owner). The roadmap says organisers "can turn kits off". A kit only redraws what the public event page already shows for a published speaker or sponsor, and nothing reaches anyone unless an organiser opens it and sends it on, so an organisation that never uses kits sees only a new button. `EventPage.shareKitsEnabled` defaults to true; the guest "Share that you're going" panel follows the same switch.
+- **Off by default; organisers turn kits on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change"; the default was not one of the owner-settled open questions, so the owner may revisit it). The guest "Share that you're going" panel follows the same switch and would otherwise appear on the ticket page of every confirmed guest of every public event with no organiser action. `EventPage.shareKitsEnabled` defaults to false, existing events included; the **Offer share kits** switch in Event page → Page & programme turns kits on, and the Share kit dialog points there while they are off.
 - **Tracked through existing page visits, no new tracking.** Links carry `utm_source=speaker|sponsor&utm_medium=social&utm_campaign=sp-<id>|sn-<id>`, which page visits already count per day in `EventTrafficSource`. There is no click redirect, pixel or per-person counter. Guest links carry only `utm_source=attendee&utm_medium=social`, never a campaign, so a visit can never be tied to a registration.
 - **Invite-only events get no kits**, matching the event link card, which also hides invite-only events: their page is not public, so a public image of them would reveal more than the page does. Unlisted public and approval-only events do get kits, because anyone with the link can see their page.
 - **Guest cards use the ticket token to find the registration, and show the name only on request.** The roadmap allows an attendee card "never with the QR or, unless they choose, their name". A public guest route without a token would let anyone print any name on an event's card, so the guest card hangs off the existing ticket capability (`/api/ticket/:token/share-card`, private, `no-store`, `no-referrer`), like the ticket download. The image never contains the token or the QR code, and only a name the guest gave is shown (never one made from the email address).
@@ -16,7 +16,7 @@ Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relie
 - **Backgrounds are a short fixed list** (ink, the event colour, light, the cover image under a scrim), stored as a string with a CHECK constraint rather than a Prisma enum, so adding one later needs no enum value the previous release cannot read. Text keeps at least 4.5:1 contrast on each.
 - **The ticket links decision stands** (owner decision, roadmap open question 8): nothing in a kit, its post text or its link is a ticket, check-in, certificate or other bearer link.
 
-Revisit the default if organisers ask for kits to start off; the switch already exists, so that is a one-line default change plus a migration for new rows.
+Revisit the default only with the owner's agreement: turning kits on by default would show the guest panel on existing tickets without organiser action, so it would need either a separate opt-in for the guest panel or an explicit exception to roadmap rule 1. The switch already exists, so the change itself is a default change plus a migration for new rows.
 
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 

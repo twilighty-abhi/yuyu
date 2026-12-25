@@ -4,7 +4,8 @@ import { ContentVisibility, EventPrivacyType, EventStatus, MembershipRole, Prism
 import { expect, test, type Page } from "@playwright/test";
 
 /*
- * Share kits (docs/FEATURES.md, "Share kits"): an organiser opens a speaker's
+ * Share kits (docs/FEATURES.md, "Share kits"): kits start off (no guest
+ * panel, no image); an organiser turns them on, opens a speaker's
  * Share kit in Event page, sees the image and copies the tracked link; a
  * draft sponsor has none; turning kits off stops the image route; a guest
  * finds "Share that you're going" on their ticket; and the Analytics tab
@@ -73,15 +74,42 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/dashboard$/);
 }
 
-test("an organiser opens a speaker's share kit, and a draft sponsor has none", async ({ page, context }) => {
+test("kits start off; an organiser turns them on, opens a speaker's share kit, and a draft sponsor has none", async ({ page, context, browser, baseURL }) => {
   test.setTimeout(120_000);
+  // Off by default: the guest sees no share option and the image route is a 404.
+  const guest = await browser.newContext({ baseURL, extraHTTPHeaders: clientAddress() });
+  try {
+    const guestPage = await guest.newPage();
+    await guestPage.goto(`/ticket/${ticketToken}`);
+    await expect(guestPage.getByText(/You.re in/)).toBeVisible({ timeout: 60_000 });
+    await expect(guestPage.getByTestId("ticket-share-kit")).toHaveCount(0);
+  } finally {
+    await guest.close();
+  }
+  expect((await page.request.get(`/api/share-kit/speaker/${speakerId}?format=landscape`)).status()).toBe(404);
+
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
   await signIn(page);
   await page.goto(`/dashboard/${orgSlug}/event/${eventId}?tab=page&sub=page`);
-  await expect(page.getByTestId("share-kit-settings")).toBeVisible({ timeout: 60_000 });
+  const settings = page.getByTestId("share-kit-settings");
+  await expect(settings).toBeVisible({ timeout: 60_000 });
 
+  // While off, the dialog points to the switch instead of showing a kit.
   await page.getByRole("button", { name: "Share kit for Ada Lovelace" }).click();
   const dialog = page.getByRole("dialog", { name: "Share kit: Ada Lovelace" });
+  await expect(dialog).toContainText("Turn on Offer share kits");
+  await expect(dialog.getByTestId("share-kit-preview")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  const offerSwitch = settings.getByRole("switch", { name: /Offer share kits/ });
+  await expect(offerSwitch).not.toBeChecked();
+  await offerSwitch.click();
+  await expect(page.getByText("Share kits saved")).toBeVisible({ timeout: 20_000 });
+  await expect.poll(async () => (await prisma.eventPage.findUniqueOrThrow({ where: { eventId } })).shareKitsEnabled).toBe(true);
+  await expect(offerSwitch).toBeChecked();
+
+  await page.getByRole("button", { name: "Share kit for Ada Lovelace" }).click();
   await expect(dialog).toBeVisible();
   const preview = dialog.getByTestId("share-kit-preview");
   await expect(preview).toHaveAttribute("src", `/api/share-kit/speaker/${speakerId}?format=square`);

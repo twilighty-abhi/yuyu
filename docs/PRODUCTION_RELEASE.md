@@ -1039,15 +1039,18 @@ if they really are invalid. A cleared image simply disappears from its page.
 ### `20270201080000_share_kits`
 
 - **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
-  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT true` and
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT false` and
   `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
   `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
-  No enum values, no new tables, no existing value changes.
+  No enum values, no new tables, no existing value changes. Kits start off
+  for every event, existing ones included, so nothing changes until an
+  organiser turns them on.
 - **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
-  catalogue only (no table rewrite) under a brief ACCESS EXCLUSIVE lock on
-  `EventPage`. The CHECK is added `NOT VALID` and then validated, which scans
-  `EventPage` under SHARE UPDATE EXCLUSIVE and does not block page reads or
-  writes.
+  catalogue only (no table rewrite). Prisma applies the file as one
+  transaction, so the ACCESS EXCLUSIVE lock on `EventPage` from `ADD COLUMN`
+  is held until it commits, including while the CHECK (added `NOT VALID`) is
+  validated. The lock is brief: the column is new and holds the constant
+  default on every row, so the validation scan is trivial.
 - **Rollback.** The previous release never reads the columns, so an
   image-only rollback keeps working; share kit routes simply do not exist
   there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT

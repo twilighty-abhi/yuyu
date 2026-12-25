@@ -15,6 +15,7 @@ import { SubTabs } from "../SubTabs";
 import { NoPermission } from "./shared";
 import { shareDateLine, shareKitAvailability } from "@/lib/shareKitData";
 import { shareKitBackground } from "@/lib/shareKits";
+import { takesOnlineRegistration } from "@/lib/walkInRules";
 import type { ShareKitContext } from "../event-page/ShareKits";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
@@ -60,7 +61,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   }
   const availability = shareKitAvailability({ status: event.status, privacyType: event.privacyType, page: event.page });
   const shareKit: ShareKitContext = {
-    enabled: event.page?.shareKitsEnabled ?? true,
+    enabled: event.page?.shareKitsEnabled ?? false,
     background: shareKitBackground(event.page?.shareKitBackground),
     unavailableReason: availability.available ? null : availability.reason,
     origin: ctx.origin,
@@ -70,6 +71,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
     dateLine: shareDateLine(event.startDateTime, event.endDateTime, event.timezone),
     hasCover: Boolean(event.coverImageUrl),
     speakerSessions,
+    takesRegistration: takesOnlineRegistration(event),
   };
   const programme = <ProgrammeCard summary={programmeSummary(counts)} scheduleHref={scheduleHref} />;
   return (

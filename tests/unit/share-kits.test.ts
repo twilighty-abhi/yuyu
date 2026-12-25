@@ -123,6 +123,19 @@ describe("share kit post text", () => {
     expect(shareCardOverline("attendee")).toBe("I’m going to");
     expect(shareCardOverline("sponsor")).toBe("Proud partner of");
   });
+
+  it("promises no registration for a walk-in-only event", () => {
+    const link = base.link;
+    expect(sharePostText({ ...base, kind: "speaker", sessionTitle: "Soldering 101", takesRegistration: false })).toBe(
+      `I’m speaking at Hardware Night about “Soldering 101” on Saturday, 14 March 2030. Come along: ${link}`,
+    );
+    expect(sharePostText({ ...base, kind: "sponsor", takesRegistration: false })).toBe(`We’re proud to partner with Hardware Night on Saturday, 14 March 2030. Join us: ${link}`);
+    expect(sharePostText({ ...base, kind: "attendee", takesRegistration: false })).toBe(`I’m going to Hardware Night on Saturday, 14 March 2030. Come along: ${link}`);
+    for (const kind of ["speaker", "sponsor", "attendee"] as const) {
+      expect(sharePostText({ ...base, kind, takesRegistration: false })).not.toMatch(/register/);
+      expect(sharePostText({ ...base, kind, takesRegistration: true })).toContain("it’s free to register");
+    }
+  });
 });
 
 describe("share kit images", () => {

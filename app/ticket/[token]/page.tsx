@@ -36,6 +36,7 @@ import { TicketShareKit } from "@/components/share-kit/TicketShareKit";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { shareDateLine } from "@/lib/shareKitData";
 import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
+import { takesOnlineRegistration } from "@/lib/walkInRules";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -130,6 +131,8 @@ export default async function TicketPage({ params }: Props) {
           submissionsEnabled: true,
           feedbackForm: { select: { isOpen: true } },
           page: { select: { accentColor: true, isPublished: true, shareKitsEnabled: true } },
+          eventGroupId: true,
+          entryMode: true,
           organisation: { select: { slug: true, name: true } },
         },
       },
@@ -326,7 +329,7 @@ export default async function TicketPage({ params }: Props) {
       <TicketShareKit
         imagePath={`/api/ticket/${encodeURIComponent(rsvp.checkInToken)}/share-card`}
         eventTitle={title}
-        postText={sharePostText({ kind: "attendee", eventTitle: title, dateLine, link })}
+        postText={sharePostText({ kind: "attendee", eventTitle: title, dateLine, link, takesRegistration: takesOnlineRegistration(rsvp.event) })}
         link={link}
         // Only a name the guest gave; never one made from their email address.
         guestName={rsvp.user?.name?.trim() || rsvp.guestName?.trim() || null}

@@ -38,6 +38,8 @@ export type ShareKitContext = {
   hasCover: boolean;
   /** Each speaker's first published session title. */
   speakerSessions: Record<string, string>;
+  /** False for a walk-in-only grouped event, so post text offers no sign-up. */
+  takesRegistration: boolean;
 };
 
 export function ShareKitSettings({ organisationSlug, eventId, context }: { organisationSlug: string; eventId: string; context: ShareKitContext }) {
@@ -74,7 +76,7 @@ export function ShareKitSettings({ organisationSlug, eventId, context }: { organ
       </div>
       <SwitchRow
         label="Offer share kits"
-        description="When off, the images stop working and guests don't see the share option."
+        description="Off by default. While off, the images don't work and guests don't see the share option on their ticket."
         checked={enabled}
         disabled={pending}
         onCheckedChange={(checked) => save({ enabled: checked, background })}
@@ -122,7 +124,7 @@ export function ShareKitDialog({ target, context, onClose }: { target: ShareKitT
               <ShareKitPanel
                 imagePath={shareKitImageBase(target.kind, target.id)}
                 imageAlt={target.kind === "speaker" ? `“I’m speaking at ${context.eventTitle}” image for ${target.name}` : `“Proud partner of ${context.eventTitle}” image for ${target.name}`}
-                postText={sharePostText({ kind: target.kind, eventTitle: context.eventTitle, dateLine: context.dateLine, link, sessionTitle: target.kind === "speaker" ? context.speakerSessions[target.id] : null })}
+                postText={sharePostText({ kind: target.kind, eventTitle: context.eventTitle, dateLine: context.dateLine, link, sessionTitle: target.kind === "speaker" ? context.speakerSessions[target.id] : null, takesRegistration: context.takesRegistration })}
                 link={link}
               />
               {/*

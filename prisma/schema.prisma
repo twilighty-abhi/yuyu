@@ -938,8 +938,8 @@ model EventPage {
   accentColor String?
   aboutHtml   String   @default("")
   /// Speaker, sponsor and attendee share kits (docs/FEATURES.md, "Share
-  /// kits"). On by default; an organiser can turn them off for the event.
-  shareKitsEnabled   Boolean @default(true)
+  /// kits"). Off by default; an organiser turns them on for the event.
+  shareKitsEnabled   Boolean @default(false)
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
   shareKitBackground String  @default("ink")

@@ -23,7 +23,7 @@ vi.mock("next/og", () => ({
 import { prisma } from "@/lib/db";
 import { clearRenderCaches } from "@/lib/imageWork";
 import { saveShareKitSettings } from "@/app/actions/shareKits";
-import { loadAttendeeShareCard, loadSpeakerShareCard, loadSponsorShareCard, ownUploadKey } from "@/lib/shareKitData";
+import { loadAttendeeShareCard, loadSpeakerShareCard, loadSponsorShareCard, ownUploadKey, shareKitAvailability } from "@/lib/shareKitData";
 import { loadShareKitReach } from "@/lib/eventDashboard/shareKitReach";
 import { loadFeatureAdoption } from "@/lib/featureAdoption";
 import { shareKitCampaign } from "@/lib/shareKits";
@@ -214,6 +214,27 @@ describe.sequential("share kits", () => {
         expect((await kit("sponsor", sponsor.id)).status).toBe(404);
       }
       expect(renders.count).toBe(0);
+    });
+
+    it("starts with kits off, so nothing is served until an organiser turns them on", async () => {
+      const event = await makeEvent({ page: null });
+      // A page row created without naming the switch, as every existing and new event page is.
+      const page = await prisma.eventPage.create({ data: { eventId: event.id, isPublished: true } });
+      expect(page.shareKitsEnabled).toBe(false);
+      expect(shareKitAvailability({ status: event.status, privacyType: event.privacyType, page })).toEqual({ available: false, reason: "Share kits are turned off for this event." });
+      expect(shareKitAvailability({ status: event.status, privacyType: event.privacyType, page: null })).toMatchObject({ available: false });
+      const [speaker, sponsor, guest] = await Promise.all([makeSpeaker(event.id), makeSponsor(event.id), makeGuest(event.id)]);
+      expect(await loadSpeakerShareCard(speaker.id)).toBeNull();
+      expect(await loadSponsorShareCard(sponsor.id)).toBeNull();
+      expect(await loadAttendeeShareCard(guest.checkInToken, false)).toBeNull();
+      expect((await kit("speaker", speaker.id)).status).toBe(404);
+      expect((await ticketCard(guest.checkInToken)).status).toBe(404);
+      expect(renders.count).toBe(0);
+
+      as(ownerId);
+      expect(await saveShareKitSettings({ organisationSlug: orgASlug, eventId: event.id, enabled: true, background: "ink" })).toEqual({ ok: true });
+      expect(await loadSpeakerShareCard(speaker.id)).toMatchObject({ kind: "speaker" });
+      expect(await loadAttendeeShareCard(guest.checkInToken, false)).toMatchObject({ kind: "attendee" });
     });
 
     it("serves unlisted and approval-only events, whose pages are public to anyone with the link", async () => {

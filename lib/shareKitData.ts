@@ -12,7 +12,7 @@ import { shareKitBackground, type ShareCardKind, type ShareKitBackground, type S
  * What a share kit card shows, read from the database (docs/FEATURES.md,
  * "Share kits"). Every loader applies the same rule before it returns
  * anything: the event is published with its website released, it is not
- * invite-only, and its organiser has not turned share kits off. Speakers
+ * invite-only, and its organiser has turned share kits on (off by default). Speakers
  * and sponsors must be published too. Anything else is null, and the routes
  * answer every null with the same 404, so a kit never reveals a draft
  * speaker, a hidden sponsor or an unpublished event.
@@ -185,7 +185,7 @@ export function shareKitAvailability(event: {
   privacyType: EventPrivacyType;
   page: { isPublished: boolean; shareKitsEnabled: boolean } | null;
 }): { available: true } | { available: false; reason: string } {
-  if (!event.page?.shareKitsEnabled && event.page) return { available: false, reason: "Share kits are turned off for this event." };
+  if (!event.page?.shareKitsEnabled) return { available: false, reason: "Share kits are turned off for this event." };
   if (event.status !== EventStatus.PUBLISHED || !event.page?.isPublished) return { available: false, reason: "Share kits work once the event is published." };
   if (event.privacyType === EventPrivacyType.INVITE_ONLY) return { available: false, reason: "Invite-only events have no share kits: their page is not public." };
   return { available: true };

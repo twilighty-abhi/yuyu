@@ -152,18 +152,25 @@ export type SharePostInput = {
   link: string;
   /** A speaker's first session, when they have a published one. */
   sessionTitle?: string | null;
+  /**
+   * Whether the event takes online registration (lib/walkInRules.ts
+   * `takesOnlineRegistration`). Defaults to true; a walk-in-only grouped
+   * event takes none, so its posts must not promise a sign-up.
+   */
+  takesRegistration?: boolean;
 };
 
 /** Ready-to-copy post text. Plain text: the person edits it before posting. */
-export function sharePostText({ kind, eventTitle, dateLine, link, sessionTitle }: SharePostInput): string {
+export function sharePostText({ kind, eventTitle, dateLine, link, sessionTitle, takesRegistration = true }: SharePostInput): string {
   const title = eventTitle.trim();
   const when = dateLine.trim();
+  const register = takesRegistration ? ", it’s free to register" : "";
   if (kind === "speaker") {
     const session = sessionTitle?.trim() ? ` about “${sessionTitle.trim()}”` : "";
-    return `I’m speaking at ${title}${session} on ${when}. Come along, it’s free to register: ${link}`;
+    return `I’m speaking at ${title}${session} on ${when}. Come along${register}: ${link}`;
   }
-  if (kind === "sponsor") return `We’re proud to partner with ${title} on ${when}. Join us, it’s free to register: ${link}`;
-  return `I’m going to ${title} on ${when}. Come along, it’s free to register: ${link}`;
+  if (kind === "sponsor") return `We’re proud to partner with ${title} on ${when}. Join us${register}: ${link}`;
+  return `I’m going to ${title} on ${when}. Come along${register}: ${link}`;
 }
 
 /**

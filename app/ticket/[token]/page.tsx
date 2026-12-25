@@ -47,6 +47,9 @@ import { AgendaPanel } from "@/components/agenda/AgendaPanel";
 import { loadAgendaView } from "@/lib/core/agenda";
 import { loadTicketShifts } from "@/lib/core/crewShifts";
 import { TicketCrewShifts } from "@/components/ticket/TicketCrewShifts";
+import { TicketPushCard } from "@/components/push/TicketPushCard";
+import { ticketPushOffer } from "@/lib/core/push";
+import { getWebPushPublicKey } from "@/lib/push/settings";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -242,6 +245,10 @@ export default async function TicketPage({ params }: Props) {
       : null;
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): a confirmed crew ticket shows My shifts.
   const crewShifts = isCrew && confirmed && rsvp.eventId ? await loadTicketShifts(rsvp.id) : null;
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): a guest without an
+  // account turns them on here; an account's ticket points to its settings.
+  const pushOffer = rsvp.userId ? null : await ticketPushOffer(rsvp.checkInToken);
+  const accountPush = rsvp.userId && rsvp.status !== "REJECTED" ? (await getWebPushPublicKey()) !== null : false;
   const session = teamEvent || submissionsEvent || crewShifts ? await auth() : null;
   const viewerId = session?.user?.id ?? null;
   let teamSection: ReactNode = null;
@@ -476,6 +483,14 @@ export default async function TicketPage({ params }: Props) {
               <WalletPassButtons basePath={`/api/ticket/${rsvp.checkInToken}`} availability={walletAvailability} label={`your ticket for ${title}`} />
             </HideAfterLiveCheckIn>
           )
+        ) : null}
+
+        {pushOffer ? <TicketPushCard ticketToken={rsvp.checkInToken} publicKey={pushOffer.publicKey} /> : null}
+        {accountPush ? (
+          <p className="text-caption text-ink-muted">
+            Want a notification when this changes? Turn on notifications in{" "}
+            <Link href="/account/notifications" className="underline underline-offset-4">Account → Notifications</Link>.
+          </p>
         ) : null}
 
         {agendaSection}

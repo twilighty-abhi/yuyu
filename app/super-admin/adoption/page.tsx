@@ -33,6 +33,7 @@ export default async function SuperAdminAdoptionPage() {
         <StatTile className="rounded-2xl" label="Accounts deleted" value={data.accountLifecycle.deletedRecently.toLocaleString("en-GB")} hint={`Last ${RECENT_DAYS} days · ${data.accountLifecycle.pendingDeletions.toLocaleString("en-GB")} waiting`} href="/super-admin/deletions" />
         <StatTile className="rounded-2xl" label="Email addresses changed" value={data.accountLifecycle.emailChangesRecently.toLocaleString("en-GB")} hint={`By their owners, last ${RECENT_DAYS} days`} />
         <StatTile className="rounded-2xl" label="Personal calendar feeds" value={data.calendarFeeds.links.toLocaleString("en-GB")} hint={`${data.calendarFeeds.used.toLocaleString("en-GB")} read by a calendar app in the last ${ACTIVE_DAYS} days`} />
+        <StatTile className="rounded-2xl" label="Push notification devices" value={data.pushDevices.total.toLocaleString("en-GB")} hint={`${data.pushDevices.tickets.toLocaleString("en-GB")} turned on from a ticket page`} />
       </div>
 
       <p className="text-body-ui text-ink-muted">

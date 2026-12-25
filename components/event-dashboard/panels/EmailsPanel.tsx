@@ -12,6 +12,8 @@ import { loadAttendanceCheckCard } from "@/lib/eventDashboard/attendanceCheckCar
 import { loadBroadcastReach } from "@/lib/eventDashboard/emailReach";
 import { canEmailFollowers, loadFollowerAnnouncementState } from "@/lib/core/followers";
 import { AnnounceToFollowersCard } from "@/components/followers/AnnounceToFollowersCard";
+import { SendPushCard } from "@/components/push/SendPushCard";
+import { countEventPushReachForUser } from "@/lib/core/push";
 
 export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now, userId } = ctx;
@@ -35,6 +37,8 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const reach = await loadBroadcastReach(event.id, records);
   // "Tell your followers" (docs/FOLLOWERS.md): only for holders of `followers.email`.
   const followers = (await canEmailFollowers(userId, organisation.id)) ? await loadFollowerAnnouncementState(organisation.id, event.id, now) : null;
+  // "Send push" (docs/PUSH_NOTIFICATIONS.md): only while web push is on; the same `guests.email` rule, checked inside.
+  const pushReach = await countEventPushReachForUser(userId, { organisationSlug: organisation.slug, eventId: event.id, statuses: ["CONFIRMED"], attendance: "ANY" });
   const brand = { accentColor: branding?.page?.accentColor ?? null, coverImageUrl: branding?.coverImageUrl ?? null };
   const statusCounts: Record<RsvpStatus, number> = {
     CONFIRMED: counts.confirmed,
@@ -57,6 +61,7 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
         />
       ) : null}
       {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} /> : null}
+      {pushReach.ok ? <SendPushCard organisationSlug={organisation.slug} eventId={event.id} eventTitle={event.title} initialDevices={pushReach.data?.devices ?? 0} /> : null}
       <EventBroadcastPanel
         organisationSlug={organisation.slug}
         eventId={event.id}

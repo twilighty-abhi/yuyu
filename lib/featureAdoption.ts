@@ -112,6 +112,8 @@ export type AdoptionData = {
   accountLifecycle: { pendingDeletions: number; deletedRecently: number; emailChangesRecently: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
+  /** Push notification devices (docs/PUSH_NOTIFICATIONS.md): all of them, and those a guest turned on from a ticket page. */
+  pushDevices: { total: number; tickets: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
@@ -227,6 +229,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): organisations whose organisers pressed "Send push"
+  // (audit rows, counts only), and how many sends lately. Devices are counted in `pushDevices`.
+  const [pushSendOrgs, pushSendsRecent, pushDeviceCount, pushTicketDevices] = await Promise.all([
+    prisma.auditEvent.groupBy({ by: ["organisationId"], where: { action: "EVENT_PUSH_QUEUED", organisationId: { not: null } } }).then((rows) => rows.length),
+    prisma.auditEvent.count({ where: { action: "EVENT_PUSH_QUEUED", createdAt: { gte: recentSince } } }),
+    prisma.pushSubscription.count(),
+    prisma.pushSubscription.count({ where: { rsvpId: { not: null } } }),
+  ]);
+  organisationRows.push({ key: "pushSends", label: "Push messages to guests", group: "Organisation", organisations: pushSendOrgs, recent: pushSendsRecent, recentLabel: "sends" });
 
   const [pendingDeletions, deletedRecently, emailChangesRecently] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),
@@ -242,6 +253,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     appUsers: appUsers.length,
     accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
+    pushDevices: { total: pushDeviceCount, tickets: pushTicketDevices },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };

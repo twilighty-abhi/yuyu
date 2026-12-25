@@ -118,7 +118,7 @@ export const ORG_PERMISSION_CATALOGUE = {
   },
   "guests.email": {
     label: "Email guests",
-    description: "Send emails to an event's guests, ask them to confirm attendance and announce hackathon results.",
+    description: "Send emails and push notifications to an event's guests, ask them to confirm attendance and announce hackathon results.",
     group: "guests",
     grantable: true,
   },

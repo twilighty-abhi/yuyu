@@ -18,6 +18,14 @@ const identity = vi.hoisted(() => ({ id: "" }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (identity.id ? { user: { id: identity.id } } : null) }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// Only the SMTP hand-off is replaced (another suite may leave SMTP settings behind); the outbox checks are real.
+const sentNotices = vi.hoisted(() => [] as Array<{ to: string }>);
+vi.mock("@/lib/email/retentionNotice", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/email/retentionNotice")>()),
+  sendRetentionNoticeEmail: async (params: { to: string }) => {
+    sentNotices.push({ to: params.to });
+  },
+}));
 
 import { prisma } from "@/lib/db";
 import { ANONYMISED_NAME, anonymisedEmail } from "@/lib/personalData/placeholder";
@@ -642,6 +650,9 @@ describe("delivering the owners' notice", () => {
     expect(await prisma.outboxMessage.findUnique({ where: { id: toAdmin.id } })).toBeNull();
     expect(await prisma.outboxMessage.findUnique({ where: { id: wrongAddress.id } })).toBeNull();
     expect(await prisma.outboxMessage.findUnique({ where: { id: replaced.id } })).toBeNull();
+    // Earlier tests' notices may go out in the same passes; never to anyone but the owner.
+    expect(sentNotices.length).toBeGreaterThan(0);
+    expect(sentNotices.every((notice) => notice.to === owner.email)).toBe(true);
     // The delivery starts the 14 days.
     const state = await prisma.retentionState.findUniqueOrThrow({ where: { eventId: event.id } });
     expect(state.noticeDeliveredAt).not.toBeNull();

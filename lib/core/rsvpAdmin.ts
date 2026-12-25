@@ -15,7 +15,7 @@ import { submitManualGuestRsvpCore } from "@/lib/rsvpCore";
 import { findPersonRegistrationTx, validateAndNormalizeAnswers } from "@/lib/rsvpCore";
 import { isChildAttendeeKey } from "@/lib/childRegistration";
 import { dependentChildrenTx, memberName } from "@/lib/familyUnits";
-import { namesList } from "@/lib/core/rsvpCancel";
+import { cancelLoadedRsvp, cancellableRsvpInclude, namesList } from "@/lib/core/rsvpCancel";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { hasCapacityToRestoreConfirmedRsvp } from "@/lib/rsvpCapacity";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
@@ -24,6 +24,18 @@ import { invalidateJudgingAggregates } from "@/lib/judgingCache";
 import { captureSubmissionSnapshotTx, restoreSubmissionSnapshotTx, submissionSnapshotSchema, type SubmissionSnapshot } from "@/lib/core/submissionLifecycle";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
+import {
+  actorAuditFields,
+  actorMayAct,
+  apiConfirmationEmailAllowed,
+  CONFIRMATION_EMAIL_LIMIT_MESSAGE,
+  forSignedInUser,
+  isActorRateLimited,
+  missingScope,
+  recordApiConfirmationEmail,
+  resolveActorOrganisation,
+  type CoreActor,
+} from "@/lib/core/actor";
 
 const UNDO_TTL_MS = 5 * 60_000;
 
@@ -34,9 +46,32 @@ export async function addManualRsvpForUser(
   actorUserId: string | null,
   input: unknown,
 ): Promise<ActionResult<{ count: number; status: RsvpStatus; rsvpId: string }>> {
-  if (!actorUserId) return { ok: false, error: "You must be signed in." };
-  const session = { user: { id: actorUserId } };
-  if (await isActionRateLimited("rsvp", session.user.id)) {
+  return forSignedInUser(actorUserId, (actor) => addManualRsvpForActor(actor, input));
+}
+
+export type ManualRsvpOptions = {
+  /**
+   * API-client actors only: queue the registration confirmation (with the
+   * ticket link) to the guest. Off unless asked for, and capped per client
+   * and day (docs/DECISIONS.md). A user's manual add always sends it.
+   */
+  notify?: boolean;
+};
+
+/**
+ * The organiser-side registration (reserveRsvp through
+ * `submitManualGuestRsvpCore`): capacity, waitlist, approval, duplicate and
+ * event-group rules hold for every actor. An API client needs the
+ * registrations:write scope.
+ */
+export async function addManualRsvpForActor(
+  actor: CoreActor,
+  input: unknown,
+  options: ManualRsvpOptions = {},
+): Promise<ActionResult<{ count: number; status: RsvpStatus; rsvpId: string }>> {
+  const scopeRefusal = missingScope(actor, "registrations:write");
+  if (scopeRefusal) return scopeRefusal;
+  if (await isActorRateLimited(actor, "rsvp")) {
     return { ok: false, error: "Too many attendee additions. Please try again shortly." };
   }
   const parsed = manualRsvpSchema.safeParse(input);
@@ -44,22 +79,28 @@ export async function addManualRsvpForUser(
     return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
   }
 
-  const org = await prisma.organisation.findUnique({ where: { slug: parsed.data.organisationSlug } });
+  const org = await resolveActorOrganisation(actor, parsed.data.organisationSlug);
   if (!org) return { ok: false, error: "Organisation not found." };
-  if (!(await canManageRegistrationsFor({ userId: session.user.id, organisationId: org.id, eventId: parsed.data.eventId }))) {
+  if (!(await actorMayAct(actor, org.id, "registrations:write", (userId) => canManageRegistrationsFor({ userId, organisationId: org.id, eventId: parsed.data.eventId })))) {
     return { ok: false, error: "You do not have permission to add attendees." };
   }
 
-  const result = await submitManualGuestRsvpCore(parsed.data, { organisationId: org.id });
+  const notify = actor.kind === "user" || options.notify === true;
+  if (actor.kind === "apiClient" && notify && !(await apiConfirmationEmailAllowed(actor))) {
+    return { ok: false, error: CONFIRMATION_EMAIL_LIMIT_MESSAGE, code: "CONFIRMATION_EMAIL_LIMIT" };
+  }
+
+  const result = await submitManualGuestRsvpCore(parsed.data, { organisationId: org.id, ...(notify ? {} : { sendConfirmation: false }) });
   if (!result.ok || !result.data) return result;
+  if (actor.kind === "apiClient" && notify) await recordApiConfirmationEmail(actor);
 
   await recordAuditEvent({
     action: "MANUAL_RSVP_CREATED",
-    actorUserId: session.user.id,
+    ...actorAuditFields(actor),
     organisationId: org.id,
     targetType: "RSVP",
     targetId: result.data.rsvpId,
-    metadata: { eventId: parsed.data.eventId, status: result.data.status },
+    metadata: { eventId: parsed.data.eventId, status: result.data.status, ...(actor.kind === "apiClient" ? { notify } : {}) },
   });
   revalidateRsvpPaths(org.slug, { eventId: parsed.data.eventId, eventInstanceId: null });
   revalidatePath(`/dashboard/${org.slug}/event/${parsed.data.eventId}/check-in`);
@@ -68,6 +109,81 @@ export async function addManualRsvpForUser(
 
 /** Crew tickets are added, edited and removed with their crew record only. */
 const CREW_REGISTRATION_ERROR = "This person is on the event crew. Manage them from Guests → Crew.";
+
+const cancelRegistrationSchema = z
+  .object({
+    organisationSlug: z.string().trim().min(1).max(120),
+    eventId: z.string().trim().min(1).max(128).optional(),
+    eventInstanceId: z.string().trim().min(1).max(128).optional(),
+    rsvpId: z.string().trim().min(1).max(128),
+    /** As for the guest's own cancellation: a parent's registration needs the whole family confirmed. */
+    withChildren: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => Boolean(value.eventId) !== Boolean(value.eventInstanceId), { message: "Choose an event or a date.", path: ["eventId"] });
+
+/**
+ * Cancel a registration on the guest's behalf, by its id, for an actor who
+ * manages the event's registrations: a user with organisation OWNER/ADMIN
+ * or the event's MANAGE_REGISTRATIONS grant, or a machine API client with
+ * the registrations:manage scope in its own organisation (roadmap 7.1).
+ *
+ * It is the guest's cancellation (`cancelRsvpForUser`) with the same rules,
+ * transaction and webhooks: the place is freed and offered to the waitlist,
+ * a declined or checked-in registration stays, a parent's registration
+ * needs `withChildren`, an event-group main entry an activity needs stays.
+ * It is not the Guests "Remove" (which keeps an Undo for its user); crew
+ * tickets are refused here and managed from the crew list. No user
+ * dashboard calls it yet: the machine API write routes will.
+ */
+export async function cancelRegistrationForActor(actor: CoreActor, input: unknown): Promise<ActionResult<{ cancelled: true; children?: number }>> {
+  const scopeRefusal = missingScope(actor, "registrations:manage");
+  if (scopeRefusal) return scopeRefusal;
+  if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
+
+  const parsed = cancelRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
+  }
+  const { organisationSlug, eventId, eventInstanceId, rsvpId, withChildren } = parsed.data;
+
+  const org = await resolveActorOrganisation(actor, organisationSlug);
+  if (!org) return { ok: false, error: "Organisation not found." };
+  if (!(await actorMayAct(actor, org.id, "registrations:manage", (userId) => canManageRegistrationsFor({ userId, organisationId: org.id, eventId, eventInstanceId })))) {
+    return { ok: false, error: "You do not have permission to manage attendees." };
+  }
+
+  const rsvp = await prisma.rSVP.findFirst({
+    where: {
+      id: rsvpId,
+      ...(eventId ? { eventId, event: { organisationId: org.id } } : { eventInstanceId, eventInstance: { series: { organisationId: org.id } } }),
+    },
+    include: cancellableRsvpInclude,
+  });
+  if (!rsvp) return { ok: false, error: "RSVP not found." };
+  if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
+
+  const cancelled = await cancelLoadedRsvp(rsvp, { withChildren, historyReason: "guest-cancel", byOrganiser: true });
+  if (!cancelled.ok) return cancelled;
+
+  await recordAuditEvent({
+    action: "RSVP_CANCELLED",
+    ...actorAuditFields(actor),
+    organisationId: org.id,
+    targetType: "RSVP",
+    targetId: rsvp.id,
+    metadata: { onBehalfOfGuest: true },
+  });
+  revalidatePath(`/${org.slug}`);
+  revalidatePath(`/dashboard/${org.slug}`);
+  if (rsvp.event) {
+    revalidatePath(`/${org.slug}/${rsvp.event.slug}`);
+    revalidatePath(`/dashboard/${org.slug}/event/${rsvp.event.id}`);
+  }
+  if (rsvp.eventInstanceId) revalidatePath(`/${org.slug}/i/${rsvp.eventInstanceId}`);
+  return cancelled;
+}
+
 
 export async function updateRsvpRegistrationForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
   if (!actorUserId) return { ok: false, error: "You must be signed in." };

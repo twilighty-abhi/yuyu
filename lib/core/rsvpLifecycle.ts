@@ -14,6 +14,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { familyMembersTx, memberEmail } from "@/lib/familyUnits";
 import { notifyFamilyStatusTx } from "@/lib/eventPlaces";
+import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, missingScope, resolveActorOrganisation, userActor, type CoreActor } from "@/lib/core/actor";
 
 class FamilyChangedError extends Error {}
 
@@ -36,19 +37,20 @@ function revalidateRsvpPaths(params: {
 }
 
 async function loadRsvpContext(
+  actor: CoreActor,
   organisationSlug: string,
-  userId: string,
   rsvpId: string,
   eventId: string | undefined,
   eventInstanceId: string | undefined,
 ) {
-  const org = await prisma.organisation.findUnique({
-    where: { slug: organisationSlug },
-  });
+  const org = await resolveActorOrganisation(actor, organisationSlug);
   if (!org) return { error: "Organisation not found." as const };
 
-  // Organisation OWNER/ADMIN, or the exact MANAGE_REGISTRATIONS grant on the event or series.
-  if (!(await canManageRegistrationsFor({ userId, organisationId: org.id, eventId, eventInstanceId }))) {
+  // Users: organisation OWNER/ADMIN, or the exact MANAGE_REGISTRATIONS grant
+  // on the event or series. API clients: their own organisation and the
+  // registrations:manage scope (lib/core/actor.ts); the event or occurrence
+  // is then looked up inside that organisation only.
+  if (!(await actorMayAct(actor, org.id, "registrations:manage", (userId) => canManageRegistrationsFor({ userId, organisationId: org.id, eventId, eventInstanceId })))) {
     return { error: "You do not have permission to manage attendees." as const };
   }
 
@@ -128,11 +130,14 @@ function attendeeEmail(rsvp: {
 
 
 export async function approveRsvpForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
-  if (!actorUserId) {
-    return { ok: false, error: "You must be signed in." };
-  }
-  const session = { user: { id: actorUserId } };
-  if (await isActionRateLimited("rsvp", session.user.id)) return { ok: false, error: "Too many attendee updates. Try again shortly." };
+  return forSignedInUser(actorUserId, (actor) => approveRsvpForActor(actor, input));
+}
+
+/** `approveRsvpForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
+export async function approveRsvpForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+  const scopeRefusal = missingScope(actor, "registrations:manage");
+  if (scopeRefusal) return scopeRefusal;
+  if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
 
   const parsed = rsvpTransitionSchema.safeParse(input);
   if (!parsed.success) {
@@ -144,13 +149,7 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
   }
 
   const { organisationSlug, rsvpId, eventId, eventInstanceId } = parsed.data;
-  const ctx = await loadRsvpContext(
-    organisationSlug,
-    session.user.id,
-    rsvpId,
-    eventId,
-    eventInstanceId,
-  );
+  const ctx = await loadRsvpContext(actor, organisationSlug, rsvpId, eventId, eventInstanceId);
   if ("error" in ctx && ctx.error) return { ok: false, error: ctx.error };
   if (!("rsvp" in ctx)) return { ok: false, error: "Invalid state." };
 
@@ -183,7 +182,7 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
       };
     }
     if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
-    await recordAuditEvent({ action: "RSVP_APPROVED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
+    await recordAuditEvent({ action: "RSVP_APPROVED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
     revalidateRsvpPaths({
       orgSlug: org.slug,
       eventSlug: ctx.event.slug,
@@ -213,7 +212,7 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
     };
   }
   if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
-  await recordAuditEvent({ action: "RSVP_APPROVED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
+  await recordAuditEvent({ action: "RSVP_APPROVED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
   revalidateRsvpPaths({
     orgSlug: org.slug,
     eventInstanceId: instance.id,
@@ -248,7 +247,7 @@ export async function reacceptRsvpForUser(
   }
 
   const { organisationSlug, rsvpId, eventId, eventInstanceId } = parsed.data;
-  const ctx = await loadRsvpContext(organisationSlug, actorUserId, rsvpId, eventId, eventInstanceId);
+  const ctx = await loadRsvpContext(userActor(actorUserId), organisationSlug, rsvpId, eventId, eventInstanceId);
   if ("error" in ctx && ctx.error) return { ok: false, error: ctx.error };
   if (!("rsvp" in ctx)) return { ok: false, error: "Invalid state." };
 
@@ -299,11 +298,14 @@ export async function reacceptRsvpForUser(
 }
 
 export async function rejectRsvpForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
-  if (!actorUserId) {
-    return { ok: false, error: "You must be signed in." };
-  }
-  const session = { user: { id: actorUserId } };
-  if (await isActionRateLimited("rsvp", session.user.id)) return { ok: false, error: "Too many attendee updates. Try again shortly." };
+  return forSignedInUser(actorUserId, (actor) => rejectRsvpForActor(actor, input));
+}
+
+/** `rejectRsvpForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
+export async function rejectRsvpForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+  const scopeRefusal = missingScope(actor, "registrations:manage");
+  if (scopeRefusal) return scopeRefusal;
+  if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
 
   const parsed = rsvpTransitionSchema.safeParse(input);
   if (!parsed.success) {
@@ -315,13 +317,7 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
   }
 
   const { organisationSlug, rsvpId, eventId, eventInstanceId } = parsed.data;
-  const ctx = await loadRsvpContext(
-    organisationSlug,
-    session.user.id,
-    rsvpId,
-    eventId,
-    eventInstanceId,
-  );
+  const ctx = await loadRsvpContext(actor, organisationSlug, rsvpId, eventId, eventInstanceId);
   if ("error" in ctx && ctx.error) return { ok: false, error: ctx.error };
   if (!("rsvp" in ctx)) return { ok: false, error: "Invalid state." };
 
@@ -357,7 +353,7 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
     emitWebhookEvent({ type: "registration.status_changed", rsvpId: member.id, status: RsvpStatus.REJECTED, previousStatus: member.status });
   }
 
-  await recordAuditEvent({ action: "RSVP_REJECTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
+  await recordAuditEvent({ action: "RSVP_REJECTED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
 
   if (ctx.event) {
     revalidateRsvpPaths({
@@ -377,11 +373,14 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
 }
 
 export async function promoteFromWaitlistForUser(actorUserId: string | null, input: unknown): Promise<ActionResult> {
-  if (!actorUserId) {
-    return { ok: false, error: "You must be signed in." };
-  }
-  const session = { user: { id: actorUserId } };
-  if (await isActionRateLimited("rsvp", session.user.id)) return { ok: false, error: "Too many attendee updates. Try again shortly." };
+  return forSignedInUser(actorUserId, (actor) => promoteFromWaitlistForActor(actor, input));
+}
+
+/** `promoteFromWaitlistForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
+export async function promoteFromWaitlistForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+  const scopeRefusal = missingScope(actor, "registrations:manage");
+  if (scopeRefusal) return scopeRefusal;
+  if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
 
   const parsed = rsvpTransitionSchema.safeParse(input);
   if (!parsed.success) {
@@ -393,13 +392,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
   }
 
   const { organisationSlug, rsvpId, eventId, eventInstanceId } = parsed.data;
-  const ctx = await loadRsvpContext(
-    organisationSlug,
-    session.user.id,
-    rsvpId,
-    eventId,
-    eventInstanceId,
-  );
+  const ctx = await loadRsvpContext(actor, organisationSlug, rsvpId, eventId, eventInstanceId);
   if ("error" in ctx && ctx.error) return { ok: false, error: ctx.error };
   if (!("rsvp" in ctx)) return { ok: false, error: "Invalid state." };
 
@@ -428,7 +421,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
       };
     }
     if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
-    await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
+    await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
     revalidateRsvpPaths({
       orgSlug: org.slug,
       eventSlug: ctx.event.slug,
@@ -451,7 +444,7 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
     return { ok: false, error: "This occurrence is still at capacity." };
   }
   if (result !== "confirmed") return { ok: false, error: "This RSVP was changed by another organiser." };
-  await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
+  await recordAuditEvent({ action: "RSVP_WAITLIST_PROMOTED", ...actorAuditFields(actor), organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
   revalidateRsvpPaths({
     orgSlug: org.slug,
     eventInstanceId: instance.id,

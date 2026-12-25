@@ -227,6 +227,13 @@ async function reserveRsvp(params: {
   onDuplicate: "refuse" | "answer-as-new";
   /** Site-relative public page of the event or date, for the "sign in to register" notice. */
   eventPath: string;
+  /**
+   * Queue the registration confirmation (with the ticket) for a new
+   * registration. Default true. Only a machine API client's registration
+   * may turn it off (its `notify`, off by default, docs/DECISIONS.md); the
+   * team-created email and the duplicate answers are unaffected.
+   */
+  sendConfirmation?: boolean;
 }) {
   // A guest's own sign-up (no account, not an organiser's manual add): its
   // confirmation waits behind the organisation's other mail (lib/outbox.ts).
@@ -363,7 +370,7 @@ async function reserveRsvp(params: {
         : [];
       children.sort((a, b) => Number(a.attendeeKey.split(":").pop()) - Number(b.attendeeKey.split(":").pop()));
       // One email for the whole registration, listing every child's ticket.
-      await enqueueRsvpConfirmation(tx, {
+      if (params.sendConfirmation !== false) await enqueueRsvpConfirmation(tx, {
         to: params.notification.to,
         eventTitle: params.notification.eventTitle,
         status,
@@ -429,7 +436,7 @@ async function reserveRsvp(params: {
       await tx.team.update({ where: { id: team.id }, data: { leaderRsvpId: rsvp.id } });
       await enqueueTeamCreated(tx, { to: params.notification.to, teamId: team.id, manageToken: newTeamManageToken, reason: "created" });
     }
-    await enqueueRsvpConfirmation(tx, {
+    if (params.sendConfirmation !== false) await enqueueRsvpConfirmation(tx, {
       to: params.notification.to,
       eventTitle: params.notification.eventTitle,
       status,
@@ -1046,7 +1053,11 @@ export async function submitRsvpCore(
  */
 export async function submitManualGuestRsvpCore(
   input: unknown,
-  opts: { organisationId: string },
+  opts: {
+    organisationId: string;
+    /** Queue the confirmation email with the ticket. Default true; see `reserveRsvp`'s `sendConfirmation`. */
+    sendConfirmation?: boolean;
+  },
 ): Promise<ActionResult<{ count: number; status: RsvpStatus; rsvpId: string }>> {
   const parsed = manualRsvpSchema.safeParse(input);
   if (!parsed.success) {
@@ -1102,6 +1113,7 @@ export async function submitManualGuestRsvpCore(
       person: { email, userId: null },
       onDuplicate: "refuse",
       eventPath: "/",
+      ...(opts.sendConfirmation === false ? { sendConfirmation: false } : {}),
       afterCreate: async (tx, rsvpId) => {
         if (validated.rows.length === 0) return;
         await tx.rsvpAnswer.createMany({

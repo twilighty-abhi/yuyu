@@ -257,22 +257,9 @@ support request, audited.
 
 ### 3.1 Event structured data · S
 
-JSON-LD in the page `<script type="application/ld+json">`, with the CSP nonce
-and `<` escaped:
-- **Event page**: `Event` with `name`, `startDate` and `endDate` with the
-  offset, `eventStatus` (scheduled or cancelled), `eventAttendanceMode`
-  (offline, online or mixed), `location` (`Place` or `VirtualLocation`), `image`,
-  plain-text `description`, `organizer` (`Organization` with URL),
-  `isAccessibleForFree: true`, `offers` with price 0 and `InStock` or `SoldOut`,
-  and `performer` from published speakers.
-- **Group page**: `Event` with `subEvent`. **Series date**: `Event` with
-  `superEvent`. **Organisation page**: `Organization`. **Sessions**: `Event`
-  with `superEvent`.
-- Only where `shouldIndexPublicEvent` allows indexing. Hidden-link, invite-only
-  and draft pages emit nothing.
-- Tests: the JSON for each event shape, and none on hidden events.
-
-**Branch** `feat/event-structured-data`.
+**Built** on `feat/event-structured-data`: see
+[Features](FEATURES.md#structured-data-for-search-engines) and
+[Decisions](DECISIONS.md) (2026-12-25).
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
 

@@ -146,6 +146,7 @@ Opaque ticket, certificate, team join, team management, submission, and crew sig
 | `/manifest.webmanifest` | PWA manifest (`app/manifest.ts`): name "Yuyu", `id` `/`, start URL `/dashboard` |
 | `/robots.txt` | Crawler rules (`app/robots.ts`); disallows `/dashboard/`, `/super-admin/`, `/ticket/`, `/team/`, `/{org}/{event}/team/`, `/submit/`, `/attend/`, `/join/`, `/crew/`, `/pass/` and `/display/` |
 | `/sitemap.xml` | Public sitemap (`app/sitemap.ts`) |
+| JSON-LD on public pages | Not a route: `/:orgSlug`, `/:orgSlug/:eventSlug`, `/:orgSlug/:eventSlug/sessions/:sessionSlug`, `/:orgSlug/g/:groupSlug` and `/:orgSlug/i/:instanceId` embed schema.org structured data only while the page may be indexed ([Features](FEATURES.md#structured-data-for-search-engines)) |
 | `/:orgSlug/:eventSlug/opengraph-image`, `/:orgSlug/i/:instanceId/opengraph-image` | Generated social share cards for events and occurrences |
 
 ## Health and scheduler APIs

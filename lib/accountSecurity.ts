@@ -16,6 +16,9 @@ export const SECURITY_ACTIVITY_LABELS = {
   MFA_RECOVERY_CODE_USED: "Recovery code used",
   MFA_RECOVERY_CODES_REGENERATED: "Recovery codes replaced",
   GOOGLE_ACCOUNT_LINKED: "Google sign-in linked",
+  ACCOUNT_EMAIL_CHANGE_REQUESTED: "Email change requested",
+  ACCOUNT_EMAIL_CHANGED: "Email address changed",
+  ACCOUNT_DELETION_CANCELLED: "Account deletion cancelled",
 } as const satisfies Record<string, string>;
 
 export type SecurityActivityAction = keyof typeof SECURITY_ACTIVITY_LABELS;

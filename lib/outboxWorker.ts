@@ -9,6 +9,7 @@ import {
 import { purgeExpiredOperationalData } from "@/lib/retention";
 import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
 import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
+import { processDueAccountDeletions } from "@/lib/core/accountDeletion";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
@@ -138,8 +139,10 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     const pageVisits = await flushPageAnalytics();
     // Registration form counters (lib/formAnalytics/flush.ts) never fail the pass either.
     const formFunnel = await flushFormAnalytics();
+    // Accounts whose deletion grace period ended (lib/core/accountDeletion.ts); never fails the pass.
+    const accountDeletions = await processDueAccountDeletions().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel };
+    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel, ...(accountDeletions ? { accountDeletions } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

@@ -73,8 +73,9 @@ export async function issueMobileSession(params: {
 }): Promise<IssuedMobileSession | null> {
   const tokens = generateMobileTokenPair();
   const created = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.findUnique({ where: { id: params.userId }, select: { sessionVersion: true } });
-    if (!user || user.sessionVersion !== params.verifiedSessionVersion) return null;
+    const user = await tx.user.findUnique({ where: { id: params.userId }, select: { sessionVersion: true, deleteScheduledAt: true } });
+    // An account waiting to be deleted gets no app session (docs/ACCOUNT_DELETION.md).
+    if (!user || user.sessionVersion !== params.verifiedSessionVersion || user.deleteScheduledAt) return null;
     const session = await tx.mobileSession.create({
       data: {
         userId: params.userId,

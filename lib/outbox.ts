@@ -25,6 +25,7 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND } from "@/lib/accountLifecycleMail";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -423,6 +424,7 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 }
 
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
+  if (ACCOUNT_LIFECYCLE_CAPABILITY_KINDS.includes(kind)) return true;
   if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking"].includes(kind)) return true;
   return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
 }
@@ -436,7 +438,7 @@ function retryDelayMs(kind: string, attempts: number) {
   // Verification and reset capabilities expire after one hour. Retrying them
   // on the normal 32/60-minute cadence can leave most of the configured
   // attempts unusable, so keep their retries within the capability lifetime.
-  const maximumDelay = kind === "password-reset" || kind === "email-verification"
+  const maximumDelay = kind === "password-reset" || kind === "email-verification" || kind === EMAIL_CHANGE_VERIFICATION_KIND
     ? 8 * 60_000
     : 60 * 60_000;
   return Math.min(maximumDelay, exponentialDelay);
@@ -863,12 +865,14 @@ export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attenda
 
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
- * email verification and collaborator invitations. They go before every other
+ * email verification, collaborator invitations, a new address's confirmation
+ * link and the Keep my account link of a pending deletion (lib/accountLifecycleMail.ts).
+ * They go before every other
  * kind, so a burst of sign-up confirmations (a full venue registering at once)
  * can never hold back someone trying to sign in. Reset and verification links
  * also expire within the hour.
  */
-export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite"];
+export const ACCOUNT_OUTBOX_KINDS: readonly string[] = ["password-reset", "email-verification", "collaborator-invite", EMAIL_CHANGE_VERIFICATION_KIND, ACCOUNT_DELETION_SCHEDULED_KIND];
 
 /**
  * Due messages. Account access kinds go first, oldest first. Everything else
@@ -938,7 +942,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [...ACCOUNT_LIFECYCLE_OUTBOX_KINDS];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1225,6 +1229,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });
+      } else if (message.kind === "account-deletion-scheduled" || message.kind === "email-change-verification" || message.kind === "email-changed-notice" || message.kind === "crew-removed-notice") {
+        // Account deletion and email change (lib/accountLifecycleMail.ts).
+        const outcome = await deliverAccountLifecycleMessage(message.kind, message.payload, stableMessageId);
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "drop") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND) {
         const outcome = await deliverFeedbackCertificateMail(message.payload, stableMessageId, message.organisationId);
         if (outcome === "invalid") throw new PermanentOutboxError();

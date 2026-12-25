@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ExternalLink, KeyRound, Mail, Webhook } from "lucide-react";
+import { ExternalLink, KeyRound, Mail, Plug, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { canDeleteOrg, requireOrgRole } from "@/lib/permissions";
 import { EditOrgForm } from "@/components/org/EditOrgForm";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import { countWebhookEndpoints } from "@/lib/webhooks/management";
+import { countIntegrations } from "@/lib/integrations/queries";
 import { OrganisationWalletSettings } from "@/components/org/OrganisationWalletSettings";
 import { getWalletAvailability } from "@/lib/wallet/settings";
 
@@ -57,6 +58,8 @@ export default async function OrgSettingsPage({ params }: Props) {
     : [0, 0];
   // The page itself is OWNER/ADMIN only, and so are webhooks (canManageWebhooks).
   const webhooks = await countWebhookEndpoints(organisation.id);
+  // Integrations are OWNER/ADMIN too (`integrations.manage`, docs/INTEGRATIONS.md).
+  const integrations = await countIntegrations(organisation.id);
   // Owners and admins design the organisation's emails too (canManageEmailTemplates).
   const designedEmails = await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } });
   // Wallet passes (docs/WALLET_PASSES.md): this organisation's own switch; buttons
@@ -141,6 +144,28 @@ export default async function OrgSettingsPage({ params }: Props) {
               <Link href={`/dashboard/${org.slug}/settings/webhooks`}>
                 <Webhook aria-hidden className="size-4" />
                 Manage webhooks
+              </Link>
+            </Button>
+          </div>
+        </section>
+
+        <section id="integrations" aria-labelledby="integrations-title" className={cn(sectionCard, "flex flex-col gap-4 md:flex-row md:items-center")}>
+          <div className="min-w-0 flex-1">
+            <h2 id="integrations-title" className="text-h4 text-ink">Integrations</h2>
+            <p className="mt-0.5 text-body-ui text-ink-muted">Keep a Google Sheet or Notion database of an event&apos;s registrations up to date.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Chip tone={integrations.syncs > 0 ? "success" : "neutral"}>
+              {integrations.connections === 0
+                ? "Nothing connected"
+                : integrations.syncs === 0
+                  ? `${integrations.connections} connected, no syncs`
+                  : `${integrations.syncs} ${integrations.syncs === 1 ? "sync" : "syncs"}`}
+            </Chip>
+            <Button asChild variant="secondary">
+              <Link href={`/dashboard/${org.slug}/settings/integrations`}>
+                <Plug aria-hidden className="size-4" />
+                Manage integrations
               </Link>
             </Button>
           </div>

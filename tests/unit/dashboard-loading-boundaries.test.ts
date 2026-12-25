@@ -36,6 +36,7 @@ const boundaries: Record<string, Boundary> = {
   "app/dashboard/[orgSlug]/settings/(general)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/api": { guardLayout: "app/dashboard/[orgSlug]/settings/api/layout.tsx", guard: /await guardOrgRole\(orgSlug, "OWNER"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/email-templates/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/integrations": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/webhooks/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgRole\(orgSlug, "ADMIN"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]/layout.tsx", guard: /await guardWebhookEndpoint\(orgSlug, endpointId\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/event/[eventId]/(overview)": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/layout.tsx", guard: /await guardEventDashboard\(orgSlug, eventId\)/, wraps: ["page.tsx"] },

@@ -72,7 +72,9 @@ export type Bucket =
   | "certificateDownload"
   | "ticketDownload"
   | "ogImage"
-  | "certificateMail";
+  | "certificateMail"
+  | "calendarFeed"
+  | "calendarFeedManage";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -229,6 +231,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // Calendar feeds and .ics downloads (lib/calendarPaths.ts), per client
+  // address in the proxy instead of the page bucket. Calendar services fetch
+  // many people's feeds from a few shared addresses, so this is wider.
+  calendarFeed: { max: 600, windowMs: 60_000 },
+  // Making a new personal feed link or turning it off, per signed-in person.
+  calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

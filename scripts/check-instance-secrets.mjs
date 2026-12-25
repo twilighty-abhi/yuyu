@@ -1,6 +1,7 @@
 // Confirms that MFA_ENCRYPTION_KEY in this environment can decrypt the secrets
 // already stored in the database: the Super admin -> Settings SMTP password,
-// Google client secret, and alert webhook URL, plus enrolled TOTP seeds.
+// Google client secret, alert webhook URL and email-provider webhook secrets,
+// plus enrolled TOTP seeds.
 //
 // Run it with exactly the environment the application receives (for example
 // `node --env-file=/secure/path/yuyu.env scripts/check-instance-secrets.mjs`,
@@ -65,6 +66,14 @@ try {
     if (typeof value !== "string" || !value) continue;
     checked += 1;
     if (!decrypts(value, instanceKey)) failures.push(`${label} (Super admin -> Settings)`);
+  }
+
+  // Email-provider webhook secrets (Super admin -> Email). A database without
+  // the table yet (migration not applied) has none to check.
+  const providerSecrets = await prisma.$queryRaw`SELECT "provider"::text AS provider, "secretEncrypted" AS value FROM "EmailProviderWebhook" WHERE "secretEncrypted" IS NOT NULL`.catch(() => []);
+  for (const row of providerSecrets) {
+    checked += 1;
+    if (!decrypts(row.value, instanceKey)) failures.push(`${String(row.provider).toLowerCase()} webhook secret (Super admin -> Email)`);
   }
 
   // The id is only the associated data of v2 seeds; it is never printed.

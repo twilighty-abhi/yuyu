@@ -1732,3 +1732,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   keep working). To remove the schema: drop the eleven `wallet_pass_*`
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
+
+### `20270207200000_email_provider_events`
+
+- **What it adds.** Bounce and complaint handling, part 3
+  ([Provider webhooks](EMAIL_BOUNCES.md#provider-webhooks)): the tables
+  `EmailFeedbackReceipt` (outbox message id and reason, primary key on both;
+  CHECKs `EmailFeedbackReceipt_reason_shape` and `_outbox_id_shape`) and
+  `EmailProviderWebhook` (one row per provider turned on; CHECK
+  `EmailProviderWebhook_value_shape`). No foreign key, no backfill, no new
+  outbox kind.
+- **New enum values (rollback note).** One new enum type,
+  `EmailEventProvider` (`SES`, `POSTMARK`, `SENDGRID`, `MAILGUN`, `BREVO`),
+  used only by `EmailProviderWebhook`, so the previous release never reads a
+  row holding one and an image-only rollback is safe. To remove it after
+  rolling back for good:
+  `DROP TABLE "EmailProviderWebhook", "EmailFeedbackReceipt"; DROP TYPE "EmailEventProvider";`
+  (this forgets the saved provider settings, which must be entered again).
+- **Locks.** Two new, empty tables and a type; no existing table is altered
+  and nothing references an existing table, so no lock is taken on one.
+- **Configuration.** None by default: every provider webhook is off. To use
+  one, the super-admin saves its topic, key or secret on Super admin → Email
+  and configures the provider with the URL shown there (an absolute
+  `NEXT_PUBLIC_BASE_URL` is needed for the URL to be complete). SES identity
+  notifications need "Include original headers" on (or configuration-set
+  event publishing, which returns the reference as tags).
+- **Rollback.** The previous release ignores both tables; its route table
+  has no `/api/email-events`, so providers get 404s and retry or drop the
+  reports for a while. Its worker sends mail without the `X-Yuyu-Ref`
+  header, so reports about mail it sent are recorded without an
+  organisation or broadcast after the roll-forward (a hard bounce still
+  suppresses the address).
+

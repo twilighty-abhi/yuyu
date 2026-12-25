@@ -1,0 +1,54 @@
+If your site sends email through Amazon SES, Postmark, SendGrid, Mailgun or Brevo, the provider can tell Yuyu when an address bounces or someone marks an email as spam, as it happens. Yuyu then stops non-essential email to that address the same way it does when the mail server refuses it while sending (see [Email delivery](/help/instance/email-delivery#bounces-and-complaints)). Each provider is optional and off until you turn it on.
+
+<Callout kind="permission">
+
+The instance super-admin only, with a current super-admin check. See [The super-admin area](/help/instance/super-admin-access).
+
+</Callout>
+
+## Why it helps
+
+Many bounces arrive after the provider has accepted a message: the receiving mailbox turns it away minutes later, or the person reports it as spam days later. Without a webhook, Yuyu never hears about them, keeps writing to dead addresses and can't see complaints. Mailbox providers judge your site's reputation by exactly those numbers.
+
+Every email Yuyu sends carries a signed reference to its organisation and broadcast. When a provider reports a bounce, Yuyu uses it to count the bounce against the right organisation and move the guest from delivered to bounced on the right broadcast. A complaint counts against the organisation whose email was reported, and stops only that organisation's non-essential email to the address. A report repeated by the provider counts once.
+
+## Turn a provider on
+
+<Steps>
+
+1. Open **Super admin** → **Email** and find **Provider webhooks**. Each provider has a row with its **Webhook URL**.
+2. Set the provider up as its row describes, using that URL. Each provider proves the report came from it in its own way, so you either paste a value from the provider into Yuyu or choose a password and put it in both places.
+3. Enter the value and choose **Turn on**. The row now says **On**.
+
+</Steps>
+
+| Provider | What to enter | What to set at the provider |
+| --- | --- | --- |
+| Amazon SES (through SNS) | The **SNS topic ARN**, for example `arn:aws:sns:eu-west-1:123456789012:example-email-events` | Subscribe the webhook URL (HTTPS) to that topic, and send the domain's bounce and complaint notifications to it with **Include original headers** on. Yuyu confirms the subscription by itself. |
+| Postmark | A long random **Webhook password** you choose | Add the URL to the **Bounce** and **Spam complaint** webhooks with HTTP basic authentication: any user name, this password. |
+| SendGrid | The **Verification key** | Add the URL as the **Event Webhook** with **Bounced**, **Deferred** and **Spam reports** selected, turn on **Signed Event Webhook**, and paste the key it shows. |
+| Mailgun | The **Webhook signing key** | Add the URL to the **Permanent failure**, **Temporary failure** and **Spam complaints** webhooks. |
+| Brevo | A long random **Webhook token** you choose | Add a transactional webhook for **Hard bounce**, **Soft bounce** and **Spam** with bearer-token authentication using this token. |
+
+Passwords and tokens you choose need 24 to 256 letters, digits or `. _ ~ -` characters. A password manager's generator works well.
+
+<Callout kind="tip">
+
+The webhook URLs use this site's public address. If the panel warns that it isn't set, give the provider the full `https://` address of your site followed by the path shown.
+
+</Callout>
+
+## Change or turn off
+
+- To replace a password, token or key, type the new one and choose **Save**. Secrets are never shown again after saving; the field stays empty and only says one is saved.
+- To stop a provider's reports, choose **Turn off**. Yuyu then answers its reports with "not found", and outgoing email no longer carries that provider's copy of the reference.
+- **Secret unreadable** means this server can't decrypt what was saved, usually because `MFA_ENCRYPTION_KEY` differs between servers or was changed. The webhook is off until you save the secret again.
+
+Saving and turning off are in the audit log with the provider's name, never the secret.
+
+## Good to know
+
+- Yuyu decides what a bounce means from its standard status code when the provider gives one, exactly as it does while sending, so a spam or policy block never counts as a dead mailbox. Bounce messages themselves are never read or kept.
+- A bounce reported without Yuyu's reference (for example for email sent before this was turned on) still stops non-essential email to the address but isn't counted against an organisation. Soft bounces and complaints without a reference are left out, because Yuyu can't tell whose email they were about.
+- Tickets, sign-in links and password resets are still attempted for every address, whatever a provider reports.
+- To see what Yuyu has recorded for an address, type it into **Look up an address** on the same page. See [Email delivery](/help/instance/email-delivery#bounces-and-complaints).

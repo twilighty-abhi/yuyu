@@ -172,9 +172,10 @@ Bug reports and ideas are welcome. The code is public under the AGPL, but outsid
 pull requests are not accepted for now; code changes come from the core team (see
 the contributing guide):
 
-- [Report a bug](https://github.com/twilighty-abhi/yuyu/issues/new)
+- [Report a bug](https://github.com/twilighty-abhi/yuyu/issues/new/choose)
 - [Suggest an idea or ask a question](https://github.com/twilighty-abhi/yuyu/discussions)
 - [Contributing guide](CONTRIBUTING.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
 
 Please report security issues privately to the maintainers, never in a public issue, discussion or pull request (see the [contributing guide](CONTRIBUTING.md#security-issues)).
 

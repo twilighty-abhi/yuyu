@@ -1,0 +1,29 @@
+name: Documentation problem
+description: Something in the docs, the help centre or the README is wrong, unclear or missing.
+labels: ["documentation"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Which page?
+      description: A link or file path, such as docs/DEPLOYMENT_DOCKER.md or a help centre article.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's wrong or missing?
+      description: Quote the part that's wrong, if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What should it say?
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I agree to follow this project's [Code of Conduct](https://github.com/twilighty-abhi/yuyu/blob/main/CODE_OF_CONDUCT.md).
+          required: true

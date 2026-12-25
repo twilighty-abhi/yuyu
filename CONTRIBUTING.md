@@ -5,15 +5,25 @@ the open at [github.com/twilighty-abhi/yuyu](https://github.com/twilighty-abhi/y
 
 ## Ways to help
 
-- **Report a bug.** [Open an issue](https://github.com/twilighty-abhi/yuyu/issues/new)
-  with what you expected, what happened, and the steps to repeat it. Include your
-  browser or device and, for self-hosted installs, the Yuyu version.
+- **Report a bug.** [Open an issue](https://github.com/twilighty-abhi/yuyu/issues/new/choose)
+  and pick **Bug report**. The form asks what you expected, what happened, the
+  steps to repeat it, your browser or device and, for self-hosted installs, the
+  Yuyu version (a release tag such as `v0.5.0`, or the commit you deployed).
+- **Report a documentation problem.** Pick **Documentation problem** when the
+  docs, the help centre or the README are wrong, unclear or missing something.
 - **Suggest an idea.** Start a thread in
   [Discussions](https://github.com/twilighty-abhi/yuyu/discussions). Describe the
   problem your community has before the solution you have in mind.
 - **Pull requests.** Yuyu does not accept outside contributions for now; code
   changes come from the core team. The rest of this guide describes how the team
   works.
+
+## Code of Conduct
+
+Everyone taking part in Yuyu's issues, discussions, pull requests and developer
+wiki is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report
+unacceptable behaviour privately to the maintainers, never in a public issue,
+discussion or pull request.
 
 ## Security issues
 

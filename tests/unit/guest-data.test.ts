@@ -16,13 +16,16 @@ const mocks = vi.hoisted(() => ({
   cancelGuestRegistration: vi.fn(),
   cancelGuestBooking: vi.fn(),
   removeGuestDetails: vi.fn(),
+  after: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: {} }));
+vi.mock("next/server", () => ({ after: mocks.after }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "203.0.113.9" }) }));
 vi.mock("@/lib/rateLimit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/rateLimit")>()), checkRateLimitById: mocks.checkRateLimitById }));
 vi.mock("@/lib/actionRateLimit", () => ({ isTokenActionRateLimited: mocks.isTokenActionRateLimited }));
-vi.mock("@/lib/core/guestData", () => ({
+vi.mock("@/lib/core/guestData", async () => ({
+  guestDataRequestSchema: (await import("@/lib/zod")).z.object({ email: (await import("@/lib/zod")).z.string().trim().email().max(254) }).strict(),
   requestGuestDataLink: mocks.requestGuestDataLink,
   cancelGuestRegistration: mocks.cancelGuestRegistration,
   cancelGuestBooking: mocks.cancelGuestBooking,
@@ -100,6 +103,8 @@ describe("guest data rules", () => {
   it("leaves crew places, declined and checked-in registrations of a running event alone", () => {
     const base = { status: RsvpStatus.CONFIRMED, checkedInAt: null, isCrew: false, endsAt: later };
     expect(guestRegistrationAction({ ...base, isCrew: true }, now)).toBe("crew");
+    expect(guestRegistrationAction({ ...base, sponsorStaff: true }, now)).toBe("staff_pass");
+    expect(guestRegistrationAction({ ...base, sponsorStaff: true, endsAt: earlier }, now)).toBe("remove");
     expect(guestRegistrationAction({ ...base, status: RsvpStatus.REJECTED }, now)).toBe("declined");
     expect(guestRegistrationAction({ ...base, checkedInAt: earlier }, now)).toBe("checked_in");
   });
@@ -176,6 +181,11 @@ describe("guest data actions", () => {
     mocks.isTokenActionRateLimited.mockResolvedValue(false);
   });
 
+  /** Runs the work the action handed to after(), as Next does once the response has gone. */
+  async function runAfterWork() {
+    for (const [task] of mocks.after.mock.calls as unknown as Array<[() => Promise<void>]>) await task();
+  }
+
   it("limits requests per client address and per mailbox before the core runs", async () => {
     mocks.requestGuestDataLink.mockResolvedValue({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
     await expect(requestGuestDataLinkAction({ email: "First.Last+news@GoogleMail.com" })).resolves.toEqual({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
@@ -190,16 +200,40 @@ describe("guest data actions", () => {
     expect((mocks.checkRateLimitById.mock.calls as unknown as Array<[string, string]>).find(([bucket]) => bucket === "guestDataRequestEmail")?.join(" ")).toBe(mailbox);
 
     mocks.requestGuestDataLink.mockClear();
+    mocks.after.mockClear();
     mocks.checkRateLimitById.mockResolvedValueOnce(false);
     const limited = await requestGuestDataLinkAction({ email: "person@example.test" });
     expect(limited).toEqual({ ok: false, error: "Too many requests. Please try again later." });
+    expect(mocks.after).not.toHaveBeenCalled();
     expect(mocks.requestGuestDataLink).not.toHaveBeenCalled();
   });
 
-  it("answers a failure without details", async () => {
-    mocks.requestGuestDataLink.mockRejectedValue(new Error("database down: secret detail"));
+  it("answers before looking the address up, and looks it up after the response", async () => {
+    mocks.requestGuestDataLink.mockImplementation(() => new Promise(() => {}));
+    await expect(requestGuestDataLinkAction({ email: " Person@Example.test " })).resolves.toEqual({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
+    // The core has not run when the answer is ready: its work cannot change the answer or its timing.
+    expect(mocks.requestGuestDataLink).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    mocks.requestGuestDataLink.mockResolvedValue({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
+    await runAfterWork();
+    expect(mocks.requestGuestDataLink).toHaveBeenCalledWith({ email: "Person@Example.test" });
+  });
+
+  it("refuses an invalid address without queuing any work", async () => {
+    await expect(requestGuestDataLinkAction({ email: "not an address" })).resolves.toEqual({ ok: false, error: "Enter a valid email address." });
+    await expect(requestGuestDataLinkAction({ email: "person@example.test", extra: 1 })).resolves.toEqual({ ok: false, error: "Enter a valid email address." });
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  it("gives the same answer when the lookup fails, and logs no address", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.requestGuestDataLink.mockRejectedValue(new Error("database down: person@example.test"));
     const result = await requestGuestDataLinkAction({ email: "person@example.test" });
-    expect(result).toEqual({ ok: false, error: "This is temporarily unavailable. Please try again." });
+    expect(result).toEqual({ ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } });
+    await expect(runAfterWork()).resolves.toBeUndefined();
+    expect(errors).toHaveBeenCalled();
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("person@example.test");
+    errors.mockRestore();
   });
 
   it("limits linked actions per link and passes only the rest of the input to the core", async () => {

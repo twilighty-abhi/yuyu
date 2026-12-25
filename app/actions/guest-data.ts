@@ -2,12 +2,13 @@
 
 import crypto from "node:crypto";
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { z } from "@/lib/zod";
 import { isTokenActionRateLimited } from "@/lib/actionRateLimit";
 import { checkRateLimitById, getClientIpFromHeaders } from "@/lib/rateLimit";
 import { mailboxKey } from "@/lib/mailboxKey";
-import { cancelGuestBooking, cancelGuestRegistration, removeGuestDetails, requestGuestDataLink } from "@/lib/core/guestData";
-import { GUEST_DATA_LINK_INVALID } from "@/lib/guestData/rules";
+import { cancelGuestBooking, cancelGuestRegistration, guestDataRequestSchema, removeGuestDetails, requestGuestDataLink } from "@/lib/core/guestData";
+import { GUEST_DATA_LINK_INVALID, GUEST_DATA_REQUEST_REPLY } from "@/lib/guestData/rules";
 import type { ActionResult } from "./org";
 
 /*
@@ -25,7 +26,13 @@ function mailboxSubject(email: unknown): string | null {
   return crypto.createHash("sha256").update(mailboxKey(email)).digest("hex").slice(0, 32);
 }
 
-/** The /my-data form: one answer for every valid address. Limited per client address and per mailbox before any database work. */
+/**
+ * The /my-data form: one answer for every valid address. Limited per client
+ * address and per mailbox before any database work. The answer goes back
+ * before the address is looked up: the lookup, the link and its email run
+ * after the response, so neither the answer nor its timing (nor a failure)
+ * shows whether the address has registrations.
+ */
 export async function requestGuestDataLinkAction(input: unknown): Promise<ActionResult<{ message: string }>> {
   const ip = getClientIpFromHeaders(await headers());
   const subject = mailboxSubject(input && typeof input === "object" ? (input as { email?: unknown }).email : null);
@@ -34,11 +41,17 @@ export async function requestGuestDataLinkAction(input: unknown): Promise<Action
     subject ? checkRateLimitById("guestDataRequestEmail", `mailbox:${subject}`) : Promise.resolve(true),
   ]);
   if (!ipAllowed || !mailboxAllowed) return { ok: false, error: RATE_LIMITED };
-  try {
-    return await requestGuestDataLink(input);
-  } catch {
-    return { ok: false, error: UNAVAILABLE };
-  }
+  const parsed = guestDataRequestSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Enter a valid email address." };
+  after(async () => {
+    try {
+      await requestGuestDataLink(parsed.data);
+    } catch (error) {
+      // Never the address or the link: only that a request failed.
+      console.error("[guest-data] link request failed", error instanceof Error ? error.name : "unknown");
+    }
+  });
+  return { ok: true, data: { message: GUEST_DATA_REQUEST_REPLY } };
 }
 
 const linkedSchema = z.object({ token: z.string().max(64) }).passthrough();

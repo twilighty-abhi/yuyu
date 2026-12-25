@@ -2,7 +2,7 @@ import "server-only";
 
 import { ContentVisibility, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import type { ActionResult } from "@/app/actions/org";
-import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
+import { isTokenActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import { AGENDA_IMPORT_LIMIT, type AgendaSession } from "@/lib/agenda";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -85,8 +85,13 @@ export async function agendaOpenForEvent(eventId: string) {
   return Boolean(event);
 }
 
-async function rateLimited(actor: AgendaActor) {
-  return actor.kind === "user" ? isUserRateLimited("agenda", actor.userId) : isActionRateLimited("agenda", actor.ticketToken);
+/**
+ * Signed-in people: `agenda` per account. Ticket holders: `agenda` per ticket
+ * plus the venue-sized `agendaIp` per client address, so guests on one venue
+ * network don't share one small budget (exported for tests).
+ */
+export async function rateLimited(actor: AgendaActor) {
+  return actor.kind === "user" ? isUserRateLimited("agenda", actor.userId) : isTokenActionRateLimited("agenda", "agendaIp", actor.ticketToken);
 }
 
 /** Star or unstar one published session. Starring twice, or unstarring a session that isn't starred, is fine. */
@@ -193,6 +198,7 @@ export async function loadAgendaProgramme(eventIds: readonly string[]): Promise<
         start: session.effectiveStartDateTime.toISOString(),
         end: session.effectiveEndDateTime.toISOString(),
         delayMinutes: session.cumulativeDelayMinutes,
+        overrunMinutes: Math.max(0, session.delayMinutes),
         speakers: session.speakers.map((item) => item.speaker.name),
       })),
     );

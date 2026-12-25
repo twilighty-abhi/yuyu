@@ -18,18 +18,32 @@ export type AgendaSession = {
   end: string;
   /** Minutes the session runs late (lib/eventProgram.ts `cumulativeDelayMinutes`). */
   delayMinutes: number;
+  /**
+   * Minutes this session itself overran (the organiser's live delay on it,
+   * lib/eventProgram.ts `delayMinutes`). `end` stays the programme page's end;
+   * clash checks add this so a session's own overrun meets other tracks.
+   */
+  overrunMinutes: number;
   speakers: string[];
 };
 
-type Timed = { id: string; start: string | Date; end: string | Date };
+type Timed = { id: string; start: string | Date; end: string | Date; overrunMinutes?: number };
 
 const time = (value: string | Date) => (typeof value === "string" ? Date.parse(value) : value.getTime());
+
+/** When a session really finishes for clash checks: its live end plus its own overrun. */
+function clashEnd(session: Timed) {
+  const overrun = Number.isFinite(session.overrunMinutes) ? Math.max(0, session.overrunMinutes!) : 0;
+  return time(session.end) + overrun * 60_000;
+}
 
 /**
  * Starred sessions that overlap in time, by session id: each id maps to the
  * other starred sessions it clashes with, in start order. Sessions that only
  * touch (one ends as the next starts) do not clash. Pass live times so a
- * delay that pushes one session into the next shows as a clash.
+ * delay that pushes one session into the next shows as a clash; a session's
+ * own overrun (`overrunMinutes`) extends its end here, so it also clashes
+ * with sessions in other tracks that start before it really finishes.
  */
 export function agendaClashes(sessions: readonly Timed[]): Map<string, string[]> {
   const ordered = [...sessions]
@@ -40,7 +54,7 @@ export function agendaClashes(sessions: readonly Timed[]): Map<string, string[]>
     const current = ordered[index]!;
     for (let next = index + 1; next < ordered.length; next += 1) {
       const candidate = ordered[next]!;
-      if (time(candidate.start) >= time(current.end)) break;
+      if (time(candidate.start) >= clashEnd(current)) break;
       clashes.set(current.id, [...(clashes.get(current.id) ?? []), candidate.id]);
       clashes.set(candidate.id, [...(clashes.get(candidate.id) ?? []), current.id]);
     }

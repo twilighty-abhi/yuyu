@@ -457,6 +457,25 @@ describe.sequential("personal agenda", () => {
       expect(await starsOf(bobRsvp.id)).toEqual([]);
     });
 
+    it("counts a session's own overrun as a clash with another track's next session", async () => {
+      const { event, keynote, talk } = await makeProgramme();
+      // The keynote (main hall, one hour) overran by 30 minutes; a workshop-room session starts at its planned end.
+      await prisma.eventSession.update({ where: { id: keynote.id }, data: { delayMinutes: 30 } });
+      const afternoon = await prisma.eventSession.create({
+        data: { eventId: event.id, trackId: (await prisma.eventScheduleTrack.findFirstOrThrow({ where: { eventId: event.id, name: "Workshop room" } })).id, slug: "afternoon", title: "Afternoon demo", startDateTime: keynote.endDateTime, endDateTime: new Date(keynote.endDateTime.getTime() + 30 * 60_000), type: "Talk" },
+      });
+      const rsvp = await register(event.id, ids.ada);
+      await prisma.agendaItem.createMany({ data: [keynote.id, talk.id, afternoon.id].map((sessionId) => ({ rsvpId: rsvp.id, sessionId })) });
+      const ada = await signIn("ada");
+      const read = await agendaRoute(request("GET", `/api/mobile/v1/me/registrations/${rsvp.id}/agenda`, ada), params({ rsvpId: rsvp.id }));
+      const body = await read.json();
+      const byId = Object.fromEntries(body.data.sessions.map((session: { id: string; clashesWith: string[] }) => [session.id, session.clashesWith]));
+      // The talk after the keynote in the same track is pushed back 30 minutes, so only the other track clashes.
+      expect(byId).toEqual({ [keynote.id]: [afternoon.id], [afternoon.id]: [keynote.id], [talk.id]: [] });
+      const keynoteDto = body.data.sessions.find((session: { id: string }) => session.id === keynote.id);
+      expect(keynoteDto.endDateTime).toBe(keynote.endDateTime.toISOString());
+    });
+
     it("answers a closed agenda for an event that isn't live and refuses to star there", async () => {
       const { event, keynote } = await makeProgramme({ status: EventStatus.HIDDEN });
       const rsvp = await register(event.id, ids.ada);

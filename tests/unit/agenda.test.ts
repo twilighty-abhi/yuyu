@@ -21,6 +21,17 @@ describe("agendaClashes", () => {
     expect(Object.fromEntries(agendaClashes([session("late", 15, 75), session("next", 60, 120)]))).toEqual({ late: ["next"], next: ["late"] });
   });
 
+  it("counts a session's own overrun against sessions in other tracks", () => {
+    // Track A keynote planned 09:00–10:00, marked 30 minutes over; a track B talk starts at 10:00.
+    const keynote = { ...session("keynote", 0, 60), overrunMinutes: 30 };
+    expect(Object.fromEntries(agendaClashes([keynote, session("trackB", 60, 120)]))).toEqual({ keynote: ["trackB"], trackB: ["keynote"] });
+    // A session starting once the overrun ends (the pushed same-track successor) does not clash.
+    expect(agendaClashes([keynote, session("next", 90, 150)]).size).toBe(0);
+    // Negative or unreadable overruns count as none.
+    expect(agendaClashes([{ ...session("a", 0, 60), overrunMinutes: -30 }, session("b", 60, 90)]).size).toBe(0);
+    expect(agendaClashes([{ ...session("a", 0, 60), overrunMinutes: Number.NaN }, session("b", 60, 90)]).size).toBe(0);
+  });
+
   it("handles a long session overlapping several short ones, and Date inputs", () => {
     const clashes = agendaClashes([
       { id: "long", start: new Date(at(0)), end: new Date(at(240)) },

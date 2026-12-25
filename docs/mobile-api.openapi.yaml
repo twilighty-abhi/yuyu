@@ -1441,7 +1441,7 @@ components:
         endDateTime: { type: string, format: date-time }
         delayMinutes: { type: integer, description: Minutes the session runs late; already included in the two times. }
         speakers: { type: array, items: { type: string } }
-        clashesWith: { type: array, items: { type: string }, description: Ids of the other starred sessions that overlap this one. }
+        clashesWith: { type: array, items: { type: string }, description: Ids of the other starred sessions that overlap this one at live times, counting this session's own overrun. }
 
     Agenda:
       type: object

@@ -198,6 +198,11 @@ export function AgendaPanel({
                         Running {session.delayMinutes} min late
                       </Chip>
                     ) : null}
+                    {session.overrunMinutes > 0 ? (
+                      <Chip tone="warning" size="sm" icon={<Clock />}>
+                        Running {session.overrunMinutes} min over
+                      </Chip>
+                    ) : null}
                     {clashTitles.length > 0 ? (
                       <Chip tone="danger" size="sm" icon={<AlertTriangle />} wrap>
                         Clashes with {clashTitles.join(", ")}

@@ -282,7 +282,9 @@ Session ids are the ones in `PublicEvent.schedule`.
 `Agenda`: `{ "open": boolean, "sessions": AgendaSession[] }`. The starred,
 published sessions at live times (planned times moved by `delayMinutes`),
 soonest first, each with `clashesWith`, the ids of the other starred sessions
-it overlaps at live times. `open` is `false`, with no sessions, while the
+it overlaps at live times. A session the organisers marked as overrunning
+counts as ending that much later for clashes; its `endDateTime` stays the
+programme page's end. `open` is `false`, with no sessions, while the
 event isn't live (draft, offline, cancelled or website not released), for a
 series date and for a declined registration.
 

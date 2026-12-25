@@ -337,7 +337,7 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
-  // Machine API check-in feed (20270207180500_check_in_recorded_at): the column and its database-side default.
+  // Machine API check-in feed (20270207200100_check_in_recorded_at): the column and its database-side default.
   const checkInRecordedAt = await prisma.$queryRaw`
     SELECT column_default FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'recordedAt'

@@ -649,6 +649,8 @@ export const personalDataRegistry = {
     retention: { action: "expires", note: "Deleted seven days after the bounce (lib/retention.ts)." },
   },
   EmailDeliveryDay: { personal: false, reason: "Daily counts of email sent, bounced and complained about, per organisation; nothing about a recipient is stored." },
+  EmailFeedbackReceipt: { personal: false, reason: "Which sent message's hard bounce or complaint was already counted (an outbox message id and the reason), so a repeated report counts once; no address, key or organisation, deleted after 30 days." },
+  EmailProviderWebhook: { personal: false, reason: "Instance configuration: which email providers' signed bounce webhooks are on, with an encrypted secret or a public key or topic; nothing about a person." },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],

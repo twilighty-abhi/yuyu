@@ -31,6 +31,9 @@ import { speakerCallPath } from "@/lib/speakerCall";
 import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
 import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { claimFeedbackReceipt } from "@/lib/core/emailProviderEvents";
+import { outboxMessageIdHeader, setCurrentMessageReference, setReferenceProviders, withMessageReferences } from "@/lib/email/messageReference";
+import { enabledEmailEventProviders } from "@/lib/email/providerWebhookSettings";
 import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
 import { announcementStillDeliverable, followConfirmPath, hashFollowToken, isFollowTokenShape } from "@/lib/followers/rules";
 import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
@@ -510,7 +513,7 @@ function containsCapability(kind: string, payload: Prisma.JsonValue) {
 }
 
 function messageId(id: string) {
-  return `<yuyu-${id}@outbox.invalid>`;
+  return outboxMessageIdHeader(id);
 }
 
 function retryDelayMs(kind: string, attempts: number) {
@@ -1105,6 +1108,8 @@ async function finishHardBounce(message: { id: string; kind: string; payload: Pr
       : await tx.outboxMessage.updateMany({ where, data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: hardBounceLastError(status) } });
     if (key) await recordHardBounce(tx, { emailKey: key, source: "SMTP" });
     if (done.count !== 1) return;
+    // A provider or bounce mailbox may report this bounce again later: it is counted once.
+    if (!(await claimFeedbackReceipt(tx, message.id, "HARD_BOUNCE"))) return;
     if (broadcastId) await tx.eventBroadcast.updateMany(BROADCAST_TALLY.bounced(broadcastId));
     await addDeliveryCounts(tx, { organisationId: message.organisationId, counts: { hardBounces: 1 } });
   });
@@ -1136,6 +1141,11 @@ async function finishDeliveryCounts(tally: ReturnType<typeof createDeliveryTally
 }
 
 export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
+  // Each message carries its signed reference header (lib/email/messageReference.ts).
+  return withMessageReferences(() => deliverBatch(limit, options));
+}
+
+async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
   await prisma.outboxMessage.updateMany({
@@ -1151,6 +1161,8 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
   // Email templates read the instance name and logo synchronously; load them
   // (cached for a minute, never throws) before rendering this batch.
   if (messages.length > 0) await getInstanceBranding();
+  // Where the turned-on providers echo the reference back; none if this cannot be read.
+  if (messages.length > 0) setReferenceProviders(await enabledEmailEventProviders().catch(() => []));
 
   let sent = 0;
   let failed = 0;
@@ -1187,6 +1199,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
     try {
       const removeAfterDelivery = containsCapability(message.kind, message.payload);
       const stableMessageId = messageId(message.id);
+      setCurrentMessageReference({ outboxMessageId: message.id, organisationId: message.organisationId, broadcastId: broadcastIdOf(message) });
       if (message.kind === "rsvp-confirmation") {
         const payload = asRsvpConfirmationPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

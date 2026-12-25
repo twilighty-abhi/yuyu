@@ -152,6 +152,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
+| `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
+| `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

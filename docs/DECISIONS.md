@@ -4,6 +4,59 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Wallet pass live updates are an instance switch, noticed by triggers, with digest tokens per download
+
+Roadmap item 5.3, version 2 ([Live updates](WALLET_PASSES.md#live-updates)).
+The roadmap answers this PR relies on: the plan for version 2 itself (the
+PassKit web service with a per-pass digest token, APNs pushes when the time or
+place changes or the ticket is cancelled or checked in, Google object patches)
+and roadmap rules 1, 7 and 8 ("recommended option accepted by the owner",
+2026-12-25). Choices made here, each the safest generic reading where the plan
+was silent:
+
+- **Off until a super admin turns it on** (`walletLiveUpdatesEnabled`,
+  default false). Live updates make the server call Apple and Google and keep
+  per-pass rows, which an operator has to allow (egress, the Google service
+  account's API access); rule 1 says nothing changes until someone opts in.
+  The organisation switch still applies on top: an organisation that turns
+  wallet passes off stops getting updates too, and the web service stops
+  answering for its passes (privacy first: nothing more goes to Google for
+  them). Their QR codes keep scanning, and the door checks the ticket itself.
+- **Only passes handed out while it is on update.** Older Apple passes have no
+  web service and older Google ids carry a version digest, so patching them
+  would need state Yuyu never kept.
+- **A new random token per Apple download, stored only as a SHA-256 digest,
+  newest ten valid.** Rule 7 asks for random tokens stored as digests. A
+  digest cannot be put back into a rebuilt pass, so each download gets its own
+  token, and the web service answers a device with the token that device sent.
+  Keeping ten covers a guest who added the pass on several phones; older ones
+  stop updating, never stop scanning.
+- **Database triggers, not hooks, notice changes.** Cancellations delete the
+  registration on several paths and check-ins use raw SQL, so a call in each
+  path would miss some. One trigger function marks `WalletPass` rows due when a
+  shown column changes; it writes only that table, catches its own errors and
+  never fails the original write (as the registration status history trigger
+  does). The source foreign keys are `ON DELETE SET NULL` so a deleted ticket
+  is still delivered as cancelled, from a snapshot without guest details.
+- **A digest decides what is delivered.** The worker rebuilds the pass and
+  pushes only when a digest of what it shows (status included) changed, so
+  spurious marks cost a query, not a notification.
+- **Voided means no QR code.** A cancelled ticket and a used single-use ticket
+  are voided in Apple Wallet and leave Google's active list (`INACTIVE`,
+  `COMPLETED`), and their pass carries no QR value, matching the ticket page,
+  which hides a used ticket's QR. Daily check-in keeps the pass active.
+- **Push tokens are encrypted, not digested.** A push needs the token itself;
+  it is AES-GCM under the instance key with a purpose prefix, and the
+  registration goes when Apple reports the device gone.
+- **No new dependency.** HTTP/2 to APNs uses `node:http2` with the pass type
+  certificate as the client certificate (Wallet does not take token
+  authentication); Google's access token and patches use `fetch` and the
+  existing `jose`.
+- **Personal data.** The three tables are registered as personal (delivery
+  state linked to a registration): not exported, deleted when the
+  registration is anonymised (with the group pass of its booking), and 30 days
+  after the event ends.
+
 ## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
 
 Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part

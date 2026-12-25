@@ -6,15 +6,15 @@
 --
 -- Locks: Prisma applies this file in one transaction. ADD COLUMN on
 -- "EventSponsor" (NOT NULL with a constant default) and on "RSVP" (nullable)
--- is stored without a table rewrite but takes ACCESS EXCLUSIVE on each table
--- until commit. The foreign key is added NOT VALID and validated separately
--- (SHARE UPDATE EXCLUSIVE on "RSVP", SHARE ROW EXCLUSIVE on "EventSponsor");
--- with every sponsorId null the validation is one quick scan. The CHECK
--- validations scan "EventSponsor" and "RSVP" once each, and the new RSVP
--- index is built with one scan of "RSVP" (the foreign key's ON DELETE
--- CASCADE needs it, so deleting a sponsor never scans the table).
--- Registration and check-in wait for the migration; run it in a quiet window
--- on large instances. No enum values are added.
+-- is stored without a table rewrite but takes ACCESS EXCLUSIVE on each table,
+-- held until commit. Every later step therefore runs while reads and writes
+-- of both tables are blocked: NOT VALID followed by VALIDATE gives no lighter
+-- lock inside this transaction. With every sponsorId null the foreign key
+-- validation is one quick scan; the CHECK validations scan "EventSponsor" and
+-- "RSVP" once each, and the new RSVP index is built with one scan of "RSVP"
+-- (the foreign key's ON DELETE CASCADE needs it, so deleting a sponsor never
+-- scans the table). Registration and check-in wait for the migration; run it
+-- in a quiet window on large instances. No enum values are added.
 
 -- AlterTable
 ALTER TABLE "EventSponsor" ADD COLUMN     "staffPassLimit" INTEGER NOT NULL DEFAULT 0;

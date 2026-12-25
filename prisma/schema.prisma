@@ -1615,7 +1615,7 @@ model RSVP {
   /// A sponsor staff pass (docs/SPONSOR_PORTAL.md, "Staff passes"): booth
   /// staff a sponsor named in the portal. Always CONFIRMED, never crew, a
   /// team member, a pass, a walk-in or a child, and never counted against
-  /// Event.capacity (`takesCapacity` in lib/teamUnits.ts). The attendeeKey is
+  /// Event.capacity (`takesCapacity` in lib/registrationKinds.ts). The attendeeKey is
   /// `sponsor:<sponsorId>:<email>` (CHECK RSVP_sponsor_staff_shape), so it
   /// never collides with the person's own registration. Deleted with the sponsor.
   sponsorId              String?

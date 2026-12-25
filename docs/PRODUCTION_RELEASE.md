@@ -1541,18 +1541,21 @@ if they really are invalid. A cleared image simply disappears from its page.
   `sponsor:` key). No enum values, no backfill, no new outbox kind (a staff
   pass's ticket is an `rsvp-confirmation`).
 - **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` and `RSVP` is
-  stored without a rewrite but takes ACCESS EXCLUSIVE on each until commit.
-  The foreign key is added `NOT VALID` and validated separately (SHARE UPDATE
-  EXCLUSIVE on `RSVP`); the CHECK validations scan `EventSponsor` and `RSVP`
-  once each, and the index is built with one scan of `RSVP`. Registration and
-  check-in wait for the migration: run it in a quiet window on large
+  stored without a rewrite but takes ACCESS EXCLUSIVE on each, held until
+  commit, so every later step runs with both tables fully locked (adding the
+  foreign key and CHECKs `NOT VALID` and validating them afterwards gives no
+  lighter lock inside one transaction). The foreign key validation, the
+  CHECK validations (one scan of `EventSponsor` and of `RSVP` each) and the
+  index build (one scan of `RSVP`) all happen under that lock. Registration
+  and check-in wait for the migration: run it in a quiet window on large
   instances.
 - **Rollback.** The previous release ignores both columns, so an image-only
   rollback runs, with these effects while it runs: staff passes count against
   capacity again (an event can show as full or over its limit; nobody is
   moved or waitlisted), their guests can cancel them and organisers can edit
-  or remove them in Guests · People (an edit that changes the status fails on
-  the CHECK), they are worded as ordinary confirmations, and the portal shows
+  or remove them in Guests · People (an edit that changes the status or the
+  email fails on the CHECK: an email edit rewrites the key to `guest:…`),
+  they are worded as ordinary confirmations, and the portal shows
   no staff section. Rolling forward restores everything. To remove the
   schema:
 

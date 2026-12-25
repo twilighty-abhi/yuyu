@@ -22,6 +22,7 @@ const sections = [
   { label: "Organisations", href: "/super-admin/orgs" },
   { label: "Events", href: "/super-admin/events" },
   { label: "Users", href: "/super-admin/users" },
+  { label: "Deletions", href: "/super-admin/deletions" },
   { label: "Auth", href: "/super-admin/auth" },
   { label: "Security", href: "/super-admin/security" },
   { label: "Settings", href: "/super-admin/settings" },

@@ -59,7 +59,7 @@ Grants and invites follow changes to the people behind them:
 | `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
 | `MANAGE_VOLUNTEERS` | Volunteer shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): the Guests · Shifts board, adding, editing and deleting shifts, putting crew on shifts and taking them off, shift check-in, check-out and hours from the board, the crew sign-up switch, **Send shift schedule**, shift-change emails and the hours CSV. It reads crew names, emails and crew roles (and food preferences as grouped counts) but does not add, edit or remove crew members (`MANAGE_REGISTRATIONS`). Standalone events only, never on a series; not in the mobile API yet. Not a column in the matrix below: its rows say where it applies⁶ |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
-| `REVIEW_PROPOSALS` | Reserved for call-for-speakers review ([Call for speakers](SPEAKER_CALL.md#the-review_proposals-grant)): when proposal review ships (roadmap 4.4, part 2) it opens the proposals and their reviews and nothing else. Until then it can't be granted: co-organiser invites, grant changes and presets refuse it (`RESERVED_EVENT_GRANTS`), the invite form doesn't offer it, and it is isolated like `JUDGE` (never an organiser grant, never a judge-only exception, left out of the mobile API's grants). `events.manage` covers it. Running the call itself (settings, formats, questions, opening and closing) stays with owners and admins (`events.manage`) and is covered by no grant |
+| `REVIEW_PROPOSALS` | Proposal review ([Call for speakers](SPEAKER_CALL.md#reviewing-proposals)), shown as **Review proposals** in the grant picker: the event's proposal list and pages, writing, changing and removing one's own score, recommendation and private comment. Reviewers see submitted and decided proposals they are not a speaker on (never withdrawn ones, never email addresses or EMAIL/PHONE answers, never other reviewers' scores or comments, and no speaker names with anonymous review). Standalone events only (refused on a series, like `JUDGE`) and web-only (left out of the mobile API). It is isolated like `JUDGE`: it satisfies no other check, and a non-member whose grants are only isolated ones including it is *reviewer-only*: the dashboard shows the review link (and the judging workspace if they also judge) and nothing else (`isReviewerOnly`). `events.manage` covers it. Running the call (settings, formats, questions, opening and closing), every review, the averages and the CSV stay with owners and admins (`events.manage`). Not a column in the matrix below: its rows say where it applies⁸ |
 | `MANAGE_SPONSORS` | The sponsor portal ([Sponsor portal](SPONSOR_PORTAL.md)), shown as **Sponsors** in the grant picker: Event page · Sponsors, sponsor contacts and their portal links, approving or declining sponsors' profile changes (which changes the public sponsor profile), the deliverables checklist, reviewing and downloading what sponsors sent, and emailing share kits. Standalone events only (refused on a series, like `JUDGE`) and web-only (the mobile API ignores it). It satisfies no other check: adding, editing and publishing sponsors in Page & programme stays `EDIT_DETAILS`. The table below has no column for it; it unlocks only the rows marked ⁷ |
 
 ## Event dashboard
@@ -151,6 +151,9 @@ Grants and invites follow changes to the people behind them:
 | Judging tab: shown | page render; `canJudge` or `canManageJudging`, and the event uses judging (`eventUsesJudging`) | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: workspace (submissions to judge, scores, private review, Score next project) | `lib/judgingAccess.ts` `resolveJudgeContext`, `lib/core/judging.ts` (`nextSubmissionForJudge` uses the list's visibility query): admin or `JUDGE`; conflict-of-interest entries hidden | Yes | — | — | — | — | — | — | Yes | Yes |
 | Call for speakers (`/speaker-call`: start, settings, formats, questions, open and close, counts) | `speakerCallOrganiser` (`lib/core/speakerCalls.ts`) and the page guard: `events.manage` | Yes | — | — | — | — | — | — | — | — |
+| Proposal review (`/proposals`, `/proposals/:proposalId`): list, filters, proposal, own review (save, change, remove)⁸ | `resolveProposalReviewer` (`lib/core/proposalReviews.ts`), the layout guard and `app/actions/proposal-reviews.ts`: `events.manage` or `REVIEW_PROPOSALS`; one 404 otherwise; no one reviews a proposal they are a speaker on | Yes | 404 | 404 | 404 | 404 | 404 | 404 | 404 | Yes |
+| Proposal review: every review with comments, averages, withdrawn proposals | `loadProposalForReview`/`listProposalsForReview` with `organiser`: `events.manage` | Yes | — | — | — | — | — | — | — | — |
+| Proposal review: **Download CSV** (current filters) | `GET /api/exports/events/:id/proposals`: `events.manage` and `exports.attendees`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | — |
 | Judging: settings, window, rubric, assignments, judging status, Hackathon emails switches | `resolveJudgingOrganiser`: admin (`canManageJudging`) | Yes | — | — | — | — | — | — | — | — |
 | Judging: disqualify, reinstate, awards, Adjust for harsh/generous judges, publish and unpublish results | `resolveJudgingOrganiser`: admin | Yes | — | — | — | — | — | — | — | — |
 | Judging: Send results email now (`sendResultsAnnouncement`) | `resolveJudgingOrganiser`: admin (same as publishing results); broadcast rate-limit bucket | Yes | — | — | — | — | — | — | — | — |
@@ -215,6 +218,15 @@ sponsor's own portal (`/sponsor/:token`) needs no account: the emailed link
 is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
 A custom role reaches the portal through `events.manage`, which stands in for
 `MANAGE_SPONSORS` like every other grant; `guests.manage` does not.
+
+⁸ `REVIEW_PROPOSALS` has no column above: it reaches only the proposal
+review rows. A non-member whose grants are only `REVIEW_PROPOSALS` (or it
+and `JUDGE`) opens the event dashboard to **Proposals to review** and nothing
+else; a member or a co-organiser with other grants sees the same card above
+the tabs. Reviewers never see a proposal they sent, that was sent to their
+account email, or that names that email as a co-speaker (the address counts
+whether or not it is verified, because the rule only ever hides). Owners and
+admins see such a proposal with a note but can't review it either.
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to
@@ -393,6 +405,7 @@ a listed file no longer has one, or a listed file enforces a permission.
 | `components/account/organisations/data.ts` | none | Target rule: the only owner cannot leave |
 | `components/members/MemberRoleActions.tsx` | none | Display: the current choice in the role menu; the owner's row is never editable |
 | `components/members/memberSummary.ts` | none | Display: the "admins" filter |
+| `lib/accountLifecycleMail.ts` | none | Recipient rule: a crew removal notice goes only to someone who is still an owner or admin |
 | `lib/core/organisationRoles.ts` | none | Target rules: the owner's role never changes, custom roles are for members |
 | `lib/dashboardHome.ts` | none | Display: the role label on organisation cards |
 | `lib/help/access.ts` | none | Which help articles to show |

@@ -102,6 +102,12 @@ function remindableWhere(eventId: string, now: Date): Prisma.AttendanceCheckWher
 }
 
 export type AttendanceCheckStatus = AttendanceSummary & {
+  /**
+   * Confirmed guests not asked yet who unsubscribed from this event's emails
+   * (docs/EMAIL_PREFERENCES.md). A send leaves them out, so `notAsked` does
+   * not count them.
+   */
+  notAskedUnsubscribed: number;
   releaseOnDecline: boolean;
   lastSent: { at: string; byName: string | null; recipientCount: number | null } | null;
 };
@@ -125,12 +131,14 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
     }),
   ]);
   const metadata = last?.metadata && typeof last.metadata === "object" && !Array.isArray(last.metadata) ? (last.metadata as Record<string, unknown>) : null;
+  const notAskedUnsubscribed = notAsked > 0 ? await countUnsubscribedUnasked(event) : 0;
   return {
     asked: coming + notComing + noReply,
     coming,
     notComing,
     noReply,
-    notAsked,
+    notAsked: Math.max(0, notAsked - notAskedUnsubscribed),
+    notAskedUnsubscribed,
     remindable,
     released,
     releaseOnDecline: event.attendanceCheckReleaseOnDecline,
@@ -142,6 +150,22 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
         }
       : null,
   };
+}
+
+/**
+ * How many not-yet-asked confirmed guests opted out of this event's emails.
+ * Skips loading the guests when the organisation has no opt-out that could
+ * apply, which is the usual case.
+ */
+async function countUnsubscribedUnasked(event: { id: string; organisationId: string }): Promise<number> {
+  const any = await prisma.emailPreference.findFirst({
+    where: { organisationId: event.organisationId, category: "event_messages", OR: [{ eventId: null }, { eventId: event.id }] },
+    select: { id: true },
+  });
+  if (!any) return 0;
+  const unasked = await prisma.rSVP.findMany({ where: unaskedWhere(event.id), select: { guestEmail: true, user: { select: { email: true } } } });
+  const optedOut = await optedOutAmong(prisma, event.organisationId, event.id, unasked.map(recipientEmail));
+  return unasked.filter((rsvp) => isOptedOut(optedOut, recipientEmail(rsvp))).length;
 }
 
 /** The confirmation step: how many guests a send would ask right now. Read-only. */

@@ -35,6 +35,7 @@ import { decryptInstanceConfigSecret, encryptInstanceConfigSecret } from "@/lib/
 import { deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation } from "@/lib/outbox";
 import { recordMailboxReport, recordSentForBounceMailbox } from "@/lib/core/bounceMailboxReports";
 import { recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { claimFeedbackReceipt } from "@/lib/core/emailProviderEvents";
 import { pollBounceMailbox, type BounceMailboxSession } from "@/lib/email/bounceMailbox";
 import { getBounceEnvelopeAddress, getBounceMailboxStatus } from "@/lib/email/bounceMailboxSettings";
 import { bounceMailboxSettingsSchema, BOUNCE_PASSWORD_REENTRY_ERROR, saveBounceMailboxSettings } from "@/lib/core/bounceMailboxSettings";
@@ -261,6 +262,23 @@ describe("recording a report", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ reason: EmailSuppressionReason.SOFT_BOUNCE, source: "BOUNCE_MAILBOX" });
     expect(rows[0]!.expiresAt!.getTime()).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+  });
+
+  it("counts a hard bounce or complaint once when a provider webhook already counted it", async () => {
+    const email = address("cross-source");
+    const bounced = await sentMessage(email);
+    const complained = await sentMessage(email);
+    await prisma.$transaction(async (tx) => {
+      await claimFeedbackReceipt(tx, bounced, "HARD_BOUNCE");
+      await claimFeedbackReceipt(tx, complained, "COMPLAINT");
+    });
+    const before = await today(orgA);
+    await expect(recordMailboxReport({ outboxMessageId: bounced, outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: email }] } })).resolves.toBe("duplicate");
+    await expect(recordMailboxReport({ outboxMessageId: complained, outcome: { type: "complaint" } })).resolves.toBe("duplicate");
+    const after = await today(orgA);
+    expect(after?.hardBounces ?? 0).toBe(before?.hardBounces ?? 0);
+    expect(after?.complaints ?? 0).toBe(before?.complaints ?? 0);
+    await prisma.emailFeedbackReceipt.deleteMany({ where: { outboxMessageId: { in: [bounced, complained] } } });
   });
 
   it("records a complaint against the sending organisation once, even when read concurrently", async () => {

@@ -53,6 +53,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "personalAgenda", label: "Personal agendas", group: "On the day", where: { page: { is: { agendaEnabled: true } } } },
   // Call for speakers (docs/SPEAKER_CALL.md): a call that has been opened at least once (a draft alone doesn't count).
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
+  // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.
+  { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
@@ -75,6 +77,9 @@ export const EVENT_FEATURES: EventFeature[] = [
 
 /** Machine API scopes that read beyond events and participants (docs/API.md). */
 export const API_WIDER_READ_SCOPES: ApiScope[] = ["series:read", "programme:read", "teams:read", "feedback:read"];
+
+/** Machine API scopes that read registrations, contact details, answers or check-in changes (docs/API.md). */
+export const API_PEOPLE_READ_SCOPES: ApiScope[] = ["registrations:read", "participants:contact:read", "participants:answers:read", "checkins:read"];
 
 export type FeatureRow = {
   key: string;
@@ -99,6 +104,12 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /**
+   * Self-service account lifecycle (docs/ACCOUNT_DELETION.md): accounts waiting to
+   * be deleted now, and accounts deleted and email addresses changed in the last
+   * RECENT_DAYS days (audit counts only).
+   */
+  accountLifecycle: { pendingDeletions: number; deletedRecently: number; emailChangesRecently: number };
   /** Personal calendar feed links (docs/FEATURES.md, "Calendar feeds"): turned on, and read by a calendar app in the last ACTIVE_DAYS days. */
   calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
@@ -147,7 +158,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
+  const peopleReads = { scopes: { some: { scope: { in: API_PEOPLE_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -166,6 +178,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // Live wallet passes: passes handed out while live updates were on (still within 30 days of their event).
     prisma.walletPass.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.walletPass.count({ where: recentItem }),
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: peopleReads }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: { ...recentItem, ...peopleReads } }),
     // Integrations (docs/INTEGRATIONS.md): organisations with a connected account; "recent" counts new syncs.
     prisma.integrationConnection.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.integrationSync.count({ where: recentItem }),
@@ -179,9 +193,14 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   ]);
   // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
   // email hard-bounced in the period, and how many bounces. Daily counts only.
-  const [bounceOrgs, bounceRecent] = await Promise.all([
+  // Complaints arrive only from a bounce mailbox or a provider webhook
+  // (docs/EMAIL_BOUNCES.md#provider-webhooks): organisations with one in the
+  // period, and how many. Daily counts only.
+  const [bounceOrgs, bounceRecent, complaintOrgs, complaintRecent] = await Promise.all([
     prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
     prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, complaints: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { complaints: true } }).then((row) => row._sum.complaints ?? 0),
   ]);
   // Suppressions the bounce mailbox recorded first (counts only, never the keys).
   const bounceMailboxRecorded = await prisma.emailSuppression.count({ where: { source: "BOUNCE_MAILBOX", createdAt: { gte: recentSince } } });
@@ -196,6 +215,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
+    { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
+    { key: "emailComplaints", label: "Email reported as spam (complaints)", group: "Organisation", organisations: complaintOrgs, recent: complaintRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
@@ -211,12 +232,19 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
 
+  const [pendingDeletions, deletedRecently, emailChangesRecently] = await Promise.all([
+    prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),
+    prisma.auditEvent.count({ where: { action: "ACCOUNT_DELETED", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "ACCOUNT_EMAIL_CHANGED", createdAt: { gte: recentSince } } }),
+  ]);
+
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
     activeOrganisations: new Set([...activeEventOrgs, ...activeSeriesOrgs].map((row) => row.organisationId)).size,
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },

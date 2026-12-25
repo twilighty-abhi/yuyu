@@ -36,7 +36,7 @@ Recipients and message contents are never shown. **Waiting over 15 min** also ap
 
 ### Bounces and complaints
 
-When the mail server refuses an address while Yuyu sends, Yuyu reads the reply's status code. A missing or disabled mailbox (`5.1.1`, `5.1.2`, `5.1.3`, `5.1.6`, `5.1.10`, `5.2.1`) is a **hard bounce**: the message isn't retried, and the address gets no more non-essential email from anyone on this site. A full mailbox (`4.2.2`, `5.2.2`, `4.2.1`) is a **soft bounce**: three in seven days stop non-essential email for seven days. Refusals for spam or policy reasons stay ordinary failures. A spam complaint (from a bounce mailbox or provider, when set up) stops one organisation's non-essential email to that address. Tickets, sign-in links and password resets are always still attempted.
+When the mail server refuses an address while Yuyu sends, Yuyu reads the reply's status code. A missing or disabled mailbox (`5.1.1`, `5.1.2`, `5.1.3`, `5.1.6`, `5.1.10`, `5.2.1`) is a **hard bounce**: the message isn't retried, and the address gets no more non-essential email from anyone on this site. A full mailbox (`4.2.2`, `5.2.2`, `4.2.1`) is a **soft bounce**: three in seven days stop non-essential email for seven days. Refusals for spam or policy reasons stay ordinary failures. A spam complaint (from a bounce mailbox or [an email provider's webhook](/help/instance/email-provider-webhooks), when set up) stops one organisation's non-essential email to that address. Tickets, sign-in links and password resets are always still attempted.
 
 The **Email** page also shows:
 

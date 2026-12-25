@@ -7,6 +7,7 @@ import { mobileRoute } from "@/lib/mobile/route";
 import { deviceFieldsSchema, sessionDto } from "@/lib/mobile/session";
 
 const INVALID = "Email or password is incorrect.";
+const DELETION_PENDING = "This account is scheduled for deletion. Use the Keep my account link in the email we sent to restore it.";
 const bodySchema = z.object({
   email: z.string().max(254),
   password: z.string().max(128),
@@ -35,6 +36,8 @@ export const POST = mobileRoute("POST /api/mobile/v1/auth/login", async (request
     // An existing code, so released apps show the message and honour Retry-After.
     if (result.reason === "mfa_locked") return mobileError("RATE_LIMITED", mfaLockedMessage(result.retryAfterSeconds), { retryAfter: result.retryAfterSeconds });
     if (result.reason === "email_verification_required") return mobileError("EMAIL_VERIFICATION_REQUIRED");
+    // An existing code, so released apps show the message (docs/ACCOUNT_DELETION.md).
+    if (result.reason === "deletion_pending") return mobileError("INVALID_REQUEST", DELETION_PENDING);
     return mobileError("INVALID_REQUEST", INVALID);
   }
 

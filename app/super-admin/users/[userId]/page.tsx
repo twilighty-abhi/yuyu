@@ -8,6 +8,7 @@ import { AuditTable, auditRowSelect } from "@/components/super-admin/AuditTable"
 import { Avatar, Chip, EmptyState } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { hasPlainUploadPath } from "@/lib/uploadUrl";
+import { AccountDeletionControls } from "@/components/super-admin/AccountDeletionControls";
 
 type Props = {
   params: Promise<{ userId: string }>;
@@ -32,6 +33,7 @@ export default async function SuperAdminUserDetailPage({ params }: Props) {
       createdAt: true,
       profileImageUrl: true,
       image: true,
+      deleteScheduledAt: true,
       _count: { select: { memberships: true, rsvps: true, eventCollaborations: true, sessions: true } },
     },
   });
@@ -163,6 +165,17 @@ export default async function SuperAdminUserDetailPage({ params }: Props) {
             </TBody>
           </Table>
         )}
+      </AdminPanel>
+
+      <AdminPanel
+        title="Account deletion"
+        description={user.deleteScheduledAt
+          ? `Scheduled: this account is deleted on ${user.deleteScheduledAt.toLocaleString()}. The person cannot sign in until then unless the deletion is cancelled.`
+          : "Start a deletion only on a support request from the account holder. The same rules apply as when they delete it themselves, and they get 7 days to keep it."}
+      >
+        <div className="p-5 pt-0">
+          <AccountDeletionControls userId={user.id} pending={Boolean(user.deleteScheduledAt)} />
+        </div>
       </AdminPanel>
 
       <AdminPanel title="Recent actions by this user" description="Latest 20 audit events where this user was the actor.">

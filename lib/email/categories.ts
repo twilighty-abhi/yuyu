@@ -55,6 +55,12 @@ export const OUTBOX_KIND_CATEGORIES = {
   "email-verification": "essential",
   "mfa-lockout-notice": "essential",
   "collaborator-invite": "essential",
+  // Account deletion and email change (lib/accountLifecycleMail.ts).
+  "account-deletion-scheduled": "essential",
+  "email-change-verification": "essential",
+  "email-changed-notice": "essential",
+  // Told to an organisation's owners and admins when a crew member deletes their account.
+  "crew-removed-notice": "essential",
   // Notices to an organisation's owners about their own organisation's data.
   "retention-notice": "essential",
   // Tests an organiser sends to their own address.

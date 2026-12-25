@@ -59,7 +59,7 @@ function recipientReply(error: Record<string, unknown>): { response: unknown; co
   return { response: error.response, command: error.command };
 }
 
-/** An RFC 3463 enhanced status code on its own ("5.1.1"), as a DSN's Status field carries it. */
+/** An RFC 3463 enhanced status code on its own ("5.1.1"; class.subject.detail, RFC 3463 sizes), as a DSN's Status field or a provider report carries it. */
 const ENHANCED_STATUS = /^([245])\.(\d{1,3})\.(\d{1,3})$/;
 
 /**
@@ -70,15 +70,7 @@ const ENHANCED_STATUS = /^([245])\.(\d{1,3})\.(\d{1,3})$/;
  * notification (RFC 3464), lib/email/bounceReports.ts.
  */
 export function classifyEnhancedStatus(value: string): BounceKind | null {
-  const match = ENHANCED_STATUS.exec(value.trim());
-  if (!match) return null;
-  const [, statusClass, subject, detail] = match;
-  const subjectNumber = String(Number(subject));
-  const detailNumber = String(Number(detail));
-  const status = `${statusClass}.${subjectNumber}.${detailNumber}`;
-  if (SOFT_STATUSES.has(status)) return "soft";
-  if (statusClass === "5" && HARD_DETAILS.has(`${subjectNumber}.${detailNumber}`)) return "hard";
-  return null;
+  return classifyEnhancedStatusCode(value)?.kind ?? null;
 }
 
 /** The canonical form of an enhanced status code ("5.01.001" becomes "5.1.1"), or null when it is not one. */
@@ -108,4 +100,23 @@ export const HARD_BOUNCE_LAST_ERROR_PREFIX = "Hard bounce";
 
 export function hardBounceLastError(status: string): string {
   return `${HARD_BOUNCE_LAST_ERROR_PREFIX} (${status})`;
+}
+
+/**
+ * Classifies an RFC 3463 enhanced status code reported on its own, as email
+ * providers report bounces (docs/EMAIL_BOUNCES.md, "Provider webhooks"), by
+ * the same table as a refusal at send time: hard for the mailbox-specific
+ * permanent codes, soft for mailbox full or temporarily not taking mail,
+ * null for everything else (policy, spam, or a malformed value).
+ */
+export function classifyEnhancedStatusCode(value: unknown): SmtpBounce | null {
+  if (typeof value !== "string") return null;
+  const match = ENHANCED_STATUS.exec(value.trim());
+  if (!match) return null;
+  const [, statusClass, subject, detail] = match;
+  const detailKey = `${Number(subject)}.${Number(detail)}`;
+  const status = `${statusClass}.${detailKey}`;
+  if (SOFT_STATUSES.has(status)) return { kind: "soft", status };
+  if (statusClass === "5" && HARD_DETAILS.has(detailKey)) return { kind: "hard", status };
+  return null;
 }

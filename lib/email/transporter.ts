@@ -3,9 +3,11 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import nodemailer, { type SendMailOptions, type Transporter } from "nodemailer";
+import type Mail from "nodemailer/lib/mailer";
 import { getEmailSettings } from "@/lib/instanceSettings";
 import { reportOpsAlert } from "@/lib/opsAlerts";
 import { getBounceEnvelopeAddress } from "@/lib/email/bounceMailboxSettings";
+import { mergeHeaders, referenceHeadersFor } from "@/lib/email/messageReference";
 import { outboxIdFromMessageId, verpAddress, type BounceAddress } from "@/lib/email/verp";
 import { plaintextAllowedFor } from "../../scripts/transport-relaxations.mjs";
 
@@ -111,6 +113,7 @@ async function buildEmailTransport(options: { timeoutMs?: number; pool?: boolean
   const transporter = settings.service
     ? nodemailer.createTransport({ service: settings.service, ...common })
     : nodemailer.createTransport({ host: settings.host, port: settings.port, secure: settings.secure, ...common });
+  transporter.use("compile", addMessageReference);
   // A settings read that fails must not stop email: the plain envelope sender is used.
   const bounceAddress = await getBounceEnvelopeAddress().catch(() => null);
   if (bounceAddress) {
@@ -238,4 +241,19 @@ export function verpEnvelopePlugin(bounceAddress: BounceAddress) {
       done();
     }
   };
+}
+
+/**
+ * Nodemailer compile step: an outbox message gets its signed message
+ * reference headers (lib/email/messageReference.ts), so a provider's or
+ * mailbox's later bounce report can be matched to it. Never fails a send.
+ */
+export function addMessageReference(mail: { data: Mail.Options }, done: (error?: Error | null) => void) {
+  try {
+    const headers = referenceHeadersFor(mail.data);
+    if (headers) mail.data.headers = mergeHeaders(mail.data.headers, headers) as Mail.Options["headers"];
+  } catch {
+    // A message without the reference is still sent; its bounces are recorded without an organisation.
+  }
+  done();
 }

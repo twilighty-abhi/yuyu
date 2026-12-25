@@ -9,6 +9,8 @@ import { AdminPanel, MetricRows, NameCell } from "@/components/super-admin/Admin
 import { EmailAlertThresholdsForm, EmailSuppressionLookup } from "@/components/super-admin/EmailBounceControls";
 import { BounceMailboxForm } from "@/components/super-admin/BounceMailboxForm";
 import { getBounceMailboxStatus } from "@/lib/email/bounceMailboxSettings";
+import { EmailProviderWebhooks } from "@/components/super-admin/EmailProviderWebhooks";
+import { providerWebhookStatuses } from "@/lib/email/providerWebhookSettings";
 import { loadBounceInsights } from "@/lib/email/bounceInsights";
 import { DEFAULT_BOUNCE_ALERT_BASIS_POINTS, DEFAULT_COMPLAINT_ALERT_BASIS_POINTS, EMAIL_RATE_ALERT_MIN_SENT, formatBasisPoints, formatRate, overThreshold } from "@/lib/email/deliveryRates";
 import { HARD_BOUNCE_LAST_ERROR_PREFIX } from "@/lib/email/bounceClassification";
@@ -42,7 +44,7 @@ export default async function SuperAdminEmailPage() {
   await requireSuperAdminMfa();
   const now = new Date();
   const since = windowStart(WINDOW_DAYS, now);
-  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters, bounces, hardBouncedMessages, bounceMailbox] = await Promise.all([
+  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters, bounces, hardBouncedMessages, bounceMailbox, providerWebhooks] = await Promise.all([
     prisma.outboxMessage.groupBy({ by: ["kind", "status"], _count: { _all: true } }),
     loadDailyEmail(since),
     prisma.outboxMessage.count({ where: { status: OutboxStatus.PENDING, availableAt: { lt: new Date(now.getTime() - STUCK_AFTER_MS) } } }),
@@ -69,9 +71,12 @@ export default async function SuperAdminEmailPage() {
     prisma.outboxMessage.count({ where: { status: OutboxStatus.FAILED, lastError: { startsWith: `${HARD_BOUNCE_LAST_ERROR_PREFIX} (` } } }),
     // Secret-free: whether a password is saved, never the password.
     getBounceMailboxStatus(),
+    // Whether each provider webhook is on; secrets are never loaded into the page.
+    providerWebhookStatuses(),
   ]);
   const poll = bounceMailbox.poll;
   const pollFailing = Boolean(poll?.lastErrorAt && (!poll.lastSuccessAt || poll.lastErrorAt > poll.lastSuccessAt));
+  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") || null;
   const { thresholds } = bounces;
   const rateCell = (counted: number, sent: number, threshold: number) => {
     const text = formatRate(counted, sent);
@@ -199,6 +204,16 @@ export default async function SuperAdminEmailPage() {
             }}
           />
         </div>
+      </AdminPanel>
+
+      <AdminPanel
+        title="Provider webhooks"
+        description="If this instance sends through Amazon SES, Postmark, SendGrid, Mailgun or Brevo, the provider can report bounces and spam complaints here as they happen. Each is optional and checked with the provider's own signature or password; outgoing email names its organisation and broadcast in a signed header so a late report is counted against the right one."
+      >
+        <EmailProviderWebhooks
+          baseUrl={baseUrl}
+          rows={providerWebhooks.map((row) => ({ provider: row.provider, path: row.path, enabled: row.enabled, publicValue: row.publicValue, secretUnreadable: row.secretUnreadable }))}
+        />
       </AdminPanel>
 
       <AdminPanel title="By message type" description="Every message still in the outbox, grouped by kind. Messages that carry a ticket, reset, or invite link are deleted once delivered, so delivered counts are a lower bound.">

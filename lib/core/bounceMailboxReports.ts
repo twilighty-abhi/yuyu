@@ -5,7 +5,8 @@ import { prisma } from "@/lib/db";
 import { emailKey } from "@/lib/email/emailKey";
 import { addDeliveryCounts } from "@/lib/email/deliveryStats";
 import { bounceVerdictFor, type ReportOutcome } from "@/lib/email/bounceReports";
-import { isDeletedOrganisationError, recordComplaintWith, recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { claimFeedbackReceipt } from "@/lib/core/emailProviderEvents";
+import { isDeletedOrganisationError, recordComplaintIn, recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
 
 /*
  * Recording what the bounce mailbox finds (docs/EMAIL_BOUNCES.md, source 2).
@@ -88,6 +89,8 @@ export async function recordMailboxReport(input: { outboxMessageId: string; outc
     return client.$transaction(async (tx) => {
       const claimed = await tx.emailSendRecord.updateMany({ where: { outboxMessageId: record.outboxMessageId, hardBouncedAt: null }, data: { hardBouncedAt: at } });
       if (claimed.count !== 1) return "duplicate" as const;
+      // A provider webhook may have counted this message's bounce already (lib/core/emailProviderEvents.ts): it counts once.
+      if (!(await claimFeedbackReceipt(tx, record.outboxMessageId, "HARD_BOUNCE", at))) return "duplicate" as const;
       await recordHardBounce(tx, { emailKey: record.emailKey, source, at });
       await addDeliveryCounts(tx, { organisationId: record.organisationId, counts: { hardBounces: 1 }, at });
       if (record.broadcastId) await moveDeliveredToBounced(tx, record.broadcastId);
@@ -98,10 +101,12 @@ export async function recordMailboxReport(input: { outboxMessageId: string; outc
   const complaint = async (organisationId: string | null) => client.$transaction(async (tx) => {
     const claimed = await tx.emailSendRecord.updateMany({ where: { outboxMessageId: record.outboxMessageId, complainedAt: null }, data: { complainedAt: at } });
     if (claimed.count !== 1) return "duplicate" as const;
+    // Likewise a complaint a provider webhook already counted.
+    if (!(await claimFeedbackReceipt(tx, record.outboxMessageId, "COMPLAINT", at))) return "duplicate" as const;
     // Mail without an organisation (account mail) or from one deleted since
     // counts as the instance's complaint only: there is no organisation to
     // opt the address out of.
-    const recorded = organisationId ? (await recordComplaintWith(tx, { emailKey: record.emailKey, organisationId, source, at })).recorded : false;
+    const recorded = organisationId ? (await recordComplaintIn(tx, { emailKey: record.emailKey, organisationId, source, at })).recorded : false;
     if (!recorded) await addDeliveryCounts(tx, { organisationId: null, counts: { complaints: 1 }, at });
     return "recorded" as const;
   });

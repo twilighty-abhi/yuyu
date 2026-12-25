@@ -98,25 +98,6 @@ export async function recordSoftBounce(input: { emailKey: string; source: EmailS
   });
 }
 
-/**
- * Records a complaint inside the caller's transaction: a COMPLAINT
- * suppression for the organisation and one complaint on its daily count.
- * An organisation that no longer exists records nothing (`recorded: false`).
- */
-export async function recordComplaintWith(tx: Prisma.TransactionClient, input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }): Promise<{ recorded: boolean }> {
-  assertKey(input.emailKey);
-  const at = input.at ?? new Date();
-  const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
-  if (!organisation) return { recorded: false };
-  await tx.$executeRaw`
-    INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
-    VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
-    ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
-    DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
-  await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
-  return { recorded: true };
-}
-
 /** True for the foreign key error of an organisation deleted between a check and an insert. */
 export function isDeletedOrganisationError(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003";
@@ -129,14 +110,33 @@ export function isDeletedOrganisationError(error: unknown): boolean {
  * meanwhile records nothing.
  */
 export async function recordComplaint(input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }, client: typeof prisma = prisma): Promise<{ recorded: boolean }> {
-  assertKey(input.emailKey);
   try {
-    return await client.$transaction((tx) => recordComplaintWith(tx, input));
+    return await client.$transaction((tx) => recordComplaintIn(tx, input));
   } catch (error) {
     // The organisation was deleted between the check and the insert.
     if (isDeletedOrganisationError(error)) return { recorded: false };
     throw error;
   }
+}
+
+/**
+ * The complaint recorder inside a caller's transaction (for example one
+ * that first claims the report's receipt, lib/core/emailProviderEvents.ts).
+ * The caller handles an organisation deleted between the check and the
+ * insert (P2003), which aborts the transaction.
+ */
+export async function recordComplaintIn(tx: Prisma.TransactionClient, input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }): Promise<{ recorded: boolean }> {
+  assertKey(input.emailKey);
+  const at = input.at ?? new Date();
+  const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
+  if (!organisation) return { recorded: false };
+  await tx.$executeRaw`
+    INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
+    VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
+    ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
+    DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
+  await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
+  return { recorded: true };
 }
 
 /**

@@ -16,6 +16,7 @@ describe("second-factor lockout notice", () => {
       ["super_admin_step_up", "opening the super-admin area"],
       ["disable_mfa", "turning off two-step verification"],
       ["regenerate_recovery_codes", "replacing your recovery codes"],
+      ["delete_account", "deleting your account"],
     ] as const) {
       const email = buildMfaLockoutNoticeEmail(surface);
       expect(email.text).toContain(action);

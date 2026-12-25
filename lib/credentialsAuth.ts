@@ -43,7 +43,9 @@ export type CredentialVerification =
   /** Only after a correct password: too many wrong second-factor codes, the code was not looked at. */
   | { ok: false; reason: "mfa_locked"; retryAfterSeconds: number }
   /** Only after a correct password. */
-  | { ok: false; reason: "email_verification_required" };
+  | { ok: false; reason: "email_verification_required" }
+  /** Only after a correct password and second factor: the account is waiting to be deleted (docs/ACCOUNT_DELETION.md). */
+  | { ok: false; reason: "deletion_pending" };
 
 /**
  * Removing a recovery code and recording its use commit together, so a code
@@ -86,6 +88,7 @@ export async function verifyPasswordCredentials(raw: unknown, options: Credentia
       sessionVersion: true,
       emailVerified: true,
       mfaSecretEncrypted: true,
+      deleteScheduledAt: true,
     },
   });
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
@@ -107,6 +110,8 @@ export async function verifyPasswordCredentials(raw: unknown, options: Credentia
     if (attempt.status === "locked") return { ok: false, reason: "mfa_locked", retryAfterSeconds: attempt.retryAfterSeconds };
     if (attempt.status !== "ok") return { ok: false, reason: "invalid" };
   }
+  // Sign-in stops while a deletion is pending; the emailed Keep my account link restores it.
+  if (user.deleteScheduledAt) return { ok: false, reason: "deletion_pending" };
 
   return {
     ok: true,

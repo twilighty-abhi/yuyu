@@ -98,6 +98,7 @@ export const helpSections = [
       { slug: "events/cover-photo", title: "The cover photo editor", summary: "Crop, straighten and adjust your cover before it goes live." },
       { slug: "events/publishing", title: "Publishing and visibility", summary: "Draft, Live and Offline; who can find the event; and sign-up rules." },
       { slug: "events/sharing", title: "Sharing your event", summary: "Event links, short links, social cards and the embeddable event card." },
+      { slug: "events/search-engines", title: "How search engines see your event", summary: "Which pages Yuyu describes to search engines, what the description holds, and how to keep an event out." },
       { slug: "events/clone-cancel-delete", title: "Cloning, cancelling and deleting", summary: "Reuse an event as a template, call one off, or remove it." },
       { slug: "events/recurring-series", title: "Recurring series", summary: "Weekly meetups and other repeating events, each date with its own guest list." },
       { slug: "events/event-groups", title: "Event groups", summary: "Bring the days, workshops and talks of a bigger event together under one registration." },

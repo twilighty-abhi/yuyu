@@ -210,6 +210,8 @@ export async function pollBounceMailbox(options: PollOptions = {}): Promise<Boun
   let position: Position | null = null;
   let read = 0;
   let recorded = 0;
+  // Reports recorded (or already recorded) in this poll, to delete when the setting says so.
+  const toDelete: number[] = [];
   try {
     if (configError || !config) throw configError;
     session = await (options.connect ?? connectImap)(config);
@@ -223,7 +225,6 @@ export async function pollBounceMailbox(options: PollOptions = {}): Promise<Boun
       .filter((uid) => Number.isInteger(uid) && uid > position!.lastUid)
       .sort((a, b) => a - b)
       .slice(0, MAX_MESSAGES_PER_POLL);
-    const toDelete: number[] = [];
     for (const uid of uids) {
       if (clock() - started.getTime() > POLL_BUDGET_MS) break;
       const source = await session.source(uid, MAX_MESSAGE_BYTES);
@@ -245,6 +246,9 @@ export async function pollBounceMailbox(options: PollOptions = {}): Promise<Boun
     await finish(new Date(clock()), { read, recorded }, position);
     return { status: "ok", read, recorded };
   } catch (error) {
+    // The position moves past the reports already recorded, so delete them now
+    // (best effort: the connection may be what failed) or they stay for good.
+    if (session && toDelete.length > 0) await session.delete(toDelete).catch(() => undefined);
     const category = bounceMailboxErrorCategory(error);
     await finish(new Date(clock()), { error: category }, position).catch(() => undefined);
     // One alert when a mailbox that was working (or never polled) starts failing, not one a minute.

@@ -74,15 +74,34 @@ describe("pollBounceMailbox", () => {
     expect(mailbox.value.close).toHaveBeenCalled();
   });
 
-  it("records a verified report, deletes it, and stops before a message whose recording fails", async () => {
+  it("records a verified report, deletes it even though the poll then fails, and stops before a message whose recording fails", async () => {
     const verp = verpAddress(config.address, "cm5x8k2p90000abcdqrstuvwx")!;
     const mailbox = session([101, 102, 103], () => sampleDsn({ to: verp, recipient: "dead@example.net" }));
     mocks.record.mockResolvedValueOnce("recorded").mockRejectedValueOnce(new Error("database is down"));
     await expect(pollBounceMailbox({ connect: mailbox.connect })).resolves.toEqual({ status: "error", error: "other" });
-    expect(mocks.record).toHaveBeenCalledWith({ outboxMessageId: "cm5x8k2p90000abcdqrstuvwx", outcome: expect.objectContaining({ type: "bounce", kind: "hard" }) });
-    // UID 102 is read again next time; nothing was deleted because the poll did not finish.
+    expect(mocks.record).toHaveBeenCalledWith({ outboxMessageId: "cm5x8k2p90000abcdqrstuvwx", outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: "dead@example.net" }] } });
+    // UID 102 is read again next time; UID 101 was recorded and the position moves past it, so it is deleted now.
     expect(lastFinish()).toMatchObject({ lastUid: BigInt(101), lastError: "other" });
-    expect(mailbox.deleted).toEqual([]);
+    expect(mailbox.deleted).toEqual([[101]]);
+  });
+
+  it("still saves the position and the error when deleting after a failure fails too", async () => {
+    const verp = verpAddress(config.address, "cm5x8k2p90000abcdqrstuvwx")!;
+    const mailbox = session([101, 102], () => sampleDsn({ to: verp, recipient: "dead@example.net" }));
+    vi.mocked(mailbox.value.delete).mockRejectedValue(new Error("connection closed"));
+    mocks.record.mockResolvedValueOnce("duplicate").mockRejectedValueOnce(new Error("database is down"));
+    await expect(pollBounceMailbox({ connect: mailbox.connect })).resolves.toEqual({ status: "error", error: "other" });
+    expect(mailbox.value.delete).toHaveBeenCalledWith([101]);
+    expect(lastFinish()).toMatchObject({ lastUid: BigInt(101), lastError: "other" });
+  });
+
+  it("keeps reports when the setting says so, even after a failure", async () => {
+    mocks.config.mockResolvedValue({ ...config, deleteReports: false });
+    const verp = verpAddress(config.address, "cm5x8k2p90000abcdqrstuvwx")!;
+    const mailbox = session([101, 102], () => sampleDsn({ to: verp, recipient: "dead@example.net" }));
+    mocks.record.mockResolvedValueOnce("recorded").mockRejectedValueOnce(new Error("database is down"));
+    await pollBounceMailbox({ connect: mailbox.connect });
+    expect(mailbox.value.delete).not.toHaveBeenCalled();
   });
 
   it("stops when its time budget is spent", async () => {

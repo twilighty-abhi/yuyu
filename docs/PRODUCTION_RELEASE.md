@@ -304,7 +304,7 @@ The machine API reads without personal data (`series:read`, `programme:read`,
 and hides it on **Settings → API access**; saving a client's scopes on the
 older image drops the hidden ones, so re-tick them after rolling forward.
 
-Retention policies (`20270202100000_retention_policies`) add nullable columns
+Retention policies (`20270204120200_retention_policies`) add nullable columns
 and the `RetentionState` table, but no enum values. An older image ignores
 them, so an image-only rollback past it is safe: no retention job runs while
 it is in place (nothing is removed, no notices are sent), and the saved
@@ -1174,7 +1174,36 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270202100000_retention_policies`
+### `20270204100000_custom_roles`
+
+- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
+  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
+  `_description_length`, `_permissions_count`; partial unique index
+  `OrganisationRole_organisationId_active_name_key` on
+  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
+  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
+  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
+  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
+  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
+  and `OrganisationInvite_custom_role_member_only`, and the index
+  `Membership_customRoleId_idx`. No enum values and no backfill: every
+  existing membership keeps `customRoleId` NULL and exactly its access.
+- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
+  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
+  are added `NOT VALID` and validated in the same transaction, a scan of
+  those small tables under that lock. The foreign keys take a SHARE ROW
+  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
+  `OrganisationInvite` until commit. No registration or check-in table is
+  touched.
+- **Rollback.** The previous release ignores the tables and columns, so an
+  image-only rollback keeps working, but **members with a custom role fall
+  back to the plain Member role** while it runs (the old checks look at the
+  role only), and the old checks still treat owners and admins as before.
+  Nothing is lost: the roles and assignments apply again after the
+  roll-forward. Roles archived or changed meanwhile cannot be changed from
+  the old release, which has no screen for them.
+
+### `20270204120200_retention_policies`
 
 - **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by
   default): nullable `Organisation.retentionGuestMonths`,
@@ -1215,32 +1244,3 @@ if they really are invalid. A cleared image simply disappears from its page.
   "auditLogRetentionMonths";` and delete the migration's row from
   `_prisma_migrations`. Removed personal details cannot be restored except
   from a backup.
-
-### `20270204100000_custom_roles`
-
-- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
-  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
-  `_description_length`, `_permissions_count`; partial unique index
-  `OrganisationRole_organisationId_active_name_key` on
-  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
-  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
-  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
-  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
-  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
-  and `OrganisationInvite_custom_role_member_only`, and the index
-  `Membership_customRoleId_idx`. No enum values and no backfill: every
-  existing membership keeps `customRoleId` NULL and exactly its access.
-- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
-  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
-  are added `NOT VALID` and validated in the same transaction, a scan of
-  those small tables under that lock. The foreign keys take a SHARE ROW
-  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
-  `OrganisationInvite` until commit. No registration or check-in table is
-  touched.
-- **Rollback.** The previous release ignores the tables and columns, so an
-  image-only rollback keeps working, but **members with a custom role fall
-  back to the plain Member role** while it runs (the old checks look at the
-  role only), and the old checks still treat owners and admins as before.
-  Nothing is lost: the roles and assignments apply again after the
-  roll-forward. Roles archived or changed meanwhile cannot be changed from
-  the old release, which has no screen for them.

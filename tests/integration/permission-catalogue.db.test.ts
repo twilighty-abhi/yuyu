@@ -7,7 +7,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  * docs/PERMISSIONS.md) must give exactly the answers the real server checks
  * give. For every permission there is one probe: a real Server Action, core
  * or route, called as an owner, an admin, a member, a co-organiser holding
- * every grant on another event, and a signed-in outsider. Probes use missing
+ * every grant on another event, a signed-in outsider, and members holding a
+ * custom role (docs/PERMISSIONS.md#custom-roles): one per grantable
+ * permission, one with all of them, one with an archived role and one with
+ * owner-only ids written straight into the database. Probes use missing
  * targets or a stale sign-in where they can, so an allowed call changes
  * nothing; each one tells "refused" from "allowed" by the exact answer.
  */
@@ -31,14 +34,14 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { prisma } from "@/lib/db";
-import { BUILT_IN_ROLE_PERMISSIONS, ORG_PERMISSIONS, hasOrgPermission, type OrgPermission } from "@/lib/permissionCatalogue";
-import { getMembership, requireOrgRole } from "@/lib/permissions";
+import { BUILT_IN_ROLE_PERMISSIONS, GRANTABLE_ORG_PERMISSIONS, ORG_PERMISSIONS, hasOrgPermission, orgPermissionsCoverGrant, orgPermissionsFor, type OrgPermission } from "@/lib/permissionCatalogue";
+import { getMembership, requireOrgMembership } from "@/lib/permissions";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { countBroadcastRecipientsForUser } from "@/lib/core/broadcasts";
 import { updateOrganisation } from "@/app/actions/org";
 import { deleteOrganisation, removeMember, updateMemberRole } from "@/app/actions/membership";
 import { revokeOrgInvite } from "@/app/actions/org-invites";
-import { deleteEvent, publishEvent, uploadEventCoverImage } from "@/app/actions/event";
+import { createEvent, deleteEvent, publishEvent } from "@/app/actions/event";
 import { cancelEventCollaboratorInvite } from "@/app/actions/event-collaborators";
 import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
@@ -47,6 +50,7 @@ import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/atten
 import { GET as exportOrgAnalytics } from "@/app/api/exports/orgs/[orgSlug]/analytics/route";
 
 const suffix = randomUUID().replace(/-/g, "");
+const PUBLISH_REFUSAL = "You do not have permission to publish events.";
 const orgSlug = `perm-catalogue-${suffix}`;
 let orgId = "";
 let eventId = "";
@@ -78,25 +82,32 @@ async function reachable(run: () => Promise<unknown>): Promise<boolean> {
 const NOT_ENFORCED_YET: readonly OrgPermission[] = ["org.transferOwnership"];
 
 const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: string) => Promise<boolean>> = {
-  "org.view": () => reachable(() => requireOrgRole(orgSlug, MembershipRole.MEMBER)),
+  "org.view": () => reachable(() => requireOrgMembership(orgSlug)),
   "org.settings": async () =>
-    decide(await updateOrganisation({ organisationSlug: orgSlug, name: "Permission catalogue", description: "", logoUrl: "" }), "Only organisation admins can edit settings.", "ok"),
+    decide(await updateOrganisation({ organisationSlug: orgSlug, name: "Permission catalogue", description: "", logoUrl: "" }), "You do not have permission to edit the organisation profile.", "ok"),
   "org.delete": async () =>
     decide(await deleteOrganisation({ organisationSlug: orgSlug }), "Only the organisation owner can delete it.", "For security, sign in again before deleting an organisation."),
-  "events.create": async () => {
-    const form = new FormData();
-    form.set("organisationSlug", orgSlug);
-    form.set("file", new File([Uint8Array.of(1, 2, 3)], "cover.png", { type: "image/png" }));
-    const result = await uploadEventCoverImage(form);
-    if (!result.ok && result.error === "You do not have permission to upload cover images.") return false;
-    // Allowed: the upload reaches image validation, which refuses three bytes.
-    expect(result.ok).toBe(false);
-    return true;
-  },
+  // Allowed: the request reaches the cover check, which refuses another organisation's upload, so nothing is created.
+  "events.create": async () =>
+    decide(
+      await createEvent({
+        organisationSlug: orgSlug,
+        title: "Probe",
+        aboutHtml: "<p>Probe</p>",
+        startDateTime: "2035-02-01T10:00",
+        endDateTime: "2035-02-01T12:00",
+        timezone: "UTC",
+        isOnline: true,
+        location: "https://meet.example.test/probe",
+        coverImageUrl: "/api/uploads/organisations/someone-else/event-covers/cover.webp",
+      }),
+      "You do not have permission to create events.",
+      "Choose an uploaded cover image.",
+    ),
   "events.manage": async () =>
     decide(await deleteEvent({ organisationSlug: orgSlug, eventId: `missing-${suffix}` }), "You do not have permission to delete events.", "Event not found."),
   "events.publish": async () =>
-    decide(await publishEvent({ organisationSlug: orgSlug, eventSlug: `missing-${suffix}` }), "Only owners and admins can publish.", "Event not found."),
+    decide(await publishEvent({ organisationSlug: orgSlug, eventSlug: `missing-${suffix}` }), PUBLISH_REFUSAL, "Event not found."),
   "events.collaborators": async () =>
     decide(
       await cancelEventCollaboratorInvite({ organisationSlug: orgSlug, eventId, inviteId: `missing-${suffix}` }),
@@ -135,7 +146,7 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
   "webhooks.manage": async () =>
     decide(
       await deleteWebhookEndpoint({ organisationSlug: orgSlug, endpointId: `missing-${suffix}` }),
-      "Only organisation owners and admins can manage webhooks.",
+      "You do not have permission to manage webhooks.",
       "Webhook endpoint not found.",
     ),
   "api.manage": async () =>
@@ -145,13 +156,18 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
       "For security, sign in again before changing API access.",
     ),
   "emailTemplates.manage": async () =>
-    decide(await resetEmailTemplate({ organisationSlug: orgSlug, kind: "layout" }), "Only organisation owners and admins can change email templates.", "ok"),
+    decide(await resetEmailTemplate({ organisationSlug: orgSlug, kind: "layout" }), "You do not have permission to change email templates.", "ok"),
 };
 
-async function user(name: string, role?: MembershipRole) {
-  const created = await prisma.user.create({ data: { email: `${name}-${suffix}@example.test`, name, emailVerified: new Date() } });
+async function user(name: string, role?: MembershipRole, customRoleId?: string) {
+  const created = await prisma.user.create({ data: { email: `${name.replace(/[^a-z0-9]+/gi, "-")}-${suffix}@example.test`, name, emailVerified: new Date() } });
   userIds.push(created.id);
-  if (role) await prisma.membership.create({ data: { userId: created.id, organisationId: orgId, role } });
+  if (role) await prisma.membership.create({ data: { userId: created.id, organisationId: orgId, role, customRoleId } });
+  return created.id;
+}
+
+async function customRole(name: string, permissions: string[], archived = false) {
+  const created = await prisma.organisationRole.create({ data: { organisationId: orgId, name, permissions, archivedAt: archived ? new Date() : null } });
   return created.id;
 }
 
@@ -184,7 +200,27 @@ beforeAll(async () => {
   await prisma.eventCollaborator.create({ data: { eventId: otherEventId, userId: collaborator, permissions: Object.values(EventPermission) } });
   actors.set("co-organiser with every grant elsewhere", collaborator);
   actors.set("outsider", await user("outsider"));
+  // Custom roles: each grantable permission alone, all of them, an archived role,
+  // and owner-only ids stored directly (which must grant nothing).
+  for (const permission of GRANTABLE_ORG_PERMISSIONS) {
+    actors.set(`custom role with ${permission}`, await user(`custom ${permission}`, MembershipRole.MEMBER, await customRole(`Only ${permission}`, [permission])));
+  }
+  actors.set("custom role with every grantable permission", await user("custom all", MembershipRole.MEMBER, await customRole("Everything", [...GRANTABLE_ORG_PERMISSIONS])));
+  actors.set("archived custom role", await user("custom archived", MembershipRole.MEMBER, await customRole("Archived", [...GRANTABLE_ORG_PERMISSIONS], true)));
+  actors.set("custom role with stored owner-only ids", await user("custom owner-only", MembershipRole.MEMBER, await customRole("Forged", ["members.roles", "api.manage", "org.delete", "events.collaborators"])));
 });
+
+/**
+ * What a probe should answer. `events.manage` stands in for every
+ * co-organiser grant on every event (ORG_PERMISSIONS_COVERING_GRANT), so the
+ * guest-management probe also passes for it.
+ */
+function expectedAnswer(membership: Awaited<ReturnType<typeof getMembership>>, permission: OrgPermission) {
+  if (permission === "guests.manage") return orgPermissionsCoverGrant(orgPermissionsFor(membership), EventPermission.MANAGE_REGISTRATIONS);
+  return hasOrgPermission(membership, permission);
+}
+
+const CUSTOM_ACTORS = () => [...actors.keys()].filter((name) => name.includes("custom role"));
 
 afterAll(async () => {
   identity.id = "";
@@ -198,7 +234,26 @@ describe("permission catalogue against the real server checks", () => {
     expect([...Object.keys(PROBES), ...NOT_ENFORCED_YET].sort()).toEqual([...ORG_PERMISSIONS].sort());
   });
 
-  it.each(["owner", "admin", "member", "co-organiser with every grant elsewhere", "outsider"])("gives the %s the catalogue's answers", async (name) => {
+  it("gives custom roles only grantable permissions", async () => {
+    for (const name of CUSTOM_ACTORS()) {
+      const membership = await getMembership(actors.get(name)!, orgId);
+      for (const permission of orgPermissionsFor(membership)) expect(BUILT_IN_ROLE_PERMISSIONS.ADMIN.has(permission), `${name}: ${permission}`).toBe(true);
+    }
+    expect([...orgPermissionsFor(await getMembership(actors.get("archived custom role")!, orgId))]).toEqual(["org.view"]);
+    expect([...orgPermissionsFor(await getMembership(actors.get("custom role with stored owner-only ids")!, orgId))]).toEqual(["org.view"]);
+  });
+
+  it.each([
+    "owner",
+    "admin",
+    "member",
+    "co-organiser with every grant elsewhere",
+    "outsider",
+    ...[...GRANTABLE_ORG_PERMISSIONS].map((permission) => `custom role with ${permission}`),
+    "custom role with every grantable permission",
+    "archived custom role",
+    "custom role with stored owner-only ids",
+  ])("gives the %s the catalogue's answers", async (name) => {
     const userId = actors.get(name)!;
     identity.id = userId;
     const membership = await getMembership(userId, orgId);
@@ -206,7 +261,7 @@ describe("permission catalogue against the real server checks", () => {
       expect([...BUILT_IN_ROLE_PERMISSIONS[membership.role]].every((permission) => hasOrgPermission(membership, permission))).toBe(true);
     }
     for (const [permission, probe] of Object.entries(PROBES) as Array<[OrgPermission, (userId: string) => Promise<boolean>]>) {
-      expect(await probe(userId), `${name}: ${permission}`).toBe(hasOrgPermission(membership, permission));
+      expect(await probe(userId), `${name}: ${permission}`).toBe(expectedAnswer(membership, permission));
     }
     // Refused and allowed probes alike leave the organisation and its event in place.
     expect(await prisma.organisation.count({ where: { id: orgId } })).toBe(1);

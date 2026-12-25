@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(), membership: vi.fn(), orgFind: vi.fn(), listResponses: vi.fn(),
 }));
 
-vi.mock("@/lib/permissions", () => ({ requireOrgRole: mocks.requireRole, getMembership: mocks.membership, isOrgAdmin: (role: string) => role === "OWNER" || role === "ADMIN" }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant, requireOrgPermission: mocks.requireRole };
+});
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/eventDashboard/feedbackResponses", () => ({ listFeedbackResponsesPage: mocks.listResponses }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.limited }));

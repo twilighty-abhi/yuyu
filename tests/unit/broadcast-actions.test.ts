@@ -30,6 +30,7 @@ vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.rateLimited
 vi.mock("@/lib/permissions", () => ({
   getMembership: mocks.membership,
   canManageEvents: (m: { role: string } | null) => m?.role === "OWNER" || m?.role === "ADMIN",
+  hasOrgPermission: (m: { role: string } | null, permission: string) => permission === "guests.email" && (m?.role === "OWNER" || m?.role === "ADMIN"),
 }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: mocks.startWorker }));

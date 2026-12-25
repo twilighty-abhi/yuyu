@@ -110,7 +110,7 @@ describe("account data export shaping", () => {
       twoFactorAuthenticationEnabled: true,
       linkedSignInProviders: ["google"],
     });
-    expect(data.memberships).toEqual([{ organisation: "Analytical Society", organisationSlug: "analytical", role: "OWNER", joinedAt: "2030-01-03T00:00:00.000Z" }]);
+    expect(data.memberships).toEqual([{ organisation: "Analytical Society", organisationSlug: "analytical", role: "OWNER", customRole: null, joinedAt: "2030-01-03T00:00:00.000Z" }]);
     expect(data.registrations[0]).toMatchObject({
       event: "Engines Meetup",
       organisation: "Analytical Society",

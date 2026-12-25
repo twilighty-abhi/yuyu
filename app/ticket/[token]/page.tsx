@@ -129,7 +129,7 @@ export default async function TicketPage({ params }: Props) {
           submissionsEnabled: true,
           feedbackForm: { select: { isOpen: true } },
           page: { select: { accentColor: true, isPublished: true } },
-          organisation: { select: { slug: true, name: true } },
+          organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
         },
       },
       eventInstance: {
@@ -141,7 +141,7 @@ export default async function TicketPage({ params }: Props) {
               title: true,
               timezone: true,
               status: true,
-              organisation: { select: { slug: true, name: true } },
+              organisation: { select: { slug: true, name: true, walletPassesEnabled: true } },
             },
           },
         },

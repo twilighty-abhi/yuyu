@@ -4,11 +4,17 @@ const mocks = vi.hoisted(() => ({ sendMail: vi.fn(), availability: { apple: true
 vi.mock("@/lib/email/transporter", () => ({
   getEmailTransport: vi.fn().mockResolvedValue({ transporter: { sendMail: mocks.sendMail }, from: "Yuyu <noreply@example.test>" }),
 }));
+// The real opt-in check (Organisation.walletPassesEnabled) is covered in
+// tests/integration/wallet-passes.db.test.ts; here only "org-on" opted in.
 vi.mock("@/lib/wallet/settings", () => ({
-  getWalletAvailability: vi.fn(async () => {
+  getOrganisationWalletAvailability: vi.fn(async (organisationId: string | null | undefined) => {
     if (mocks.fail) throw new Error("database down");
-    return mocks.availability;
+    return organisationId === "org-on" ? mocks.availability : { apple: false, google: false };
   }),
+}));
+vi.mock("@/lib/emailTemplates/store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/emailTemplates/store")>()),
+  organisationEmail: vi.fn(async () => null),
 }));
 
 import { RsvpStatus } from "@prisma/client";
@@ -37,7 +43,7 @@ describe("wallet buttons in the confirmation email", () => {
   });
 
   it("adds both wallet links for a confirmed ticket and each confirmed child", async () => {
-    await sendRSVPConfirmation({
+    await sendRSVPConfirmation({ organisationId: "org-on",
       to: "parent@example.test",
       eventTitle: "Family workshop",
       status: RsvpStatus.CONFIRMED,
@@ -61,23 +67,31 @@ describe("wallet buttons in the confirmation email", () => {
 
   it("shows only the wallets the instance has set up", async () => {
     mocks.availability = { apple: false, google: true };
-    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-1" });
+    await sendRSVPConfirmation({ organisationId: "org-on", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-1" });
     expect(lastMessage().html).not.toContain("wallet/apple");
     expect(lastMessage().html).toContain("/api/ticket/tok-1/wallet/google");
   });
 
   it("adds nothing for waitlisted or pending registrations, without wallets, or when settings can't be read", async () => {
-    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.WAITLISTED, checkInToken: "tok-2" });
+    await sendRSVPConfirmation({ organisationId: "org-on", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.WAITLISTED, checkInToken: "tok-2" });
     expect(lastMessage().html).not.toContain("/wallet/");
-    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.PENDING_APPROVAL, checkInToken: "tok-3" });
+    await sendRSVPConfirmation({ organisationId: "org-on", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.PENDING_APPROVAL, checkInToken: "tok-3" });
     expect(lastMessage().html).not.toContain("/wallet/");
     mocks.availability = { apple: false, google: false };
-    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-4" });
+    await sendRSVPConfirmation({ organisationId: "org-on", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-4" });
     expect(lastMessage().html).not.toContain("/wallet/");
     mocks.availability = { apple: true, google: true };
     mocks.fail = true;
-    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-5" });
+    await sendRSVPConfirmation({ organisationId: "org-on", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-5" });
     expect(mocks.sendMail).toHaveBeenCalledTimes(4);
+    expect(lastMessage().html).not.toContain("/wallet/");
+  });
+
+  it("adds nothing for an organisation that hasn't turned wallet passes on", async () => {
+    await sendRSVPConfirmation({ organisationId: "org-off", to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-6" });
+    expect(lastMessage().html).not.toContain("/wallet/");
+    expect(lastMessage().text).not.toContain("/wallet/");
+    await sendRSVPConfirmation({ to: "a@example.test", eventTitle: "Meetup", status: RsvpStatus.CONFIRMED, checkInToken: "tok-7" });
     expect(lastMessage().html).not.toContain("/wallet/");
   });
 });

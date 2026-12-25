@@ -44,13 +44,13 @@ export function WalletSettingsForm({ initial }: { initial: WalletSettingsInitial
       <Card padding="none" className="rounded-2xl px-5">
         <SettingsRow
           title="Apple Wallet"
-          description="Adds an “Add to Apple Wallet” button to confirmed tickets, event-group passes and confirmation emails. Needs a Pass Type ID certificate from an Apple developer account."
+          description="Adds an “Add to Apple Wallet” button to confirmed tickets, event-group passes and confirmation emails of organisations that turn wallet passes on in their settings. Needs a Pass Type ID certificate from an Apple developer account."
         >
           <form
             className="flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              run(() => saveAppleWalletSettingsAction(apple), "Apple Wallet saved. Confirmed tickets now show the button.", () => setApple((value) => ({ ...value, certificatePem: "", keyPem: "", keyPassphrase: "", wwdrPem: "" })));
+              run(() => saveAppleWalletSettingsAction(apple), "Apple Wallet saved. Organisations that turn wallet passes on now show the button.", () => setApple((value) => ({ ...value, certificatePem: "", keyPem: "", keyPassphrase: "", wwdrPem: "" })));
             }}
           >
             {initial.apple.configured ? (
@@ -91,13 +91,13 @@ export function WalletSettingsForm({ initial }: { initial: WalletSettingsInitial
         </SettingsRow>
         <SettingsRow
           title="Google Wallet"
-          description="Adds a “Save to Google Wallet” button to confirmed tickets, event-group passes and confirmation emails. Needs an issuer account in the Google Pay & Wallet Console and a service account key."
+          description="Adds a “Save to Google Wallet” button to confirmed tickets, event-group passes and confirmation emails of organisations that turn wallet passes on in their settings. Needs an issuer account in the Google Pay & Wallet Console and a service account key."
         >
           <form
             className="flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
-              run(() => saveGoogleWalletSettingsAction({ issuerId: google.issuerId, ...(google.serviceAccountJson.trim() ? { serviceAccountJson: google.serviceAccountJson } : {}) }), "Google Wallet saved. Confirmed tickets now show the button.", () => setGoogle((value) => ({ ...value, serviceAccountJson: "" })));
+              run(() => saveGoogleWalletSettingsAction({ issuerId: google.issuerId, ...(google.serviceAccountJson.trim() ? { serviceAccountJson: google.serviceAccountJson } : {}) }), "Google Wallet saved. Organisations that turn wallet passes on now show the button.", () => setGoogle((value) => ({ ...value, serviceAccountJson: "" })));
             }}
           >
             {initial.google.configured ? (

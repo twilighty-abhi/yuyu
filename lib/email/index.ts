@@ -6,7 +6,7 @@ import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { emailSafePersonName } from "./personName";
 import { greetingValues, organisationEmail } from "@/lib/emailTemplates/store";
 import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock, walletButtonsBlock, type WalletLinks } from "@/lib/emailTemplates/blocks";
-import { getWalletAvailability, type WalletAvailability } from "@/lib/wallet/settings";
+import { getOrganisationWalletAvailability, type WalletAvailability } from "@/lib/wallet/settings";
 import type { EmailTemplateKindId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
 
@@ -30,11 +30,12 @@ function getBaseUrl(): string {
 
 /**
  * Which wallet buttons a confirmation email carries (docs/WALLET_PASSES.md).
- * Read at send time; a failure leaves the buttons out and never stops the email.
+ * Read at send time, only for an organisation that turned wallet passes on;
+ * a failure leaves the buttons out and never stops the email.
  */
-async function walletAvailabilityForEmail(): Promise<WalletAvailability> {
+async function walletAvailabilityForEmail(organisationId: string | null | undefined): Promise<WalletAvailability> {
   try {
-    return await getWalletAvailability();
+    return await getOrganisationWalletAvailability(organisationId);
   } catch {
     return { apple: false, google: false };
   }
@@ -126,7 +127,7 @@ export async function sendRSVPConfirmation(params: {
     : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
 
   // Wallet passes only for confirmed tickets; a crew ticket is one too.
-  const walletAvailability = params.status === "CONFIRMED" ? await walletAvailabilityForEmail() : { apple: false, google: false };
+  const walletAvailability = params.status === "CONFIRMED" ? await walletAvailabilityForEmail(params.organisationId) : { apple: false, google: false };
   const hasWallet = walletAvailability.apple || walletAvailability.google;
   const wallet = hasWallet && params.checkInToken ? walletLinksFor(baseUrl, params.checkInToken, walletAvailability) : null;
   const childTickets = (params.children ?? []).map((child) => ({

@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import { countWebhookEndpoints } from "@/lib/webhooks/management";
+import { OrganisationWalletSettings } from "@/components/org/OrganisationWalletSettings";
+import { getWalletAvailability } from "@/lib/wallet/settings";
 
 import type { Metadata } from "next";
 
@@ -28,7 +30,7 @@ export default async function OrgSettingsPage({ params }: Props) {
 
   const org = await prisma.organisation.findUnique({
     where: { id: organisation.id },
-    select: { name: true, description: true, logoUrl: true, slug: true },
+    select: { name: true, description: true, logoUrl: true, slug: true, walletPassesEnabled: true },
   });
 
   if (!org) {
@@ -57,6 +59,9 @@ export default async function OrgSettingsPage({ params }: Props) {
   const webhooks = await countWebhookEndpoints(organisation.id);
   // Owners and admins design the organisation's emails too (canManageEmailTemplates).
   const designedEmails = await prisma.organisationEmailTemplate.count({ where: { organisationId: organisation.id } });
+  // Wallet passes (docs/WALLET_PASSES.md): this organisation's own switch; buttons
+  // also need the instance's credentials, which only a super admin manages.
+  const walletAvailability = await getWalletAvailability();
 
   return (
     <div className="flex flex-col gap-7">
@@ -157,6 +162,18 @@ export default async function OrgSettingsPage({ params }: Props) {
               </Link>
             </Button>
           </div>
+        </section>
+
+        <section id="wallet-passes" aria-labelledby="wallet-passes-title" className={cn(sectionCard, "flex flex-col gap-4")}>
+          <div className="min-w-0">
+            <h2 id="wallet-passes-title" className="text-h4 text-ink">Wallet passes</h2>
+            <p className="mt-0.5 text-body-ui text-ink-muted">Let guests keep their ticket in Apple Wallet or Google Wallet. The pass shows the same QR code as the ticket.</p>
+          </div>
+          <OrganisationWalletSettings
+            organisationSlug={org.slug}
+            enabled={org.walletPassesEnabled}
+            instanceReady={walletAvailability.apple || walletAvailability.google}
+          />
         </section>
 
         {canDelete ? (

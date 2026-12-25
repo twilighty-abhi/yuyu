@@ -57,6 +57,20 @@ export async function getWalletAvailability(): Promise<WalletAvailability> {
   return availabilityOf(await loadRow());
 }
 
+const NONE: WalletAvailability = { apple: false, google: false };
+
+/**
+ * The buttons for one organisation's tickets: none unless the organisation
+ * turned wallet passes on (Organisation.walletPassesEnabled) and the
+ * instance holds the provider's credentials.
+ */
+export async function getOrganisationWalletAvailability(organisationId: string | null | undefined): Promise<WalletAvailability> {
+  if (!organisationId) return NONE;
+  const organisation = await prisma.organisation.findUnique({ where: { id: organisationId }, select: { walletPassesEnabled: true } });
+  if (!organisation?.walletPassesEnabled) return NONE;
+  return getWalletAvailability();
+}
+
 /** Thrown when saved wallet material cannot be read (a changed key, a corrupt row). */
 export class WalletUnavailableError extends Error {
   override name = "WalletUnavailableError";

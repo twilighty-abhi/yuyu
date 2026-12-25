@@ -1,7 +1,7 @@
 import { createCipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { EventPrivacyType, EventStatus, MembershipRole, PrismaClient, RsvpStatus } from "@prisma/client";
-import { expect, test, type Browser, type Locator } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import { makeServiceAccountJson, makeWalletTestCertificates } from "@/tests/helpers/walletTestCertificates";
 import { parseAppleWalletCredentials, parseGoogleWalletCredentials } from "@/lib/wallet/credentials";
 
@@ -9,8 +9,11 @@ import { parseAppleWalletCredentials, parseGoogleWalletCredentials } from "@/lib
 // up (saved straight into the settings row, encrypted the way the app does,
 // with throwaway test certificates), a confirmed guest's ticket page offers
 // both buttons, the Apple link downloads a signed pass and the Google link
-// redirects to Google's save page; a waitlisted ticket offers neither; an
-// organiser adds venue coordinates in the event details. The super-admin
+// redirects to Google's save page, but only after the organisation's owner
+// turns wallet passes on in its settings; a waitlisted ticket offers neither;
+// an organiser adds venue coordinates in the event details. The spec runs in
+// the "instance-settings" Playwright project, alone, because the wallet
+// credentials are instance-wide. The super-admin
 // form is covered by tests/integration/wallet-passes.db.test.ts, because the
 // one super-admin account of an e2e run belongs to legal-pages.spec.ts.
 test.describe.configure({ mode: "serial", timeout: 180_000 });
@@ -52,6 +55,17 @@ async function hydrated(locator: Locator) {
   await expect.poll(() => locator.first().evaluate((node) => Object.keys(node).some((key) => key.startsWith("__reactFiber"))), { timeout: 60_000 }).toBe(true);
 }
 
+async function signInAsOwner(page: Page) {
+  await page.request.get("/api/auth/csrf");
+  await page.goto("/login");
+  const emailInput = page.getByRole("textbox", { name: /^Email/ });
+  await hydrated(emailInput);
+  await emailInput.fill(ownerEmail);
+  await page.locator('input[type="password"]:visible').fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname.startsWith("/login"), { timeout: 60_000 }).toBe(false);
+}
+
 test.beforeAll(async () => {
   const owner = await prisma.user.create({ data: { email: ownerEmail, name: "Wallet Owner", passwordHash: await bcrypt.hash(password, 12), emailVerified: new Date() } });
   ownerId = owner.id;
@@ -91,7 +105,7 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
-test("a confirmed ticket offers wallet passes once the instance has set them up", async ({ browser }) => {
+test("a confirmed ticket offers wallet passes once the instance has set them up and the organisation turns them on", async ({ browser }) => {
   const context = await newContext(browser);
   const page = await context.newPage();
   const errors: string[] = [];
@@ -118,7 +132,26 @@ test("a confirmed ticket offers wallet passes once the instance has set them up"
   };
   await prisma.instanceSetting.upsert({ where: { id: "global" }, create: { id: "global", ...data }, update: data });
 
+  // The instance is ready, but the organisation hasn't turned passes on.
   await page.reload();
+  await expect(page.getByRole("heading", { name: `Wallet meetup ${suffix}` })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Apple Wallet|Google Wallet/ })).toHaveCount(0);
+  expect((await page.request.get(`/api/ticket/${confirmedToken}/wallet/apple`)).status()).toBe(404);
+
+  // The owner turns them on in the organisation's settings.
+  const organiser = await newContext(browser);
+  const settings = await organiser.newPage();
+  await signInAsOwner(settings);
+  await settings.goto(`/dashboard/${orgSlug}/settings`);
+  const toggle = settings.getByRole("switch", { name: /Offer wallet passes/ });
+  await hydrated(toggle);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect.poll(async () => (await prisma.organisation.findUniqueOrThrow({ where: { id: organisationId }, select: { walletPassesEnabled: true } })).walletPassesEnabled, { timeout: 30_000 }).toBe(true);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await organiser.close();
+
+  await page.goto(`/ticket/${confirmedToken}`);
   const appleLink = page.getByRole("link", { name: /Add your ticket for .* to Apple Wallet/ });
   const googleLink = page.getByRole("link", { name: /Save your ticket for .* to Google Wallet/ });
   await expect(appleLink).toBeVisible();
@@ -155,20 +188,21 @@ test("a confirmed ticket offers wallet passes once the instance has set them up"
 test("an organiser adds venue coordinates in the event details", async ({ browser }) => {
   const context = await newContext(browser);
   const page = await context.newPage();
-  await page.request.get("/api/auth/csrf");
-  await page.goto("/login");
-  const emailInput = page.getByRole("textbox", { name: /^Email/ });
-  await hydrated(emailInput);
-  await emailInput.fill(ownerEmail);
-  await page.locator('input[type="password"]:visible').fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect.poll(() => new URL(page.url()).pathname.startsWith("/login"), { timeout: 60_000 }).toBe(false);
+  await signInAsOwner(page);
 
   await page.goto(`/dashboard/${orgSlug}/event/${eventId}?tab=page`);
   const latitude = page.getByRole("textbox", { name: /^Latitude/ });
   await hydrated(latitude);
-  await latitude.fill("51.5072");
-  await page.getByRole("textbox", { name: /^Longitude/ }).fill("-0.1276");
+  // A map app copies "latitude, longitude" as one string: pasted into
+  // Latitude, it is split into the two fields.
+  await latitude.focus();
+  await latitude.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "51.5072, -0.1276");
+    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(latitude).toHaveValue("51.5072");
+  await expect(page.getByRole("textbox", { name: /^Longitude/ })).toHaveValue("-0.1276");
   const form = page.getByRole("form", { name: "Event details" });
   await form.getByRole("button", { name: "Save changes" }).click();
   await expect.poll(async () => (await prisma.event.findUniqueOrThrow({ where: { id: eventId }, select: { latitude: true, longitude: true } })), { timeout: 30_000 }).toEqual({ latitude: 51.5072, longitude: -0.1276 });

@@ -8,7 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * Wallet passes v1 (docs/WALLET_PASSES.md) against a real database: the
  * write-only, encrypted super-admin settings; the ticket and group-pass
  * wallet routes (confirmed places only, one 404 for every refusal, wrong
- * token kinds, unreadable credentials); and venue coordinates on events.
+ * token kinds, unreadable credentials); each organisation's opt-in; and
+ * venue coordinates on events.
  */
 
 const env = vi.hoisted(() => ({ superAdmin: { id: "", email: "" }, superAdminAllowed: true, userId: "", rateOk: true }));
@@ -29,7 +30,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn(), 
 
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
-import { getWalletAvailability, getWalletSettingsStatus } from "@/lib/wallet/settings";
+import { getOrganisationWalletAvailability, getWalletAvailability, getWalletSettingsStatus } from "@/lib/wallet/settings";
+import { setOrganisationWalletPassesAction } from "@/app/actions/organisation-wallet";
 import { removeWalletSettingsAction, saveAppleWalletSettingsAction, saveGoogleWalletSettingsAction } from "@/app/actions/wallet-settings";
 import { cloneEvent, updateEvent } from "@/app/actions/event";
 import { bookGroupPasses } from "@/lib/core/groupPasses";
@@ -110,8 +112,8 @@ describe.sequential("wallet passes", () => {
     const owner = await prisma.user.create({ data: { email: `wallet-owner-${suffix}@example.test`, name: "Wallet owner", emailVerified: new Date() } });
     ownerId = owner.id;
     const [org, other] = await Promise.all([
-      prisma.organisation.create({ data: { name: "Riverside Makers", slug: orgSlug, memberships: { create: { userId: ownerId, role: MembershipRole.OWNER } } } }),
-      prisma.organisation.create({ data: { name: "Other Makers", slug: otherOrgSlug } }),
+      prisma.organisation.create({ data: { name: "Riverside Makers", slug: orgSlug, walletPassesEnabled: true, memberships: { create: { userId: ownerId, role: MembershipRole.OWNER } } } }),
+      prisma.organisation.create({ data: { name: "Other Makers", slug: otherOrgSlug, walletPassesEnabled: true } }),
     ]);
     organisationId = org.id;
     otherOrganisationId = other.id;
@@ -341,9 +343,72 @@ describe.sequential("wallet passes", () => {
       for (const token of [row.scanCode, row.rsvps[0]!.checkInToken, manageToken, `${viewToken.slice(0, -1)}${viewToken.endsWith("A") ? "B" : "A"}`]) {
         await expect(pass(token, "apple")).rejects.toThrow(NOT_FOUND);
       }
+      // An organisation that turned wallet passes off gives no group pass either.
+      await prisma.organisation.update({ where: { id: organisationId }, data: { walletPassesEnabled: false } });
+      await expect(pass(viewToken, "apple")).rejects.toThrow(NOT_FOUND);
+      await prisma.organisation.update({ where: { id: organisationId }, data: { walletPassesEnabled: true } });
+      expect((await pass(viewToken, "apple")).status).toBe(200);
       await prisma.rSVP.updateMany({ where: { passId: row.id }, data: { status: RsvpStatus.WAITLISTED } });
       await expect(pass(viewToken, "apple")).rejects.toThrow(NOT_FOUND);
       await expect(pass(viewToken, "google")).rejects.toThrow(NOT_FOUND);
+    });
+  });
+
+  describe("organisation opt-in", () => {
+    let memberId = "";
+    let outsiderId = "";
+    beforeAll(async () => {
+      const [member, outsider] = await Promise.all([
+        prisma.user.create({ data: { email: `wallet-member-${suffix}@example.test`, name: "Wallet member" } }),
+        prisma.user.create({ data: { email: `wallet-outsider-${suffix}@example.test`, name: "Wallet outsider" } }),
+      ]);
+      memberId = member.id;
+      outsiderId = outsider.id;
+      await prisma.membership.create({ data: { userId: memberId, organisationId, role: MembershipRole.MEMBER } });
+    });
+    afterAll(async () => {
+      await prisma.organisation.update({ where: { id: organisationId }, data: { walletPassesEnabled: true } });
+      await prisma.auditEvent.deleteMany({ where: { actorUserId: { in: [memberId, outsiderId] } } });
+      await prisma.membership.deleteMany({ where: { userId: { in: [memberId, outsiderId] } } });
+      await prisma.user.deleteMany({ where: { id: { in: [memberId, outsiderId] } } });
+    });
+
+    it("gives no pass, group pass or email buttons to an organisation that hasn't turned passes on", async () => {
+      const event = await makeEvent();
+      const rsvp = await makeTicket(event);
+      expect((await ticket(rsvp.checkInToken, "apple")).status).toBe(200);
+      expect(await getOrganisationWalletAvailability(organisationId)).toEqual({ apple: true, google: true });
+
+      env.userId = ownerId;
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toEqual({ ok: true });
+      expect((await prisma.organisation.findUniqueOrThrow({ where: { id: organisationId } })).walletPassesEnabled).toBe(false);
+      await expect(ticket(rsvp.checkInToken, "apple")).rejects.toThrow(NOT_FOUND);
+      await expect(ticket(rsvp.checkInToken, "google")).rejects.toThrow(NOT_FOUND);
+      expect(await getOrganisationWalletAvailability(organisationId)).toEqual({ apple: false, google: false });
+      expect(await getOrganisationWalletAvailability(null)).toEqual({ apple: false, google: false });
+      // Another organisation's switch is its own.
+      expect(await getOrganisationWalletAvailability(otherOrganisationId)).toEqual({ apple: true, google: true });
+
+      const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: "ORGANISATION_WALLET_PASSES_UPDATED", actorUserId: ownerId }, orderBy: { createdAt: "desc" } });
+      expect(audit).toMatchObject({ organisationId, targetType: "Organisation", targetId: organisationId, metadata: { enabled: false } });
+
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: true })).toEqual({ ok: true });
+      expect((await ticket(rsvp.checkInToken, "apple")).status).toBe(200);
+    });
+
+    it("lets only owners and admins change it, and tells strangers nothing", async () => {
+      env.userId = memberId;
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+      env.userId = outsiderId;
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toEqual({ ok: false, error: "Organisation not found." });
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: `missing-${suffix}`, enabled: false })).toEqual({ ok: false, error: "Organisation not found." });
+      env.userId = "";
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toMatchObject({ ok: false });
+      env.userId = ownerId;
+      for (const bad of [{ organisationSlug: orgSlug, enabled: "yes" }, { organisationSlug: orgSlug }, { organisationSlug: orgSlug, enabled: false, extra: 1 }, null]) {
+        expect(await setOrganisationWalletPassesAction(bad)).toEqual({ ok: false, error: "Invalid request." });
+      }
+      expect((await prisma.organisation.findUniqueOrThrow({ where: { id: organisationId } })).walletPassesEnabled).toBe(true);
     });
   });
 

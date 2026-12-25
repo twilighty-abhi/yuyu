@@ -11,7 +11,9 @@ import { storageKeyFromUploadUrl } from "@/lib/wallet/images";
 
 /*
  * Which tickets get a wallet pass, and what it shows (docs/WALLET_PASSES.md).
- * Only confirmed places: a waitlisted, pending, declined or cancelled
+ * Only organisations that turned wallet passes on (walletPassesEnabled,
+ * docs/DECISIONS.md), and only confirmed places: a waitlisted, pending,
+ * declined or cancelled
  * registration, a cancelled event, and a ticket already used at the door
  * (unless the event checks guests in each day) get nothing. The ticket token
  * or pass view token is the only credential, exactly as for the ticket page.
@@ -36,10 +38,12 @@ export function ticketWalletEligible(rsvp: {
   status: RsvpStatus;
   checkedInAt: Date | null;
   passId: string | null;
-  event: { status: EventStatus; dailyCheckIn: boolean } | null;
-  eventInstance: { series: { status: EventStatus } } | null;
+  event: { status: EventStatus; dailyCheckIn: boolean; organisation: { walletPassesEnabled: boolean } } | null;
+  eventInstance: { series: { status: EventStatus; organisation: { walletPassesEnabled: boolean } } } | null;
 }): boolean {
   if (rsvp.status !== RsvpStatus.CONFIRMED || rsvp.passId) return false;
+  const organisation = rsvp.event?.organisation ?? rsvp.eventInstance?.series.organisation;
+  if (organisation?.walletPassesEnabled !== true) return false;
   const status = rsvp.event?.status ?? rsvp.eventInstance?.series.status;
   if (!status || status === EventStatus.CANCELLED) return false;
   // A used ticket shows no QR any more, unless guests check in each day.
@@ -77,14 +81,14 @@ export async function ticketWalletContent(token: unknown): Promise<WalletPassCon
           longitude: true,
           coverImageUrl: true,
           page: { select: { accentColor: true, isPublished: true } },
-          organisation: { select: { name: true, slug: true, logoUrl: true } },
+          organisation: { select: { name: true, slug: true, logoUrl: true, walletPassesEnabled: true } },
         },
       },
       eventInstance: {
         select: {
           startDateTime: true,
           endDateTime: true,
-          series: { select: { id: true, title: true, status: true, timezone: true, organisation: { select: { name: true, logoUrl: true } } } },
+          series: { select: { id: true, title: true, status: true, timezone: true, organisation: { select: { name: true, logoUrl: true, walletPassesEnabled: true } } } },
         },
       },
     },
@@ -164,7 +168,7 @@ export async function groupPassWalletContent(viewToken: unknown): Promise<Wallet
           location: true,
           accentColor: true,
           coverImageUrl: true,
-          organisation: { select: { name: true, slug: true, logoUrl: true } },
+          organisation: { select: { name: true, slug: true, logoUrl: true, walletPassesEnabled: true } },
         },
       },
       rsvps: {
@@ -187,7 +191,7 @@ export async function groupPassWalletContent(viewToken: unknown): Promise<Wallet
       },
     },
   });
-  if (!pass) return null;
+  if (!pass || !pass.eventGroup.organisation.walletPassesEnabled) return null;
   const events = pass.rsvps
     .map((row) => row.event)
     .filter((event): event is NonNullable<typeof event> => Boolean(event && event.status !== EventStatus.CANCELLED))

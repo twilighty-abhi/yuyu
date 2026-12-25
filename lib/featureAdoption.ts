@@ -106,7 +106,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   );
 
   const recentItem = { createdAt: { gte: recentSince } };
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, walletOrgs] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -115,12 +115,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.webhookEndpoint.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.apiClient.count({ where: recentItem }),
+    // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
+    prisma.organisation.count({ where: { walletPassesEnabled: true } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+    { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
   ];
 
   return {

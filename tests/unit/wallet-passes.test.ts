@@ -331,6 +331,16 @@ describe("Google pass", () => {
     }
   });
 
+  it("sends the start and end as the venue's local time with its offset", () => {
+    // 10:00 to 16:00 in Kolkata (UTC+05:30) is 04:30 to 10:30 UTC.
+    const kolkata = content({ startsAt: new Date("2030-03-14T04:30:00Z"), endsAt: new Date("2030-03-14T10:30:00Z"), timeZone: "Asia/Kolkata" });
+    expect(buildGoogleClass(kolkata, issuerId, images).dateTime).toEqual({ start: "2030-03-14T10:00:00+05:30", end: "2030-03-14T16:00:00+05:30" });
+    // London in summer is UTC+01:00; the instant is unchanged.
+    const london = buildGoogleClass(content({ startsAt: new Date("2030-07-01T09:00:00Z"), endsAt: new Date("2030-07-01T11:00:00Z") }), issuerId, images);
+    expect(london.dateTime.start).toBe("2030-07-01T10:00:00+01:00");
+    expect(new Date(london.dateTime.start).toISOString()).toBe("2030-07-01T09:00:00.000Z");
+  });
+
   it("saves a changed event as a new pass, and shares a class between guests", () => {
     expect(googleObjectId(issuerId, content())).not.toBe(googleObjectId(issuerId, content({ location: "Another hall" })));
     expect(googleClassId(issuerId, content())).toBe(googleClassId(issuerId, content({ holderName: "Grace Hopper", sourceId: "rsvp_456", qrValue: "other" })));
@@ -381,11 +391,28 @@ describe("wallet migration", () => {
   it("is additive, checks coordinates as a pair, and is required by the production schema check", async () => {
     const { readFileSync } = await import("node:fs");
     const sql = readFileSync(join(process.cwd(), "prisma/migrations/20270201140000_wallet_passes/migration.sql"), "utf8");
-    expect(sql).not.toMatch(/\bDROP\b|ALTER TYPE|SET NOT NULL|\bDEFAULT\b/);
+    // The one NOT NULL column carries a constant default (no table rewrite).
+    expect(sql).toContain('ADD COLUMN     "walletPassesEnabled" BOOLEAN NOT NULL DEFAULT false;');
+    const rest = sql.replace('"walletPassesEnabled" BOOLEAN NOT NULL DEFAULT false', "");
+    expect(rest).not.toMatch(/\bDROP\b|ALTER TYPE|SET NOT NULL|NOT NULL DEFAULT|ADD COLUMN[^;]*\bDEFAULT\b/);
     // A CHECK that evaluates to NULL passes, so each side must test for NULL explicitly.
     expect(sql).toContain('"latitude" IS NOT NULL AND "longitude" IS NOT NULL');
     expect(sql).toContain('VALIDATE CONSTRAINT "Event_venue_coordinates"');
     const verify = readFileSync(join(process.cwd(), "scripts/verify-production-schema.mjs"), "utf8");
-    for (const name of ["'Event_venue_coordinates'", '"appleWalletKeysEncrypted"', '"googleWalletKeyEncrypted"', '"latitude"', '"longitude"']) expect(verify).toContain(name);
+    for (const name of ["'Event_venue_coordinates'", '"walletPassesEnabled"', '"appleWalletKeysEncrypted"', '"googleWalletKeyEncrypted"', '"latitude"', '"longitude"']) expect(verify).toContain(name);
+  });
+});
+
+describe("venue coordinates pasted as one pair", () => {
+  it("splits a map app's 'latitude, longitude' into the two fields", async () => {
+    const { coordinateFormValues, splitCoordinatePair } = await import("@/lib/venueCoordinates");
+    expect(splitCoordinatePair("51.5072, -0.1276")).toEqual({ latitude: "51.5072", longitude: "-0.1276" });
+    expect(splitCoordinatePair(" (-33.8568,151.2153) ")).toEqual({ latitude: "-33.8568", longitude: "151.2153" });
+    expect(splitCoordinatePair("12.97 77.59")).toEqual({ latitude: "12.97", longitude: "77.59" });
+    for (const text of ["51.5072", "", "51.5° N, 0.1° W", "1, 2, 3", "abc, def"]) expect(splitCoordinatePair(text)).toBeNull();
+    expect(coordinateFormValues("51.5072, -0.1276", "")).toEqual({ latitude: "51.5072", longitude: "-0.1276" });
+    // A longitude already typed is never overwritten, so the server reports the bad latitude.
+    expect(coordinateFormValues("51.5072, -0.1276", "2")).toEqual({ latitude: "51.5072, -0.1276", longitude: "2" });
+    expect(coordinateFormValues("", "")).toEqual({ latitude: "", longitude: "" });
   });
 });

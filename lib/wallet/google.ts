@@ -1,5 +1,6 @@
 import { importPKCS8, SignJWT } from "jose";
 import { passColors, passVenue, passVersion, type WalletPassContent } from "@/lib/wallet/content";
+import { zonedIsoWithOffset } from "@/lib/timeZone";
 
 /*
  * Google Wallet event tickets (docs/WALLET_PASSES.md). Version 1 sends the
@@ -41,7 +42,9 @@ export function buildGoogleClass(content: WalletPassContent, issuerId: string, i
     reviewStatus: "UNDER_REVIEW",
     eventName: localized(content.title),
     hexBackgroundColor: colors.background,
-    dateTime: { start: content.startsAt.toISOString(), end: content.endsAt.toISOString() },
+    // Google reads the date and time before the offset as the venue's local
+    // time, so send them in the event's own zone with its offset, not in UTC.
+    dateTime: { start: zonedIsoWithOffset(content.startsAt, content.timeZone), end: zonedIsoWithOffset(content.endsAt, content.timeZone) },
     ...(venue ? { venue: { name: localized(venue), address: localized(venue) } } : {}),
     ...(images.logoUrl ? { logo: image(images.logoUrl, content.organisationName) } : {}),
     ...(images.heroUrl ? { heroImage: image(images.heroUrl, content.title) } : {}),

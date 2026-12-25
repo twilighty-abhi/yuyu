@@ -101,7 +101,7 @@ export default async function EventGroupPage({ params }: Props) {
       {countVisit ? <GroupPageVisitBeacon groupId={group.id} orgSlug={group.organisationSlug} groupSlug={group.slug} /> : null}
       {preview ? (
         <Callout tone="warning" role="status" title="Preview — not published">
-          Only owners and admins of {group.organisationName} can see this page. Registering here creates real passes.
+          Only people who manage {group.organisationName}&apos;s events can see this page. Registering here creates real passes.
         </Callout>
       ) : null}
 

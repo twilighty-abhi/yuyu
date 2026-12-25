@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { csvByteStream } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
-import { canManageRegistrationsFor } from "@/lib/eventAccess";
+import { canExportEventGuests } from "@/lib/eventAccess";
 import { attendeeEmailExportFilename } from "@/lib/attendeeEmailExport";
 import { attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams } from "@/lib/attendeeListQuery";
 import { eventCheckInDays } from "@/lib/checkInDays";
@@ -28,8 +28,8 @@ type RouteContext = { params: Promise<{ eventId: string }> };
  * Guests · People → "Export emails": unique names and emails for every
  * registration matching the list's current filters and search (not only the
  * rows loaded in the browser). The same access as the full attendee CSV
- * (OWNER/ADMIN or the event's MANAGE_REGISTRATIONS grant); every denial is
- * the same empty 404.
+ * (`exports.attendees`, or the exact MANAGE_REGISTRATIONS grant on this
+ * event; `canExportEventGuests`); every denial is the same empty 404.
  */
 export async function GET(request: Request, context: RouteContext) {
   const session = await auth();
@@ -43,7 +43,8 @@ export async function GET(request: Request, context: RouteContext) {
 
   const event = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, organisationId: true, registrationMode: true, dailyCheckIn: true, startDateTime: true, endDateTime: true, timezone: true, checkInDayStartMinute: true } });
   if (!event) return missing();
-  if (!(await canManageRegistrationsFor({ userId, organisationId: event.organisationId, eventId: event.id }))) return missing();
+  // events.manage or guests.manage alone see the guest list but do not download it.
+  if (!(await canExportEventGuests({ userId, organisationId: event.organisationId, eventId: event.id }))) return missing();
 
   const base = attendeeBaseWhere({ kind: "event", eventId: event.id, organisationId: event.organisationId }, view, { teamMode: event.registrationMode === "TEAM" });
   const day = attendeeCheckInDay(view.day, event.dailyCheckIn ? eventCheckInDays(event).map((entry) => entry.date) : null);

@@ -159,7 +159,7 @@ export default async function DashboardPage() {
             drafts={home.drafts.map((row) => toView(row, now, showOrganisationOnRows))}
             past={home.past.map((row) => toView(row, now, showOrganisationOnRows))}
             counts={home.counts}
-            showDrafts={home.adminOrganisations.length > 0}
+            showDrafts={home.adminOrganisations.length > 0 || home.counts.drafts > 0}
           />
           <ActivityFeed activity={home.activity} now={now} />
         </div>

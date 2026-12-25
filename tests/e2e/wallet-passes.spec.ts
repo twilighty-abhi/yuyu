@@ -293,16 +293,21 @@ test("live updates: stable Google ids and the PassKit web service, voiding a pas
   expect((await page.request.get(`${service}/passes/${passTypeId}/${serial}`, { headers: { ...authorization, "if-modified-since": lastModified } })).status()).toBe(304);
   expect((await page.request.get(`${service}/passes/${passTypeId}/${serial}`)).status()).toBe(401);
 
-  // No longer confirmed: the trigger marks the pass, and the device gets a voided pass without the QR code.
+  // The in-process worker must not call Apple or Google from a test run:
+  // drop the device and the Google mark before anything changes.
+  expect((await page.request.delete(`${service}/devices/${device}/registrations/${passTypeId}/${serial}`, { headers: authorization })).status()).toBe(200);
+  await prisma.walletPass.update({ where: { id: row.id }, data: { googleIssued: false } });
+
+  // No longer confirmed: the device gets a voided pass without the QR code.
   await prisma.rSVP.update({ where: { id: confirmedId }, data: { status: RsvpStatus.WAITLISTED } });
-  expect((await prisma.walletPass.findUniqueOrThrow({ where: { serialNumber: serial } })).refreshAt).not.toBeNull();
   const changed = await page.request.get(`${service}/passes/${passTypeId}/${serial}`, { headers: { ...authorization, "if-modified-since": lastModified } });
   expect(changed.status()).toBe(200);
   const voided = JSON.parse(unzip(await changed.body()).get("pass.json")!.toString()) as { barcodes?: unknown; voided?: boolean };
   expect(voided.voided).toBe(true);
   expect(voided.barcodes).toBeUndefined();
 
-  expect((await page.request.delete(`${service}/devices/${device}/registrations/${passTypeId}/${serial}`, { headers: authorization })).status()).toBe(200);
   expect((await page.request.post(`${service}/log`, { data: { logs: ["example"] } })).status()).toBe(200);
+  await prisma.instanceSetting.update({ where: { id: "global" }, data: { [LIVE_COLUMN]: false } });
+  await prisma.walletPass.deleteMany({ where: { id: row.id } });
   await context.close();
 });

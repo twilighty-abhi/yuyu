@@ -199,6 +199,8 @@ export function EditEventForm(props: {
         timezone,
         location: String(fd.get("location") ?? ""),
         mapLinkUrl: String(fd.get("mapLinkUrl") ?? ""),
+        latitude: String(fd.get("latitude") ?? ""),
+        longitude: String(fd.get("longitude") ?? ""),
         isOnline: fd.get("isOnline") === "on",
         capacity: capacityRaw,
         registrationClosesAt,
@@ -361,6 +363,23 @@ export function EditEventForm(props: {
             </Field>
             {!isOnlinePreview && mapLinkPreviewUrl.trim() ? <p className="text-caption text-ink-muted">Tip: Use a share link so it opens cleanly on mobile.</p> : null}
           </div>
+          {/* Venue coordinates for wallet passes (docs/WALLET_PASSES.md). */}
+          <fieldset className="flex flex-col gap-2" disabled={isOnlinePreview}>
+            <legend className="text-label text-ink">Venue coordinates <span className="font-normal text-ink-muted">(optional)</span></legend>
+            <p className="text-caption text-ink-muted">
+              {isOnlinePreview
+                ? "Available only for physical events."
+                : "With these, a ticket saved to Apple Wallet appears on the lock screen near the venue. In most map apps, press and hold the venue to copy them."}
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Latitude" optional>
+                <Input name="latitude" inputMode="decimal" autoComplete="off" placeholder="51.5072" defaultValue={event.latitude ?? ""} />
+              </Field>
+              <Field label="Longitude" optional>
+                <Input name="longitude" inputMode="decimal" autoComplete="off" placeholder="-0.1276" defaultValue={event.longitude ?? ""} />
+              </Field>
+            </div>
+          </fieldset>
         </FormCard>
 
         <FormCard title="Publishing" description="Who can see this event, who can join, and how sign-ups work.">

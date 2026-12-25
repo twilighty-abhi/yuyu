@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { canManageEvents, canManageMembers, isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
+import { canCreateEvents, canManageEvents, canPublishEvents, hasAnyOrgPermission, hasOrgPermission, orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
+import { ORG_SETTINGS_PERMISSIONS } from "@/lib/permissionCatalogue";
 import { getOrgDashboard, roleLabel, type OrgEventView } from "@/lib/orgDashboard";
 import { loadAttendeeScope } from "@/lib/dashboardHome";
 import { CreateEventDialog } from "@/components/event/CreateEventDialog";
@@ -88,18 +89,23 @@ export default async function OrgDashboardPage({
     );
   }
   const manage = canManageEvents(membership);
-  const admin = isOrgAdmin(membership.role);
+  const create = canCreateEvents(membership);
+  const showSettings = hasAnyOrgPermission(membership, ORG_SETTINGS_PERMISSIONS);
   const base = `/dashboard/${organisation.slug}`;
   const now = new Date();
 
   const profile = await prisma.organisation.findUniqueOrThrow({ where: { id: organisation.id }, select: { description: true, logoUrl: true } });
+  // A member's active custom role is shown instead of "Member" (only members can hold one).
+  const customRoleName = membership.customRoleId
+    ? (await prisma.organisationRole.findFirst({ where: { id: membership.customRoleId, organisationId: organisation.id, archivedAt: null }, select: { name: true } }))?.name ?? null
+    : null;
   // Event groups are managed by owners and admins only (app/actions/event-groups.ts).
   const groupCount = manage ? await prisma.eventGroup.count({ where: { organisationId: organisation.id } }) : 0;
   const data = await getOrgDashboard({
     organisation: { id: organisation.id, slug: organisation.slug, logoUrl: profile.logoUrl, description: profile.description },
     canManage: manage,
     // Attendee numbers and names follow the event dashboard rule, not membership alone.
-    scope: await loadAttendeeScope(access.userId, [{ role: membership.role, organisationId: organisation.id }]),
+    scope: await loadAttendeeScope(access.userId, [{ role: membership.role, organisationId: organisation.id, permissions: orgPermissionsFor(membership) }]),
     view: query.view,
     query: query.q,
     pages: query.pages,
@@ -117,10 +123,10 @@ export default async function OrgDashboardPage({
 
   const actions = (
     <>
-      {admin ? <OrgSettingsLink href={`${base}/settings`} /> : null}
-      {manage ? (
+      {showSettings ? <OrgSettingsLink href={`${base}/settings`} /> : null}
+      {create ? (
         <>
-          <CreateSeriesDialog organisationSlug={organisation.slug} canPublish={manage} />
+          <CreateSeriesDialog organisationSlug={organisation.slug} canPublish={canPublishEvents(membership)} />
           <CreateEventDialog organisationSlug={organisation.slug} variant="button" />
         </>
       ) : null}
@@ -130,7 +136,7 @@ export default async function OrgDashboardPage({
   const banner = (
     <OrgBanner
       organisation={{ name: organisation.name, slug: organisation.slug, description: profile.description, logoUrl: profile.logoUrl }}
-      role={roleLabel(membership.role)}
+      role={customRoleName ?? roleLabel(membership.role)}
       memberCount={data.members.total}
       actions={actions}
     />
@@ -193,11 +199,11 @@ export default async function OrgDashboardPage({
             action={null}
           />
           {manage ? <OrgGroupsLink href={`${base}/groups`} count={groupCount} /> : null}
-          <OrgTeamPanel members={data.members} membersHref={`${base}/members`} canInvite={canManageMembers(membership)} />
+          <OrgTeamPanel members={data.members} membersHref={`${base}/members`} canInvite={hasOrgPermission(membership, "members.invite")} />
         </aside>
       </div>
 
-      {manage ? (
+      {create ? (
         <div className="fixed bottom-6 right-6 z-10 md:hidden">
           <CreateEventDialog organisationSlug={organisation.slug} variant="fab" />
         </div>

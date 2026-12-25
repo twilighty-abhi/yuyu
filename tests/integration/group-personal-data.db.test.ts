@@ -177,10 +177,10 @@ describe.sequential("removing personal details from an ended event group", () =>
 
     await expect(removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "You must be signed in." });
     identity.id = memberId;
-    await expect(removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "Only owners and admins can manage event groups." });
+    await expect(removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "You do not have permission to manage event groups." });
     // An owner of another organisation: not a member here, and their own organisation can't see the group.
     identity.id = otherAdminId;
-    await expect(removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "Only owners and admins can manage event groups." });
+    await expect(removeGroupPersonalDataAction({ organisationSlug: orgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "You do not have permission to manage event groups." });
     await expect(removeGroupPersonalDataAction({ organisationSlug: otherOrgSlug, groupId: group.id })).resolves.toEqual({ ok: false, error: "Event group not found." });
     await expect(removeGroupPersonalData({ organisationId: otherOrganisationId, actorUserId: otherAdminId }, group.id)).resolves.toEqual({ ok: false, error: "Event group not found." });
     expect(await getGroupPersonalDataStatus(otherOrganisationId, group.id)).toBeNull();

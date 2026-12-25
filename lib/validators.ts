@@ -662,6 +662,8 @@ export const updateMemberRoleSchema = z.object({
   organisationSlug: z.string().trim().min(1),
   targetUserId: z.string().trim().min(1),
   role: z.enum(["ADMIN", "MEMBER"]),
+  /** A custom role for the Member role (docs/PERMISSIONS.md#custom-roles); null or absent for none. */
+  customRoleId: z.string().trim().min(1).max(128).nullish(),
 });
 
 export const removeMemberSchema = z.object({
@@ -671,6 +673,8 @@ export const removeMemberSchema = z.object({
 
 export const createOrgInviteSchema = z.object({
   organisationSlug: z.string().trim().min(1),
+  /** Owner only: the custom role the new member joins with. */
+  customRoleId: z.string().trim().min(1).max(128).nullish(),
 });
 
 export const revokeOrgInviteSchema = z.object({

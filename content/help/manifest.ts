@@ -79,6 +79,7 @@ export const helpSections = [
       { slug: "organisations/create", title: "Creating an organisation", summary: "Start the workspace your events live in." },
       { slug: "organisations/roles", title: "Roles and permissions", summary: "What owners, admins, members and co-organisers can each do." },
       { slug: "organisations/members", title: "Inviting and managing members", summary: "Invite people, change roles and remove members." },
+      { slug: "organisations/custom-roles", title: "Custom roles and presets", summary: "Give members exactly the permissions they need, and save co-organiser presets." },
       { slug: "organisations/co-organisers", title: "Event co-organisers", summary: "Give someone outside your organisation exact permissions on one event." },
       { slug: "organisations/settings", title: "Organisation settings", summary: "Name, address, logo, public page, wallet passes, and deleting an organisation." },
       { slug: "organisations/email-templates", title: "Email templates", summary: "Design the emails Yuyu sends for your organisation, from presets or your own HTML." },

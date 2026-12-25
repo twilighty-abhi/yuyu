@@ -13,6 +13,7 @@ import { runRetentionPolicies } from "@/lib/retention/job";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
 import { withPooledEmailTransport } from "@/lib/email/transporter";
+import { pollBounceMailbox } from "@/lib/email/bounceMailbox";
 import { createSendBudget, getEmailSendRate, redisSendCounter, sendSpacingMs, type SendCounter } from "@/lib/email/sendRate";
 
 const OUTBOX_WORKER_INTERVAL_MS = 60_000;
@@ -130,10 +131,14 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
   // A heartbeat-table issue must not stop otherwise healthy queue processing.
   await recordOutboxSchedulerStarted().catch(() => undefined);
   const webhookPass = options.webhooks === false ? null : runWebhookPass();
+  // The bounce mailbox (docs/EMAIL_BOUNCES.md, source 2) is read beside the
+  // email drain, at most once a minute by one replica; it never throws.
+  const bounceMailboxPoll = pollBounceMailbox().catch(() => null);
   try {
     const result = await drainOutbox();
     // Organisation webhooks never fail the email pass.
     const webhooks = webhookPass ? await webhookPass : undefined;
+    const bounceMailbox = await bounceMailboxPoll;
     const purged = await purgeExpiredOperationalData();
     // Page visit counters (lib/pageAnalytics/flush.ts) never fail the pass.
     const pageVisits = await flushPageAnalytics();
@@ -142,7 +147,7 @@ export async function runOutboxScheduler(options: { webhooks?: boolean } = {}) {
     // Retention policies (lib/retention/job.ts): daily work, one read when done; never fails the pass.
     const retention = await runRetentionPolicies().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(bounceMailbox && bounceMailbox.status !== "disabled" ? { bounceMailbox } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

@@ -390,16 +390,8 @@ Not in v1: per-session places, offline list check-in.
 
 ### 4.3 "Now and next" screen · S
 
-- `/:orgSlug/:eventSlug/now`, read-only, for venue screens: the clock in the
-  event's time zone, what is running in each track with its progress, what is
-  next, delays highlighted. `?track=` and `?room=` narrow it.
-- Follows the event page's visibility. Events that aren't public get a
-  revocable display link from the organiser (`/display/:token`).
-- An optional one-line notice the organiser sets for the screens.
-- Polls a small JSON endpoint every 30 seconds with `ETag`; full-screen button;
-  screen wake lock; never counted as a page visit.
-
-**Branch** `feat/now-next-screen`.
+**Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
+and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 

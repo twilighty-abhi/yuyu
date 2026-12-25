@@ -48,7 +48,7 @@ Grants and invites follow changes to the people behind them:
 | `MANAGE_REGISTRATIONS` | The guest list: approve, decline, give a waitlist place, add a guest, edit and remove (with undo) registrations, the attendee CSV, registration numbers in the header, Overview and Analytics |
 | `MANAGE_INVITATIONS` | The event's (or series') invite list: add and remove invited emails |
 | `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
-| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), and series schedule items. Despite the name, setting an event Live stays with owners and admins |
+| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
 
 ## Event dashboard
@@ -123,6 +123,8 @@ Grants and invites follow changes to the people behind them:
 | Settings: embed snippets | none (public URLs); admin-only by product rule | Yes | — | — | — | — | — | — | — | — |
 | Settings: delete event | `deleteEvent`: admin | Yes | — | — | — | — | — | — | — | — |
 | Schedule page (`…/schedule`) | page and `saveSession`/track/delay actions: `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" notice | `setNowScreenNotice` (`lib/core/nowScreen.ts`): `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" display link (create, replace, turn off) | `createDisplayLink`/`revokeDisplayLink` (`lib/core/nowScreen.ts`): admin only, never a grant | Yes | 404 | 404 | 404 | 404 | 404 | — | 404 | — |
 | Check-in page (`…/check-in`) | page and check-in actions: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
 | Judging tab: shown | page render; `canJudge` or `canManageJudging`, and the event uses judging (`eventUsesJudging`) | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: workspace (submissions to judge, scores, private review, Score next project) | `lib/judgingAccess.ts` `resolveJudgeContext`, `lib/core/judging.ts` (`nextSubmissionForJudge` uses the list's visibility query): admin or `JUDGE`; conflict-of-interest entries hidden | Yes | — | — | — | — | — | — | Yes | Yes |

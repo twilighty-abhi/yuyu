@@ -1035,3 +1035,20 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+### `20270201100000_event_now_screen`
+
+- **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
+  the table `EventNowScreen` (primary key `eventId`, unique
+  `displayTokenHash`, CHECKs `EventNowScreen_notice_length`,
+  `_notice_single_line` and `_display_token_shape`), with an `ON DELETE
+  CASCADE` foreign key to `Event`. No enum changes and no existing row
+  changes; rows appear only when an organiser sets a notice or a display link.
+- **Locks.** The table is empty; adding the foreign key takes a brief SHARE
+  ROW EXCLUSIVE lock on `Event` for the catalogue change only, which does not
+  block reads or writes of event rows.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: `/now` and `/display/` are not found while it runs
+  and come back, with the saved notice and display link, after the
+  roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
+  are lost and must be created again).
+

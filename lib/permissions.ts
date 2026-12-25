@@ -55,9 +55,14 @@ export function canManageEvents(m: Membership | null): boolean {
   return hasOrgPermission(m, "events.manage");
 }
 
-/** Create events, series and event groups — `events.create` (OWNER or ADMIN). */
+/**
+ * @deprecated Use canManageEvents. Besides creating events it also guards
+ * editing, cloning and deleting them, so it checks `events.manage`, the
+ * stronger permission; creation call sites move to `events.create` with
+ * custom roles.
+ */
 export function canCreateEvent(m: Membership | null): m is Membership {
-  return hasOrgPermission(m, "events.create");
+  return hasOrgPermission(m, "events.manage");
 }
 
 /** Publish, set PUBLISHED/HIDDEN on create or update — `events.publish` (OWNER or ADMIN). */

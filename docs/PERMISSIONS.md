@@ -254,7 +254,7 @@ the real server checks for every role.
 | `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, Settings layout `guardOrgRole(ADMIN)` |
 | `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
 | `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
-| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`, `uploadEventCoverImage`: `canCreateEvent`; `createEventGroupAction`: `canManageEvents` |
+| `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`, `uploadEventCoverImage`: `canCreateEvent`; `createEventGroupAction`: `canManageEvents`. Both check `events.manage` for now, because `canCreateEvent` also guards editing, cloning and deleting events |
 | `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents`; `canAccessEvent` and `eventCapabilities` (an owner/admin passes every grant check); `requireOrgRole(ADMIN)` in the registration form, feedback form, certificate and door station actions; `resolveJudgingOrganiser` |
 | `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a non-draft status in `createEvent`/`updateEvent`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction`: `canManageEvents` |
 | `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`: `isOrgAdmin` |

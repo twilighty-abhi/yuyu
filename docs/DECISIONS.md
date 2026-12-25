@@ -31,6 +31,10 @@ made while building it:
   that still call `isOrgAdmin` or `requireOrgRole` directly are listed per
   permission in [Permissions](PERMISSIONS.md#organisation-permission-catalogue)
   and move to `hasOrgPermission` with custom roles.
+- Where one helper guards more than its name says, its wrapper checks the
+  stronger permission: `canCreateEvent` also guards editing, cloning and
+  deleting events, so it checks `events.manage`, and a future role holding
+  only `events.create` would be refused rather than allowed to delete.
 - Target rules (nobody changes or removes the owner, an admin removes only
   members, invite links create members) stay next to their checks rather
   than becoming permissions.

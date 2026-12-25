@@ -27,7 +27,30 @@ export function eventDetailsBlock(details: { startsAt: string; endsAt: string; l
 </div>`;
 }
 
-export type ChildTicketItem = { name: string; status: string; url: string };
+/** Wallet pass links (docs/WALLET_PASSES.md): only for a confirmed ticket, only for the wallets the instance has set up. */
+export type WalletLinks = { appleUrl?: string | null; googleUrl?: string | null };
+
+export type ChildTicketItem = { name: string; status: string; url: string; wallet?: WalletLinks };
+
+function walletLinkText(wallet: WalletLinks | undefined): string {
+  const links = [
+    wallet?.appleUrl ? link(wallet.appleUrl, "Add to Apple Wallet") : null,
+    wallet?.googleUrl ? link(wallet.googleUrl, "Save to Google Wallet") : null,
+  ].filter(Boolean);
+  return links.length > 0 ? ` · ${links.join(" · ")}` : "";
+}
+
+/** "Add to Apple Wallet" and "Save to Google Wallet" buttons; empty when neither applies. */
+export function walletButtonsBlock(wallet: WalletLinks): string {
+  const button = (url: string, label: string) => {
+    const safe = templateHttpUrl(url);
+    return safe
+      ? `<a href="${escapeHtml(safe)}" style="display: inline-block; margin: 6px 4px; padding: 12px 22px; border-radius: 999px; text-decoration: none; font-weight: 600; font-size: 15px; color: ${INK}; border: 2px solid ${INK};">${escapeHtml(label)}</a>`
+      : "";
+  };
+  const buttons = [wallet.appleUrl ? button(wallet.appleUrl, "Add to Apple Wallet") : "", wallet.googleUrl ? button(wallet.googleUrl, "Save to Google Wallet") : ""].filter(Boolean);
+  return buttons.length > 0 ? `<div style="text-align: center; margin: 8px 0 24px;">${buttons.join("")}</div>` : "";
+}
 
 /** Children registered in the same form, each with their own ticket. */
 export function childTicketsBlock(children: ChildTicketItem[]): string {
@@ -35,7 +58,7 @@ export function childTicketsBlock(children: ChildTicketItem[]): string {
   return `<div style="${BOX}">
   <h3 style="margin: 0 0 8px; color: ${INK}; font-size: 16px;">Your children's tickets</h3>
   <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #49454f;">Each child has their own ticket and QR code. Show each one at check-in.</p>
-  ${children.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${escapeHtml(child.status)}): ${link(child.url, "View ticket")}</p>`).join("\n  ")}
+  ${children.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${escapeHtml(child.status)}): ${link(child.url, "View ticket")}${walletLinkText(child.wallet)}</p>`).join("\n  ")}
 </div>`;
 }
 

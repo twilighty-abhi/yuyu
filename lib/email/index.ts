@@ -5,7 +5,8 @@ import { safeTimeZone } from "@/lib/timeZone";
 import { emailBrandHeader, emailFooterHtml, emailSenderName } from "./brand";
 import { emailSafePersonName } from "./personName";
 import { greetingValues, organisationEmail } from "@/lib/emailTemplates/store";
-import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock } from "@/lib/emailTemplates/blocks";
+import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock, walletButtonsBlock, type WalletLinks } from "@/lib/emailTemplates/blocks";
+import { getWalletAvailability, type WalletAvailability } from "@/lib/wallet/settings";
 import type { EmailTemplateKindId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
 
@@ -25,6 +26,23 @@ function greeting(name?: string) {
 
 function getBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
+/**
+ * Which wallet buttons a confirmation email carries (docs/WALLET_PASSES.md).
+ * Read at send time; a failure leaves the buttons out and never stops the email.
+ */
+async function walletAvailabilityForEmail(): Promise<WalletAvailability> {
+  try {
+    return await getWalletAvailability();
+  } catch {
+    return { apple: false, google: false };
+  }
+}
+
+function walletLinksFor(baseUrl: string, checkInToken: string, availability: WalletAvailability): WalletLinks {
+  const base = `${baseUrl}/api/ticket/${encodeURIComponent(checkInToken)}/wallet`;
+  return { appleUrl: availability.apple ? `${base}/apple` : null, googleUrl: availability.google ? `${base}/google` : null };
 }
 
 function formatEventDateTime(value: Date, timezone: string) {
@@ -107,17 +125,30 @@ export async function sendRSVPConfirmation(params: {
     ? `You're on the crew for "${params.eventTitle}". This is your crew ticket — show it at check-in.`
     : `Thank you for registering for "${params.eventTitle}"${params.teamName ? ` with team "${params.teamName}"` : ""}. ${statusMessage}`;
 
+  // Wallet passes only for confirmed tickets; a crew ticket is one too.
+  const walletAvailability = params.status === "CONFIRMED" ? await walletAvailabilityForEmail() : { apple: false, google: false };
+  const hasWallet = walletAvailability.apple || walletAvailability.google;
+  const wallet = hasWallet && params.checkInToken ? walletLinksFor(baseUrl, params.checkInToken, walletAvailability) : null;
   const childTickets = (params.children ?? []).map((child) => ({
     name: emailSafePersonName(child.name) ?? "Your child",
     url: `${baseUrl}/ticket/${child.checkInToken}`,
     status: child.status === "CONFIRMED" ? "Confirmed" : child.status === "WAITLISTED" ? "Waitlisted" : child.status === "PENDING_APPROVAL" ? "Pending approval" : "Registered",
+    ...(hasWallet && child.status === "CONFIRMED" ? { wallet: walletLinksFor(baseUrl, child.checkInToken, walletAvailability) } : {}),
   }));
+  const walletHtml = wallet ? walletButtonsBlock(wallet) : "";
+  const walletText = wallet
+    ? `${wallet.appleUrl ? `\nAdd to Apple Wallet: ${wallet.appleUrl}` : ""}${wallet.googleUrl ? `\nSave to Google Wallet: ${wallet.googleUrl}` : ""}`
+    : "";
+  const childWalletText = (child: (typeof childTickets)[number]) =>
+    "wallet" in child && child.wallet
+      ? `${child.wallet.appleUrl ? `\n  Add to Apple Wallet: ${child.wallet.appleUrl}` : ""}${child.wallet.googleUrl ? `\n  Save to Google Wallet: ${child.wallet.googleUrl}` : ""}`
+      : "";
   const childrenHtml = childTickets.length > 0
     ? `
               <div style="margin: 24px 0; padding: 20px; border: 1px solid #e0e0e0; border-radius: 12px;">
                 <h3 style="margin: 0 0 8px; color: #18181B; font-size: 16px;">Your children's tickets</h3>
                 <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #49454f;">Each child has their own ticket and QR code. Show each one at check-in.</p>
-                ${childTickets.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${child.status}): <a href="${escapeHtml(child.url)}" style="color: #18181B; text-decoration: underline;">View ticket</a></p>`).join("")}
+                ${childTickets.map((child) => `<p style="margin: 8px 0; font-size: 14px; line-height: 1.5;"><strong>${escapeHtml(child.name)}</strong> (${child.status}): <a href="${escapeHtml(child.url)}" style="color: #18181B; text-decoration: underline;">View ticket</a>${"wallet" in child && child.wallet?.appleUrl ? ` · <a href="${escapeHtml(child.wallet.appleUrl)}" style="color: #18181B; text-decoration: underline;">Add to Apple Wallet</a>` : ""}${"wallet" in child && child.wallet?.googleUrl ? ` · <a href="${escapeHtml(child.wallet.googleUrl)}" style="color: #18181B; text-decoration: underline;">Save to Google Wallet</a>` : ""}</p>`).join("")}
               </div>
             `
     : "";
@@ -126,7 +157,7 @@ export async function sendRSVPConfirmation(params: {
     : "";
   const notAddedHtml = notAdded ? `<p style="margin: 24px 0; padding: 16px; border-radius: 12px; background-color: #fff8e1; font-size: 14px; line-height: 1.5; color: #49454f;">${escapeHtml(notAdded)}</p>` : "";
   const childrenText = childTickets.length > 0
-    ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}`).join("\n")}`
+    ? `\n\nYour children's tickets (each child shows their own at check-in):\n${childTickets.map((child) => `${child.name} (${child.status}): ${child.url}${childWalletText(child)}`).join("\n")}`
     : "";
 
   const html = `
@@ -173,6 +204,7 @@ export async function sendRSVPConfirmation(params: {
                 Or copy and paste this link: <br>
                 <a href="${safeTicketUrl}" style="color: #18181B; text-decoration: underline;">${safeTicketUrl}</a>
               </p>
+              ${walletHtml}
             `
                 : ""
             }
@@ -187,7 +219,7 @@ export async function sendRSVPConfirmation(params: {
     </html>
   `;
 
-  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
+  const text = `${crew ? `Crew ticket: ${params.eventTitle}` : `RSVP ${statusText}: ${params.eventTitle}`}\n\n${salutation.text}\n\n${introText}${eventDetails ? `\n\nEvent details\nStarts: ${eventDetails.startsAt}\nEnds: ${eventDetails.endsAt}${eventDetails.location ? `\nLocation: ${eventDetails.location}` : ""}` : ""}${calendarUrl ? `\n\nAdd to Google Calendar: ${calendarUrl}\nAn .ics calendar invite is also attached for other calendar apps.` : ""}${ticketUrl && params.status === "CONFIRMED" ? `\n\nView your ticket here: ${ticketUrl}${walletText}` : ""}${childrenText}${notAdded ? `\n\n${notAdded}` : ""}\n\nBest regards,\n${emailSenderName()}`;
 
 
   const templateKind: EmailTemplateKindId | null = crew
@@ -210,6 +242,7 @@ export async function sendRSVPConfirmation(params: {
       eventDetails: eventDetails ? eventDetailsBlock(eventDetails) : "",
       calendarUrl: calendarUrl ?? "",
       ticketUrl: ticketUrl ?? "",
+      walletButtons: walletHtml,
       childTickets: childTicketsBlock(childTickets),
       childrenNotAdded: notAdded,
     })

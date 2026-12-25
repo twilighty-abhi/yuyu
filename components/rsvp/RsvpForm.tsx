@@ -18,6 +18,7 @@ import { ChildrenFields, ChildrenNote, useChildren } from "@/components/rsvp/Chi
 import { readVisitSource, visitKey } from "@/components/analytics/visitSource";
 import { useFormFunnel } from "@/components/analytics/useFormFunnel";
 import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import { AgendaKeepOffer } from "@/components/agenda/AgendaKeepOffer";
 import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 
 type ChildTicket = { name: string; ticketToken: string | null };
@@ -257,6 +258,7 @@ export function RsvpForm(props: {
           // (an address already registered gets no new children, docs/FEATURES.md).
           <p className="text-body-ui">If you added children, the email says which tickets were issued.</p>
         ) : null}
+        {eventSlug && !eventInstanceId ? <AgendaKeepOffer orgSlug={orgSlug} eventSlug={eventSlug} ticketToken={null} /> : null}
         {emailDelayed ? (
           // Many guests registered for this event in the last hour: their
           // ticket emails are spread out (lib/outbox.ts), up to shortly before
@@ -311,6 +313,7 @@ export function RsvpForm(props: {
             <AddToCalendarMenu links={props.calendarLinks} eventTitle={props.calendarTitle ?? "this event"} size="sm" align="start" />
           ) : null}
         </div>
+        {eventSlug && !eventInstanceId ? <AgendaKeepOffer orgSlug={orgSlug} eventSlug={eventSlug} ticketToken={ticketToken || null} /> : null}
         {childTickets.length > 0 ? (
           <ul className="flex w-full flex-col gap-2" aria-label="Your children's tickets">
             {childTickets.map((child, index) => (

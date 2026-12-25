@@ -14,6 +14,7 @@ import {
   anonymisePassBookings,
   anonymisePasses,
   anonymiseRsvps,
+  deleteAgendaItems,
   deleteAttendanceChecks,
   deletePassAnswers,
   deleteRsvpAnswers,
@@ -280,6 +281,15 @@ export const personalDataRegistry = {
     retention: { action: "keep", reason: "Published programme content the organiser manages; deleted with the event." },
   },
   EventSessionSpeaker: { personal: false, reason: "Links a session to a speaker by id." },
+  AgendaItem: {
+    personal: true,
+    about: "The sessions a registration starred (personal agenda, roadmap 4.1).",
+    fields: ["rsvpId"],
+    exportForUser: { includedIn: "registrations", note: "Each registration's starred sessions: title and planned start." },
+    deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised; deleted with a cancelled registration by the cascade." },
+    anonymise: { target: "registration", run: deleteAgendaItems, note: "Deleted." },
+    retention: WITH_REGISTRATION,
+  },
   EventCrewMember: {
     personal: true,
     about: "A member of an event's crew.",

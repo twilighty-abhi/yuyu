@@ -279,6 +279,37 @@ children registered with it on the web ([Features](FEATURES.md),
 message naming the children (the web's `HAS_CHILDREN` refusal; the app has no
 way to confirm the whole family). Send the person to their ticket on the web.
 
+### Personal agenda
+
+Contract 1.8.0 ([Features](FEATURES.md#personal-agenda)). The agenda belongs
+to one of the caller's own registrations; anyone else's RSVP is `NOT_FOUND`.
+Session ids are the ones in `PublicEvent.schedule`.
+
+#### `GET /me/registrations/:rsvpId/agenda` (auth)
+
+`Agenda`: `{ "open": boolean, "sessions": AgendaSession[] }`. The starred,
+published sessions at live times (planned times moved by `delayMinutes`),
+soonest first, each with `clashesWith`, the ids of the other starred sessions
+it overlaps at live times. A session the organisers marked as overrunning
+counts as ending that much later for clashes; its `endDateTime` stays the
+programme page's end. `open` is `false`, with no sessions, while the
+event isn't live (draft, offline, cancelled or website not released) or its
+organisers haven't turned personal agendas on (they are off by default),
+for a series date and for a declined registration.
+
+#### `PUT /me/registrations/:rsvpId/agenda/:sessionId` (auth)
+
+Stars a published session of the registration's event and answers the
+updated `Agenda`. Idempotent. An unknown or unpublished session, another
+event's session and anyone else's RSVP are `NOT_FOUND`; an event that isn't
+live, or has personal agendas turned off, is `CONFLICT`; too many changes are `RATE_LIMITED` (`agenda`, 120 a
+minute per person).
+
+#### `DELETE /me/registrations/:rsvpId/agenda/:sessionId` (auth)
+
+Unstars the session (also on an event that is no longer live) and answers the
+updated `Agenda`. Idempotent.
+
 ## Public (no auth required; a valid bearer, if sent, identifies the attendee; an invalid one is 401)
 
 `EventSummary = { "id", "slug", "title", "coverImageUrl|null", "startDateTime", "endDateTime", "timezone", "location", "mapLinkUrl|null", "isOnline", "accentColor|null", "status", "registrationMode": "INDIVIDUAL|TEAM", "organisation": { "slug", "name", "logoUrl|null" } }`

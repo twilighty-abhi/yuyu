@@ -1138,6 +1138,10 @@ model EventPage {
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
   shareKitBackground String   @default("ink")
+  /// Personal agendas (docs/FEATURES.md, "Personal agenda"): stars on the
+  /// programme and session pages and My agenda on tickets and in the
+  /// account. Off by default; an organiser turns them on for the event.
+  agendaEnabled      Boolean  @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -1242,6 +1246,8 @@ model EventSession {
   speakers  EventSessionSpeaker[]
   resources EventResource[]
   proposal  SpeakerProposal?
+  /// Registrations that starred this session (personal agenda).
+  agendaItems AgendaItem[]
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1281,6 +1287,22 @@ model EventSessionSpeaker {
 
   @@id([eventSessionId, speakerId])
   @@index([speakerId, sortOrder])
+}
+
+/// A session a registration starred: the guest's personal agenda
+/// (docs/FEATURES.md, "Personal agenda"). Only published sessions of the
+/// registration's own event are starred (checked in lib/core/agenda.ts).
+/// Organisers see counts per session only, never who starred what.
+model AgendaItem {
+  rsvpId    String
+  sessionId String
+  createdAt DateTime @default(now())
+
+  rsvp    RSVP         @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  session EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([rsvpId, sessionId])
+  @@index([sessionId])
 }
 
 /// A member of the event's organising crew (docs/CREW.md). Each member owns
@@ -1652,6 +1674,7 @@ model RSVP {
   integrationRows    IntegrationSyncRow[]
   walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
+  agendaItems        AgendaItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)

@@ -78,6 +78,8 @@ export type Bucket =
   | "walletImage"
   | "ogImage"
   | "certificateMail"
+  | "crewShiftEmail"
+  | "crewShiftScheduleEvent"
   | "calendarFeed"
   | "calendarFeedManage"
   | "emailUnsubscribe"
@@ -250,6 +252,12 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): "Send shift schedule" and a
+  // shift edit with "Email the crew on this shift" each queue crew emails.
+  crewShiftEmail: { max: 20, windowMs: 60 * 60_000 },
+  // "Send shift schedule" per event, whoever presses it (each press emails
+  // every crew member with an upcoming shift).
+  crewShiftScheduleEvent: { max: 3, windowMs: 60 * 60_000 },
   // Calendar feeds and .ics downloads (lib/calendarPaths.ts), per client
   // address in the proxy instead of the page bucket. Calendar services fetch
   // many people's feeds from a few shared addresses, so this is wider.

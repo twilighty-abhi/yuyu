@@ -6,6 +6,7 @@ import { EventReportDownloadButton } from "@/components/reports/EventReportDownl
 import { CopyEventLink } from "@/components/dashboard/home/CopyEventLink";
 import { EventDashboardTabs } from "@/components/event-dashboard/EventDashboardTabs";
 import { EventGroupNotice } from "@/components/event-groups/EventGroupNotice";
+import { RetentionNotice } from "@/components/event-dashboard/RetentionNotice";
 import { OverviewPanel } from "@/components/event-dashboard/panels/OverviewPanel";
 import { GuestsPanel } from "@/components/event-dashboard/panels/GuestsPanel";
 import { EventPagePanel } from "@/components/event-dashboard/panels/EventPagePanel";
@@ -157,6 +158,10 @@ export default async function EventManagePage({ params, searchParams }: Props) {
 
       {event.eventGroupId ? (
         <EventGroupNotice organisationId={organisation.id} organisationSlug={organisation.slug} eventId={event.id} canManageGroups={permissions.canEditRegistrationForm} />
+      ) : null}
+
+      {permissions.canManageRegistrations ? (
+        <RetentionNotice organisationId={organisation.id} eventId={event.id} timezone={event.timezone} now={ctx.now} />
       ) : null}
 
       <EventDashboardTabs

@@ -190,21 +190,14 @@ support request, audited.
 
 ### 2.3 Retention policies · M
 
-- **Instance** (super-admin): the longest any organisation may keep guests'
-  personal details after an event ends, and the audit-log retention (at least
-  one year).
-- **Organisation** (owner): "Remove guests' personal details *N* months after
-  an event ends": off (default), 3, 6, 12, 24 or 36 months. Separate settings
-  for registration answers and feedback free text, which may go sooner.
-  An event may set a shorter period, never longer.
-- A daily scheduler job anonymises through the registry in batches, with an
-  operational heartbeat. Aggregates (daily stats, status history, analytics)
-  stay.
-- The event dashboard says "Personal details will be removed on 3 June 2027".
-  Owners get one email 14 days before an event's first removal.
-- Certificates stop working once the name is gone; the setting says so.
-
-**Branch** `feat/retention-policies`.
+**Shipped** (`feat/retention-policies`): see
+[Retention policies](RETENTION.md) and [Features](FEATURES.md). Off by
+default (open question 10, recommended option accepted). Owners choose a
+period for guests' personal details, with registration answers and feedback
+free text optionally sooner; one event can go sooner; the super-admin can cap
+every organisation and limit the audit log. A daily job emails owners 14 days
+before any removal and anonymises through the registry's `policy` handlers in
+batches, including event groups and series dates.
 
 ---
 
@@ -263,7 +256,7 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
-**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)). Emailing a sponsor's kit to its contacts shipped with 6.2 part 1 (`feat/sponsor-portal`); emailing a speaker's kit waits for their email address from 4.5 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
 
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
@@ -459,6 +452,11 @@ Version 2 (live updates) below is still to do.
 
 ### 6.1 Volunteer shifts · L
 
+**Built** on `feat/volunteer-shifts`: see [Volunteer shifts](VOLUNTEER_SHIFTS.md)
+and [Features](FEATURES.md#volunteer-shifts); choices in
+[Decisions](DECISIONS.md) (2026-12-25). Volunteer certificates with an
+`{{hours}}` merge tag remain for later. The original plan:
+
 Builds on crew (`docs/CREW.md`).
 - **Data.** `CrewShift`: title, role, place, start, end, people needed,
   description. `CrewShiftAssignment`: shift, crew member, status (assigned,
@@ -477,6 +475,12 @@ Builds on crew (`docs/CREW.md`).
 **Branch** `feat/volunteer-shifts`.
 
 ### 6.2 Sponsor portal · XL
+
+**Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
+profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
+and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
+[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)). Staff
+passes, lead capture and the sponsor report remain.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.
@@ -694,4 +698,5 @@ Answer these before starting the phase named. Each answer goes into
    catch-all or plus-addressed mailbox available, or will production move to a
    provider with webhooks?
 10. **Retention default (2.3)**: off until an owner turns it on (recommended),
-    or 24 months by default for new organisations?
+    or 24 months by default for new organisations? *Answered: off
+    (recommended option accepted by the owner, 2026-12-25).*

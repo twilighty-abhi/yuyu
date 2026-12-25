@@ -136,6 +136,12 @@ shows food preferences grouped for catering.
   protection, also when the person later signs in with an account on that
   email (`findPersonRegistrationTx` in `lib/rsvpCore.ts`).
 
+## Volunteer shifts
+
+Crew can be put on volunteer shifts, check in to them at the desk and see
+them on their crew ticket: see [Volunteer shifts](VOLUNTEER_SHIFTS.md). Shifts
+never change a crew ticket, and removing a crew member removes their shifts.
+
 ## Code and tests
 
 Cores: `lib/core/crew.ts`. Server Actions: `app/actions/crew.ts`. Unit

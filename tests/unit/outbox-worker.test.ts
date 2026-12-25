@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   webhooks: vi.fn(),
   pooled: vi.fn(),
   rate: vi.fn(),
+  retention: vi.fn(),
 }));
 vi.mock("@/lib/outbox", () => ({ deliverOutboxBatchWithCount: mocks.deliver }));
 vi.mock("@/lib/db", () => ({ prisma: {} }));
@@ -25,6 +26,7 @@ vi.mock("@/lib/email/sendRate", async (importOriginal) => ({
 }));
 vi.mock("@/lib/webhooks/delivery", () => ({ deliverWebhookBatch: mocks.webhooks }));
 vi.mock("@/lib/retention", () => ({ purgeExpiredOperationalData: mocks.purge }));
+vi.mock("@/lib/retention/job", () => ({ runRetentionPolicies: mocks.retention }));
 vi.mock("@/lib/operationalHeartbeat", () => ({
   recordOutboxSchedulerStarted: mocks.started,
   recordOutboxSchedulerSuccess: mocks.success,
@@ -45,6 +47,19 @@ describe("outbox scheduler", () => {
     resetLocalSendBudget();
     mocks.purge.mockResolvedValue({ verificationTokens: 1 });
     mocks.webhooks.mockResolvedValue({ delivered: 1, failed: 0 });
+    mocks.retention.mockResolvedValue(null);
+  });
+
+  it("runs the daily retention job in the pass and never lets it fail the pass", async () => {
+    const day = { notices: 1, targets: 2, rows: 40, auditEntriesDeleted: 0, failed: 0, complete: true };
+    mocks.retention.mockResolvedValue(day);
+    await expect(runOutboxScheduler()).resolves.toMatchObject({ sent: 2, retention: day });
+    mocks.retention.mockRejectedValue(new Error("retention unavailable"));
+    const result = await runOutboxScheduler();
+    expect(result).toMatchObject({ sent: 2 });
+    expect(result).not.toHaveProperty("retention");
+    expect(mocks.success).toHaveBeenCalledTimes(2);
+    expect(mocks.failure).not.toHaveBeenCalled();
   });
 
   it("does not make heartbeat observability a delivery dependency", async () => {

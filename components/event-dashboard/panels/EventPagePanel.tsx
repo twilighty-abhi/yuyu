@@ -17,6 +17,7 @@ import { shareDateLine, shareKitAvailability } from "@/lib/shareKitData";
 import { shareKitBackground } from "@/lib/shareKits";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
 import type { ShareKitContext } from "../event-page/ShareKits";
+import { SponsorPortalPanel } from "../sponsors/SponsorPortalPanel";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now } = ctx;
@@ -94,6 +95,12 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
               <NoPermission>You do not have permission to edit the event page.</NoPermission>
             </div>
           ),
+        },
+        {
+          // Sponsor portal (docs/SPONSOR_PORTAL.md): MANAGE_SPONSORS.
+          value: "sponsors",
+          label: "Sponsors",
+          content: <SponsorPortalPanel ctx={ctx} />,
         },
         {
           value: "registration",

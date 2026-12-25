@@ -88,7 +88,9 @@ test("the owner creates a role and assigns it with a diff; the member's access f
   await expect(owner.getByRole("heading", { name: "Door manager", level: 3 })).toBeVisible();
 
   await owner.goto(`/dashboard/${orgSlug}/members`);
-  await owner.getByRole("combobox", { name: `Role for ${memberName}` }).selectOption({ label: "Member: Door manager" });
+  // The app's Dropdown (components/ui/select.tsx) is a listbox: open it, then pick the option.
+  await owner.getByRole("combobox", { name: `Role for ${memberName}` }).click();
+  await owner.getByRole("option", { name: "Member: Door manager", exact: true }).click();
   const confirm = owner.getByRole("alertdialog");
   await expect(confirm.getByText(`${memberName} will gain`)).toBeVisible();
   await expect(confirm.getByText("Manage guests on every event")).toBeVisible();
@@ -145,7 +147,8 @@ test("a co-organiser preset fills in the invite form", async ({ page }) => {
 
   await page.goto(`/dashboard/${orgSlug}/event/${eventId}?tab=settings`);
   const invite = page.getByRole("form", { name: "Invite someone" });
-  await invite.getByRole("combobox", { name: "Start from a preset" }).selectOption({ label: "Door volunteer" });
+  await invite.getByRole("combobox", { name: "Start from a preset" }).click();
+  await page.getByRole("option", { name: "Door volunteer", exact: true }).click();
   const permissions = invite.getByRole("group", { name: "What they can do" });
   await expect(permissions.getByRole("button", { name: /Check-in/ })).toHaveAttribute("aria-pressed", "true");
   await expect(permissions.getByRole("button", { name: /Edit details/ })).toHaveAttribute("aria-pressed", "false");

@@ -205,7 +205,7 @@ describe("nothing is ever sent automatically", () => {
     const event = await makeEvent();
     await guest(event.id);
     const preview = await previewAttendanceCheckSendForUser(ownerId, ref(event));
-    expect(preview).toEqual({ ok: true, data: { count: 1, firstSend: true, eventStart: event.startDateTime.toISOString() } });
+    expect(preview).toEqual({ ok: true, data: { count: 1, firstSend: true, eventStart: event.startDateTime.toISOString(), unsubscribed: 0 } });
     expect(await prisma.attendanceCheck.count({ where: { eventId: event.id } })).toBe(0);
     expect(await queuedFor(event.id)).toHaveLength(0);
   });
@@ -221,7 +221,7 @@ describe("who is asked", () => {
     await guest(other.id);
 
     const sent = await sendAttendanceChecksForUser(ownerId, ref(event));
-    expect(sent).toEqual({ ok: true, data: { queued: 3 } });
+    expect(sent).toEqual({ ok: true, data: { queued: 3, skipped: 0 } });
 
     const checks = await prisma.attendanceCheck.findMany({ where: { eventId: event.id } });
     expect(checks.map((check) => check.rsvpId).sort()).toEqual([...confirmed.map((r) => r.id), user.id].sort());
@@ -252,7 +252,7 @@ describe("who is asked", () => {
       { userId: null, team: { mode: "join", joinToken: team.joinToken } },
     );
     expect(joined.ok).toBe(true);
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 2 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 2, skipped: 0 } });
   });
 
   it("skips series occurrences by construction (Event rows only)", async () => {
@@ -283,7 +283,7 @@ describe("sending is idempotent", () => {
   it("a repeat send asks only guests confirmed since, and says so when there is no one", async () => {
     const event = await makeEvent();
     const first = await guest(event.id);
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
     expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: false, error: "Every confirmed guest has already been asked." });
 
     const waitlisted = await guest(event.id, RsvpStatus.WAITLISTED);
@@ -291,14 +291,14 @@ describe("sending is idempotent", () => {
     await prisma.rSVP.update({ where: { id: waitlisted.id }, data: { status: RsvpStatus.CONFIRMED } });
     const preview = await previewAttendanceCheckSendForUser(ownerId, ref(event));
     expect(preview).toMatchObject({ ok: true, data: { count: 2, firstSend: false } });
-    expect(await sendAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 2 } });
+    expect(await sendAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 2, skipped: 0 } });
 
     const checks = await prisma.attendanceCheck.findMany({ where: { eventId: event.id }, select: { rsvpId: true } });
     expect(checks.map((check) => check.rsvpId).sort()).toEqual([first.id, waitlisted.id, later.id].sort());
     // The first guest still has exactly one queued question.
     expect((await queuedFor(event.id)).filter((m) => (m.payload as { rsvpId: string }).rsvpId === first.id)).toHaveLength(1);
     const lastAudit = await prisma.auditEvent.findFirst({ where: { action: ATTENDANCE_AUDIT.sent, targetId: event.id }, orderBy: { createdAt: "desc" } });
-    expect(lastAudit?.metadata).toEqual({ recipientCount: 2, firstSend: false });
+    expect(lastAudit?.metadata).toEqual({ recipientCount: 2, firstSend: false, skippedCount: 0 });
   });
 });
 
@@ -375,9 +375,9 @@ describe("send permission mirrors broadcasts: organisation owners and admins onl
 
   it("allows the owner (through the Server Action) and an admin", async () => {
     identity.id = ownerId;
-    expect(await sendAttendanceChecks(ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await sendAttendanceChecks(ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
     await guest(event.id);
-    expect(await sendAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await sendAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
   });
 
   it("audits the release-on-decline switch only when it changes", async () => {
@@ -395,7 +395,7 @@ describe("reminders", () => {
     const silent = await guest(event.id);
     const answered = await guest(event.id);
     const dropped = await guest(event.id);
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 3 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 3, skipped: 0 } });
     const answeredToken = await tokenFor(answered.id);
     expect(await respondToAttendanceCheck({ token: answeredToken, response: "ATTENDING" })).toMatchObject({ ok: true });
 
@@ -406,7 +406,7 @@ describe("reminders", () => {
     await prisma.rSVP.update({ where: { id: dropped.id }, data: { status: RsvpStatus.WAITLISTED } });
     const oldToken = await tokenFor(silent.id);
 
-    expect(await remindAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await remindAttendanceChecksForUser(adminId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
     const newToken = await tokenFor(silent.id);
     expect(newToken).not.toBe(oldToken);
     expect(await resolveAttendanceCheckByToken(oldToken)).toBeNull();
@@ -530,7 +530,7 @@ describe("declining with release", () => {
     const status = await loadAttendanceCheckStatus(await prisma.event.findUniqueOrThrow({ where: { id: event.id } }));
     expect(status).toMatchObject({ released: 1, notAsked: 1, asked: 0, releaseOnDecline: true });
     // The promoted guest is "newly confirmed" and can be asked.
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
   });
 
   it("leaves revalidation on for every other self-cancel", async () => {
@@ -662,7 +662,7 @@ describe("sharing one guest's link by hand", () => {
     expect(await resolveAttendanceCheckByToken(tokenOf(path))).toMatchObject({ attendeeEmail: shared.guestEmail, response: null, closed: null });
 
     // The bulk send now asks only the other guest.
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
     expect((await queuedFor(event.id)).map((message) => (message.payload as { rsvpId: string }).rsvpId)).toEqual([other.id]);
     const status = await loadAttendanceCheckStatus(await prisma.event.findUniqueOrThrow({ where: { id: event.id } }));
     expect(status).toMatchObject({ asked: 2, noReply: 2, notAsked: 0, remindable: 0 });
@@ -781,7 +781,7 @@ describe("event crew", () => {
 
     // Preview and send count attendees only.
     expect(await previewAttendanceCheckSendForUser(ownerId, ref(event))).toMatchObject({ ok: true, data: { count: 2 } });
-    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 2 } });
+    expect(await sendAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 2, skipped: 0 } });
     expect(await prisma.attendanceCheck.findUnique({ where: { rsvpId: crewRsvp.id } })).toBeNull();
     expect((await queuedFor(event.id)).map((message) => (message.payload as { rsvpId: string }).rsvpId)).not.toContain(crewRsvp.id);
 
@@ -796,6 +796,6 @@ describe("event crew", () => {
     expect(status).toMatchObject({ asked: 1, noReply: 1, notAsked: 0 });
     // Reminders reach the attendee only.
     await ageCheck(attendee.id);
-    expect(await remindAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1 } });
+    expect(await remindAttendanceChecksForUser(ownerId, ref(event))).toEqual({ ok: true, data: { queued: 1, skipped: 0 } });
   });
 });

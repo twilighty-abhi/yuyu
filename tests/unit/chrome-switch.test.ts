@@ -22,4 +22,9 @@ describe("chromeFor", () => {
     expect(chromeFor("/pass/manage/abc")).toBe("site");
     expect(chromeFor("/pass/print/abc.def")).toBe("own");
   });
+
+  it("runs \"Now and next\" display links as a full-screen kiosk without the site chrome", () => {
+    expect(chromeFor("/display/" + "d".repeat(43))).toBe("own");
+    expect(chromeFor("/acme/launch/now")).toBe("own");
+  });
 });

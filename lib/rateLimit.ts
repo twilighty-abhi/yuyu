@@ -54,6 +54,7 @@ export type Bucket =
   | "formEvent"
   | "ticketStatus"
   | "ticketEvents"
+  | "nowScreen"
   | "shortLink"
   | "mobileAuth"
   | "mobileApi"
@@ -76,7 +77,8 @@ export type Bucket =
   | "ogImage"
   | "certificateMail"
   | "calendarFeed"
-  | "calendarFeedManage";
+  | "calendarFeedManage"
+  | "emailUnsubscribe";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -193,6 +195,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // address, so these stay generous while still bounding polling/reconnects.
   ticketStatus: { max: 120, windowMs: 60_000 },
   ticketEvents: { max: 60, windowMs: 60_000 },
+  // "Now and next" venue screens poll every 30 seconds; many screens at one
+  // venue share a NAT address, so this allows about a hundred per address.
+  nowScreen: { max: 240, windowMs: 60_000 },
   // Public short-link lookups. Kept tight so the code space cannot be scanned.
   shortLink: { max: 30, windowMs: 60_000 },
   // Mobile app token refreshes per IP (one per device every ~15 minutes;
@@ -243,6 +248,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   calendarFeed: { max: 600, windowMs: 60_000 },
   // Making a new personal feed link or turning it off, per signed-in person.
   calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
+  // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
+  // Mail providers send these from shared servers, so the ceiling is wide;
+  // the token itself is the authorisation.
+  emailUnsubscribe: { max: 120, windowMs: 60_000 },
 };
 
 // Local fallback store

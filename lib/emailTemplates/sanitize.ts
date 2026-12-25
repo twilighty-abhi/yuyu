@@ -8,6 +8,7 @@ import {
   EMAIL_TEMPLATE_HTML_MAX,
   EMAIL_TEMPLATE_SUBJECT_MAX,
   emailTemplateLabel,
+  offersUnsubscribe,
   requiredFor,
   variableTypes,
   type EmailTemplateId,
@@ -541,6 +542,17 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
   }
   if (id === EMAIL_LAYOUT_KIND && !fullDocument) {
     issues.push({ severity: "warning", message: "The layout has no <html> or <body>; Yuyu will add a plain page around it." });
+  }
+  // Emails people can unsubscribe from must link to their preferences page.
+  // A layout (or a complete email sent without it) that leaves the link out
+  // still works: the sender adds Yuyu's own unsubscribe line below it.
+  if (offersUnsubscribe(id) && (id === EMAIL_LAYOUT_KIND || fullDocument) && !references.has("unsubscribeUrl")) {
+    issues.push({
+      severity: "warning",
+      message: id === EMAIL_LAYOUT_KIND
+        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?” and results) will get Yuyu's own unsubscribe line added at the bottom."
+        : "This complete HTML email has no {{unsubscribeUrl}} link, so Yuyu will add its own unsubscribe line at the bottom.",
+    });
   }
   if (/<img\b(?![^<>]*\balt=)[^<>]*>/i.test(html)) {
     issues.push({ severity: "warning", message: "Some images have no alt text. Many email apps block images until the reader allows them; alt text is shown instead." });

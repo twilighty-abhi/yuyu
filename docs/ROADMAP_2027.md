@@ -84,6 +84,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
+**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
+the email key, the token, the headers, `POST /api/email/unsubscribe`,
+enforcement at delivery and `{{unsubscribeUrl}}` are described in
+[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
+is the preferences page, Account → Email preferences, the skipped count on the
+broadcast confirmation and the organiser's marker and CSV column.
+
 **Problem.** Guests can't stop event or organisation emails, and Gmail and
 Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
 push (5.4) need the same preference model.
@@ -374,16 +381,8 @@ Not in v1: per-session places, offline list check-in.
 
 ### 4.3 "Now and next" screen · S
 
-- `/:orgSlug/:eventSlug/now`, read-only, for venue screens: the clock in the
-  event's time zone, what is running in each track with its progress, what is
-  next, delays highlighted. `?track=` and `?room=` narrow it.
-- Follows the event page's visibility. Events that aren't public get a
-  revocable display link from the organiser (`/display/:token`).
-- An optional one-line notice the organiser sets for the screens.
-- Polls a small JSON endpoint every 30 seconds with `ETag`; full-screen button;
-  screen wake lock; never counted as a page visit.
-
-**Branch** `feat/now-next-screen`.
+**Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
+and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 

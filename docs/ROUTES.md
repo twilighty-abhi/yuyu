@@ -86,6 +86,7 @@ Dynamic segments are shown as `:name` for readability.
 | `/dashboard/:orgSlug/settings/roles` | [Custom roles](PERMISSIONS.md#custom-roles) (owner, `members.roles`; fresh re-authentication for changes) and co-organiser presets (`events.collaborators`); others are redirected to the organisation |
 | `/dashboard/:orgSlug/settings/email-templates` | [Organisation email templates](EMAIL_TEMPLATES.md): the layout and every organisation email with its status (owners and admins) |
 | `/dashboard/:orgSlug/settings/email-templates/:kind` | Template editor for `layout` or one kind: presets, HTML upload/download, live preview, test send, reset (owners and admins; an unknown kind is a 404) |
+| `/dashboard/:orgSlug/settings/integrations` | [Integrations](INTEGRATIONS.md): services, connected accounts and each event sync with **Add sync**, **Edit columns**, **Resync**, **Stop syncing** and **Disconnect** (owners and admins, `integrations.manage`; Server Actions in `app/actions/integrations.ts` → `lib/core/integrations.ts`, `integrationManage` rate limit; adding a sync or columns needs a fresh sign-in). Provider connect routes are added by the provider pull requests |
 | `/dashboard/:orgSlug/settings/webhooks` | Outgoing webhook endpoints (owners and admins); add, and the secret shown once |
 | `/dashboard/:orgSlug/settings/webhooks/:endpointId` | One endpoint: edit, rotate secret, send test, enable/disable, delete, and the last 50 deliveries with Redeliver (owners and admins; another organisation's id is a 404) |
 
@@ -178,7 +179,7 @@ Opaque ticket, certificate, team join, team management, submission, crew sign-up
 | --- | --- | --- |
 | `GET /api/health` | Public | Process liveness without database or Redis dependency; returns only `ok` and the time |
 | `GET /api/health/db` | `Authorization: Bearer $HEALTHCHECK_SECRET` | Database readiness check |
-| `POST /api/internal/outbox` | `Authorization: Bearer $CRON_SECRET` | Deliver queued email and purge expired operational data |
+| `POST /api/internal/outbox` | `Authorization: Bearer $CRON_SECRET` | Deliver queued email and purge expired operational data; also runs one webhook delivery pass and one [integration sync](INTEGRATIONS.md) pass beside the email drain |
 
 Self-hosted Node.js instances run the outbox worker every minute. The endpoint remains available for an independent scheduler or manual recovery. Protected operational endpoints return a generic not-found response when authorization fails.
 

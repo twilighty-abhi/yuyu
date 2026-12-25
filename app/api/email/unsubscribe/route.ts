@@ -20,7 +20,8 @@ export const runtime = "nodejs";
  *   address, organisation or event exists.
  * - Rate limited per client address. Mail providers share addresses, so the
  *   bucket is wide, and it counts in memory when Redis is down rather than
- *   refusing: an unsubscribe must not be lost to an outage.
+ *   refusing: an unsubscribe must not be lost to an outage. proxy.ts does the
+ *   same for the global API bucket on this path.
  * - GET never changes anything (link scanners follow links): it forwards a
  *   person who opened the address to the preferences page.
  *

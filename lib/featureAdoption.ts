@@ -44,6 +44,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
+  // doesn't count; opening /now records nothing.
+  { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },
   // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
   { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
   { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },

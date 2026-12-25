@@ -110,6 +110,7 @@ export const helpSections = [
       { slug: "event-page/building-your-page", title: "Building your event page", summary: "Sections, highlights, venue, FAQs and resources." },
       { slug: "event-page/programme", title: "Building the programme", summary: "Tracks and sessions for a public schedule." },
       { slug: "event-page/live-delays", title: "Running late: live delays", summary: "Tell guests about delays on the day without editing every session." },
+      { slug: "event-page/now-and-next", title: "Now and next screen", summary: "Show what is on in each room, what is next and any delays on screens at the venue." },
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
     ],

@@ -159,7 +159,7 @@ test("an owner sets a notice and a display link that opens the invite-only scree
   await expect(screenPage.getByRole("button", { name: "Full screen" })).toBeVisible();
 
   await card.getByRole("button", { name: "Replace link" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Replace link" }).click();
+  await page.getByRole("alertdialog", { name: "Replace the display link?" }).getByRole("button", { name: "Replace link" }).click();
   await expect(linkInput).not.toHaveValue(firstUrl.href);
   await expect(linkInput).toHaveValue(/\/display\/[A-Za-z0-9_-]{43}$/);
   const secondUrl = new URL(await linkInput.inputValue());
@@ -168,7 +168,7 @@ test("an owner sets a notice and a display link that opens the invite-only scree
   expect((await screenPage.request.get(`/api${secondUrl.pathname}`)).status()).toBe(200);
 
   await card.getByRole("button", { name: "Turn off" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
+  await page.getByRole("alertdialog", { name: "Turn off the display link?" }).getByRole("button", { name: "Turn off" }).click();
   await expect(card.getByRole("button", { name: "Create display link" })).toBeVisible();
   expect((await screenPage.request.get(secondUrl.pathname)).status()).toBe(404);
   await screen.close();

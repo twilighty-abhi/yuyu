@@ -1047,6 +1047,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+
 ### `20270201120000_event_badge_designs`
 
 - **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
@@ -1138,6 +1139,38 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
+
+### `20270201141800_email_preferences`
+
+- **What it adds.** Unsubscribe and email preferences, part 1
+  ([Email preferences](EMAIL_PREFERENCES.md)): the table `EmailPreference`
+  (HMAC email key, organisation, optional event, category, time) with CHECKs
+  `EmailPreference_email_key_shape`, `_known_category` and
+  `_announcements_organisation_wide`, the partial unique indexes
+  `EmailPreference_organisation_scope_key` and `EmailPreference_event_scope_key`,
+  three plain indexes (one on `emailKey`, for the personal export), and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `Event`; and the
+  column `EventBroadcast.essentialNotice BOOLEAN NOT NULL DEFAULT false` (an
+  organiser-marked cancellation or move, delivered as essential mail). No enum
+  values (the category is a string), no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
+  created empty for later roadmap kinds.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Organisation` and `Event` for the catalogue
+  change only, which blocks writes to those tables (event edits, not
+  registrations or check-ins) for that moment. The new column has a constant
+  default, so PostgreSQL 11+ adds it without rewriting `EventBroadcast`; the
+  ACCESS EXCLUSIVE lock lasts only for the catalogue change.
+- **Configuration.** Unsubscribe links need `NEXT_PUBLIC_BASE_URL` and
+  `MFA_ENCRYPTION_KEY`, both already required in production. The email keys
+  and tokens derive from `MFA_ENCRYPTION_KEY`: rotating it voids every stored
+  opt-out and every unsubscribe link already sent.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working. While it runs, its worker neither adds unsubscribe
+  links and headers nor enforces opt-outs, so guests who unsubscribed may get
+  organiser emails it delivers; their opt-outs apply again after the
+  roll-forward. Recorded opt-outs are never lost by a rollback. The previous
+  release ignores `essentialNotice` (it sends every broadcast to everyone
+  anyway) and the `eventId` in invitation payloads.
 
 ### `20270204120000_check_in_recorded_at`
 

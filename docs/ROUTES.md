@@ -93,6 +93,8 @@ Every super-admin page additionally requires a current TOTP verification, and ea
 | `POST /api/check-in/station` | PIN-scoped station session, rate-limited | Open and operate a venue check-in station |
 | `GET /api/search?q=...` | Public, rate-limited | Return matching public events |
 | `GET /api/help/search-index` | Optional session, global API rate limit | Plain text of the guide articles the viewer may read, for the guide search box; `private, no-store` |
+| `POST /api/email/unsubscribe` | Public, no login or same-origin check (mail apps post from their servers); the signed token in `?token=` (or a `token` form/JSON field) is the only authorisation; rate-limited per IP (`emailUnsubscribe`, 120/min, in memory when Redis is down); 4 KB body cap | RFC 8058 one-click unsubscribe ([Email preferences](EMAIL_PREFERENCES.md)): opts the token's address out of the token's event (or organisation) messages. Idempotent; `200 { ok: true }` for every valid token whatever changed, one `400` for anything else; `no-store`; never audited or logged with the token |
+| `GET /api/email/unsubscribe` | Public | Changes nothing (link scanners): a well-formed token answers `303` to `/email/preferences/:token` on `NEXT_PUBLIC_BASE_URL` (the preferences page arrives with roadmap 1.2 part 2); anything else `400` |
 | `POST /api/client-errors` | Public, same-origin, rate-limited per IP (`clientError`, 10/min), 4 KB body cap | Browser crash report from the app error boundaries; forwarded (redacted) to the alert webhook when configured. Always an empty `204` |
 | `GET /api/ticket/:token/download` | Opaque token | Download the attendee ticket |
 | `GET /api/ticket/:token/share-card` | Opaque token; renders count against the per-IP `ogImage` limit | The confirmed guest's "I'm going" share image (`format=square\|story\|landscape`, `name=1` adds their name, `download=1`); never the QR code; `private, no-store`, `no-referrer`; empty 404 when the registration or event may not be shared |
@@ -148,6 +150,7 @@ Opaque ticket, certificate, team join, team management, submission, and crew sig
 | `/manifest.webmanifest` | PWA manifest (`app/manifest.ts`): name "Yuyu", `id` `/`, start URL `/dashboard` |
 | `/robots.txt` | Crawler rules (`app/robots.ts`); disallows `/dashboard/`, `/super-admin/`, `/ticket/`, `/team/`, `/{org}/{event}/team/`, `/submit/`, `/attend/`, `/join/`, `/crew/`, `/pass/` and `/display/` |
 | `/sitemap.xml` | Public sitemap (`app/sitemap.ts`) |
+| JSON-LD on public pages | Not a route: `/:orgSlug`, `/:orgSlug/:eventSlug`, `/:orgSlug/:eventSlug/sessions/:sessionSlug`, `/:orgSlug/g/:groupSlug` and `/:orgSlug/i/:instanceId` embed schema.org structured data only while the page may be indexed ([Features](FEATURES.md#structured-data-for-search-engines)) |
 | `/:orgSlug/:eventSlug/opengraph-image`, `/:orgSlug/i/:instanceId/opengraph-image` | Generated social share cards for events and occurrences |
 
 ## Health and scheduler APIs

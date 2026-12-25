@@ -80,6 +80,7 @@ export type PublicGroupEvent = {
   startDateTime: string;
   endDateTime: string;
   timezone: string;
+  /** The venue, or "Online" for an online event (never its meeting link). */
   location: string;
   /** Online places left; null when the event has no limit. */
   placesLeft: number | null;
@@ -144,6 +145,7 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
           endDateTime: true,
           timezone: true,
           location: true,
+          isOnline: true,
           capacity: true,
           eventGroupId: true,
           entryMode: true,
@@ -179,7 +181,8 @@ export async function loadPublicGroup(orgSlug: string, groupSlug: string, opts: 
         startDateTime: event.startDateTime.toISOString(),
         endDateTime: event.endDateTime.toISOString(),
         timezone: event.timezone,
-        location: event.location,
+        // An online event's location field is its meeting link, which a public page never shows.
+        location: event.isOnline ? "Online" : event.location,
         placesLeft,
         full: placesLeft === 0,
         noRegistration,

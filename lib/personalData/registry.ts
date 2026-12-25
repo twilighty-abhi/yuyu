@@ -22,6 +22,7 @@ import {
 } from "@/lib/personalData/anonymise";
 import {
   loadCollaborations,
+  loadEmailPreferences,
   loadFeedback,
   loadMemberships,
   loadPassBookings,
@@ -535,6 +536,15 @@ export const personalDataRegistry = {
     "The template stays; the last editor is cleared.",
     { retention: ORGANISATION_LIFETIME },
   ),
+  EmailPreference: {
+    personal: true,
+    about: "An address's opt-out from an organisation's or event's emails, keyed by an HMAC of the address (docs/EMAIL_PREFERENCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { section: "emailPreferences", load: loadEmailPreferences, note: "Opt-outs of the account's verified address, found through its email key; the key itself is never exported." },
+    deleteForUser: { action: "none", reason: "An opt-out outlives the account (roadmap 1.2): it is keyed by an HMAC of the address, not the account, so the person does not start getting the emails again." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "keep", reason: "Kept until the person resubscribes, or deleted with its organisation or event." },
+  },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],

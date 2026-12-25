@@ -297,8 +297,16 @@ export const reviewSponsorDeliverableSchema = sponsorEventTarget
     sponsorId: recordId,
     decision: z.enum(["accept", "request_changes", "reopen"]),
     note: plainText(SPONSOR_NOTE_MAX).optional().default(""),
+    /**
+     * When the submission the organiser saw was sent (its ISO time), or null
+     * when nothing had been sent. Required to mark done or ask for changes,
+     * so a file the sponsor sent after the page loaded is never marked done
+     * unseen.
+     */
+    seenSubmittedAt: z.union([z.iso.datetime(), z.null()]).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.decision === "reopen" || value.seenSubmittedAt !== undefined, { message: "Reload the page and try again.", path: ["seenSubmittedAt"] });
 
 /** The portal's profile form, without the logo file. */
 export const sponsorProfileSubmissionSchema = z

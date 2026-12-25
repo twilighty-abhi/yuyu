@@ -171,6 +171,11 @@ export async function reviewSponsorRevisionForUser(userId: string | null, input:
   if (!c) return fail(NO_PERMISSION);
   const approve = parsed.data.decision === "approve";
   const outcome = await prisma.$transaction(async (tx) => {
+    // Take the sponsor row lock the portal's submit takes, so a replacement
+    // proposal and this review never interleave.
+    const target = await tx.eventSponsorRevision.findFirst({ where: { id: parsed.data.revisionId, sponsor: { eventId: c.event.id } }, select: { sponsorId: true } });
+    if (!target) return null;
+    await tx.$queryRaw`SELECT "id" FROM "EventSponsor" WHERE "id" = ${target.sponsorId} FOR UPDATE`;
     const revision = await tx.eventSponsorRevision.findFirst({
       where: { id: parsed.data.revisionId, status: SponsorRevisionStatus.PENDING, sponsor: { eventId: c.event.id } },
       select: { id: true, sponsorId: true, logoUrl: true, description: true, websiteUrl: true, sponsor: { select: { logoUrl: true } } },
@@ -283,7 +288,11 @@ export async function reviewSponsorDeliverableForUser(userId: string | null, inp
   const key = { deliverableId_sponsorId: { deliverableId: deliverable.id, sponsorId: sponsor.id } };
   const review = { reviewedAt: now, reviewedByUserId: c.session.user.id, reviewNote: parsed.data.note };
   const result = await prisma.$transaction(async (tx) => {
+    // The contact's send takes the same sponsor row lock, so the submission
+    // read here is the one this review applies to.
+    await tx.$queryRaw`SELECT "id" FROM "EventSponsor" WHERE "id" = ${sponsor.id} FOR UPDATE`;
     const existing = await tx.eventSponsorDeliverableSubmission.findUnique({ where: key, select: { id: true, status: true, submittedAt: true } });
+    if (parsed.data.decision !== "reopen" && (existing?.submittedAt?.toISOString() ?? null) !== (parsed.data.seenSubmittedAt ?? null)) return "changed" as const;
     if (parsed.data.decision === "accept") {
       await tx.eventSponsorDeliverableSubmission.upsert({
         where: key,
@@ -311,6 +320,7 @@ export async function reviewSponsorDeliverableForUser(userId: string | null, inp
     });
     return "done" as const;
   });
+  if (result === "changed") return fail("The sponsor sent something new for this deliverable. Review it first.");
   if (result === "nothing") return fail("The sponsor has not sent anything for this deliverable yet.");
   revalidateDashboard(c);
   return { ok: true };

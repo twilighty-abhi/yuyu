@@ -228,10 +228,12 @@ export async function submitSponsorProfileWithToken(rawToken: unknown, input: un
     replaced = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "EventSponsor" WHERE "id" = ${sponsor.id} FOR UPDATE`;
       const previous = await tx.eventSponsorRevision.findFirst({ where: { sponsorId: sponsor.id, status: SponsorRevisionStatus.PENDING }, select: { id: true, logoUrl: true } });
-      if (previous) await tx.eventSponsorRevision.delete({ where: { id: previous.id } });
+      // Delete only while still pending: a review that got in first keeps
+      // its decided row (and an approved logo, which is the sponsor's now).
+      const removed = previous ? (await tx.eventSponsorRevision.deleteMany({ where: { id: previous.id, status: SponsorRevisionStatus.PENDING } })).count : 0;
       await tx.eventSponsorRevision.create({ data: { sponsorId: sponsor.id, description, websiteUrl, logoUrl, submittedByContactId: contact.id, submittedAt: now } });
-      await recordAuditEvent({ action: "SPONSOR_PROFILE_CHANGE_SUBMITTED", organisationId: sponsor.event.organisationId, targetType: "EventSponsor", targetId: sponsor.id, metadata: { newLogo: Boolean(logoUrl), replacedPending: Boolean(previous) }, client: tx });
-      return previous?.logoUrl ?? null;
+      await recordAuditEvent({ action: "SPONSOR_PROFILE_CHANGE_SUBMITTED", organisationId: sponsor.event.organisationId, targetType: "EventSponsor", targetId: sponsor.id, metadata: { newLogo: Boolean(logoUrl), replacedPending: removed === 1 }, client: tx });
+      return removed === 1 ? previous?.logoUrl ?? null : null;
     });
   } catch (error) {
     await releaseUploads([logoUrl]);

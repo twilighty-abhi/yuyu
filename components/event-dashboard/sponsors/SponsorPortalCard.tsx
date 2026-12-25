@@ -45,7 +45,7 @@ function shortDate(iso: string) {
   return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
-type Note = { kind: "revision"; decision: "decline"; id: string } | { kind: "deliverable"; decision: "request_changes"; deliverableId: string; title: string };
+type Note = { kind: "revision"; decision: "decline"; id: string } | { kind: "deliverable"; decision: "request_changes"; deliverableId: string; title: string; seenSubmittedAt: string | null };
 
 /**
  * One sponsor in Event page · Sponsors (docs/SPONSOR_PORTAL.md): its portal
@@ -104,7 +104,7 @@ export function SponsorPortalCard({
     if (!note) return;
     const text = noteText;
     if (note.kind === "revision") run(() => reviewSponsorRevision({ ...base, revisionId: note.id, decision: "decline", note: text }), "Change declined", () => setNote(null));
-    else run(() => reviewSponsorDeliverable({ ...base, deliverableId: note.deliverableId, sponsorId: sponsor.id, decision: "request_changes", note: text }), "Changes requested", () => setNote(null));
+    else run(() => reviewSponsorDeliverable({ ...base, deliverableId: note.deliverableId, sponsorId: sponsor.id, decision: "request_changes", note: text, seenSubmittedAt: note.seenSubmittedAt }), "Changes requested", () => setNote(null));
   };
 
   return (
@@ -254,7 +254,7 @@ export function SponsorPortalCard({
                       </Button>
                     ) : null}
                     {row.state !== "accepted" ? (
-                      <Button size="sm" variant="secondary" startIcon={<Check />} disabled={pending} onClick={() => run(() => reviewSponsorDeliverable({ ...base, deliverableId: row.deliverableId, sponsorId: sponsor.id, decision: "accept" }), "Marked done")}>
+                      <Button size="sm" variant="secondary" startIcon={<Check />} disabled={pending} onClick={() => run(() => reviewSponsorDeliverable({ ...base, deliverableId: row.deliverableId, sponsorId: sponsor.id, decision: "accept", seenSubmittedAt: row.submittedAt }), "Marked done")}>
                         Mark done
                       </Button>
                     ) : (
@@ -263,7 +263,7 @@ export function SponsorPortalCard({
                       </Button>
                     )}
                     {row.submittedAt && row.state !== "changes_requested" ? (
-                      <Button size="sm" variant="quiet" disabled={pending} onClick={() => { setNoteText(""); setNote({ kind: "deliverable", decision: "request_changes", deliverableId: row.deliverableId, title: deliverable.title }); }}>
+                      <Button size="sm" variant="quiet" disabled={pending} onClick={() => { setNoteText(""); setNote({ kind: "deliverable", decision: "request_changes", deliverableId: row.deliverableId, title: deliverable.title, seenSubmittedAt: row.submittedAt }); }}>
                         Ask for changes
                       </Button>
                     ) : null}

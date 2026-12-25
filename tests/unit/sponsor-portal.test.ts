@@ -26,7 +26,8 @@ import {
 } from "@/lib/sponsorPortal";
 import { generateSponsorPortalToken, hashSponsorPortalToken } from "@/lib/sponsorPortalToken";
 import { asSponsorPortalInvitePayload, asSponsorShareKitPayload, isSponsorPortalOutboxKind, SPONSOR_PORTAL_OUTBOX_KINDS } from "@/lib/sponsorPortalOutbox";
-import { OUTBOX_KINDS_ADDED_AFTER_1_0, BULK_OUTBOX_KINDS, ACCOUNT_OUTBOX_KINDS } from "@/lib/outbox";
+import { OUTBOX_KINDS_ADDED_AFTER_1_0, OUTBOX_KINDS_ADDED_AFTER_1_1, BULK_OUTBOX_KINDS, ACCOUNT_OUTBOX_KINDS } from "@/lib/outbox";
+import { emailCategoryOf } from "@/lib/email/categories";
 import { EMAIL_TEMPLATE_KIND_IDS, emailTemplateKind } from "@/lib/emailTemplates/catalog";
 import { hasMobileGrant } from "@/lib/mobile/permissions";
 
@@ -169,7 +170,12 @@ describe("validators", () => {
   });
 
   it("strip control characters from notes and cap their length", () => {
-    expect(reviewSponsorDeliverableSchema.parse({ ...target, deliverableId: "d", sponsorId: "s", decision: "accept", note: "Thanks\u0007 a lot\n" })).toMatchObject({ note: "Thanks a lot" });
+    expect(reviewSponsorDeliverableSchema.parse({ ...target, deliverableId: "d", sponsorId: "s", decision: "accept", note: "Thanks\u0007 a lot\n", seenSubmittedAt: null })).toMatchObject({ note: "Thanks a lot" });
+    // Marking done and asking for changes name the submission the organiser saw.
+    expect(reviewSponsorDeliverableSchema.safeParse({ ...target, deliverableId: "d", sponsorId: "s", decision: "accept" }).success).toBe(false);
+    expect(reviewSponsorDeliverableSchema.safeParse({ ...target, deliverableId: "d", sponsorId: "s", decision: "request_changes", seenSubmittedAt: "yesterday" }).success).toBe(false);
+    expect(reviewSponsorDeliverableSchema.safeParse({ ...target, deliverableId: "d", sponsorId: "s", decision: "request_changes", seenSubmittedAt: "2031-01-10T09:30:00.000Z" }).success).toBe(true);
+    expect(reviewSponsorDeliverableSchema.safeParse({ ...target, deliverableId: "d", sponsorId: "s", decision: "reopen" }).success).toBe(true);
     expect(reviewSponsorDeliverableSchema.safeParse({ ...target, deliverableId: "d", sponsorId: "s", decision: "approve" }).success).toBe(false);
     expect(sponsorDeliverableSubmissionSchema.safeParse({ deliverableId: "d", note: "x".repeat(1001) }).success).toBe(false);
   });
@@ -188,7 +194,9 @@ describe("sponsor portal emails", () => {
   it("are new kinds the previous release requeues once, sent one at a time rather than in bulk", () => {
     for (const kind of SPONSOR_PORTAL_OUTBOX_KINDS) {
       expect(isSponsorPortalOutboxKind(kind)).toBe(true);
-      expect(OUTBOX_KINDS_ADDED_AFTER_1_0).toContain(kind);
+      expect(OUTBOX_KINDS_ADDED_AFTER_1_1).toContain(kind);
+      expect(OUTBOX_KINDS_ADDED_AFTER_1_0).not.toContain(kind);
+      expect(emailCategoryOf(kind)).toBe("essential");
       expect(BULK_OUTBOX_KINDS).not.toContain(kind);
       expect(ACCOUNT_OUTBOX_KINDS).not.toContain(kind);
       expect(EMAIL_TEMPLATE_KIND_IDS).toContain(kind);

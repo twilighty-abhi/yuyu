@@ -178,6 +178,39 @@ describe.sequential("sponsor portal", () => {
       expect(await prisma.eventSponsorContact.count({ where: { sponsorId: sponsor.id } })).toBe(3);
     });
 
+    it("lets a custom role with events.manage manage sponsors, and no other custom role", async () => {
+      const event = await makeEvent();
+      const sponsor = await makeSponsor(event.id);
+      const [eventsRole, guestsRole] = await Promise.all([
+        prisma.organisationRole.create({ data: { organisationId: orgAId, name: `Event leads ${suffix}`, permissions: ["events.manage"] } }),
+        // Guest management covers the guest-facing grants, never this one.
+        prisma.organisationRole.create({ data: { organisationId: orgAId, name: `Door team ${suffix}`, permissions: ["guests.manage", "guests.email", "events.publish", "analytics.view"] } }),
+      ]);
+      const [lead, door] = await Promise.all(
+        ["lead", "door"].map((label) => prisma.user.create({ data: { name: `Sponsor ${label}`, email: `sponsor-${label}-${suffix}@example.test`, emailVerified: new Date() } })),
+      );
+      userIds.push(lead.id, door.id);
+      await prisma.membership.createMany({
+        data: [
+          { userId: lead.id, organisationId: orgAId, role: MembershipRole.MEMBER, customRoleId: eventsRole.id },
+          { userId: door.id, organisationId: orgAId, role: MembershipRole.MEMBER, customRoleId: guestsRole.id },
+        ],
+      });
+      as(lead.id);
+      expect(await addSponsorContact({ ...target(event), sponsorId: sponsor.id, name: "Ada", email: `ada-lead-${suffix}@example.test` })).toMatchObject({ ok: true });
+      expect(await saveSponsorDeliverable({ ...target(event), title: "Logo" })).toMatchObject({ ok: true });
+      as(door.id);
+      expect(await addSponsorContact({ ...target(event), sponsorId: sponsor.id, name: "Eve", email: `eve-door-${suffix}@example.test` })).toEqual({ ok: false, error: "You do not have permission to manage sponsors for this event." });
+      const submission = await prisma.eventSponsorDeliverableSubmission.create({
+        data: { deliverableId: (await prisma.eventSponsorDeliverable.findFirstOrThrow({ where: { eventId: event.id } })).id, sponsorId: sponsor.id, status: "SUBMITTED", submittedAt: new Date(), fileKey: `organisations/${orgAId}/sponsor-files/${crypto.randomUUID()}`, fileName: "a.pdf", fileType: "application/pdf", fileSize: 8 },
+      });
+      expect(await loadSponsorFileForUser(door.id, event.id, submission.id)).toBeNull();
+      // An archived role keeps nothing (the member falls back to the plain Member role).
+      await prisma.organisationRole.update({ where: { id: eventsRole.id }, data: { archivedAt: new Date() } });
+      as(lead.id);
+      expect(await addSponsorContact({ ...target(event), sponsorId: sponsor.id, name: "Bob", email: `bob-lead-${suffix}@example.test` })).toMatchObject({ ok: false });
+    });
+
     it("never reaches a sponsor, contact or deliverable of another event through this event", async () => {
       const event = await makeEvent();
       const other = await makeEvent();
@@ -191,7 +224,7 @@ describe.sequential("sponsor portal", () => {
       expect(await removeSponsorContact({ ...target(event), contactId: otherContact.id })).toMatchObject({ ok: false });
       expect(await saveSponsorDeliverable({ ...target(event), id: otherDeliverable.id, title: "Hijack" })).toMatchObject({ ok: false });
       expect(await deleteSponsorDeliverable({ ...target(event), deliverableId: otherDeliverable.id })).toMatchObject({ ok: false });
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: otherDeliverable.id, sponsorId: otherSponsor.id, decision: "accept" })).toMatchObject({ ok: false });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: otherDeliverable.id, sponsorId: otherSponsor.id, decision: "accept", seenSubmittedAt: null })).toMatchObject({ ok: false });
       expect(await prisma.eventSponsorContact.findUnique({ where: { id: otherContact.id } })).toMatchObject({ portalTokenHash: null });
       expect(await prisma.eventSponsorDeliverable.findUnique({ where: { id: otherDeliverable.id } })).toMatchObject({ title: "Other logo" });
     });
@@ -394,7 +427,7 @@ describe.sequential("sponsor portal", () => {
       expect(await loadSponsorFileForUser(ownerId, otherEvent.id, submission.id)).toBeNull();
 
       // Ask for changes; the sponsor sees the note; a new file replaces the old one.
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "request_changes", note: "Please send an SVG" })).toEqual({ ok: true });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "request_changes", note: "Please send an SVG", seenSubmittedAt: submission.submittedAt!.toISOString() })).toEqual({ ok: true });
       expect((await loadSponsorPortalView(token, ORIGIN))?.deliverables[0]).toMatchObject({ state: "changes_requested", reviewNote: "Please send an SVG" });
       const svg = new File([new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')], "logo.svg");
       expect(await submitSponsorDeliverable(form({ token, deliverableId, file: svg }))).toEqual({ ok: true });
@@ -402,7 +435,11 @@ describe.sequential("sponsor portal", () => {
       expect(replaced).toMatchObject({ status: "SUBMITTED", fileType: "image/svg+xml", reviewNote: "", reviewedAt: null });
       expect(await prisma.asset.findUnique({ where: { key: submission.fileKey! } })).toBeNull();
 
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "accept" })).toEqual({ ok: true });
+      // A review of what the page showed before the new file is refused.
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "accept", seenSubmittedAt: submission.submittedAt!.toISOString() })).toEqual({ ok: false, error: "The sponsor sent something new for this deliverable. Review it first." });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "accept" })).toMatchObject({ ok: false });
+      expect((await prisma.eventSponsorDeliverableSubmission.findUniqueOrThrow({ where: { id: submission.id } })).status).toBe("SUBMITTED");
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "accept", seenSubmittedAt: replaced.submittedAt!.toISOString() })).toEqual({ ok: true });
       expect((await loadSponsorPortalData(event.id)).sponsors[0]!.progress[0]).toMatchObject({ state: "accepted", submissionId: submission.id });
       expect(await reviewSponsorDeliverable({ ...target(event), deliverableId, sponsorId: sponsor.id, decision: "reopen" })).toEqual({ ok: true });
       expect((await prisma.eventSponsorDeliverableSubmission.findUniqueOrThrow({ where: { id: submission.id } })).status).toBe("SUBMITTED");
@@ -421,9 +458,9 @@ describe.sequential("sponsor portal", () => {
       const { token } = await invitedContact(event, partner.id);
       expect(await submitSponsorDeliverable(form({ token, deliverableId: goldOnly.id, note: "x" }))).toEqual({ ok: false, error: "That item is no longer on your checklist." });
       as(ownerId);
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: goldOnly.id, sponsorId: partner.id, decision: "accept" })).toMatchObject({ ok: false });
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: everyone.id, sponsorId: partner.id, decision: "request_changes" })).toEqual({ ok: false, error: "The sponsor has not sent anything for this deliverable yet." });
-      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: everyone.id, sponsorId: partner.id, decision: "accept", note: "Received by email" })).toEqual({ ok: true });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: goldOnly.id, sponsorId: partner.id, decision: "accept", seenSubmittedAt: null })).toMatchObject({ ok: false });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: everyone.id, sponsorId: partner.id, decision: "request_changes", seenSubmittedAt: null })).toEqual({ ok: false, error: "The sponsor has not sent anything for this deliverable yet." });
+      expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: everyone.id, sponsorId: partner.id, decision: "accept", note: "Received by email", seenSubmittedAt: null })).toEqual({ ok: true });
       expect((await loadSponsorPortalView(token, ORIGIN))?.deliverables[0]).toMatchObject({ state: "accepted", reviewNote: "Received by email" });
       expect(await reviewSponsorDeliverable({ ...target(event), deliverableId: everyone.id, sponsorId: partner.id, decision: "reopen" })).toEqual({ ok: true });
       expect(await prisma.eventSponsorDeliverableSubmission.count({ where: { deliverableId: everyone.id } })).toBe(0);

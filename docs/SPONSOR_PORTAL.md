@@ -83,7 +83,9 @@ sponsors, guests or anything else from the dashboard.
   unchanged until an organiser approves. Sending again replaces the pending
   change: the old row is deleted and a new one created under the sponsor row
   lock, so an organiser can never approve content they did not see (the old
-  id answers "already reviewed or replaced").
+  id answers "already reviewed or replaced"). Organiser reviews take the same
+  lock; a change reviewed a moment before the replacement keeps its decided
+  row and is not deleted.
 - **Deliverables.** For each item: a note (up to 1,000 characters) and a file
   (required when the item asks for one). The file's type is read from its
   first bytes, never from its name or the browser: PDF (including modern AI
@@ -92,7 +94,10 @@ sponsors, guests or anything else from the dashboard.
   `organisations/<id>/sponsor-files/<uuid>` with its detected type and a
   cleaned name whose extension matches the type. Sending again replaces the
   file and puts the item back to **Waiting for review**; the old file is
-  deleted after the change commits.
+  deleted after the change commits. **Mark done** and **Ask for changes**
+  name the submission time the organiser saw and take the sponsor row lock
+  the send takes, so a file sent after the page loaded is refused with "The
+  sponsor sent something new" instead of being marked done unseen.
 - **Share kit.** The sponsor's kit from [share kits](FEATURES.md#share-kits)
   (image in three sizes, post text, tracked link) once the sponsor is
   published and the event's kits are on.
@@ -104,7 +109,8 @@ a user (`SPONSOR_PROFILE_CHANGE_SUBMITTED`, `SPONSOR_DELIVERABLE_SUBMITTED`).
 ## What organisers do
 
 Every action resolves the event inside the organisation named by the slug,
-needs `MANAGE_SPONSORS`, matches records through that event, and is audited:
+needs `MANAGE_SPONSORS` (or `events.manage`, which covers it for owners,
+admins and custom roles), matches records through that event, and is audited:
 
 | Action | Audit |
 | --- | --- |

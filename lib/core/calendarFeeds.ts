@@ -66,6 +66,21 @@ export async function createPersonalCalendarFeedForUser(userId: string, origin: 
   return { ok: true, data: { feedUrl: `${origin.replace(/\/$/, "")}${personalFeedPath(raw)}`, replaced: result.replaced } };
 }
 
+/**
+ * Account recovery (password change or reset, "Sign out everywhere") ends the
+ * personal feed link inside the caller's transaction, like the account's other
+ * user-bound credentials, so a link made by someone who briefly had the
+ * account stops working. Audited only when a link existed.
+ */
+export async function revokePersonalCalendarFeed(tx: Prisma.TransactionClient, userId: string) {
+  const feed = await tx.personalCalendarFeed.findUnique({ where: { userId }, select: { id: true } });
+  if (!feed) return false;
+  const { count } = await tx.personalCalendarFeed.deleteMany({ where: { id: feed.id } });
+  if (count === 0) return false;
+  await recordAuditEvent({ client: tx, action: "CALENDAR_FEED_TURNED_OFF", actorUserId: userId, targetType: "PersonalCalendarFeed", targetId: feed.id });
+  return true;
+}
+
 /** Turn the caller's feed off: the link stops working. Doing it twice is fine. */
 export async function revokePersonalCalendarFeedForUser(userId: string): Promise<ActionResult<{ removed: boolean }>> {
   if (await isUserRateLimited("calendarFeedManage", userId)) return { ok: false, error: LIMITED };

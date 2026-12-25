@@ -2,7 +2,9 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import type { MembershipRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { isOrgAdmin, requireOrgMembership } from "@/lib/permissions";
+import { canManageMembers, hasOrgPermission, requireOrgMembership } from "@/lib/permissions";
+import { grantableOrgPermissions } from "@/lib/permissionCatalogue";
+import { canRemoveMemberTarget } from "@/lib/memberRemoval";
 import { formatRelativeTime } from "@/lib/format/datetime";
 import { OrgPageHeader } from "@/components/dashboard/org/OrgPageHeader";
 import { OrgInviteLinkPanel } from "@/components/members/OrgInviteLinkPanel";
@@ -33,7 +35,11 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
   const { orgSlug } = await params;
   const requestedPage = Math.max(1, Number.parseInt((await searchParams).page ?? "1", 10) || 1);
   const { organisation, membership } = await requireOrgMembership(orgSlug);
-  const adminView = isOrgAdmin(membership.role);
+  // Emails and invite links: members.invite. Removal: members.remove (per row, lib/memberRemoval.ts).
+  // Role changes and custom roles: members.roles (the owner).
+  const adminView = hasOrgPermission(membership, "members.invite");
+  const mayRemove = hasOrgPermission(membership, "members.remove");
+  const mayChangeRoles = canManageMembers(membership);
   const h = await headers();
   const now = new Date();
   const recentSince = new Date(now.getTime() - RECENT_DAYS * 86_400_000);
@@ -53,18 +59,25 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
 
   const memberPages = Math.max(1, Math.ceil(memberCount / MEMBERS_PAGE_SIZE));
   const memberPage = Math.min(requestedPage, memberPages);
-  // Emails are only selected for OWNER/ADMIN viewers so they never reach a plain member's browser.
+  // Emails are only selected for viewers holding members.invite so they never reach anyone else's browser.
   const members = await prisma.membership.findMany({
     where,
-    select: { id: true, userId: true, role: true, createdAt: true, user: { select: { name: true, email: adminView } } },
+    select: {
+      id: true,
+      userId: true,
+      role: true,
+      createdAt: true,
+      user: { select: { name: true, email: adminView } },
+      customRole: { select: { id: true, name: true, organisationId: true, archivedAt: true } },
+    },
     orderBy: { createdAt: "asc" },
     skip: (memberPage - 1) * MEMBERS_PAGE_SIZE,
     take: MEMBERS_PAGE_SIZE,
   });
   // Co-organiser grants on this organisation's events end with the membership;
-  // the remove dialog says how many (owners and admins only).
+  // the remove dialog says how many (viewers who may remove members only).
   const coOrganiserRoles = new Map<string, number>();
-  if (adminView && members.length > 0) {
+  if (mayRemove && members.length > 0) {
     const grants = await prisma.eventCollaborator.findMany({
       where: {
         userId: { in: members.map((m) => m.userId) },
@@ -114,15 +127,30 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
     ? `Latest: ${latestName}, ${formatRelativeTime(latestJoiner.createdAt, DISPLAY_TIME_ZONE, now).replace(/^(Just now|Yesterday)$/, (word) => word.toLowerCase())}`
     : "No one has joined yet";
 
-  const rows: TeamMemberRow[] = members.map((m) => ({
-    id: m.id,
-    userId: m.userId,
-    name: m.user.name,
-    ...(adminView ? { email: m.user.email ?? null, coOrganiserRoles: coOrganiserRoles.get(m.userId) ?? 0 } : {}),
-    role: m.role,
-    joinedLabel: joinedFormatter.format(m.createdAt),
-    isYou: m.userId === membership.userId,
-  }));
+  const customRoles = mayChangeRoles
+    ? await prisma.organisationRole.findMany({
+        where: { organisationId: organisation.id, archivedAt: null },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, permissions: true },
+      })
+    : [];
+
+  const rows: TeamMemberRow[] = members.map((m) => {
+    const activeCustomRole = m.role === "MEMBER" && m.customRole && !m.customRole.archivedAt && m.customRole.organisationId === organisation.id ? { id: m.customRole.id, name: m.customRole.name } : null;
+    const canRemove = m.userId !== membership.userId && canRemoveMemberTarget(membership, { role: m.role, customRoleActive: Boolean(activeCustomRole) });
+    return {
+      id: m.id,
+      userId: m.userId,
+      name: m.user.name,
+      ...(adminView ? { email: m.user.email ?? null } : {}),
+      ...(canRemove ? { coOrganiserRoles: coOrganiserRoles.get(m.userId) ?? 0 } : {}),
+      role: m.role,
+      customRole: activeCustomRole,
+      canRemove,
+      joinedLabel: joinedFormatter.format(m.createdAt),
+      isYou: m.userId === membership.userId,
+    };
+  });
 
   return (
     <div className="flex flex-col gap-7 pb-4">
@@ -144,7 +172,13 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
           {rows.length === 0 ? (
             <EmptyState mood="sleepy">No members found.</EmptyState>
           ) : (
-            <TeamList organisationSlug={organisation.slug} actorRole={membership.role} rows={rows} showEmail={adminView} />
+            <TeamList
+              organisationSlug={organisation.slug}
+              canEditRoles={mayChangeRoles}
+              customRoles={customRoles.map((role) => ({ id: role.id, name: role.name, permissions: grantableOrgPermissions(role.permissions) }))}
+              rows={rows}
+              showEmail={adminView}
+            />
           )}
           {memberPages > 1 ? (
             <nav aria-label="Member pages" className="flex flex-wrap items-center justify-end gap-2">
@@ -168,6 +202,7 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
             <OrgInviteLinkPanel
               organisationSlug={organisation.slug}
               baseUrl={baseUrl}
+              customRoles={customRoles.map((role) => ({ id: role.id, name: role.name }))}
               invites={invites.map((invite) => ({
                 id: invite.id,
                 createdLabel: formatRelativeTime(invite.createdAt, DISPLAY_TIME_ZONE, now),
@@ -175,6 +210,13 @@ export default async function OrgMembersPage({ params, searchParams }: Props) {
             />
           ) : null}
           <RolesCard />
+          {mayChangeRoles ? (
+            <Button asChild variant="secondary">
+              <Link href={`/dashboard/${organisation.slug}/settings/roles`}>
+                {customRoles.length === 0 ? "Create a custom role" : "Manage custom roles"}
+              </Link>
+            </Button>
+          ) : null}
         </aside>
       </div>
     </div>

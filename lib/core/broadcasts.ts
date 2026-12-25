@@ -3,7 +3,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
-import { canManageEvents, getMembership } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import {
   broadcastAudienceSchema,
   eventBroadcastDraftRefSchema,
@@ -31,14 +31,14 @@ type BroadcastContext =
   | { ok: true; org: { id: string; slug: string }; event: { id: string; title: string } };
 
 /**
- * Broadcasts are organisation-admin operations, like every other RSVP
- * lifecycle action: they reveal who registered and email attendees in bulk.
+ * Broadcasts need `guests.email` (owners, admins, or a custom role with it):
+ * they reveal who registered and email attendees in bulk.
  */
 async function requireBroadcastContext(userId: string, organisationSlug: string, eventId: string): Promise<BroadcastContext> {
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(userId, org.id);
-  if (!canManageEvents(membership)) return { ok: false, error: "You do not have permission to email attendees." };
+  if (!hasOrgPermission(membership, "guests.email")) return { ok: false, error: "You do not have permission to email attendees." };
   const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: org.id }, select: { id: true, title: true } });
   if (!event) return { ok: false, error: "Event not found." };
   return { ok: true, org, event };

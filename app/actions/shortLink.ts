@@ -59,7 +59,7 @@ async function resolveManageable(kind: Kind, input: unknown): Promise<Manageable
   if (!org) return { error: NOT_FOUND[kind] };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canManageEvents(membership)) return { error: "Only organisation owners and admins can manage short links." };
+  if (!canManageEvents(membership)) return { error: "You do not have permission to manage short links." };
 
   const target =
     "eventId" in parsed.data

@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { csvStreamResponse, exportFilename, exportFilterNames, exportNotFound } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { attendanceCsvCells, attendeeBaseWhere, attendeeCheckInDay, attendeeStatusWhere, parseAttendeeViewSearchParams, type AttendeeListView } from "@/lib/attendeeListQuery";
 import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
@@ -156,15 +156,15 @@ export async function GET(request: Request, context: RouteContext) {
   });
   if (!event) return exportNotFound();
 
-  // Organisation owners/admins, or anyone (member or not) holding the exact
-  // MANAGE_REGISTRATIONS grant on this event, as in lib/eventDashboard/capabilities.ts.
+  // `exports.attendees` (owners, admins, a custom role with it), or anyone (member or not)
+  // holding the exact MANAGE_REGISTRATIONS grant on this event, as in lib/eventDashboard/capabilities.ts.
   const membership = await getMembership(session.user.id, event.organisationId);
-  const isAdmin = Boolean(membership && isOrgAdmin(membership.role));
-  const collaborator = isAdmin ? null : await prisma.eventCollaborator.findFirst({
+  const mayExport = hasOrgPermission(membership, "exports.attendees");
+  const collaborator = mayExport ? null : await prisma.eventCollaborator.findFirst({
     where: { eventId: event.id, userId: session.user.id, permissions: { has: EventPermission.MANAGE_REGISTRATIONS } },
     select: { id: true },
   });
-  if (!isAdmin && !collaborator) return exportNotFound();
+  if (!mayExport && !collaborator) return exportNotFound();
 
   const fields = event.registrationForm?.fields ?? [];
   // Grouped events: pass and group-question columns (the group is always in the event's organisation).

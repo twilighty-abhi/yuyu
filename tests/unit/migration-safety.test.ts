@@ -196,6 +196,26 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('"OrganisationEmailTemplate_updatedByUserId_fkey" FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
   });
 
+  it("adds custom roles as new tables and nullable member-only columns", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204100000_custom_roles/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(DROP|RENAME|INSERT)\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE)\s/im);
+    expect(code).not.toMatch(/CREATE TYPE|ALTER TYPE/);
+    // The only changes to existing tables: one nullable column each, and their constraints.
+    expect(code).toContain('ALTER TABLE "Membership" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).toContain('ALTER TABLE "OrganisationInvite" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).not.toMatch(/ALTER TABLE "(User|Organisation|Event|RSVP)"/);
+    expect(code).toContain(`ADD CONSTRAINT "Membership_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('VALIDATE CONSTRAINT "Membership_custom_role_member_only";');
+    expect(code).toContain(`ADD CONSTRAINT "OrganisationInvite_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('"Membership_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationInvite_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationRole_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('"CollaboratorPreset_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('CREATE UNIQUE INDEX "OrganisationRole_organisationId_active_name_key" ON "OrganisationRole"("organisationId", lower("name")) WHERE "archivedAt" IS NULL;');
+  });
+
   it("adds the large-event indexes with CREATE INDEX only", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20261026000000_large_event_indexes/migration.sql"), "utf8");
     const statements = sql

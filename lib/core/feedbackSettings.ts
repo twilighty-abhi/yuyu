@@ -9,7 +9,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { certificateImagesAreOwned } from "@/lib/certificateAssets";
 import { certificateTemplateInputSchema } from "@/lib/certificateTemplate";
 import { prisma } from "@/lib/db";
-import { getMembership, hasRoleAtLeast } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 
 /*
  * Feedback form settings shared by the dashboard Server Action and the mobile
@@ -30,13 +30,13 @@ export const feedbackSettingsSchema = z.object({
 
 const feedbackPath = (orgSlug: string, eventSlug: string) => `/${orgSlug}/${eventSlug}/feedback`;
 
-/** Non-redirecting equivalent of `requireOrgRole(slug, "ADMIN")` plus the feedback rate limit. */
+/** Non-redirecting equivalent of `requireOrgPermission(slug, "events.manage")` plus the feedback rate limit. */
 export async function feedbackAccessForUser(userId: string | null, input: { organisationSlug: string; eventId: string }) {
   if (!userId) return { error: "You must be signed in." } as const;
   const organisation = await prisma.organisation.findUnique({ where: { slug: input.organisationSlug }, select: { id: true, slug: true, name: true } });
   if (!organisation) return null;
   const membership = await getMembership(userId, organisation.id);
-  if (!membership || !hasRoleAtLeast(membership.role, "ADMIN")) return { error: "You do not have permission to manage feedback." } as const;
+  if (!hasOrgPermission(membership, "events.manage")) return { error: "You do not have permission to manage feedback." } as const;
   if (await isActionRateLimited("feedback", userId)) return { error: "Too many feedback form changes. Try again shortly." } as const;
   const event = await prisma.event.findFirst({ where: { id: input.eventId, organisationId: organisation.id }, select: { id: true, slug: true } });
   return event ? { organisation, userId, event } : null;
@@ -50,7 +50,7 @@ type FeedbackAccess = (input: { organisationSlug: string; eventId: string }) => 
 
 /**
  * Save feedback settings after `access` has resolved the caller. The dashboard
- * passes its redirecting `requireOrgRole` check; the mobile API passes
+ * passes its redirecting `requireOrgPermission` check; the mobile API passes
  * `feedbackAccessForUser`. Everything after access is one shared code path.
  */
 export async function saveFeedbackSettingsWithAccess(access: FeedbackAccess, input: unknown): Promise<ActionResult<{ formId: string }>> {

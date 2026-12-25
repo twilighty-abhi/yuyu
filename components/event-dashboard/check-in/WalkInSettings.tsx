@@ -92,7 +92,7 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
   return (
     <div className="flex flex-col gap-3">
       <p role="status" aria-live="polite" className="sr-only">{status}</p>
-      {!canManage ? <p className="text-sm text-ink-secondary">Only organisation owners and admins can change walk-in entry, because it changes who can register and how many places are free.</p> : null}
+      {!canManage ? <p className="text-sm text-ink-secondary">Only owners, admins and roles that manage every event can change walk-in entry, because it changes who can register and how many places are free.</p> : null}
       <Field label="Entry" helperText={MODE_HELP[mode]}>
         <Dropdown
           value={mode}

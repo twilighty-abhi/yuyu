@@ -93,6 +93,78 @@ Revisit if organisers ask to opt a listed event out of rich results (that
 would be a per-event switch, not a change to these rules), or if Yuyu ever
 gains hybrid events, public cancelled pages or a currency.
 
+## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
+
+Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on
+no open question; the recommended options the owner accepted for the other
+items (questions 1 to 10) do not touch it. Choices made while building it,
+where the plan left room:
+
+- **Who manages roles.** Creating, editing, archiving, restoring and
+  assigning custom roles, and picking one for an invite link, need
+  `members.roles`, which only the owner holds, plus a sign-in within 10
+  minutes. Assigning a role changes someone's access like changing their
+  role does, and that has always been owner-only. Admins can still invite
+  plain members and remove members. Revisit only together with
+  `members.roles` itself.
+- **Members only, never above an admin.** A custom role applies to the
+  Member role (a CHECK in the database as well as the core). Its holder has
+  `org.view` plus the role's grantable permissions; `grantable: false` ids
+  are refused on save and ignored if stored, and so are unknown ids, an
+  archived role and a role of another organisation (`orgPermissionsFor`).
+- **Every check moved to the catalogue.** All direct role checks became
+  `hasOrgPermission`; `isOrgAdmin`, `hasRoleAtLeast`, `requireOrgRole` and
+  `canCreateEvent` are gone, and the unit scan now fails if a direct role
+  check enforces a permission. `customRole` is a required key of
+  `OrgPermissionSubject`, so a membership loaded without its role is a type
+  error, not a silent refusal. Where one check had guarded several things,
+  each now asks for its own permission: creating events and series
+  `events.create` (cloning also `events.manage`), a status change
+  `events.publish`, broadcasts and attendance checks `guests.email`, CSV
+  downloads `exports.attendees` (or the real grant), comparisons and report
+  PDFs `analytics.view`. The built-in roles get the same answers as before;
+  `tests/integration/permission-catalogue.db.test.ts` runs every probe for
+  each grantable permission alone.
+- **Organisation permissions over event grants.** `events.manage` stands in
+  for every co-organiser grant on every event, as its catalogue description
+  says; `guests.manage` for the guest grants (`MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS`, `CHECK_IN`). CSV downloads are not covered: they
+  need `exports.attendees` or the real grant, so a guest manager doesn't
+  silently gain bulk exports.
+- **Publishing is a change of status.** `updateEvent` and series edits ask
+  for `events.publish` only when the status changes, so a role that manages
+  events but cannot publish can still edit a live event. Built-in roles are
+  unaffected (admins hold both).
+- **Archiving ends the role everywhere.** Holders go back to the plain
+  Member role and pending invite links drop it, in one transaction; a
+  restored role comes back with no holders. That keeps "who has what"
+  visible on the Members page instead of hiding inactive assignments.
+- **Stale edits are refused.** The editor sends the role's `updatedAt`; a
+  newer save wins and the older one is refused, so the gain/lose diff the
+  owner confirmed is the change that happens.
+- **Invites follow the permission that made them.** Losing `members.invite`
+  or `events.collaborators` (role edit, archive, reassignment) deletes the
+  unused invites of that kind the person created; demoting an admin to a
+  custom role that still invites keeps their member links.
+- **A custom role removes only plain members**, so it never removes a peer
+  who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
+- **Presets are templates.** `CollaboratorPreset` only fills in the
+  co-organiser invite form; grants never link back to it, so editing or
+  deleting a preset changes nobody's access. Presets are managed by
+  `events.collaborators` holders (owners and admins).
+- **Mobile.** No contract change: `eventPermissionsFor` takes the caller's
+  permission set, so custom roles reach the same flags as the web.
+- Personal data: `OrganisationRole` and `CollaboratorPreset` hold
+  organiser-written labels, not data about a person. `Membership.customRoleId`
+  is part of the membership: the personal export now lists the active custom
+  role name per organisation, and it goes when the membership goes.
+
 ## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
 
 Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of

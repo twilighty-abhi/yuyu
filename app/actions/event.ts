@@ -8,7 +8,8 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
-  canCreateEvent,
+  canCreateEvents,
+  canManageEvents,
   canPublishEvents,
   getMembership,
   isUserEmailVerified,
@@ -73,7 +74,8 @@ export async function uploadEventCoverImage(
   });
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  // New events (events.create) and existing ones or event groups (events.manage) take covers.
+  if (!canCreateEvents(membership) && !canManageEvents(membership)) {
     return {
       ok: false,
       error: "You do not have permission to upload cover images.",
@@ -157,10 +159,10 @@ export async function createEvent(
   }
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canCreateEvents(membership)) {
     return {
       ok: false,
-      error: "Only owners and admins can create events.",
+      error: "You do not have permission to create events.",
     };
   }
   if (
@@ -172,7 +174,7 @@ export async function createEvent(
   if (data.status !== EventStatus.DRAFT && !canPublishEvents(membership)) {
     return {
       ok: false,
-      error: "Only owners and admins can publish or hide events.",
+      error: "You do not have permission to publish or hide events.",
     };
   }
 
@@ -269,21 +271,22 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canManageEvents(membership)) {
     return { ok: false, error: "You do not have permission to edit events." };
-  }
-
-  if (data.status !== EventStatus.DRAFT && !canPublishEvents(membership)) {
-    return {
-      ok: false,
-      error: "Only owners and admins can change visibility.",
-    };
   }
 
   const event = await prisma.event.findFirst({
     where: { id: data.eventId, organisationId: org.id },
   });
   if (!event) return { ok: false, error: "Event not found." };
+  // Changing whether the event is Live, Offline or a draft is publishing
+  // (events.publish); saving a live event without changing that is editing.
+  if (data.status !== event.status && !canPublishEvents(membership)) {
+    return {
+      ok: false,
+      error: "You do not have permission to change visibility.",
+    };
+  }
   // The form submits whole minutes. An unchanged time keeps the stored value
   // (seconds included); a changed start must not be in the past.
   const sameMinute = (a: Date, b: Date) => Math.floor(a.getTime() / 60_000) === Math.floor(b.getTime() / 60_000);
@@ -327,6 +330,9 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
       const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
       if (!locked) return "missing" as const;
+      // Re-checked against the locked status: a publish that landed after the
+      // read above must not be undone by someone without events.publish.
+      if (data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
       // A grouped event stays individual, public or link-only (docs/EVENT_GROUPS.md).
       if (locked.eventGroupId && !isGroupCompatible({ privacyType: data.privacyType, registrationMode: teamSettings?.registrationMode ?? locked.registrationMode })) {
         return "grouped" as const;
@@ -433,6 +439,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       return { previousStatus: locked.status };
     });
     if (saved === "missing") return { ok: false, error: "Event not found." };
+    if (saved === "visibility") return { ok: false, error: "You do not have permission to change visibility." };
     if (saved === "capacity")
       return {
         ok: false,
@@ -516,7 +523,7 @@ export async function deleteEvent(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canManageEvents(membership)) {
     return { ok: false, error: "You do not have permission to delete events." };
   }
 
@@ -572,7 +579,7 @@ export async function updateEventSlug(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canManageEvents(membership)) {
     return { ok: false, error: "You do not have permission to edit events." };
   }
 
@@ -650,8 +657,9 @@ export async function cloneEvent(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
-    return { ok: false, error: "Only owners and admins can create events." };
+  // A clone is a new event that copies an existing one: events.manage and events.create.
+  if (!canManageEvents(membership) || !canCreateEvents(membership)) {
+    return { ok: false, error: "You do not have permission to clone events." };
   }
 
   const source = await prisma.event.findFirst({
@@ -744,7 +752,7 @@ export async function publishEvent(input: unknown): Promise<ActionResult> {
 
   const membership = await getMembership(session.user.id, org.id);
   if (!canPublishEvents(membership)) {
-    return { ok: false, error: "Only owners and admins can publish." };
+    return { ok: false, error: "You do not have permission to publish events." };
   }
 
   const event = await prisma.event.findUnique({

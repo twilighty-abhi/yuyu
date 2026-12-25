@@ -52,6 +52,23 @@ export async function markTeamIntegrationRowsDirty(client: Client, teamId: strin
       SET "dirty" = true, "version" = "IntegrationSyncRow"."version" + 1`;
 }
 
+/**
+ * Mark every registration an account holds in a synced event (a profile name
+ * change changes their Name column). Only events with a sync are touched.
+ */
+export async function markUserIntegrationRowsDirty(client: Client, userId: string): Promise<number> {
+  if (!userId || userId.length > 128) return 0;
+  return client.$executeRaw`
+    INSERT INTO "IntegrationSyncRow" ("id", "syncId", "rsvpId", "dirty", "version")
+    SELECT 'isr' || replace(gen_random_uuid()::text, '-', ''), s."id", r."id", true, 1
+    FROM "RSVP" AS r
+    JOIN "IntegrationSync" AS s ON s."eventId" = r."eventId"
+    WHERE r."userId" = ${userId}
+    ORDER BY s."id", r."id"
+    ON CONFLICT ("syncId", "rsvpId") DO UPDATE
+      SET "dirty" = true, "version" = "IntegrationSyncRow"."version" + 1`;
+}
+
 const PENDING_KEY = Symbol.for("yuyu.integrations.pendingMarks");
 
 function pendingMarks() {
@@ -86,6 +103,11 @@ function track(task: Promise<number>) {
 /** Fire and forget: every member of a team, after a rename has committed. */
 export function markTeamIntegrationRowsDirtyLater(teamId: string) {
   track(markTeamIntegrationRowsDirty(prisma, teamId));
+}
+
+/** Fire and forget: an account's registrations, after a profile change has committed. */
+export function markUserIntegrationRowsDirtyLater(userId: string) {
+  track(markUserIntegrationRowsDirty(prisma, userId));
 }
 
 /** Waits for background marks started so far (tests and graceful shutdown). */

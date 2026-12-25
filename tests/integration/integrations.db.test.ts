@@ -39,6 +39,7 @@ import { answerColumnKey } from "@/lib/integrations/columns";
 import { submitRsvpCore } from "@/lib/rsvpCore";
 import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
 import { updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
+import { updateAccountProfileForUser } from "@/lib/core/accountProfile";
 import { commitCheckInProjection } from "@/lib/checkInMutations";
 import { anonymiseRegistrations } from "@/lib/personalData/run";
 import { flushWebhookEmits } from "@/lib/webhooks/emit";
@@ -59,6 +60,7 @@ let eventId = "";
 let eventSlug = "";
 let otherEventId = "";
 let dietaryFieldId = "";
+let workshopsFieldId = "";
 let fake: FakeIntegrationAdapter;
 
 const ACCESS_TOKEN = `ya29.fake-access-${suffix}`;
@@ -94,9 +96,10 @@ async function connect(organisationId = orgId, userId = adminId, accessToken = A
   return saved.connectionId;
 }
 
-async function register(name: string, dietary = "") {
+async function register(name: string, dietary = "", workshops: string[] = []) {
   const email = `${name.toLowerCase().replace(/\s+/g, "-")}-${suffix}@example.test`;
-  const result = await submitRsvpCore({ orgSlug, eventSlug, guestEmail: email, name, answers: dietary ? { dietary } : {} }, { userId: null });
+  const answers = { ...(dietary ? { dietary } : {}), ...(workshops.length > 0 ? { workshops } : {}) };
+  const result = await submitRsvpCore({ orgSlug, eventSlug, guestEmail: email, name, answers }, { userId: null });
   expect(result.ok, JSON.stringify(result)).toBe(true);
   await settle();
   return prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: email } });
@@ -150,12 +153,22 @@ describe.sequential("integrations framework", () => {
         title: "Integrations meetup",
         slug: eventSlug,
         page: { create: { isPublished: true } },
-        registrationForm: { create: { fields: { create: [{ key: "dietary", label: "Dietary needs", type: RegistrationFieldType.TEXT, sortOrder: 1 }] } } },
+        registrationForm: {
+          create: {
+            fields: {
+              create: [
+                { key: "dietary", label: "Dietary needs", type: RegistrationFieldType.TEXT, sortOrder: 1 },
+                { key: "workshops", label: "Workshops", type: RegistrationFieldType.MULTI_SELECT, sortOrder: 2, options: ["Soldering", "Woodwork", "Robotics"] },
+              ],
+            },
+          },
+        },
       },
       include: { registrationForm: { include: { fields: true } } },
     });
     eventId = event.id;
-    dietaryFieldId = event.registrationForm!.fields[0]!.id;
+    dietaryFieldId = event.registrationForm!.fields.find((field) => field.key === "dietary")!.id;
+    workshopsFieldId = event.registrationForm!.fields.find((field) => field.key === "workshops")!.id;
     const otherEvent = await prisma.event.create({ data: { ...base, organisationId: otherOrgId, title: "Other tenant event", slug: `integr-other-${suffix}`, page: { create: { isPublished: true } } } });
     otherEventId = otherEvent.id;
     // Every grant on the event is still not an organisation permission.
@@ -270,7 +283,7 @@ describe.sequential("integrations framework", () => {
     const options = await loadIntegrationColumnOptionsAction({ organisationSlug: orgSlug, eventId });
     expect(options).toMatchObject({ ok: true });
     const keys = options.ok ? options.data!.options.map((option) => option.key) : [];
-    expect(keys).toEqual(["name", "email", "status", "registeredAt", "checkedInAt", answerColumnKey(dietaryFieldId)]);
+    expect(keys).toEqual(["name", "email", "status", "registeredAt", "checkedInAt", answerColumnKey(dietaryFieldId), answerColumnKey(workshopsFieldId)]);
 
     const syncId = await addSync(connectionId, [answerColumnKey(dietaryFieldId), "email", "name"]);
     const sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
@@ -309,6 +322,44 @@ describe.sequential("integrations framework", () => {
     expect(await syncNow()).toEqual({ synced: 0, failed: 0, written: 0, deleted: 0 });
   });
 
+  it("copies every choice of a multiple-choice answer", async () => {
+    await register("Katherine Johnson", "", ["Soldering", "Robotics"]);
+    await register("Mary Jackson", "", ["Woodwork"]);
+    const connectionId = await connect();
+    const syncId = await addSync(connectionId, ["name", answerColumnKey(workshopsFieldId)]);
+    await syncNow();
+    expect(fake.rowsOf(await targetOf(syncId))).toEqual([
+      { name: "Katherine Johnson", [answerColumnKey(workshopsFieldId)]: "Soldering, Robotics" },
+      { name: "Mary Jackson", [answerColumnKey(workshopsFieldId)]: "Woodwork" },
+    ]);
+  });
+
+  it("cuts a provider call off at the pass's budget without counting a failure", async () => {
+    fake = createFakeIntegrationAdapter({
+      upsertGate: (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
+    });
+    setIntegrationAdapterForTests("GOOGLE_SHEETS", fake.adapter);
+    await register("Dorothy Vaughan");
+    const connectionId = await connect();
+    const syncId = await addSync(connectionId, ["name"]);
+    await prisma.integrationSync.updateMany({ data: { nextAttemptAt: new Date(Date.now() - 1000) } });
+    await prisma.integrationQuotaWindow.deleteMany({});
+    const started = Date.now();
+    const result = await runIntegrationSyncBatch({ limit: 50, budgetMs: 6_000 });
+    // Cut off at the budget, not after the 20-second call timeout.
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(result).toMatchObject({ failed: 0, written: 0 });
+    const sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    expect(sync).toMatchObject({ consecutiveFailures: 0, lastError: null, lockedAt: null, status: "ACTIVE" });
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(1);
+
+    // With less than the minimum left, a pass starts nothing at all.
+    const calls = fake.calls.length;
+    await prisma.integrationSync.updateMany({ data: { nextAttemptAt: new Date(Date.now() - 1000) } });
+    expect(await runIntegrationSyncBatch({ limit: 50, budgetMs: 1_000 })).toMatchObject({ failed: 0, written: 0 });
+    expect(fake.calls.length).toBe(calls);
+  }, 20_000);
+
   it("follows registrations, check-ins, edits and cancellations made through the real mutations", async () => {
     const connectionId = await connect();
     const syncId = await addSync(connectionId, ["name", "status", "checkedInAt"]);
@@ -343,6 +394,27 @@ describe.sequential("integrations framework", () => {
     expect(await syncNow()).toMatchObject({ deleted: 1 });
     expect(fake.rowsOf(targetId)).toEqual([{ name: "Alan M. Turing", status: "Confirmed", checkedInAt: "2031-03-01T10:15:00+00:00" }]);
     expect(await prisma.integrationSyncRow.count({ where: { syncId } })).toBe(1);
+  });
+
+  it("resends an account holder's registrations when they rename themselves", async () => {
+    const person = await prisma.user.create({ data: { name: "Annie Easley", email: `integr-profile-${suffix}@example.test`, emailVerified: new Date() } });
+    const result = await submitRsvpCore({ orgSlug, eventSlug, name: "Annie Easley", answers: {} }, { userId: person.id });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    await settle();
+    const connectionId = await connect();
+    const syncId = await addSync(connectionId, ["name"]);
+    await syncNow();
+    expect(fake.rowsOf(await targetOf(syncId))).toEqual([{ name: "Annie Easley" }]);
+
+    // Saving the same name marks nothing; a new name marks the row.
+    expect(await updateAccountProfileForUser(person.id, { name: "Annie Easley", profileImageUrl: "" })).toMatchObject({ ok: true });
+    await settle();
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(0);
+    expect(await updateAccountProfileForUser(person.id, { name: "Annie J. Easley", profileImageUrl: "" })).toMatchObject({ ok: true });
+    await settle();
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(1);
+    await syncNow();
+    expect(fake.rowsOf(await targetOf(syncId))).toEqual([{ name: "Annie J. Easley" }]);
   });
 
   it("keeps a row dirty when it changes while it is being written", async () => {

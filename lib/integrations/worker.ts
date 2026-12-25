@@ -7,7 +7,7 @@ import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { describeIntegrationFailure, IntegrationProviderError, type IntegrationAdapter, type IntegrationColumn } from "@/lib/integrations/adapter";
 import { availableIntegrationProviders, integrationAdapterFor } from "@/lib/integrations/adapters";
-import { syncColumnHeaders, syncRowValues, type SyncRegistration } from "@/lib/integrations/columns";
+import { groupSyncAnswers, syncColumnHeaders, syncRowValues, type SyncRegistration } from "@/lib/integrations/columns";
 import {
   credentialsExpiry,
   decryptIntegrationCredentials,
@@ -45,6 +45,12 @@ const STALE_LEASE_MS = 5 * 60_000;
 const REFRESH_LEASE_MS = 60_000;
 /** Most rows one write request carries, whatever the adapter allows. */
 const MAX_ROWS_PER_BATCH = 100;
+/**
+ * A sync is not started, and no target or token work begins, with less than
+ * this left of the pass's budget; every provider call is also cut off at the
+ * budget, so a pass ends close to it.
+ */
+const MIN_SYNC_TIME_MS = 5_000;
 /** A provider with no adapter or configuration is looked at again after this long. */
 const UNAVAILABLE_RETRY_MS = 15 * 60_000;
 
@@ -106,7 +112,7 @@ function leaseWhere(claim: ClaimedSync) {
 
 /** Thrown inside a pass to stop this sync until the next pass without counting a failure. */
 class PassStop extends Error {
-  constructor(readonly reason: "quota" | "busy") {
+  constructor(readonly reason: "quota" | "busy" | "budget") {
     super(reason);
   }
 }
@@ -123,7 +129,8 @@ const registrationSelect = {
   guestEmail: true,
   user: { select: { name: true, email: true } },
   team: { select: { name: true, leaderRsvpId: true } },
-  answers: { select: { fieldId: true, valueText: true, valueBool: true, valueNumber: true, valueDate: true } },
+  // Stable order, so a multiple-choice answer (one row per choice) reads the same on every pass.
+  answers: { select: { fieldId: true, valueText: true, valueBool: true, valueNumber: true, valueDate: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
 } as const satisfies Prisma.RSVPSelect;
 
 type LoadedRegistration = Prisma.RSVPGetPayload<{ select: typeof registrationSelect }>;
@@ -138,7 +145,7 @@ function toSyncRegistration(rsvp: LoadedRegistration): SyncRegistration {
     name: rsvp.user?.name ?? rsvp.guestName ?? "",
     email: rsvp.user?.email ?? rsvp.guestEmail ?? "",
     team: rsvp.team,
-    answers: new Map(rsvp.answers.map((answer) => [answer.fieldId, answer])),
+    answers: groupSyncAnswers(rsvp.answers),
   };
 }
 
@@ -186,7 +193,13 @@ async function markNeedsReconnect(connection: { id: string }, organisationId: st
 }
 
 /** Refresh the access token under a short lease on the connection, so replicas do not refresh at once. */
-async function freshCredentials(adapter: IntegrationAdapter, sync: LoadedSync, credentials: IntegrationCredentials, take: (units: number) => Promise<void>) {
+async function freshCredentials(
+  adapter: IntegrationAdapter,
+  sync: LoadedSync,
+  credentials: IntegrationCredentials,
+  take: (units: number) => Promise<void>,
+  signal: () => AbortSignal,
+) {
   const now = new Date();
   if (!adapter.needsRefresh?.(credentials, now) || !adapter.refreshCredentials) return credentials;
   const lease = await prisma.integrationConnection.updateMany({
@@ -201,7 +214,7 @@ async function freshCredentials(adapter: IntegrationAdapter, sync: LoadedSync, c
     let latest = decryptIntegrationCredentials(sync.organisationId, current.credentialsEncrypted);
     if (adapter.needsRefresh(latest, new Date())) {
       await take(1);
-      latest = await adapter.refreshCredentials({ credentials: latest, signal: AbortSignal.timeout(INTEGRATION_CALL_TIMEOUT_MS) });
+      latest = await adapter.refreshCredentials({ credentials: latest, signal: signal() });
       await prisma.integrationConnection.update({
         where: { id: sync.connection.id },
         data: { credentialsEncrypted: encryptIntegrationCredentials(sync.organisationId, latest), credentialsExpireAt: credentialsExpiry(latest) },
@@ -237,6 +250,12 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
   const adapter = integrationAdapterFor(sync.connection.provider);
   if (!adapter || sync.connection.status !== IntegrationConnectionStatus.ACTIVE) {
     await release({ nextAttemptAt: new Date(Date.now() + UNAVAILABLE_RETRY_MS) });
+    return { ...outcome, result: "skipped" };
+  }
+  const remaining = () => deadline - Date.now();
+  if (remaining() < MIN_SYNC_TIME_MS) {
+    // The pass is nearly over: leave this sync for the next one.
+    await release({ nextAttemptAt: new Date() });
     return { ...outcome, result: "skipped" };
   }
 
@@ -280,19 +299,24 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     await take(1);
     return Math.min(rows, rowsPerRequest);
   };
-  const signal = () => AbortSignal.timeout(INTEGRATION_CALL_TIMEOUT_MS);
+  // Each call gets its own timeout, never past the pass's budget.
+  const signal = () => AbortSignal.timeout(Math.max(1, Math.min(INTEGRATION_CALL_TIMEOUT_MS, remaining())));
+  const ensureTime = () => {
+    if (remaining() < MIN_SYNC_TIME_MS) throw new PassStop("budget");
+  };
   const eventShape = { registrationMode: sync.event.registrationMode, fields: sync.event.registrationForm?.fields ?? [] };
   const headers = syncColumnHeaders(sync.columns, eventShape);
   const columns: IntegrationColumn[] = sync.columns.map((key, index) => ({ key, header: headers[index]! }));
   const batchSize = Math.max(1, Math.min(MAX_ROWS_PER_BATCH, rowsPerRequest * 10));
-  const timeLeft = () => Date.now() < deadline;
+  const timeLeft = () => remaining() >= 1_000;
 
   try {
-    credentials = await freshCredentials(adapter, sync, credentials, take);
+    credentials = await freshCredentials(adapter, sync, credentials, take, signal);
 
     // First pass, or Resync: make sure the target exists and the header is right.
     let targetId = sync.targetId;
     if (!targetId || sync.resyncRequestedAt) {
+      ensureTime();
       await take(1);
       const target = await adapter.ensureTarget({ credentials, signal: signal(), targetId, title: `${sync.event.title} registrations`.slice(0, 200), columns });
       targetId = target.targetId;
@@ -303,6 +327,7 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     }
     const context = { credentials, signal: signal(), targetId, columns };
     if (sync.resyncRequestedAt || !sync.targetId) {
+      ensureTime();
       await take(1);
       const { externalIdsValid } = await adapter.prepareTarget({ ...context, signal: signal(), reset: Boolean(sync.resyncRequestedAt && sync.targetId) });
       await markWholeEvent(sync.id, sync.eventId, externalIdsValid);
@@ -377,8 +402,10 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     await release({ lastSyncedAt: new Date(), lastError: null, consecutiveFailures: 0, nextAttemptAt: new Date() });
     return { ...outcome, result: remaining > 0 ? "partial" : "synced" };
   } catch (error) {
-    if (error instanceof PassStop) {
-      // Quota spent or a refresh in progress elsewhere: progress so far is kept, try again next pass.
+    // A call cut off because the pass's budget ran out is not the provider's failure.
+    const budgetCut = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError") && remaining() <= 50;
+    if (error instanceof PassStop || budgetCut) {
+      // Quota spent, a refresh in progress elsewhere or the budget used up: progress so far is kept, try again next pass.
       await release({ nextAttemptAt: new Date(), ...(outcome.written + outcome.deleted > 0 ? { lastSyncedAt: new Date(), lastError: null, consecutiveFailures: 0 } : {}) });
       return { ...outcome, result: outcome.written + outcome.deleted > 0 ? "partial" : "skipped" };
     }

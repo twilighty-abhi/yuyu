@@ -559,7 +559,11 @@ export const personalDataRegistry = {
     about: "An outside account a member connected for the organisation (docs/INTEGRATIONS.md).",
     fields: ["connectedByUserId", "accountLabel", "credentialsEncrypted"],
     exportForUser: { excluded: "Organisation settings; the credentials are secrets." },
-    deleteForUser: { action: "set-null", from: "User", note: "The connection belongs to the organisation and stays; who connected it is cleared. Owners and admins disconnect it from Settings → Integrations." },
+    deleteForUser: {
+      action: "set-null",
+      from: "User",
+      note: "The connection belongs to the organisation and stays; who connected it is cleared. The account label (often the outside account's address) is kept on purpose: the stored sign-in still acts as that outside account, so owners and admins need it to know what they would disconnect and where to revoke access. Disconnecting deletes the label with the connection.",
+    },
     anonymise: NOT_FROM_REGISTRATION,
     retention: ORGANISATION_LIFETIME,
   },

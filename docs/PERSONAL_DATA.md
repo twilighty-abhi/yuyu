@@ -153,7 +153,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
-| `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it) | – | organisation lifetime |
+| `IntegrationConnection` | excluded (organisation settings, secrets) | set null (who connected it); the account label is kept on purpose, see below | – | organisation lifetime |
 | `IntegrationSync` | excluded | set null (creator) | – | event lifetime |
 | `IntegrationSyncRow` | excluded (no values) | none (the registration is anonymised) | marked, so the next sync rewrites the outside row | kept with its sync |
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
@@ -165,7 +165,12 @@ outside service the organisation chose. Yuyu's own rows hold no personal
 values beyond who connected or set it up and the outside row ids. When a
 registration is deleted the next sync deletes its outside row, and when one
 is anonymised the next sync overwrites it; the outside copy is otherwise the
-organisation's responsibility, and the settings screen says so.
+organisation's responsibility, and the settings screen says so. A
+connection's account label (what the provider calls the account, often an
+address) stays when the member who connected it deletes their Yuyu account:
+the stored sign-in still acts as that outside account, and owners and admins
+need the label to know which access they would disconnect or revoke.
+Disconnecting deletes it with the connection.
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to

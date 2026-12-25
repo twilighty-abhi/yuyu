@@ -35,8 +35,8 @@ export function createFakeIntegrationAdapter(options: {
   resetClearsRows?: boolean;
   /** Treat credentials with this access token as expired. */
   expiredAccessToken?: string;
-  /** Hold every upsert until this promise resolves (concurrency tests). */
-  upsertGate?: () => Promise<void>;
+  /** Hold every upsert until this promise resolves (concurrency tests); it gets the call's abort signal. */
+  upsertGate?: (signal: AbortSignal) => Promise<void>;
 } = {}): FakeIntegrationAdapter {
   const targets = new Map<string, FakeTarget>();
   const calls: FakeIntegrationAdapter["calls"] = [];
@@ -91,9 +91,9 @@ export function createFakeIntegrationAdapter(options: {
       }
       return { externalIdsValid: true };
     },
-    async upsertRows({ credentials, targetId, rows, columns }) {
+    async upsertRows({ credentials, targetId, rows, columns, signal }) {
       record("upsertRows", credentials, rows.length);
-      if (options.upsertGate) await options.upsertGate();
+      if (options.upsertGate) await options.upsertGate(signal);
       maybeFail("upsertRows");
       const found = target(targetId);
       return rows.map((row) => {

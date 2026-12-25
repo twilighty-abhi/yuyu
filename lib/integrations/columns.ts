@@ -115,16 +115,36 @@ export type SyncRegistration = {
   name: string;
   email: string;
   team: { name: string; leaderRsvpId: string | null } | null;
-  answers: ReadonlyMap<string, SyncAnswerValue>;
+  /** Answers by question id; a multiple-choice question has one per choice (lib/rsvpCore.ts). */
+  answers: ReadonlyMap<string, readonly SyncAnswerValue[]>;
 };
 
-function answerText(answer: SyncAnswerValue | undefined) {
-  if (!answer) return "";
+/** Group stored answer rows by question, keeping their order, so every choice of a multiple-choice answer is kept. */
+export function groupSyncAnswers<T extends SyncAnswerValue & { fieldId: string }>(answers: readonly T[]): Map<string, SyncAnswerValue[]> {
+  const byField = new Map<string, SyncAnswerValue[]>();
+  for (const answer of answers) {
+    const list = byField.get(answer.fieldId);
+    if (list) list.push(answer);
+    else byField.set(answer.fieldId, [answer]);
+  }
+  return byField;
+}
+
+function oneAnswerText(answer: SyncAnswerValue) {
   if (answer.valueText != null) return answer.valueText;
   if (answer.valueBool != null) return answer.valueBool ? "Yes" : "No";
   if (answer.valueNumber != null) return String(answer.valueNumber);
   if (answer.valueDate != null) return answer.valueDate.toISOString().slice(0, 10);
   return "";
+}
+
+/** One cell: the question's answers joined with ", ", as in the attendee list. */
+function answerText(answers: readonly SyncAnswerValue[] | undefined) {
+  if (!answers || answers.length === 0) return "";
+  return answers
+    .map(oneAnswerText)
+    .filter((text) => text.length > 0)
+    .join(", ");
 }
 
 /** Control characters out, length capped. Values are plain text: adapters write them literally, never as formulas. */

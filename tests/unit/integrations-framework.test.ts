@@ -9,6 +9,7 @@ import {
   syncColumnHeaders,
   syncColumnOptions,
   syncRowValues,
+  groupSyncAnswers,
   validateSyncColumns,
   type SyncRegistration,
 } from "@/lib/integrations/columns";
@@ -77,10 +78,24 @@ describe("integration columns", () => {
     expect(auditColumnNames(["name", "answer:fld_diet"], individual)).toBe("Name, Dietary needs");
   });
 
+  it("keeps every choice of a multiple-choice answer in one cell", () => {
+    const blank = { valueBool: null, valueNumber: null, valueDate: null };
+    const answers = groupSyncAnswers([
+      { fieldId: "fld_diet", valueText: "Vegetarian", ...blank },
+      { fieldId: "fld_size", valueText: "M", ...blank },
+      { fieldId: "fld_diet", valueText: "Nut-free", ...blank },
+      { fieldId: "fld_diet", valueText: "", ...blank },
+    ]);
+    expect(syncRowValues(["answer:fld_diet", "answer:fld_size"], registration({ answers }), "UTC")).toEqual({
+      "answer:fld_diet": "Vegetarian, Nut-free",
+      "answer:fld_size": "M",
+    });
+  });
+
   it("formats values as plain text in the event's time zone", () => {
     const answers = new Map([
-      ["fld_diet", { valueText: "Vegetarian", valueBool: null, valueNumber: null, valueDate: null }],
-      ["fld_size", { valueText: null, valueBool: true, valueNumber: null, valueDate: null }],
+      ["fld_diet", [{ valueText: "Vegetarian", valueBool: null, valueNumber: null, valueDate: null }]],
+      ["fld_size", [{ valueText: null, valueBool: true, valueNumber: null, valueDate: null }]],
     ]);
     const row = registration({ answers, checkedInAt: new Date("2031-06-01T10:00:00Z"), status: "PENDING_APPROVAL" });
     expect(syncRowValues(["name", "email", "status", "registeredAt", "checkedInAt", "answer:fld_diet", "answer:fld_size", "answer:missing"], row, "Asia/Kolkata")).toEqual({

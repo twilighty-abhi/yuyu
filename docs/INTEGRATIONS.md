@@ -89,6 +89,10 @@ until the columns are edited, so other columns do not shift.
   or answers (`updateRsvpRegistrationForUser`, with the children a parent's
   new email moves), team moves (`organiserMoveMember`) and team renames
   (leader and organiser).
+- **Profile renames**: an account holder changing their name on the account
+  page or in the mobile app (`updateAccountProfileForUser`) marks their
+  registrations in synced events (`markUserIntegrationRowsDirtyLater`), since
+  an account registration's Name column is the account's name.
 - **Deletion**: a cancelled or removed registration is deleted; the foreign
   key clears its row's `rsvpId` and the worker deletes the outside row.
 - **Anonymising** a registration (personal data registry, account deletion)
@@ -124,8 +128,11 @@ beside email and webhooks, never delaying either. A pass:
 4. Clears a row's `dirty` only if its `version` did not change while it was
    being written, so a change that lands mid-write is written again.
 
-Each adapter call gets the decrypted credentials for that call and a 20-second
-`AbortSignal`.
+Each adapter call gets the decrypted credentials for that call and an
+`AbortSignal` that fires after 20 seconds or at the end of the pass's budget,
+whichever comes first. A sync is not started, and no token refresh or target
+work begins, with less than 5 seconds of the budget left; a call cut off by
+the budget is not counted as a failure, and the sync carries on next pass.
 
 ### Quotas
 

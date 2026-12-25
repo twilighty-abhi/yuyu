@@ -234,6 +234,14 @@ find their events through `myPermissions.judge` on the organiser event list.
 `{ "name": "…" }` → `User`. Same validation, rate limit and audit as the web
 profile form; the current profile image is kept.
 
+### `GET /me/following` (auth)
+
+The organisations the caller follows ([Followers](FOLLOWERS.md)): `{ organisations: [{ slug, name, logoUrl, followingSince }] }`. Follows tied to the account and those made with its verified address.
+
+### `PUT /me/following/:orgSlug` and `DELETE /me/following/:orgSlug` (auth)
+
+Follow or unfollow an organisation by its public slug. `PUT` answers `{ status: "following" }` for an account with a verified address and `{ status: "confirmation_sent" }` otherwise (a confirmation link goes to the account's address; nothing changes until it is opened). `DELETE` answers `null`. Both are idempotent, `NOT_FOUND` for an unknown organisation, and rate limited per user (`follow`, shared with the website).
+
 ### `GET /me/registrations` (auth)
 
 Built from the same records as the account Registrations page

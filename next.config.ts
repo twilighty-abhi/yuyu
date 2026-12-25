@@ -148,6 +148,11 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
+      {
+        source: "/follow/confirm/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // "Now and next" display links (docs/FEATURES.md) carry their token in
       // the path, on the screen and on the JSON it polls.
       {

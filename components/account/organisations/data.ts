@@ -4,6 +4,7 @@ import type { EventStatus, MembershipRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { formatDate } from "@/lib/format/datetime";
 import { permissionChipLabels } from "@/components/event-dashboard/settings/helpers";
+import { listFollowedOrganisations } from "@/lib/core/followers";
 
 const LISTED: EventStatus[] = ["PUBLISHED", "HIDDEN"];
 const COLLABORATION_LIMIT = 50;
@@ -36,8 +37,15 @@ export type AccountInviteRow = {
   expiresLabel: string;
 };
 
+export type AccountFollowingRow = {
+  organisation: { slug: string; name: string; logoUrl: string | null };
+  sinceLabel: string;
+};
+
 export type AccountOrganisationsData = {
   memberships: AccountMembershipRow[];
+  /** Organisations this account follows (docs/FOLLOWERS.md). */
+  following: AccountFollowingRow[];
   collaborations: AccountCollaborationRow[];
   /** `null` when the account email is unverified, so invites cannot be matched to it. */
   invites: AccountInviteRow[] | null;
@@ -48,7 +56,7 @@ export type AccountOrganisationsData = {
  * are explicit: invite tokens (hashes) and other members are never read.
  */
 export async function loadAccountOrganisations(userId: string, now = new Date()): Promise<AccountOrganisationsData> {
-  const [user, memberships, collaborations] = await Promise.all([
+  const [user, memberships, collaborations, following] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } }),
     prisma.membership.findMany({
       where: { userId },
@@ -66,6 +74,7 @@ export async function loadAccountOrganisations(userId: string, now = new Date())
         series: { select: { id: true, title: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } },
       },
     }),
+    listFollowedOrganisations(userId),
   ]);
 
   const orgIds = memberships.map((membership) => membership.organisation.id);
@@ -99,6 +108,10 @@ export async function loadAccountOrganisations(userId: string, now = new Date())
   const owners = new Map(ownersByOrg.map((group) => [group.organisationId, group._count._all]));
 
   return {
+    following: following.map((row) => ({
+      organisation: { slug: row.slug, name: row.name, logoUrl: row.logoUrl },
+      sinceLabel: `Following since ${formatDate(row.followingSince, "UTC")}`,
+    })),
     memberships: memberships.map(({ id, role, createdAt, organisation }) => ({
       id,
       role,

@@ -16,7 +16,8 @@
  *   new date, time or venue; `EventBroadcast.essentialNotice`) is delivered
  *   as essential mail instead; see lib/outbox.ts.
  * - `org_announcements`: news from an organisation someone follows (roadmap
- *   item 3.3). Opt-out per organisation only. No kind uses it yet.
+ *   item 3.3, docs/FOLLOWERS.md): `follower-new-event`. Opt-out per
+ *   organisation only, and opting out ends the follow.
  */
 
 export const EMAIL_CATEGORIES = ["essential", "event_messages", "org_announcements"] as const;
@@ -47,6 +48,8 @@ export const OUTBOX_KIND_CATEGORIES = {
   "submission-link": "essential",
   "proposal-received": "essential",
   "feedback-certificate": "essential",
+  // The confirmation link for a follow the person asked for (double opt-in).
+  "follower-confirm": "essential",
   // Account mail.
   "password-reset": "essential",
   "email-verification": "essential",
@@ -73,6 +76,8 @@ export const OUTBOX_KIND_CATEGORIES = {
   "event-invite": "event_messages",
   "attendance-check": "event_messages",
   "results-published": "event_messages",
+  // Sent by an organiser to an organisation's followers (roadmap 3.3).
+  "follower-new-event": "org_announcements",
   // Volunteer shift emails an organiser sends to an event's crew (docs/VOLUNTEER_SHIFTS.md).
   "crew-shift-schedule": "event_messages",
   "crew-shift-change": "event_messages",

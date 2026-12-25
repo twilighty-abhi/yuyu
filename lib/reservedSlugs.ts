@@ -31,6 +31,7 @@ export const APP_ROUTE_SEGMENTS = [
   "display",
   "embed",
   "features",
+  "follow",
   "help",
   "join",
   "keep-account",

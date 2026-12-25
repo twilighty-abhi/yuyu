@@ -437,7 +437,7 @@ export default async function TicketPage({ params }: Props) {
         {confirmed ? (
           // Stacked: side by side, the large labels don't fit the 400px ticket column on a phone.
           <div className="grid grid-cols-1 gap-3">
-            {/* Google, Outlook or an .ics file; none of them carries this ticket's link (lib/calendarLinks.ts). */}
+            {/* Google, Outlook or an .ics file. The Google and Outlook links and the downloaded file never carry this ticket's link (lib/calendarLinks.ts); the .ics download address itself is the ticket-token route, private like the ticket. */}
             <AddToCalendarMenu links={addToCalendarLinks(calendarEvent, ticketCalendarPath(rsvp.checkInToken))} eventTitle={title} variant="primary" size="lg" fullWidth />
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>

@@ -286,11 +286,13 @@ walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
   event is published with its page released and takes walk-ins, also after
   online registration closed. A guest enters a name, an optional email and
   the Ask at the door answers; while there is a free place they get a
-  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in) and
-  their ticket page opens, to show at the desk. An email that already holds a
-  registration or belongs to an account is refused with one message and
-  nothing is sent. Before the window, after the end or when full, the page
-  says so. Unknown, replaced and turned-off keys and events that aren't live
+  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in).
+  Without an email their ticket page opens, to show at the desk; with an email
+  the ticket is only emailed and the page says so, whatever the address (an
+  address already registered for the event is sent its existing ticket and
+  nothing new is made). Before the window, after the end or when full, the
+  page says so; a rush that can't get a turn asks them to try again.
+  Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
   are a plain 404. Undoing such a guest's check-in keeps the registration.
 - **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`
   ([Mobile API](MOBILE_API.md)).

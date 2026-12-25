@@ -114,7 +114,7 @@ export function DoorRegistrationLink({ organisationSlug, eventId, eventSlug, on,
       <div>
         <h3 className="text-body-ui font-semibold text-ink">Door registration QR</h3>
         <p className="mt-1 text-sm text-ink-muted">
-          Put the QR code up at the entrance. Guests scan it and register on their phone, even after online registration has closed, while there are places. Then they show the ticket on their screen at the desk. It works from a set time before the start until the event ends.
+          Put the QR code up at the entrance. Guests scan it and register on their phone, even after online registration has closed, while there are places. Then they show the ticket, on their screen or from their email, at the desk. It works from a set time before the start until the event ends.
         </p>
       </div>
       {!canManage ? (

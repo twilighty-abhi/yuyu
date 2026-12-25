@@ -161,6 +161,19 @@ test("the owner makes the door registration QR and a guest registers on their ph
   const ticket = await prisma.rSVP.findFirstOrThrow({ where: { eventId, guestName: "Kai Phone" } });
   expect(ticket).toMatchObject({ status: "CONFIRMED", isWalkIn: true, registeredAtDoor: true, checkedInAt: null });
   expect(guest.url()).toContain(ticket.checkInToken);
+
+  // With an email the ticket is only emailed, and the page says so.
+  const second = await phone.newPage();
+  await second.goto(new URL(doorUrl).pathname + new URL(doorUrl).search);
+  const registerAgain = second.getByRole("button", { name: "Register" });
+  await hydrated(registerAgain);
+  await second.getByRole("textbox", { name: "Name" }).fill("Lee Phone");
+  await second.getByRole("textbox", { name: /^Email/ }).fill(`lee-${suffix}@example.test`);
+  await second.getByRole("radio", { name: "S", exact: true }).check();
+  await registerAgain.click();
+  await expect(second.getByRole("heading", { name: "Check your email" })).toBeVisible({ timeout: 30_000 });
+  await expect(second).not.toHaveURL(/\/ticket\//);
+  expect(await prisma.rSVP.findFirstOrThrow({ where: { eventId, guestEmail: `lee-${suffix}@example.test` } })).toMatchObject({ status: "CONFIRMED", registeredAtDoor: true });
   await phone.close();
 });
 

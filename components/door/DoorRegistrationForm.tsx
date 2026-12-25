@@ -10,9 +10,11 @@ import { WalkInPersonFields, walkInPersonErrors } from "@/components/door/WalkIn
 
 /**
  * The guest's door registration form (docs/FEATURES.md, "On-the-spot
- * registration"). On success it opens the guest's own ticket page, which
- * shows the QR code to show at the desk. The door key is sent only in the
- * request body, never stored in the browser.
+ * registration"). Without an email, success opens the guest's own ticket
+ * page, which shows the QR code to show at the desk. With an email the ticket
+ * is only emailed and the form says so, whatever the address is, so the
+ * answer never tells anyone at the door about an address. The door key is
+ * sent only in the request body, never stored in the browser.
  */
 export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }: { orgSlug: string; eventSlug: string; doorKey: string; questions: RegistrationFieldDefinition[] }) {
   const router = useRouter();
@@ -21,6 +23,7 @@ export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }:
   const [email, setEmail] = useState("");
   const [errors, setErrors] = useState<{ name?: string; email?: string }>({});
   const [error, setError] = useState<string | null>(null);
+  const [emailedTo, setEmailedTo] = useState<string | null>(null);
   const answers = useRegistrationAnswers(questions);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -35,7 +38,7 @@ export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }:
       return;
     }
     startTransition(async () => {
-      let result: { ok: true; data: { ticketToken: string } } | { ok: false; error: string };
+      let result: { ok: true; data: { ticketToken: string | null; emailed: boolean } } | { ok: false; error: string };
       try {
         const response = await fetch("/api/door-registration", {
           method: "POST",
@@ -51,9 +54,24 @@ export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }:
         setError(result.error);
         return;
       }
-      router.push(`/ticket/${encodeURIComponent(result.data.ticketToken)}`);
+      if (result.data.ticketToken) {
+        router.push(`/ticket/${encodeURIComponent(result.data.ticketToken)}`);
+        return;
+      }
+      setEmailedTo(email.trim());
     });
   };
+
+  if (emailedTo) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border border-line bg-canvas p-5" role="status">
+        <h2 className="text-h3 text-ink">Check your email</h2>
+        <p className="text-body-ui text-ink-secondary">
+          We&apos;ve emailed your ticket to <span className="font-medium text-ink">{emailedTo}</span>. Open it and show the ticket at the desk. If it doesn&apos;t arrive in a few minutes, check your spam folder or ask at the desk.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -67,7 +85,7 @@ export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }:
     >
       <div>
         <h2 className="text-h3 text-ink">Register at the door</h2>
-        <p className="text-body-ui text-ink-secondary">Fill this in, then show the ticket on your screen at the desk.</p>
+        <p className="text-body-ui text-ink-secondary">Fill this in, then show your ticket at the desk.</p>
       </div>
       <WalkInPersonFields
         name={name}
@@ -76,7 +94,7 @@ export function DoorRegistrationForm({ orgSlug, eventSlug, doorKey, questions }:
         onEmailChange={setEmail}
         errors={errors}
         questions={answers}
-        emailHelp="We'll also email you the ticket. Leave it empty to just show it on this phone."
+        emailHelp="We'll email your ticket to this address. Leave it empty to see the ticket on this phone instead."
         disabled={pending}
       />
       {error ? (

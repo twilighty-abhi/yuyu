@@ -15,6 +15,8 @@ import { deskManagesRegistrations } from "@/lib/core/walkInEntry";
 import { asksAtDoor, doorRegistrationState, doorRegistrationWindow, takesStandaloneWalkIns, walkInFullMessage, walkInRoom } from "@/lib/walkInRules";
 import { hashDoorKey, isDoorKeyShape, walkInAttendeeKey } from "@/lib/doorRegistrationKey";
 import { toFieldDefinition } from "@/lib/registrationFields";
+import { CAPACITY_TRANSACTION_OPTIONS, isTransactionBusyError, REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
+import { checkRateLimitById, rateLimitSubject } from "@/lib/rateLimit";
 
 /**
  * On-the-spot registration for individual events outside an event group
@@ -100,7 +102,9 @@ export type StandaloneWalkInOutcome =
   /** An answer to an Ask at the door question is missing or invalid. */
   | { state: "invalid"; error: string }
   /** The per-day check-in settings changed mid-request; nothing was written. */
-  | { state: "settings-changed" };
+  | { state: "settings-changed" }
+  /** The transaction could not get a turn in time (a rush at the door); nothing was written, a retry is safe. */
+  | { state: "busy" };
 
 class RollBack extends Error {
   constructor(readonly outcome: StandaloneWalkInOutcome) {
@@ -243,9 +247,10 @@ export async function addStandaloneWalkIn(
           checkIn.afterCommit();
         },
       };
-    });
+    }, CAPACITY_TRANSACTION_OPTIONS);
   } catch (error) {
     if (error instanceof RollBack) return error.outcome;
+    if (isTransactionBusyError(error)) return { state: "busy" };
     // The email's unique key can only be met if the Event lock were bypassed; answer like a duplicate.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { state: "not-allowed" };
     throw error;
@@ -269,6 +274,8 @@ export function walkInRefusalMessage(outcome: Exclude<StandaloneWalkInOutcome, {
       return { error: CHECK_IN_SETTINGS_CHANGED };
     case "not-allowed":
       return { error: WALK_IN_NOT_TAKEN };
+    case "busy":
+      return { error: REGISTRATION_BUSY_MESSAGE };
   }
 }
 
@@ -332,34 +339,50 @@ export async function resolveDoorPage(orgSlug: string, eventSlug: string, key: s
 }
 
 export type DoorRegistrationOutcome =
-  | { state: "registered"; ticketToken: string; rsvpId: string; emailed: boolean }
+  /** No email was given: the new ticket is shown on the guest's screen. */
+  | { state: "registered"; ticketToken: string; rsvpId: string }
+  /**
+   * An email was given: the ticket goes only to that address, whatever the
+   * address is (new, already registered here, or an account's). The answer
+   * is the same in every case, so it says nothing about the address.
+   */
+  | { state: "emailed" }
   | { state: "unknown" }
   | { state: "not-yet"; opensAt: Date }
   | { state: "ended" }
   | { state: "full" }
-  | { state: "email-unavailable" }
-  | { state: "invalid"; error: string };
+  | { state: "invalid"; error: string }
+  /** The transaction could not get a turn in time; nothing was written, a retry is safe. */
+  | { state: "busy" };
 
 export const DOOR_LINK_UNKNOWN = "This door registration link isn't working. Ask at the desk.";
 export const DOOR_FULL = "Sorry, the event is full. Ask at the desk.";
 export const DOOR_ENDED = "This event has ended.";
-export const DOOR_EMAIL_UNAVAILABLE = "We can't register this email here. Leave the email out, or ask at the desk.";
 
 /**
  * A guest registers through the door link. Under the Event row lock it
  * re-checks the key (a replaced or turned-off link stops at once), that the
  * event is live and takes walk-ins, the window, and the places, then creates
  * a confirmed walk-in registration (`registeredAtDoor`), not checked in.
- * Online registration being closed doesn't matter. An email that already
- * holds a registration here, or belongs to an account, is refused with one
- * message and no email is sent: the ticket is shown on the guest's screen,
- * so it must never be someone else's.
+ * Online registration being closed doesn't matter.
+ *
+ * Anyone at the venue can open the door link, so the answer must never tell
+ * them anything about an email address. Without an email, the new ticket is
+ * shown on the guest's screen. With an email, the ticket is only ever
+ * emailed and the answer is always "emailed": a new address (also one that
+ * belongs to an account, like a desk walk-in) gets a new registration; an
+ * address that already holds a registration here gets nothing new and is
+ * sent its existing ticket (nothing for a declined registration, at most one
+ * resend per address and event every 15 minutes), like the public guest
+ * form. Places are checked before the address, so "full" says nothing
+ * about it either.
  */
 export async function registerAtDoor(input: z.infer<typeof doorRegistrationInputSchema>, now: Date = new Date()): Promise<DoorRegistrationOutcome> {
   const located = await findDoorEvent(prisma, input.orgSlug, input.eventSlug, input.key);
   if (!located) return { state: "unknown" };
   const email = input.email ? input.email : null;
   let committed: { outcome: DoorRegistrationOutcome; rsvpId: string | null };
+  const emailed: DoorRegistrationOutcome = { state: "emailed" };
   try {
     committed = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${located.id} FOR UPDATE`;
@@ -372,12 +395,17 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
       if (timing === "ended") return nothing({ state: "ended" });
       const validated = validateDoorAnswers(await doorQuestionsTx(tx, event.id), input.answers);
       if ("error" in validated) return nothing({ state: "invalid", error: validated.error });
+      if (!walkInRoom(event, await countConfirmedPlaces(tx, event.id))) return nothing({ state: "full" });
       if (email) {
         const existing = await findPersonRegistrationTx(tx, { eventId: event.id }, { email, userId: null });
-        const account = existing ? null : await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
-        if (existing || account) return nothing({ state: "email-unavailable" });
+        if (existing) {
+          // Repeating the form is no mailer: one resend per address and event every 15 minutes, same answer either way.
+          if (existing.status !== RsvpStatus.REJECTED && (await checkRateLimitById("registrationNotice", `${event.id}:${rateLimitSubject(email)}`))) {
+            await enqueueRsvpConfirmation(tx, { to: email, eventTitle: event.title, status: existing.status, checkInToken: existing.checkInToken });
+          }
+          return nothing(emailed);
+        }
       }
-      if (!walkInRoom(event, await countConfirmedPlaces(tx, event.id))) return nothing({ state: "full" });
       const created = await tx.rSVP.create({
         data: {
           eventId: event.id,
@@ -395,12 +423,16 @@ export async function registerAtDoor(input: z.infer<typeof doorRegistrationInput
       if (validated.rows.length > 0) {
         await tx.rsvpAnswer.createMany({ data: validated.rows.map((row) => ({ rsvpId: created.id, fieldId: row.fieldId, valueText: row.valueText ?? null, valueBool: row.valueBool ?? null, valueNumber: row.valueNumber ?? null, valueDate: row.valueDate ?? null })) });
       }
-      if (email) await enqueueRsvpConfirmation(tx, { to: email, eventTitle: event.title, status: RsvpStatus.CONFIRMED, checkInToken: created.checkInToken, guestInitiated: true });
-      return { outcome: { state: "registered", ticketToken: created.checkInToken, rsvpId: created.id, emailed: Boolean(email) }, rsvpId: created.id };
-    });
+      if (email) {
+        await enqueueRsvpConfirmation(tx, { to: email, eventTitle: event.title, status: RsvpStatus.CONFIRMED, checkInToken: created.checkInToken, guestInitiated: true });
+        return { outcome: emailed, rsvpId: created.id };
+      }
+      return { outcome: { state: "registered", ticketToken: created.checkInToken, rsvpId: created.id }, rsvpId: created.id };
+    }, CAPACITY_TRANSACTION_OPTIONS);
   } catch (error) {
-    // The email's unique key can only be met if the Event lock were bypassed.
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { state: "email-unavailable" };
+    if (isTransactionBusyError(error)) return { state: "busy" };
+    // The email's unique key can only be met if the Event lock were bypassed; answer as for any address.
+    if (email && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { state: "emailed" };
     throw error;
   }
   if (committed.rsvpId) emitWebhookEvent({ type: "registration.created", rsvpId: committed.rsvpId });

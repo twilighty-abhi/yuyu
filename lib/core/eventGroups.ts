@@ -20,6 +20,18 @@ import { MAX_EVENTS_PER_GROUP, MAX_GROUP_QUESTIONS, groupIneligibility } from "@
 const WALK_IN_DEFAULTS = { entryMode: "REGISTRATION_ONLY", walkInPlaces: null, stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false } as const;
 
 /**
+ * Joining or leaving a group starts the event's walk-in settings afresh
+ * (`WALK_IN_DEFAULTS`; docs/DECISIONS.md, 2026-12-25): walk-ins in a group
+ * and outside one are different features, so neither carries over. This
+ * deletes any door registration link (only made outside a group), so an old
+ * QR never works again when walk-ins are turned back on later.
+ */
+async function dropDoorLinksTx(tx: Prisma.TransactionClient, eventIds: string[]) {
+  if (eventIds.length === 0) return;
+  await tx.eventDoorRegistration.deleteMany({ where: { eventId: { in: eventIds } } });
+}
+
+/**
  * Event groups (docs/EVENT_GROUPS.md): organiser-side management of a set of
  * one-off events that share one registration. Every function takes an
  * `OrganiserGroupContext` whose caller has already checked OWNER/ADMIN on the
@@ -154,6 +166,7 @@ export async function deleteEventGroup(ctx: OrganiserGroupContext, groupId: stri
         const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, isCrew: false } });
         if (registered > 0) throw new GroupRefusal("People have registered for events in this group, so it can't be deleted.");
       }
+      await dropDoorLinksTx(tx, members.map((row) => row.id));
       const result = await tx.event.updateMany({ where: { eventGroupId: groupId, organisationId: ctx.organisationId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
       await tx.eventGroup.delete({ where: { id: groupId } });
       return result.count;
@@ -437,7 +450,8 @@ export async function addEventToGroup(ctx: OrganiserGroupContext, groupId: strin
         questions: event.registrationForm?._count.fields ?? 0,
       });
       if (reason) throw new GroupRefusal(`This event can't join the group: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`);
-      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: groupId, groupRole: parsedRole.data } });
+      await dropDoorLinksTx(tx, [eventId]);
+      await tx.event.update({ where: { id: eventId }, data: { eventGroupId: groupId, groupRole: parsedRole.data, ...WALK_IN_DEFAULTS } });
     });
   } catch (error) {
     if (error instanceof GroupRefusal) return fail(error.message);
@@ -474,6 +488,7 @@ export async function removeEventFromGroup(ctx: OrganiserGroupContext, groupId: 
       if (locked.length === 0) throw new GroupRefusal(EVENT_NOT_FOUND);
       const registered = await tx.rSVP.count({ where: { eventId, isCrew: false } });
       if (registered > 0) throw new GroupRefusal("People have registered for this event through the group, so it can't be removed.");
+      await dropDoorLinksTx(tx, [eventId]);
       await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });
     });
   } catch (error) {

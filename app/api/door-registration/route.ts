@@ -4,7 +4,8 @@ import { readBoundedJson } from "@/lib/boundedBody";
 import { refuseCrossSiteJsonMutation } from "@/lib/sameOriginGuard";
 import { withApiMonitoring } from "@/lib/apiMonitor";
 import { getClientIpFromHeaders, registrationRateLimit } from "@/lib/rateLimit";
-import { DOOR_EMAIL_UNAVAILABLE, DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorRegistrationInputSchema, registerAtDoor } from "@/lib/core/standaloneWalkIns";
+import { REGISTRATION_BUSY_MESSAGE } from "@/lib/transactionBusy";
+import { DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorRegistrationInputSchema, registerAtDoor } from "@/lib/core/standaloneWalkIns";
 
 /**
  * Registration through an event's door registration link (docs/FEATURES.md,
@@ -13,8 +14,10 @@ import { DOOR_EMAIL_UNAVAILABLE, DOOR_ENDED, DOOR_FULL, DOOR_LINK_UNKNOWN, doorR
  * limited like every public sign-up (`rsvpIp`, `rsvpEmail`, `rsvpIpDaily`)
  * before the key is looked up. An unknown, malformed, replaced or turned-off
  * key, another event's key and an event that isn't live share one 404. The
- * key is never logged or echoed; the answer carries only the new ticket
- * token, which is the guest's own ticket.
+ * key is never logged or echoed. Without an email the answer carries the
+ * new ticket token, the guest's own ticket; with an email it is always
+ * `{ ticketToken: null, emailed: true }` and the ticket goes only to that
+ * address, so the answer says nothing about it.
  */
 const MAX_BODY_BYTES = 64 * 1024;
 const noStore = { "Cache-Control": "no-store" };
@@ -38,7 +41,11 @@ export const POST = withApiMonitoring("POST /api/door-registration", async (requ
   switch (outcome.state) {
     case "registered":
       revalidatePath(`/${parsed.data.orgSlug}/${parsed.data.eventSlug}`);
-      return NextResponse.json({ ok: true, data: { ticketToken: outcome.ticketToken, emailed: outcome.emailed } }, { headers: noStore });
+      return NextResponse.json({ ok: true, data: { ticketToken: outcome.ticketToken, emailed: false } }, { headers: noStore });
+    case "emailed":
+      // Also for an address that already held a registration (nothing changed then); revalidating either way keeps the answers alike.
+      revalidatePath(`/${parsed.data.orgSlug}/${parsed.data.eventSlug}`);
+      return NextResponse.json({ ok: true, data: { ticketToken: null, emailed: true } }, { headers: noStore });
     case "unknown":
       return NextResponse.json({ ok: false, error: DOOR_LINK_UNKNOWN }, { status: 404, headers: noStore });
     case "not-yet":
@@ -47,8 +54,8 @@ export const POST = withApiMonitoring("POST /api/door-registration", async (requ
       return NextResponse.json({ ok: false, error: DOOR_ENDED }, { status: 409, headers: noStore });
     case "full":
       return NextResponse.json({ ok: false, error: DOOR_FULL }, { status: 409, headers: noStore });
-    case "email-unavailable":
-      return NextResponse.json({ ok: false, error: DOOR_EMAIL_UNAVAILABLE }, { status: 409, headers: noStore });
+    case "busy":
+      return NextResponse.json({ ok: false, error: REGISTRATION_BUSY_MESSAGE }, { status: 503, headers: { "Retry-After": "5", ...noStore } });
     case "invalid":
       return NextResponse.json({ ok: false, error: outcome.error }, { status: 400, headers: noStore });
   }

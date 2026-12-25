@@ -35,6 +35,7 @@ import { addWalkInForUser, loadWalkInFormForUser } from "@/lib/core/standaloneWa
 import { createDoorLinkForUser, setDoorWindowForUser, setEntryModeForUser, setStationWalkInsForUser, turnOffDoorLinkForUser } from "@/lib/core/walkInSettings";
 import { hashDoorKey } from "@/lib/doorRegistrationKey";
 import { submitRsvpCore, submitManualGuestRsvpCore, WALK_IN_ONLY_REGISTRATION } from "@/lib/rsvpCore";
+import { addEventToGroup, deleteEventGroup, removeEventFromGroup } from "@/lib/core/eventGroups";
 import { createCheckInStationProof } from "@/lib/checkInStation";
 import { POST as stationPost } from "@/app/api/check-in/station/route";
 import { POST as doorPost } from "@/app/api/door-registration/route";
@@ -329,7 +330,7 @@ describe.sequential("on-the-spot registration", () => {
   });
 
   it("registers guests at the door within the window and places, refusing everything else with one answer", async () => {
-    const event = await makeEvent("door", { capacity: 2, registrationClosed: true, startInMinutes: 90, doorQuestions: true });
+    const event = await makeEvent("door", { capacity: 3, registrationClosed: true, startInMinutes: 90, doorQuestions: true });
     const created = await createDoorLinkForUser(users.owner, { organisationSlug: orgSlug, eventId: event.id });
     const key = new URL(created.ok ? created.data!.path : "", "https://yuyu.test").searchParams.get("k")!;
     const base = { orgSlug, eventSlug: event.slug, key, name: "Nia Phone", email: "", answers: { shirt: "L" } };
@@ -340,19 +341,41 @@ describe.sequential("on-the-spot registration", () => {
     const now = new Date(event.startDateTime.getTime() - 30 * 60_000);
     expect(await registerAtDoor({ ...base, answers: {} }, now)).toMatchObject({ state: "invalid" });
     const done = await registerAtDoor(base, now);
-    expect(done).toMatchObject({ state: "registered", emailed: false });
+    expect(done).toMatchObject({ state: "registered" });
     const row = await prisma.rSVP.findUniqueOrThrow({ where: { id: done.state === "registered" ? done.rsvpId : "" } });
     // Online registration had closed; the door still registers, confirmed but not checked in.
     expect(row).toMatchObject({ status: "CONFIRMED", isWalkIn: true, registeredAtDoor: true, checkedInAt: null, guestSelfSignUp: true });
     expect(done.state === "registered" ? done.ticketToken : "").toBe(row.checkInToken);
 
-    // An email that's registered here, or that belongs to an account: one answer, nothing sent.
-    await prisma.rSVP.create({ data: { eventId: event.id, attendeeKey: `guest:taken-${suffix}@example.test`, guestEmail: `taken-${suffix}@example.test`, guestName: "Taken", status: RsvpStatus.WAITLISTED } });
-    expect(await registerAtDoor({ ...base, email: `taken-${suffix}@example.test` }, now)).toEqual({ state: "email-unavailable" });
-    expect(await registerAtDoor({ ...base, email: `spot-account-${suffix}@example.test` }, now)).toEqual({ state: "email-unavailable" });
+    // With an email, the answer is always the same and never carries a ticket: the ticket goes only to the address.
+    const ticketsMailedTo = async (to: string) =>
+      (await prisma.outboxMessage.findMany({ where: { kind: "rsvp-confirmation" }, select: { payload: true } }))
+        .map((message) => message.payload as { to?: string; checkInToken?: string })
+        .filter((payload) => payload.to === to)
+        .map((payload) => payload.checkInToken);
+    // Already registered here: nothing new, and the address is sent its own existing ticket.
+    const taken = await prisma.rSVP.create({ data: { eventId: event.id, attendeeKey: `guest:taken-${suffix}@example.test`, guestEmail: `taken-${suffix}@example.test`, guestName: "Taken", status: RsvpStatus.WAITLISTED } });
+    expect(await registerAtDoor({ ...base, email: `taken-${suffix}@example.test` }, now)).toEqual({ state: "emailed" });
+    expect(await prisma.rSVP.count({ where: { eventId: event.id, guestEmail: `taken-${suffix}@example.test` } })).toBe(1);
+    expect(await ticketsMailedTo(`taken-${suffix}@example.test`)).toEqual([taken.checkInToken]);
+    // A declined registration gets nothing, with the same answer.
+    await prisma.rSVP.create({ data: { eventId: event.id, attendeeKey: `guest:declined-${suffix}@example.test`, guestEmail: `declined-${suffix}@example.test`, guestName: "Declined", status: RsvpStatus.REJECTED } });
+    expect(await registerAtDoor({ ...base, email: `declined-${suffix}@example.test` }, now)).toEqual({ state: "emailed" });
+    expect(await ticketsMailedTo(`declined-${suffix}@example.test`)).toEqual([]);
+    // An account's address is registered like any other address (as at the desk), and the ticket is emailed to it.
+    expect(await registerAtDoor({ ...base, name: "Acc Phone", email: `spot-account-${suffix}@example.test` }, now)).toEqual({ state: "emailed" });
+    const accountRow = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, guestEmail: `spot-account-${suffix}@example.test` } });
+    expect(accountRow).toMatchObject({ userId: null, registeredAtDoor: true, status: "CONFIRMED" });
+    expect(await ticketsMailedTo(`spot-account-${suffix}@example.test`)).toEqual([accountRow.checkInToken]);
+    // A new address.
+    expect(await registerAtDoor({ ...base, name: "Oz Phone", email: `oz-${suffix}@example.test` }, now)).toEqual({ state: "emailed" });
+    const ozRow = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id, guestEmail: `oz-${suffix}@example.test` } });
+    expect(await ticketsMailedTo(`oz-${suffix}@example.test`)).toEqual([ozRow.checkInToken]);
 
-    expect(await registerAtDoor({ ...base, name: "Oz Phone", email: `oz-${suffix}@example.test` }, now)).toMatchObject({ state: "registered", emailed: true });
+    // Places are checked before the address, so a full event answers the same for every address.
     expect(await registerAtDoor({ ...base, name: "Pip Phone" }, now)).toEqual({ state: "full" });
+    expect(await registerAtDoor({ ...base, email: `taken-${suffix}@example.test` }, now)).toEqual({ state: "full" });
+    expect(await registerAtDoor({ ...base, email: `pip-${suffix}@example.test` }, now)).toEqual({ state: "full" });
     expect(await registerAtDoor(base, new Date(event.endDateTime.getTime() + 1))).toEqual({ state: "ended" });
 
     // Wrong key, another event's slug, another organisation's slug, a malformed key: the same answer.
@@ -366,7 +389,52 @@ describe.sequential("on-the-spot registration", () => {
     await prisma.event.update({ where: { id: event.id }, data: { status: EventStatus.PUBLISHED } });
     await turnOffDoorLinkForUser(users.owner, { organisationSlug: orgSlug, eventId: event.id });
     expect(await registerAtDoor({ ...base, name: "Quin" }, now)).toEqual({ state: "unknown" });
-    expect(await prisma.rSVP.count({ where: { eventId: event.id, registeredAtDoor: true } })).toBe(2);
+    expect(await prisma.rSVP.count({ where: { eventId: event.id, registeredAtDoor: true } })).toBe(3);
+  });
+
+  it("never registers more people at the door than there are places when phones submit at once", async () => {
+    const event = await makeEvent("door-race", { capacity: 3, startInMinutes: 10 });
+    await fill(event.id, 1);
+    const created = await createDoorLinkForUser(users.owner, { organisationSlug: orgSlug, eventId: event.id });
+    const key = new URL(created.ok ? created.data!.path : "", "https://yuyu.test").searchParams.get("k")!;
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, index) => registerAtDoor({ orgSlug, eventSlug: event.slug, key, name: `Door racer ${index}`, email: index % 2 === 0 ? "" : `door-racer-${index}-${suffix}@example.test`, answers: {} })),
+    );
+    expect(results.filter((result) => result.state === "registered" || result.state === "emailed")).toHaveLength(2);
+    expect(results.filter((result) => result.state === "full")).toHaveLength(4);
+    expect(await confirmed(event.id)).toBe(3);
+  });
+
+  it("deletes the door link when an event joins or leaves a group, or its group is deleted", async () => {
+    const makeGroup = async (label: string) =>
+      prisma.eventGroup.create({ data: { organisationId, title: `Spot group ${label}`, slug: `spot-group-${label}-${suffix}`, startDateTime: new Date(Date.now() + 60 * 60_000), endDateTime: new Date(Date.now() + 10 * 60 * 60_000), timezone: "UTC", isPublished: false } });
+    const ctx = { organisationId, actorUserId: users.owner };
+    const event = await makeEvent("door-group", { stationAdmit: true, stationOverride: true, walkInPlaces: null });
+    const target = { organisationSlug: orgSlug, eventId: event.id };
+    const first = await createDoorLinkForUser(users.owner, target);
+    const firstKey = new URL(first.ok ? first.data!.path : "", "https://yuyu.test").searchParams.get("k")!;
+
+    // Joining a group drops the link and the outside-a-group walk-in settings.
+    const group = await makeGroup("join");
+    expect(await addEventToGroup(ctx, group.id, event.id, "ACTIVITY")).toMatchObject({ ok: true });
+    expect(await prisma.eventDoorRegistration.count({ where: { eventId: event.id } })).toBe(0);
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id }, select: { entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true } })).toEqual({ entryMode: "REGISTRATION_ONLY", stationCanAdmitWalkIns: false, stationCanOverrideCapacity: false });
+
+    // Leaving it and turning walk-ins on again: the old QR stays dead.
+    expect(await removeEventFromGroup(ctx, group.id, event.id)).toMatchObject({ ok: true });
+    expect(await setEntryModeForUser(users.owner, { ...target, entryMode: "WALK_IN" })).toMatchObject({ ok: true });
+    expect(await registerAtDoor({ orgSlug, eventSlug: event.slug, key: firstKey, name: "Old QR", email: "", answers: {} })).toEqual({ state: "unknown" });
+
+    // Even a link row left behind while the event sits in a group (written directly here) goes when it leaves or the group is deleted.
+    await prisma.eventDoorRegistration.create({ data: { eventId: event.id, keyHash: hashDoorKey("C".repeat(43)) } });
+    expect(await addEventToGroup(ctx, group.id, event.id, "ACTIVITY")).toMatchObject({ ok: true });
+    await prisma.eventDoorRegistration.create({ data: { eventId: event.id, keyHash: hashDoorKey("D".repeat(43)) } });
+    expect(await removeEventFromGroup(ctx, group.id, event.id)).toMatchObject({ ok: true });
+    expect(await prisma.eventDoorRegistration.count({ where: { eventId: event.id } })).toBe(0);
+    expect(await addEventToGroup(ctx, group.id, event.id, "ACTIVITY")).toMatchObject({ ok: true });
+    await prisma.eventDoorRegistration.create({ data: { eventId: event.id, keyHash: hashDoorKey("E".repeat(43)) } });
+    expect(await deleteEventGroup(ctx, group.id)).toMatchObject({ ok: true });
+    expect(await prisma.eventDoorRegistration.count({ where: { eventId: event.id } })).toBe(0);
   });
 
   it("answers the public door route with generic errors and only the new ticket", async () => {
@@ -387,6 +455,12 @@ describe.sequential("on-the-spot registration", () => {
     expect(Object.keys(answer.data).sort()).toEqual(["emailed", "ticketToken"]);
     const row = await prisma.rSVP.findFirstOrThrow({ where: { eventId: event.id } });
     expect(answer.data.ticketToken).toBe(row.checkInToken);
+    // With an email: never a ticket in the answer, the same for a new and an already registered address.
+    for (const email of [`route-new-${suffix}@example.test`, `route-new-${suffix}@example.test`]) {
+      const emailed = await doorPost(jsonRequest("/api/door-registration", { ...body, email }));
+      expect(emailed.status).toBe(200);
+      expect(await emailed.json()).toEqual({ ok: true, data: { ticketToken: null, emailed: true } });
+    }
   });
 
   it("serves Add walk-in to the app for CHECK_IN holders only, without the ticket token", async () => {

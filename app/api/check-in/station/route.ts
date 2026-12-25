@@ -292,7 +292,7 @@ export async function POST(request: Request) {
     if (outcome.state !== "added") {
       const refusal = walkInRefusalMessage(outcome);
       // The station may search by an exact email anyway; it never gets the existing registration's id or ticket here.
-      return NextResponse.json({ ok: false, error: refusal.error, ...(refusal.code ? { code: refusal.code } : {}), ...(outcome.state === "full" ? { placesTaken: outcome.placesTaken, capacity: outcome.capacity } : {}) }, { status: 409 });
+      return NextResponse.json({ ok: false, error: refusal.error, ...(refusal.code ? { code: refusal.code } : {}), ...(outcome.state === "full" ? { placesTaken: outcome.placesTaken, capacity: outcome.capacity } : {}) }, { status: outcome.state === "busy" ? 503 : 409, ...(outcome.state === "busy" ? { headers: { "Retry-After": "5" } } : {}) });
     }
     const added = await prisma.rSVP.findFirst({ where: { id: outcome.rsvpId, eventId: event.id }, include: rsvpInclude });
     if (!added) return failure("RSVP not found.", 404);

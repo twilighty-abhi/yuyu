@@ -13,7 +13,7 @@ the roadmap left them open:
 
 - **"Stop all emails from the organisation" writes an organisation-wide row
   for every opt-out category** (`event_messages` and `org_announcements`), in
-  one transaction, and "Subscribe again" removes those rows only. Event rows
+  one statement, and "Subscribe again" removes those rows only. Event rows
   stay, so restarting an organisation does not silently restart an event the
   person stopped on its own. A partial state (for example only
   announcements, after a later one-click unsubscribe from a follower email)

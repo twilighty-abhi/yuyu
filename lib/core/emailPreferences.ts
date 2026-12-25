@@ -100,13 +100,22 @@ function organisationState(categories: ReadonlySet<string>): OrganisationOptOutS
   return stopped === OPT_OUT_CATEGORIES.length ? "stopped" : "partial";
 }
 
-/** Opts an address out of every opt-out category for the whole organisation, in one transaction. */
+/**
+ * Opts an address out of every opt-out category for the whole organisation,
+ * in one statement (so all or none), idempotently. An organisation deleted
+ * meanwhile records nothing.
+ */
 export async function optOutOfOrganisation(input: { emailKey: string; organisationId: string }): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    for (const category of OPT_OUT_CATEGORIES) {
-      await optOutOfEmail({ emailKey: input.emailKey, organisationId: input.organisationId, eventId: null, category }, tx);
-    }
-  });
+  if (!isEmailKeyShape(input.emailKey) || !input.organisationId) throw new Error("Invalid email preference scope.");
+  try {
+    await prisma.emailPreference.createMany({
+      data: OPT_OUT_CATEGORIES.map((category) => ({ emailKey: input.emailKey, organisationId: input.organisationId, eventId: null, category })),
+      skipDuplicates: true,
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return;
+    throw error;
+  }
 }
 
 /** Removes the organisation-wide opt-outs of every category; event opt-outs stay. */

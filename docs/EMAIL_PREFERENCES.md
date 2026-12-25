@@ -182,7 +182,7 @@ Two scopes are offered wherever a person manages their emails
   for every event email today).
 - **All emails from the organisation**: one organisation-wide row for **every**
   opt-out category (`event_messages` and `org_announcements`), written in one
-  transaction. Starting them again removes the organisation-wide rows of
+  statement. Starting them again removes the organisation-wide rows of
   every category and leaves event rows alone, so a person who stopped one
   event and then the whole organisation keeps that event stopped after
   restarting the organisation.

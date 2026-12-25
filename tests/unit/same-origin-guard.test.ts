@@ -195,6 +195,8 @@ describe("inventory of state-changing route handlers", () => {
   const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
+    // Door registration (docs/FEATURES.md, "On-the-spot registration"): signed-out, but registrations only from Yuyu's own form.
+    "app/api/door-registration/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
     "app/api/check-in/station/route.ts": "guarded",
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).

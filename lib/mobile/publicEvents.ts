@@ -8,6 +8,7 @@ import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolvePublicEventAccessForUser } from "@/lib/publicEventAccess";
 import { canReachFeedbackForm, feedbackAccessSelect } from "@/lib/feedback";
 import { registrationClosedReason } from "@/lib/core/registrationWindow";
+import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
 import { absoluteUrl, eventSummarySelect, toEventGroupLink, toEventSummary, toRegistrationField } from "@/lib/mobile/dto";
 import { eventListDtoSchema, feedbackFormDtoSchema, publicEventDtoSchema } from "@/lib/mobile/schemas";
@@ -92,6 +93,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
       registrationMode: true,
       eventGroupId: true,
       entryMode: true,
+      walkInPlaces: true,
       organisationId: true,
       // Only what the group link needs; a hidden group is dropped by toEventGroupLink.
       eventGroup: { select: { title: true, slug: true, isPublished: true, organisationId: true } },
@@ -170,7 +172,7 @@ export async function loadPublicEvent(params: { orgSlug: string; eventSlug: stri
       confirmedCount: event.showRegistrationCount ? confirmed : null,
       privacyType: event.privacyType,
       registrationOpen: reason === null,
-      registrationFull: event.capacity != null && confirmed >= event.capacity,
+      registrationFull: event.registrationMode === "TEAM" ? event.capacity != null && confirmed >= event.capacity : await publicRegistrationFull(event, confirmed),
       registrationClosedReason: reason,
       // Yuyu does not store a separate online-joining URL; reserved for future use.
       onlineUrl: null,

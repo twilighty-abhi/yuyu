@@ -14,7 +14,8 @@ import { loadCheckInListRosterPage, loadCheckInLists } from "@/lib/eventDashboar
 import { listRecentCheckIns } from "@/lib/checkInRecent";
 import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
-import { allowsWalkIns } from "@/lib/walkInRules";
+import { allowsWalkIns, takesStandaloneWalkIns } from "@/lib/walkInRules";
+import { loadDoorQuestions } from "@/lib/core/standaloneWalkIns";
 import { isStationExpired } from "@/lib/checkInStation";
 import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
 import { eventHasShifts } from "@/lib/core/crewShifts";
@@ -150,7 +151,8 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         recent={recentPage.rows}
         recentNextCursor={recentPage.nextCursor}
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
-        walkIns={allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
+        walkIns={event.eventGroupId && allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
+        standaloneWalkIns={takesStandaloneWalkIns(event) && event.status === "PUBLISHED" ? { canOverride: capabilities.canManageRegistrations, questions: await loadDoorQuestions(event.id) } : null}
         capacity={event.capacity}
         sharedBadgeDesign={sharedBadgeDesign}
         canSaveBadgeDesign

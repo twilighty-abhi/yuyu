@@ -17,6 +17,7 @@ import { gateCheckInForStatus, parseCheckInPayload, type CheckInGate } from "@/l
 import { getCheckInDetails, getRegistrationDetails } from "@/lib/checkInDetails";
 import { CHECK_IN_SETTINGS_CHANGED, CheckInSettingsChangedError, commitCheckInProjection, commitUndoCheckInProjectionDetailed } from "@/lib/checkInMutations";
 import { admitWalkIn, previewWalkIn, WALK_IN_CLOSED } from "@/lib/core/walkInEntry";
+import { addStandaloneWalkIn, walkInPersonSchema, walkInRefusalMessage } from "@/lib/core/standaloneWalkIns";
 import { allowsWalkIns, walkInFullMessage } from "@/lib/walkInRules";
 import { isScanCodeShape } from "@/lib/passPaths";
 import { listRecentCheckIns } from "@/lib/checkInRecent";
@@ -29,14 +30,17 @@ import type { CheckInDay } from "@/lib/checkInDays";
 
 const bodySchema = z.object({
   organisationSlug: z.string().trim().min(1).max(120), eventSlug: z.string().trim().min(1).max(160),
-  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn", "fastScan", "checkInBooking"]),
+  action: z.enum(["unlock", "bootstrap", "recent", "previewToken", "previewRsvp", "checkInRsvp", "lookup", "undo", "previewWalkIn", "admitWalkIn", "fastScan", "checkInBooking", "addWalkIn"]),
   pin: z.string().trim().regex(/^\d{8}$/).optional(), rawInput: z.string().trim().min(1).max(2048).optional(),
   rsvpId: z.string().trim().min(1).max(128).optional(), query: z.string().trim().min(2).max(200).optional(), force: z.boolean().optional(),
   /** "recent": the keyset cursor from the previous page of Recent check-ins. */
   cursor: z.string().trim().min(1).max(160).optional(),
-  /** "admitWalkIn": add the walk-in although the event is full (only with the station's override setting; audited). */
+  /** "admitWalkIn" and "addWalkIn": add the walk-in although the event is full (only with the station's override setting; audited). */
   overrideCapacity: z.boolean().optional(),
+  /** "addWalkIn" (docs/FEATURES.md, "On-the-spot registration"): the person typed at the station. */
+  person: walkInPersonSchema.optional(),
 }).strict().superRefine((value, ctx) => {
+  if (value.action === "addWalkIn" && !value.person) ctx.addIssue({ code: "custom", path: ["person"], message: "The walk-in's name is required." });
   if (value.action === "unlock" && !value.pin) ctx.addIssue({ code: "custom", path: ["pin"], message: "PIN is required." });
   if (["previewToken", "previewWalkIn", "admitWalkIn", "fastScan", "checkInBooking"].includes(value.action) && !value.rawInput) ctx.addIssue({ code: "custom", path: ["rawInput"], message: "Ticket input is required." });
   if (["previewRsvp", "checkInRsvp", "undo"].includes(value.action) && !value.rsvpId) ctx.addIssue({ code: "custom", path: ["rsvpId"], message: "RSVP is required." });
@@ -183,11 +187,12 @@ export async function POST(request: Request) {
   const refused = refuseCrossSiteJsonMutation(request);
   if (refused) return refused;
   let input: z.infer<typeof bodySchema>;
-  // 16 KiB: the largest valid request (a pasted 2,048-character ticket input) is far below it.
-  const body = await readBoundedJson(request, 16 * 1024);
+  // 64 KiB: the largest valid request is an Add walk-in with its Ask at the
+  // door answers; a pasted 2,048-character ticket input is far below it.
+  const body = await readBoundedJson(request, 64 * 1024);
   if ("tooLarge" in body) return failure("Request is too large.", 413);
   try { input = bodySchema.parse("value" in body ? body.value : undefined); } catch { return failure("Invalid request."); }
-  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
+  const event = await prisma.event.findFirst({ where: { slug: input.eventSlug, organisation: { slug: input.organisationSlug } }, select: { id: true, title: true, slug: true, organisationId: true, eventGroupId: true, groupRole: true, registrationMode: true, startDateTime: true, endDateTime: true, timezone: true, dailyCheckIn: true, checkInDayStartMinute: true, capacity: true, status: true, entryMode: true, stationCanAdmitWalkIns: true, stationCanOverrideCapacity: true, checkInStationPinHash: true, checkInStationSecretVersion: true, organisation: { select: { slug: true, name: true, logoUrl: true } } } });
   const ip = getClientIpFromHeaders(request.headers);
   // No station: unknown event, station off, switched off automatically 7
   // days after the event ended, or an event that isn't published (draft,
@@ -246,7 +251,7 @@ export async function POST(request: Request) {
   // Fast scan mode (no confirm tap): a pass at an event this station may add
   // walk-ins to goes through admitWalkIn, never overriding capacity; anything
   // else is checked in like a confirmed preview, never with the waitlist override.
-  const fastWalkIn = input.action === "fastScan" && allowsWalkIns(event) && event.stationCanAdmitWalkIns && isScanCodeShape(parseCheckInPayload(input.rawInput!));
+  const fastWalkIn = input.action === "fastScan" && Boolean(event.eventGroupId) && allowsWalkIns(event) && event.stationCanAdmitWalkIns && isScanCodeShape(parseCheckInPayload(input.rawInput!));
   if (input.action === "previewWalkIn" || input.action === "admitWalkIn" || fastWalkIn) {
     // Walk-in entry (docs/EVENT_GROUPS.md): only when the event takes walk-ins
     // and an admin allowed this station to add them; otherwise the same
@@ -278,6 +283,24 @@ export async function POST(request: Request) {
     data.alreadyCheckedIn = outcome.state === "already-checked-in";
     revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
     return NextResponse.json({ ok: true, data: { ...data, ...(await mainEntryNoteFields(event, admitted.passId)), gate: undefined, walkIn, placesTaken: outcome.state === "added" || outcome.state === "promoted" ? outcome.placesTaken : null, capacity: event.capacity } });
+  }
+  if (input.action === "addWalkIn") {
+    // Add walk-in (docs/FEATURES.md, "On-the-spot registration"): only at an
+    // individual event outside a group that takes walk-ins, and only when an
+    // admin allowed this station to add them. The core decides under the lock.
+    const outcome = await addStandaloneWalkIn(event.id, { kind: "station" }, input.person!, { overrideCapacity: Boolean(input.overrideCapacity), day: day?.date ?? null, source: "venue-station" });
+    if (outcome.state !== "added") {
+      const refusal = walkInRefusalMessage(outcome);
+      // The station may search by an exact email anyway; it never gets the existing registration's id or ticket here.
+      return NextResponse.json({ ok: false, error: refusal.error, ...(refusal.code ? { code: refusal.code } : {}), ...(outcome.state === "full" ? { placesTaken: outcome.placesTaken, capacity: outcome.capacity } : {}) }, { status: outcome.state === "busy" ? 503 : 409, ...(outcome.state === "busy" ? { headers: { "Retry-After": "5" } } : {}) });
+    }
+    const added = await prisma.rSVP.findFirst({ where: { id: outcome.rsvpId, eventId: event.id }, include: rsvpInclude });
+    if (!added) return failure("RSVP not found.", 404);
+    // This request created the walk-in from what the station typed, so it
+    // gets their full name and email and, for the badge, their ticket code.
+    const data = toData(added, outcome.checkedInAt, day, added.checkInToken);
+    revalidatePath(`/${event.organisation.slug}/${event.slug}/check-in`);
+    return NextResponse.json({ ok: true, data: { ...data, gate: undefined, walkIn: "added", placesTaken: outcome.placesTaken, capacity: event.capacity } });
   }
   if (input.action === "recent") {
     // The next page of Recent check-ins for this station's event (and day) only.

@@ -366,6 +366,26 @@ try {
     ...sponsorPortalIndexNames.filter((name) => !sponsorIndexSet.has(name)),
     ...(sponsorPermission.length > 0 ? [] : ["EventPermission.MANAGE_SPONSORS"]),
   );
+  // Sponsor staff passes (20270206040000_sponsor_staff_passes).
+  const [staffColumns, staffConstraints, staffIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND ((table_name = 'EventSponsor' AND column_name = 'staffPassLimit') OR (table_name = 'RSVP' AND column_name = 'sponsorId'))
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventSponsor_staff_pass_limit_range', 'RSVP_sponsor_staff_shape', 'RSVP_sponsor_key', 'RSVP_sponsorId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'RSVP_sponsorId_idx'`,
+  ]);
+  const staffColumnNames = new Set(staffColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const staffConstraintNames = new Set(staffConstraints.map((row) => row.conname));
+  missing.push(
+    ...["EventSponsor.staffPassLimit", "RSVP.sponsorId"].filter((name) => !staffColumnNames.has(name)),
+    ...["EventSponsor_staff_pass_limit_range", "RSVP_sponsor_staff_shape", "RSVP_sponsor_key"].filter((name) => !staffConstraintNames.has(name)),
+    ...(staffConstraints.some((row) => row.conname === "RSVP_sponsorId_fkey" && row.confdeltype === "c") ? [] : ["RSVP_sponsorId_fkey:ON DELETE CASCADE"]),
+    ...(staffIndexes.length > 0 ? [] : ["RSVP_sponsorId_idx"]),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];

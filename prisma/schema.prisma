@@ -258,13 +258,13 @@ model User {
   sessions                     Session[]
   memberships                  Membership[]
   rsvps                        RSVP[]
-  orgInvitesCreated            OrganisationInvite[]        @relation("OrgInviteCreatedBy")
-  orgInvitesUsed               OrganisationInvite[]        @relation("OrgInviteUsedBy")
+  orgInvitesCreated            OrganisationInvite[]                @relation("OrgInviteCreatedBy")
+  orgInvitesUsed               OrganisationInvite[]                @relation("OrgInviteUsedBy")
   auditEvents                  AuditEvent[]
   checkInEvents                CheckInEvent[]
   rsvpDeletionUndos            RsvpDeletionUndo[]
   eventCollaborations          EventCollaborator[]
-  eventCollaboratorInvitesUsed EventCollaboratorInvite[]   @relation("EventCollaboratorInviteUsedBy")
+  eventCollaboratorInvitesUsed EventCollaboratorInvite[]           @relation("EventCollaboratorInviteUsedBy")
   eventBroadcasts              EventBroadcast[]
   broadcastDrafts              EventBroadcastDraft[]
   checkInListRecords           CheckInListRecord[]
@@ -273,15 +273,15 @@ model User {
   judgeAssignments             JudgeAssignment[]
   judgeScores                  JudgeScore[]
   judgeReviews                 JudgeReview[]
-  webhookEndpointsCreated      WebhookEndpoint[]           @relation("WebhookEndpointCreatedBy")
+  webhookEndpointsCreated      WebhookEndpoint[]                   @relation("WebhookEndpointCreatedBy")
   savedViews                   SavedView[]
   dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
-  emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
-  badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
-  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  emailTemplatesUpdated        OrganisationEmailTemplate[]         @relation("OrganisationEmailTemplateUpdatedBy")
+  badgeDesignsUpdated          EventBadgeDesign[]                  @relation("EventBadgeDesignUpdatedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]              @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
-  badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
+  badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
 
@@ -1338,20 +1338,26 @@ model EventNowScreen {
 }
 
 model EventSponsor {
-  id          String            @id @default(cuid())
-  eventId     String
-  name        String
-  logoUrl     String?
-  description String            @default("")
-  websiteUrl  String?
-  tier        SponsorTier       @default(PARTNER)
-  visibility  ContentVisibility @default(DRAFT)
-  sortOrder   Int               @default(0)
+  id             String            @id @default(cuid())
+  eventId        String
+  name           String
+  logoUrl        String?
+  description    String            @default("")
+  websiteUrl     String?
+  tier           SponsorTier       @default(PARTNER)
+  visibility     ContentVisibility @default(DRAFT)
+  sortOrder      Int               @default(0)
+  /// Staff passes the sponsor may name through the portal (docs/SPONSOR_PORTAL.md,
+  /// "Staff passes"). 0 (the default) means none: the portal shows no staff
+  /// section. 0..100 (CHECK EventSponsor_staff_pass_limit_range).
+  staffPassLimit Int               @default(0)
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
   revisions   EventSponsorRevision[]
   submissions EventSponsorDeliverableSubmission[]
+  /// Staff passes: confirmed registrations outside capacity, deleted with the sponsor.
+  staffPasses RSVP[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1565,6 +1571,13 @@ model RSVP {
   /// wording version (GUARDIAN_CONSENT_VERSION). Registration managers only.
   guardianConsentAt      DateTime?
   guardianConsentVersion String?
+  /// A sponsor staff pass (docs/SPONSOR_PORTAL.md, "Staff passes"): booth
+  /// staff a sponsor named in the portal. Always CONFIRMED, never crew, a
+  /// team member, a pass, a walk-in or a child, and never counted against
+  /// Event.capacity (`takesCapacity` in lib/teamUnits.ts). The attendeeKey is
+  /// `sponsor:<sponsorId>:<email>` (CHECK RSVP_sponsor_staff_shape), so it
+  /// never collides with the person's own registration. Deleted with the sponsor.
+  sponsorId              String?
   createdAt              DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1589,12 +1602,14 @@ model RSVP {
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
   childRsvps         RSVP[]                  @relation("ChildRegistrations")
+  sponsor            EventSponsor?           @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
 
   @@unique([eventId, passId])
   @@index([eventId])
   @@index([teamId])
   @@index([passId])
   @@index([guardianRsvpId])
+  @@index([sponsorId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")

@@ -312,6 +312,13 @@ policies apply again after the roll-forward. Personal details already
 removed stay removed. A `retention-notice` email queued just before the
 rollback fails once on the older worker and is requeued by this release.
 
+The machine API reads with personal data (`registrations:read`,
+`participants:contact:read`, `participants:answers:read`, `checkins:read`)
+behave the same way: an older image grants nothing for them and drops them
+when a client's scopes are saved there. Their schema changes,
+`20270207200100_check_in_recorded_at` and
+`20270207200110_check_in_recorded_at_index`, are below.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1764,3 +1771,36 @@ if they really are invalid. A cleared image simply disappears from its page.
   organisation or broadcast after the roll-forward (a hard bounce still
   suppresses the address).
 
+### `20270207200100_check_in_recorded_at`
+
+- **What it adds.** The machine API check-in feed ([API](API.md),
+  `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
+  without a default, then given the default `timezone('UTC'::text, now())`
+  (the UTC start time of the writing transaction). Existing rows keep NULL,
+  and the feed falls back to their `occurredAt`. No enum values, no backfill,
+  no new outbox kind. `npm run db:verify` checks the column and its default.
+- **Locks.** Both statements change the catalogue only (no table rewrite, no
+  row updated), but `ALTER TABLE "CheckInEvent"` takes ACCESS EXCLUSIVE until
+  the migration commits, so check-in writes wait for that moment. It is
+  quick; run it outside doors-open hours anyway.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the database default and an image-only rollback keeps working; the
+  `/api/v1/events/:eventId/check-ins` route does not exist there. To remove
+  the column for good (only together with the release that added it):
+  `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
+
+### `20270207200110_check_in_recorded_at_index`
+
+- **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
+  `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each
+  poll by the client's cursor, so a caught-up client reads only the rows
+  recorded since then (and older rows without a `recordedAt` by their
+  `occurredAt`) instead of every registration of the event. Additive only.
+- **Locks.** A plain `CREATE INDEX IF NOT EXISTS` (Prisma runs migrations in
+  a transaction): it takes a SHARE lock on `CheckInEvent`, so check-in writes
+  wait while it builds. Run it outside doors-open hours; on a large instance
+  create it first with
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_recordedAt_occurredAt_idx" ON "CheckInEvent"("recordedAt", "occurredAt");`,
+  which makes the migration a no-op.
+- **Rollback.** The previous release never uses it; image-only rollback is
+  safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.

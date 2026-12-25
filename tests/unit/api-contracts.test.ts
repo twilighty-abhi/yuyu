@@ -72,7 +72,8 @@ describe("API v1 contracts", () => {
 
   it("lists the new read scopes with a description each", () => {
     for (const scope of ["series:read", "programme:read", "teams:read", "feedback:read"]) expect(apiScopeSchema.safeParse(scope).success).toBe(true);
-    expect(apiScopeSchema.safeParse("registrations:read").success).toBe(false);
+    for (const scope of ["registrations:read", "participants:contact:read", "participants:answers:read", "checkins:read"]) expect(apiScopeSchema.safeParse(scope).success).toBe(true);
+    expect(apiScopeSchema.safeParse("tickets:issue").success).toBe(false);
     expect(Object.keys(API_SCOPE_DESCRIPTIONS).sort()).toEqual([...API_SCOPES].sort());
   });
 

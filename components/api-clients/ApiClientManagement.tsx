@@ -151,6 +151,7 @@ function ClientPanel(props: {
       </div>
       <div className="flex flex-col gap-3 p-5">
         <p className="text-label text-ink">Scopes</p>
+        <p className="text-body-ui text-ink-muted">Scopes described as “Personal data” send people’s details to this application. Grant them only to a service that needs them.</p>
         <div className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {API_SCOPES.map((scope) => (
             <CheckboxField
@@ -357,6 +358,7 @@ export function ApiClientManagement(props: {
           </div>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-label text-ink">Scopes</legend>
+            <p className="text-body-ui text-ink-muted">Scopes described as “Personal data” send people’s details to this application. Grant them only to a service that needs them.</p>
             <div className="grid gap-2.5 sm:grid-cols-3">
               {API_SCOPES.map((scope) => (
                 <CheckboxCard

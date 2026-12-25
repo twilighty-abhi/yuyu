@@ -53,6 +53,36 @@ order, so a model added to the registry is covered without changing callers:
   cascades and set-nulls the registry records. Not called from any user
   action yet.
 
+## Disclosures
+
+Some personal data can leave Yuyu through an integration an organisation set
+up. A personal entry lists each such route in `disclosures`: the channel, the
+scope that must be granted, the columns sent and a note on what is left out
+(`Disclosure` in `lib/personalData/types.ts`). Today the only channel is the
+machine API (`machine-api`, [API](API.md)): an organisation owner creates an
+API client and grants it scopes; nothing is sent until they do.
+
+`tests/unit/personal-data-registry.test.ts` checks that the listed columns
+exist, that no secret column (token, hash, password, encrypted value) is
+listed, and that the scopes named here are exactly `API_PERSONAL_DATA_SCOPES`
+in `lib/api/v1/scopes.ts`, so a new scope that returns personal data cannot
+ship without its registry entry and a row in this table.
+
+| Scope | Models and columns | Left out |
+| --- | --- | --- |
+| `participants:read` | `RSVP.guestName`, `User.name` (confirmed registrations: id, display name, registration time) | email, user id, answers, tokens |
+| `participants:attendance:read` | `RSVP.checkedInAt`, `RsvpDayCheckIn.checkedInAt` | who scanned |
+| `registrations:read` | `RSVP.guestName`, `User.name`, flags from `RSVP.attendeeKey` (every status: id, display name, status, team id, crew, walk-in, child, parent's registration id) | the dedupe key's value, user id, tokens, guardian consent, pass and booking details |
+| `participants:contact:read` | `RSVP.guestEmail`, `User.email`, `RSVP.guardianName`, `RSVP.guardianEmail` | anonymised placeholders (sent as null), guardian consent, booking contact phone |
+| `participants:answers:read` | `RsvpAnswer` values by question key, with the question list | event-group question answers (on the booking) |
+| `checkins:read` | `CheckInEvent.rsvpId` with action, day, source and times; removed registrations' ids | who scanned, tokens |
+| `programme:read` | `EventSpeaker` public fields of published speakers | drafts, hidden speakers |
+| `teams:read` | `Team.name` with status and size | members, leader, join and management links |
+
+Organisation webhooks ([Webhooks](WEBHOOKS.md)) send a registrant's display
+name with ids and times, never contact details, answers or tokens. They are
+not listed as a channel here yet; adding a `webhook` channel is a follow-up.
+
 ## Adding or changing a model
 
 A pull request that adds a Prisma model adds its registry entry in the same

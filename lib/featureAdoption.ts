@@ -78,6 +78,9 @@ export const EVENT_FEATURES: EventFeature[] = [
 /** Machine API scopes that read beyond events and participants (docs/API.md). */
 export const API_WIDER_READ_SCOPES: ApiScope[] = ["series:read", "programme:read", "teams:read", "feedback:read"];
 
+/** Machine API scopes that read registrations, contact details, answers or check-in changes (docs/API.md). */
+export const API_PEOPLE_READ_SCOPES: ApiScope[] = ["registrations:read", "participants:contact:read", "participants:answers:read", "checkins:read"];
+
 export type FeatureRow = {
   key: string;
   label: string;
@@ -147,7 +150,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
+  const peopleReads = { scopes: { some: { scope: { in: API_PEOPLE_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -166,6 +170,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // Live wallet passes: passes handed out while live updates were on (still within 30 days of their event).
     prisma.walletPass.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.walletPass.count({ where: recentItem }),
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: peopleReads }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: { ...recentItem, ...peopleReads } }),
     // Integrations (docs/INTEGRATIONS.md): organisations with a connected account; "recent" counts new syncs.
     prisma.integrationConnection.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.integrationSync.count({ where: recentItem }),
@@ -199,6 +205,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
+    { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
     { key: "emailComplaints", label: "Email reported as spam (complaints)", group: "Organisation", organisations: complaintOrgs, recent: complaintRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },

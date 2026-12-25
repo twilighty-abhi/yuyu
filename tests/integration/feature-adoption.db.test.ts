@@ -69,7 +69,7 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "retention", "customRoles", "coOrganiserPresets"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "retention", "customRoles", "coOrganiserPresets"]));
   });
 
   it("counts organisations with active custom roles and with co-organiser presets", async () => {
@@ -142,6 +142,20 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "apiWiderReads").organisations - feature(before, "apiWiderReads").organisations).toBe(1);
     expect(feature(after, "apiWiderReads").recent! - feature(before, "apiWiderReads").recent!).toBe(2);
     expect(feature(after, "api").organisations - feature(before, "api").organisations).toBe(2);
+  });
+
+  it("counts organisations with an API client that reads registrations, contact details, answers or check-ins", async () => {
+    const before = await loadFeatureAdoption();
+    const people = await organisation();
+    await prisma.apiClient.create({ data: { organisationId: people, name: "Badge printer", scopes: { create: [{ scope: "registrations:read" }, { scope: "participants:contact:read" }] } } });
+    await prisma.apiClient.create({ data: { organisationId: people, name: "Door sync", scopes: { create: { scope: "checkins:read" } } } });
+    const programmeOnly = await organisation();
+    await prisma.apiClient.create({ data: { organisationId: programmeOnly, name: "Lobby screen", scopes: { create: { scope: "programme:read" } } } });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "apiPeopleReads")).toMatchObject({ group: "Organisation" });
+    expect(feature(after, "apiPeopleReads").organisations - feature(before, "apiPeopleReads").organisations).toBe(1);
+    expect(feature(after, "apiPeopleReads").recent! - feature(before, "apiPeopleReads").recent!).toBe(2);
   });
 
   it("counts organisations whose counted events had page visits, recent by the event's start", async () => {

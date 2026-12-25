@@ -1,0 +1,13 @@
+{
+  "data": {
+    "id": "cm0registration0004",
+    "status": "PENDING_APPROVAL",
+    "displayName": "Jordan Example",
+    "registeredAt": "2030-02-04T08:15:00.000Z",
+    "teamId": null,
+    "isCrew": false,
+    "isWalkIn": false,
+    "isChild": false,
+    "guardianRegistrationId": null
+  }
+}

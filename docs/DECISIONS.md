@@ -152,6 +152,77 @@ open:
 Revisit if a provider starts signing its webhooks (switch Postmark or Brevo
 to the signature), or if a provider stops echoing the fields above.
 
+## 2026-12-25: Machine API reads with personal data: one scope per part, a settled check-in feed, disclosures in the registry
+
+Roadmap 2027 item 7.1, second part ([API](API.md)). The decisions this relies
+on: ticket, check-in, certificate and other bearer links are never returned by
+the machine API, not even behind a separate scope (open question 8, **owner
+decision**); reads that return personal data ship only with their personal
+data registry entries (**owner decision**, with the first part of 7.1); and the
+rest of the roadmap's plan for these reads (**recommended option accepted by
+the owner**, 2026-12-25). Choices made here, so they are not loosened by
+accident:
+
+- **One read, optional parts.** `registrations:read` lists registrations with
+  names and flags only; contact details, answers and attendance are added with
+  `include=contact|answers|attendance`, each refused with `403` unless the
+  client has its own scope (`participants:contact:read`,
+  `participants:answers:read`, the existing `participants:attendance:read`).
+  A client therefore receives only what an owner ticked, and one response
+  never mixes in data a scope did not grant. The parts are not offered on the
+  older `participants` roster, which stays as it was.
+- **Contact details are the registration's own.** The email the registration
+  was made with (the account's, else the one typed in) and, for a child, the
+  parent as they registered. Anonymised placeholders are returned as null.
+  Guardian consent, the dedupe key's value, the user id and the pass and
+  booking behind a group registration are never returned; answers to an
+  event group's questions belong to the booking and stay out.
+- **Answers are keyed by the question's key, with the question list.** Keys
+  are stable once answers exist, and `GET /registration-fields` (behind the
+  answers scope) maps them to the wording. Every answer type is returned,
+  email and phone answers included: that is what the scope is for.
+- **The check-in feed is ordered by when a change was recorded, and waits a
+  minute.** `CheckInEvent.occurredAt` is the scan time, which an offline device
+  can sync hours later, so a cursor on it would skip late rows. A new
+  `CheckInEvent.recordedAt` column takes the database's UTC time at the start
+  of the writing transaction (a column default, never the app's clock, so
+  replicas' clocks do not matter). A transaction can commit after one that
+  started later, so the feed hands a change out only once it is 60 seconds old
+  (`FEED_SETTLE_SECONDS`, four times the longest writing transaction's
+  timeout); by then every transaction that could write before it has
+  finished, and a client that follows the cursor never misses one. The cursor
+  is always returned and moves up to that horizon on an empty page. Rows
+  written before the column existed fall back to their scan time; the
+  migration does not backfill, so `CheckInEvent` is never rewritten or locked
+  for long.
+- **Removed registrations are in the feed.** Deleting a registration clears
+  its door-log rows' link to it, so the feed also reports
+  `REGISTRATION_REMOVED` from the registration status history (opaque ids
+  only). A client mirroring check-ins can drop what it holds.
+- **No staff identity.** Who scanned is never returned; `source` is.
+- **No audit row per read.** Polling would flood the audit log; granting and
+  changing scopes is audited (owner only, with a recent sign-in), and the
+  API access page marks scopes that send personal data.
+- **Disclosures are part of the registry.** A personal entry lists each
+  integration route its data can leave by (`disclosures`: channel, scope,
+  columns, note). The existing personal reads (`participants:read`,
+  `participants:attendance:read`, published speakers through
+  `programme:read`, team names through `teams:read`) are listed too, and a
+  unit test keeps `API_PERSONAL_DATA_SCOPES` and the registry in step, so a
+  new scope that returns personal data cannot ship without its entry.
+- **Migration names.** The build plan reserved `20270204120000`, and the branch
+  first used `20270205150500` and `20270205150510`, but CI requires a new
+  migration to sort after every migration already on the base branch, and
+  `20270205153140_wallet_pass_updates`,
+  `20270206180000_integrations_framework`, `20270207160100_agenda_switch`
+  and then `20270207200000_email_provider_events` landed first, so they are
+  `20270207200100_check_in_recorded_at` and
+  `20270207200110_check_in_recorded_at_index`.
+
+Revisit the settling time only together with the transaction timeouts in
+`lib/transactionBusy.ts`: it must stay well above the longest transaction that
+writes a check-in.
+
 ## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
 
 Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:

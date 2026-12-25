@@ -561,7 +561,12 @@ passes, lead capture and the sponsor report remain.
 `programme:read`, `teams:read` and `feedback:read`, the event's
 `registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
 machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
-Everything below that is not listed here is still planned.
+**Built (second part, `feat/api-v1-reads-people`):** the reads with personal
+data, `registrations:read`, `participants:contact:read`,
+`participants:answers:read` (with `GET /registration-fields`) and
+`checkins:read` (check-in changes since a cursor), each recorded as a
+disclosure in the personal data registry. Every read in this item is built;
+the writes and their infrastructure below are still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

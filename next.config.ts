@@ -137,6 +137,11 @@ const nextConfig: NextConfig = {
         source: "/crew/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Sponsor portal links (docs/SPONSOR_PORTAL.md) are bearer capabilities.
+      {
+        source: "/sponsor/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Attendance confirmation links ("Are you still coming?") carry their
       // token in the URL (docs/SECURITY.md).
       {

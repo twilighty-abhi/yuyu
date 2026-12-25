@@ -25,6 +25,10 @@ enum EventPermission {
   /// Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift board, crew
   /// assignments, shift check-in, hours and shift emails. One-off events only.
   MANAGE_VOLUNTEERS
+  /// The sponsor portal (docs/SPONSOR_PORTAL.md): sponsor contacts and their
+  /// portal links, profile change approval, deliverables and share kit emails.
+  /// One-off events only. Web only: the mobile API never lists it.
+  MANAGE_SPONSORS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -70,6 +74,20 @@ enum SponsorTier {
   SILVER
   PARTNER
   COMMUNITY_PARTNER
+}
+
+/// A sponsor's proposed profile change (docs/SPONSOR_PORTAL.md).
+enum SponsorRevisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Where one sponsor is on one deliverable (docs/SPONSOR_PORTAL.md).
+enum SponsorDeliverableStatus {
+  SUBMITTED
+  ACCEPTED
+  CHANGES_REQUESTED
 }
 
 enum EventPrivacyType {
@@ -261,6 +279,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
+  sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
 }
@@ -657,6 +677,7 @@ model Event {
   sessions            EventSession[]
   speakers            EventSpeaker[]
   sponsors            EventSponsor[]
+  sponsorDeliverables EventSponsorDeliverable[]
   venue               EventVenue?
   faqs                EventFaq[]
   resources           EventResource[]
@@ -1327,9 +1348,113 @@ model EventSponsor {
   visibility  ContentVisibility @default(DRAFT)
   sortOrder   Int               @default(0)
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contacts    EventSponsorContact[]
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
 
   @@index([eventId, tier, sortOrder])
+}
+
+/// A person at a sponsor who may use the sponsor portal (docs/SPONSOR_PORTAL.md).
+/// Organisers add contacts by hand; a contact is not an account. The portal
+/// link token is 256 random bits, emailed once, and stored only as its
+/// SHA-256 digest: null until the first invitation and after access is
+/// turned off, replaced by every new invitation.
+model EventSponsorContact {
+  id              String    @id @default(cuid())
+  sponsorId       String
+  name            String
+  /// Lower case.
+  email           String
+  portalTokenHash String?   @unique
+  invitedAt       DateTime?
+  lastOpenedAt    DateTime?
+  createdAt       DateTime  @default(now())
+
+  sponsor     EventSponsor                        @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  revisions   EventSponsorRevision[]
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@unique([sponsorId, email])
+}
+
+/// A profile change a sponsor sent through the portal. Nothing on the public
+/// page changes until an organiser approves it; at most one is PENDING per
+/// sponsor (partial unique index `EventSponsorRevision_one_pending`), and a
+/// newer submission replaces it.
+model EventSponsorRevision {
+  id                   String                @id @default(cuid())
+  sponsorId            String
+  status               SponsorRevisionStatus @default(PENDING)
+  logoUrl              String?
+  description          String                @default("")
+  websiteUrl           String?
+  submittedByContactId String?
+  submittedAt          DateTime              @default(now())
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                @default("")
+
+  sponsor     EventSponsor         @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact? @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                @relation("SponsorRevisionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([sponsorId, submittedAt])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
+}
+
+/// One item on an event's sponsor checklist, such as "Banner logo, vector".
+/// `tiers` empty means every sponsor; otherwise only sponsors in those tiers.
+model EventSponsorDeliverable {
+  id           String        @id @default(cuid())
+  eventId      String
+  title        String
+  description  String        @default("")
+  /// A calendar date in the event's time zone ("by 10 January").
+  dueOn        DateTime?     @db.Date
+  requiresFile Boolean       @default(false)
+  tiers        SponsorTier[] @default([])
+  sortOrder    Int           @default(0)
+  createdAt    DateTime      @default(now())
+
+  event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  submissions EventSponsorDeliverableSubmission[]
+
+  @@index([eventId, sortOrder])
+}
+
+/// One sponsor's progress on one deliverable: what they sent (a note and an
+/// optional file in private storage) and the organiser's review. The file is
+/// never public: organisers download it through an authorised route.
+model EventSponsorDeliverableSubmission {
+  id                   String                   @id @default(cuid())
+  deliverableId        String
+  sponsorId            String
+  status               SponsorDeliverableStatus
+  note                 String                   @default("")
+  /// Private storage key (`organisations/<id>/sponsor-files/<uuid>`), never a URL.
+  fileKey              String?
+  fileName             String?
+  fileType             String?
+  fileSize             Int?
+  submittedByContactId String?
+  submittedAt          DateTime?
+  reviewedAt           DateTime?
+  reviewedByUserId     String?
+  reviewNote           String                   @default("")
+  updatedAt            DateTime                 @updatedAt
+
+  deliverable EventSponsorDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  sponsor     EventSponsor            @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  submittedBy EventSponsorContact?    @relation(fields: [submittedByContactId], references: [id], onDelete: SetNull)
+  reviewedBy  User?                   @relation("SponsorSubmissionReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([deliverableId, sponsorId])
+  @@index([sponsorId])
+  @@index([submittedByContactId])
+  @@index([reviewedByUserId])
 }
 
 model EventFaq {

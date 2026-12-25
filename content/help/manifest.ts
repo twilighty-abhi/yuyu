@@ -118,6 +118,7 @@ export const helpSections = [
       { slug: "event-page/now-and-next", title: "Now and next screen", summary: "Show what is on in each room, what is next and any delays on screens at the venue." },
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
+      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile and send what you need from them." },
     ],
   },
   {

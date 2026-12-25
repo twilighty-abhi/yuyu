@@ -315,6 +315,12 @@ describe.sequential("core mutations with an API client actor", () => {
       await expect(prisma.checkInEvent.create({ data: { rsvpId: guest.id, action: "CHECKED_IN", source: "online", actorApiClientId: ids.clientA } })).rejects.toThrow();
       await expect(prisma.checkInEvent.create({ data: { rsvpId: guest.id, action: "CHECKED_IN", source: "bogus" } })).rejects.toThrow();
       await expect(prisma.rsvpDayCheckIn.create({ data: { eventId: event.id, rsvpId: guest.id, day: new Date("2035-01-01"), checkedInAt: new Date(), source: "api" } })).resolves.toBeTruthy();
+
+      // Deleting a client keeps the door log and clears the actor, like a deleted account.
+      const retired = await prisma.apiClient.create({ data: { organisationId: ids.orgA, name: "Fictional retired sync" } });
+      const row = await prisma.checkInEvent.create({ data: { rsvpId: guest.id, action: "CHECKED_IN", source: "api", actorApiClientId: retired.id } });
+      await prisma.apiClient.delete({ where: { id: retired.id } });
+      expect(await prisma.checkInEvent.findUnique({ where: { id: row.id } })).toMatchObject({ source: "api", actorApiClientId: null });
     });
   });
 

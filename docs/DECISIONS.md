@@ -41,7 +41,7 @@ signed-in user. Choices the plan left open or that the code forced:
   again so a caller that skipped the route is still bounded), with no
   address key. Webhooks fire exactly as for a user, after commit.
 - **The door log names the client** (`CheckInEvent.actorApiClientId`, source
-  `api`, migration `20270206050000_api_client_actor`) rather than writing an
+  `api`, migration `20270206180300_api_client_actor`) rather than writing an
   API check-in as `online` with no actor. Deleting a client clears the actor
   and keeps the row, like a deleted account. The door-operations card does
   not label API check-ins yet (they count with the desk); the write routes

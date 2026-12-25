@@ -146,7 +146,7 @@ describe("machine API write scopes", () => {
 });
 
 describe("API client actor migration", () => {
-  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270206050000_api_client_actor/migration.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270206180300_api_client_actor/migration.sql"), "utf8");
 
   it("is additive and keeps the door log when a client is deleted", () => {
     expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN)\b/i);

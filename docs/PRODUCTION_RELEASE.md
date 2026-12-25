@@ -1566,7 +1566,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
-### `20270206050000_api_client_actor`
+### `20270206180300_api_client_actor`
 
 - **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index

@@ -41,7 +41,8 @@ import { DELETE as mobileUnfollow, PUT as mobileFollow } from "@/app/api/mobile/
 import { followOrganisation, unfollowOrganisation, announceEventToFollowers } from "@/app/actions/followers";
 import { publishEvent } from "@/app/actions/event";
 import { confirmFollowWithToken, countFollowers, followStateForUser, listFollowedOrganisations, loadFollowerGrowth, peekFollowConfirmation, requestFollowByEmail } from "@/lib/core/followers";
-import { optOutOfEmail } from "@/lib/core/emailPreferences";
+import { optOutOfEmail, resubscribeToEmail, unsubscribeWithToken } from "@/lib/core/emailPreferences";
+import { createUnsubscribeToken } from "@/lib/email/unsubscribeToken";
 import { emailKey } from "@/lib/email/emailKey";
 import { generateFollowToken } from "@/lib/followers/rules";
 import { deliverOutboxBatchWithCount } from "@/lib/outbox";
@@ -289,6 +290,16 @@ describe("unsubscribing and following again", () => {
     // An event-messages opt-out leaves the follow alone.
     await optOutOfEmail({ emailKey: emailKey(address("leaver")), organisationId: ids.orgB, eventId: null, category: "event_messages" });
     expect(await prisma.organisationFollower.count({ where: { organisationId: ids.orgB } })).toBe(1);
+  });
+
+  it("says the one-click unsubscribe ended the follow, and resubscribing does not restore it", async () => {
+    await confirmedFollower(ids.orgA, "clicker");
+    const scope = { emailKey: emailKey(address("clicker")), organisationId: ids.orgA, eventId: null, category: "org_announcements" as const };
+    expect(await unsubscribeWithToken(createUnsubscribeToken(scope))).toEqual({ ok: true, endedFollow: true });
+    expect(await prisma.organisationFollower.count({ where: { organisationId: ids.orgA, email: address("clicker") } })).toBe(0);
+    await resubscribeToEmail(scope);
+    expect(await prisma.organisationFollower.count({ where: { organisationId: ids.orgA, email: address("clicker") } })).toBe(0);
+    expect(await unsubscribeWithToken(createUnsubscribeToken({ ...scope, category: "event_messages" }))).toEqual({ ok: true, endedFollow: false });
   });
 
   it("removes the announcements opt-out when the person follows again", async () => {

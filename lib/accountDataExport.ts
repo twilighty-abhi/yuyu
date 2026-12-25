@@ -92,11 +92,6 @@ export type AccountExportSource = {
     series: { title: string; organisation: { name: string } } | null;
   }>;
   /**
-   * Email opt-outs recorded for the account's verified address
-   * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
-   * older callers keep working. The key itself is never exported.
-   */
-  /**
    * Organisations the account follows or asked to follow (docs/FOLLOWERS.md):
    * its own rows and those made with its verified address. Optional so older
    * callers keep working. The confirmation token is never exported.
@@ -108,6 +103,11 @@ export type AccountExportSource = {
     confirmedAt: Date | null;
     organisation: { name: string };
   }>;
+  /**
+   * Email opt-outs recorded for the account's verified address
+   * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
+   * older callers keep working. The key itself is never exported.
+   */
   emailPreferences?: Array<{
     category: string;
     optedOutAt: Date;

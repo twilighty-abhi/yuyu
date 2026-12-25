@@ -38,7 +38,7 @@ layers on top.
 
 ## Data
 
-`OrganisationFollower` (migration `20270204140000_organisation_followers`):
+`OrganisationFollower` (migration `20270204140500_organisation_followers`):
 
 | Column | Meaning |
 | --- | --- |
@@ -114,6 +114,10 @@ presets ([Email templates](EMAIL_TEMPLATES.md), group **Followers**).
   (`optOutOfEmail` deletes the matching rows by email key): the follow exists
   only to send those emails, so the count never includes people who stopped
   them.
+  The one-click answer for these tokens says so ("no longer follow this
+  organisation", with following again from its page) rather than pointing
+  back to the email link. Removing the opt-out later (`resubscribeToEmail`,
+  the preferences page in part 2) does not restore the follow.
 - Following again, or confirming a follow, removes that address's
   announcements opt-out for the organisation: the person is asking for them
   again.

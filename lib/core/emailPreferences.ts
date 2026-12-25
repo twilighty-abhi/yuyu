@@ -56,7 +56,12 @@ export async function optOutOfEmail(scope: UnsubscribeScope, client: Client = pr
   }
 }
 
-/** Removes the opt-out for exactly this scope (an organisation-wide opt-out stays when one event is resubscribed). */
+/**
+ * Removes the opt-out for exactly this scope (an organisation-wide opt-out
+ * stays when one event is resubscribed). For `org_announcements` this does not
+ * restore a follow that the opt-out ended: following again happens from the
+ * organisation's page (which also removes the opt-out).
+ */
 export async function resubscribeToEmail(scope: UnsubscribeScope, client: Client = prisma): Promise<void> {
   if (!validScope(scope)) throw new Error("Invalid email preference scope.");
   await client.emailPreference.deleteMany({
@@ -64,13 +69,18 @@ export async function resubscribeToEmail(scope: UnsubscribeScope, client: Client
   });
 }
 
-export type UnsubscribeResult = { ok: true } | { ok: false };
+/**
+ * `endedFollow` is true for an organisation-announcements token: that opt-out
+ * also ends following the organisation, so the answer says so. It depends on
+ * the token's category only, never on whether a follow existed.
+ */
+export type UnsubscribeResult = { ok: true; endedFollow: boolean } | { ok: false };
 
 /**
  * One-click unsubscribe (RFC 8058): opts the token's recipient out of the
  * token's scope (the event's messages for event email, the organisation's
  * for organisation-wide email). The same `{ ok: true }` for every valid
- * token, whether or not anything changed; `{ ok: false }` for anything that
+ * token of a category, whether or not anything changed; `{ ok: false }` for anything that
  * is not a token this instance issued.
  */
 export async function unsubscribeWithToken(token: unknown, client: Client = prisma): Promise<UnsubscribeResult> {
@@ -79,5 +89,5 @@ export async function unsubscribeWithToken(token: unknown, client: Client = pris
   const content = readUnsubscribeToken(token);
   if (!content) return { ok: false };
   await optOutOfEmail({ emailKey: content.emailKey, organisationId: content.organisationId, eventId: content.eventId, category: content.category }, client);
-  return { ok: true };
+  return { ok: true, endedFollow: content.category === "org_announcements" };
 }

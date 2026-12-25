@@ -2,6 +2,7 @@ import "server-only";
 
 import { EventStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
@@ -280,9 +281,9 @@ export async function loadFollowerGrowth(organisationId: string, now = new Date(
     countFollowers(organisationId),
     prisma.organisationFollower.count({ where: { organisationId, confirmedAt: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60_000) } } }),
     prisma.$queryRaw<Array<{ month: string; count: bigint }>>`
-      SELECT to_char(date_trunc('month', "confirmedAt" AT TIME ZONE 'UTC'), 'YYYY-MM') AS "month", COUNT(*)::bigint AS "count"
+      SELECT to_char(date_trunc('month', "confirmedAt"), 'YYYY-MM') AS "month", COUNT(*)::bigint AS "count"
       FROM "OrganisationFollower"
-      WHERE "organisationId" = ${organisationId} AND "confirmedAt" IS NOT NULL AND "confirmedAt" >= ${start}
+      WHERE "organisationId" = ${organisationId} AND "confirmedAt" IS NOT NULL AND "confirmedAt" >= ${sqlUtcTimestamp(start)}
       GROUP BY 1`,
   ]);
   const byMonth = new Map(rows.map((row) => [row.month, Number(row.count)]));

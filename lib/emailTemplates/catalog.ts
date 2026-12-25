@@ -28,6 +28,8 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "results-published",
   "feedback-certificate",
   "proposal-received",
+  "follower-confirm",
+  "follower-new-event",
   "sponsor-portal-invite",
   "sponsor-share-kit",
   "crew-shift-schedule",
@@ -56,9 +58,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew" | "Call for speakers";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Sponsors" | "Crew" | "Call for speakers" | "Followers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew", "Call for speakers"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Sponsors", "Crew", "Call for speakers", "Followers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -400,6 +402,25 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
       { name: "storyImageUrl", label: "Story image link", description: "Downloads the 1080 × 1920 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=story&download=1` },
       { name: "landscapeImageUrl", label: "Landscape image link", description: "Downloads the 1200 × 627 image", type: "url", sample: `${SAMPLE_BASE}/api/share-kit/sponsor/sample?format=landscape&download=1` },
     ],
+  },
+  {
+    id: "follower-confirm",
+    label: "Confirm following",
+    group: "Followers",
+    description: "Sent when someone who isn't signed in (or hasn't verified their address) asks to follow your organisation, with the link that confirms it.",
+    required: ["confirmUrl"],
+    defaultSubject: "Confirm you want news from {{organisation}}",
+    variables: [{ name: "confirmUrl", label: "Confirmation link", description: "The private link that confirms the follow; it works for 7 days", type: "secretUrl", sample: `${SAMPLE_BASE}/follow/confirm/sample` }],
+  },
+  {
+    id: "follower-new-event",
+    label: "New event for followers",
+    group: "Followers",
+    description: "Sent to your followers when you choose to tell them about a new live event that is listed publicly.",
+    required: ["eventUrl"],
+    defaultSubject: "New event from {{organisation}}: {{event}}",
+    optOut: true,
+    variables: [event, eventUrl, startsAt, endsAt, location, eventDetails, UNSUBSCRIBE_URL_VARIABLE],
   },
   {
     id: "crew-shift-schedule",

@@ -47,6 +47,7 @@ import {
   sendTeamMemberAddedEmail,
 } from "@/lib/email";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
+import { sendFollowerConfirmEmail, sendFollowerNewEventEmail } from "@/lib/email/followers";
 import { sendSponsorPortalInviteEmail, sendSponsorShareKitEmail } from "@/lib/email/sponsorPortal";
 import { sendCrewShiftChangeEmail, sendCrewShiftScheduleEmail } from "@/lib/email/crewShifts";
 import { emailTemplateKind, isEmailTemplateKind, variableTypes } from "@/lib/emailTemplates/catalog";
@@ -70,6 +71,8 @@ const cases: Array<[string, string, () => Promise<void>]> = [
   ["submission link", "submission-link", () => sendSubmissionLinkEmail({ ...base, submitPath: "/submit/s" })],
   ["results", "results-published", () => sendResultsPublishedEmail({ ...base, resultsPath: "/riverside/launch/results" })],
   ["certificate", "feedback-certificate", () => sendFeedbackCertificateEmail({ ...base, claimPath: "/riverside/launch/certificate/c" })],
+  ["follow confirm", "follower-confirm", () => sendFollowerConfirmEmail({ ...base, organisationName: "Riverside", organisationPath: "/riverside", confirmPath: `/follow/confirm/${"A".repeat(43)}` })],
+  ["follower new event", "follower-new-event", () => sendFollowerNewEventEmail({ ...base, organisationName: "Riverside", organisationPath: "/riverside", eventPath: "/riverside/launch", startDateTime: calendarEvent.startDateTime, endDateTime: calendarEvent.endDateTime, timezone: "UTC", location: "Hall A" })],
   ["sponsor portal", "sponsor-portal-invite", () => sendSponsorPortalInviteEmail({ ...base, sponsorName: "Acme <Robotics>", portalPath: `/sponsor/${"A".repeat(43)}`, portalClosesOn: "1 April 2031", recipientName: "Asha" })],
   ["sponsor share kit", "sponsor-share-kit", () => sendSponsorShareKitEmail({ ...base, sponsorName: "Acme", kitLink: "https://events.example.test/riverside/launch?utm_source=sponsor", postText: "We are proud partners", images: { square: "https://events.example.test/a", story: "https://events.example.test/b", landscape: "https://events.example.test/c" } })],
   ["shift schedule", "crew-shift-schedule", () => sendCrewShiftScheduleEmail({ ...base, recipientName: "Asha", ticketPath: "/ticket/ticket-token", shifts: [{ title: "Desk <1>", when: "Sat 9:00 AM – 1:00 PM UTC", role: "Welcome", place: "Hall A" }] })],
@@ -83,7 +86,7 @@ describe("organisation email senders", () => {
   });
 
   it("covers every kind in the catalogue", () => {
-    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit"]));
+    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit", "follower-confirm", "follower-new-event"]));
   });
 
   it.each(cases)("%s asks for its kind with every required value and sends the design", async (_label, kind, send) => {

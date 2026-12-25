@@ -155,4 +155,13 @@ describe("percent-encoded paths", () => {
     }
     expect(buckets()).toEqual([]);
   });
+  it("counts one-click unsubscribes in memory when Redis is down, and no other API route", async () => {
+    await proxy(api("/api/email/unsubscribe?token=u1.x", "POST"));
+    expect(mocks.checkRateLimit.mock.calls.map((call) => [call[1], call[2]])).toEqual([["global", { memoryWhenUnavailable: true }]]);
+    vi.clearAllMocks();
+    mocks.checkRateLimit.mockResolvedValue(true);
+    await proxy(api("/api/email/unsubscribe-other", "POST"));
+    await proxy(api("/api/rsvp", "POST"));
+    expect(mocks.checkRateLimit.mock.calls.map((call) => [call[1], call[2]])).toEqual([["global", {}], ["global", {}]]);
+  });
 });

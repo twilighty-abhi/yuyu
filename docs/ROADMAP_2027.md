@@ -85,6 +85,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
+**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
+the email key, the token, the headers, `POST /api/email/unsubscribe`,
+enforcement at delivery and `{{unsubscribeUrl}}` are described in
+[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
+is the preferences page, Account → Email preferences, the skipped count on the
+broadcast confirmation and the organiser's marker and CSV column.
+
 **Problem.** Guests can't stop event or organisation emails, and Gmail and
 Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
 push (5.4) need the same preference model.
@@ -251,22 +258,9 @@ support request, audited.
 
 ### 3.1 Event structured data · S
 
-JSON-LD in the page `<script type="application/ld+json">`, with the CSP nonce
-and `<` escaped:
-- **Event page**: `Event` with `name`, `startDate` and `endDate` with the
-  offset, `eventStatus` (scheduled or cancelled), `eventAttendanceMode`
-  (offline, online or mixed), `location` (`Place` or `VirtualLocation`), `image`,
-  plain-text `description`, `organizer` (`Organization` with URL),
-  `isAccessibleForFree: true`, `offers` with price 0 and `InStock` or `SoldOut`,
-  and `performer` from published speakers.
-- **Group page**: `Event` with `subEvent`. **Series date**: `Event` with
-  `superEvent`. **Organisation page**: `Organization`. **Sessions**: `Event`
-  with `superEvent`.
-- Only where `shouldIndexPublicEvent` allows indexing. Hidden-link, invite-only
-  and draft pages emit nothing.
-- Tests: the JSON for each event shape, and none on hidden events.
-
-**Branch** `feat/event-structured-data`.
+**Built** on `feat/event-structured-data`: see
+[Features](FEATURES.md#structured-data-for-search-engines) and
+[Decisions](DECISIONS.md) (2026-12-25).
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
 

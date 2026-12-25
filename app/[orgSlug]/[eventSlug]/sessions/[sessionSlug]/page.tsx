@@ -12,6 +12,11 @@ import { formatDayShort, formatTime, formatTimeRange } from "@/lib/format/dateti
 import { Breadcrumb } from "@/components/event/Breadcrumb";
 import { Avatar, Chip } from "@/components/ui/display";
 import type { Metadata } from "next";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { shouldIndexPublicEvent } from "@/lib/eventVisibility";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { eventPageEmitsStructuredData, sessionJsonLd } from "@/lib/structuredData";
+import { richTextSummarySource } from "@/lib/structuredDataPages";
 
 export const metadata: Metadata = { title: "Event session" };
 
@@ -37,8 +42,40 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
   const nextOnTrack = effectiveProgramme.filter((item) => item.trackId === session.trackId && item.effectiveStartDateTime > effective.effectiveStartDateTime)[0];
   const alsoNow = effectiveProgramme.filter((item) => item.id !== session.id && item.trackId !== session.trackId && item.effectiveStartDateTime.getTime() === effective.effectiveStartDateTime.getTime());
 
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // the same rule as the event page, with the event as the superEvent.
+  const structuredData = eventPageEmitsStructuredData({
+    indexable: shouldIndexPublicEvent(event.status, event.privacyType, event.listedPublicly),
+    websiteReleased: event.page?.isPublished === true,
+  })
+    ? sessionJsonLd(
+        await getRequestOrigin(),
+        { name: org.name, slug: org.slug },
+        {
+          title: event.title,
+          slug: event.slug,
+          description: event.description,
+          status: event.status,
+          start: event.startDateTime,
+          end: event.endDateTime,
+          timezone: event.timezone,
+          coverImageUrl: event.coverImageUrl,
+          place: { isOnline: event.isOnline, location: event.location, mapLinkUrl: event.mapLinkUrl },
+        },
+        {
+          title: session.title,
+          slug: session.slug,
+          descriptionText: session.descriptionHtml ? richTextSummarySource(session.descriptionHtml) : "",
+          start: effective.effectiveStartDateTime,
+          end: effective.effectiveEndDateTime,
+          performers: speakers,
+        },
+      )
+    : null;
+
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_300px] md:gap-14">
+      <JsonLd data={structuredData} />
       {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
       {!access.preview && event.status === "PUBLISHED" && event.page?.isPublished === true ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <article className="flex min-w-0 flex-col gap-5">

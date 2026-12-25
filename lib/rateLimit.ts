@@ -75,7 +75,8 @@ export type Bucket =
   | "walletPass"
   | "walletImage"
   | "ogImage"
-  | "certificateMail";
+  | "certificateMail"
+  | "emailUnsubscribe";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -239,6 +240,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).
   certificateMail: { max: 3, windowMs: 24 * 60 * 60_000 },
+  // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
+  // Mail providers send these from shared servers, so the ceiling is wide;
+  // the token itself is the authorisation.
+  emailUnsubscribe: { max: 120, windowMs: 60_000 },
 };
 
 // Local fallback store

@@ -290,7 +290,11 @@ export async function proxy(request: NextRequest) {
   // Liveness must not depend on Redis. Readiness remains protected because a
   // failed distributed limiter means the application is not fully ready.
   if (isLimitedApi) {
-    if (!(await withinLimit(request, identity, "global", "globalVerified"))) {
+    // One-click unsubscribe (RFC 8058) is posted once by a mail provider and
+    // never retried, so a Redis outage counts it in memory instead of
+    // refusing it; the route keeps its own wide per-address bucket.
+    const globalOptions: RateLimitOptions = /^\/api\/email\/unsubscribe\/?$/.test(pathname) ? { memoryWhenUnavailable: true } : {};
+    if (!(await withinLimit(request, identity, "global", "globalVerified", globalOptions))) {
       return tooMany(pathname.startsWith("/api/v1"), pathname.startsWith("/api/mobile/"));
     }
   }

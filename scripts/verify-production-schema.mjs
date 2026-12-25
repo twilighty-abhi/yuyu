@@ -183,7 +183,7 @@ try {
     ...["appleWalletPassTypeId", "appleWalletTeamId", "appleWalletKeysEncrypted", "appleWalletCertExpiresAt", "googleWalletIssuerId", "googleWalletAccountEmail", "googleWalletKeyEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     ...["Event_venue_coordinates"].filter((name) => !constraintNames.has(name)),
     ...(organisationColumnNames.has("walletPassesEnabled") ? [] : ["Organisation.walletPassesEnabled"]),
-    // Notion sync: the instance's Notion app (20270206180100_notion_integration).
+    // Notion sync: the instance's Notion app (20270206180200_notion_integration).
     ...["notionClientId", "notionClientSecretEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Instance branding (20261228000000_instance_branding).
     ...["instanceName", "instanceLogoKey", "instanceHomePath"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
@@ -394,7 +394,7 @@ try {
     "IntegrationSync_failures_nonnegative",
     "IntegrationSyncRow_version_positive",
     "IntegrationQuotaWindow_used_nonnegative",
-    // Notion sync (20270206180100_notion_integration): the adapter's target state.
+    // Notion sync (20270206180200_notion_integration): the adapter's target state.
     "IntegrationSync_target_state_length",
   ];
   const [integrationTables, integrationConstraints, integrationIndexes] = await Promise.all([

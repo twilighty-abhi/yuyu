@@ -1256,7 +1256,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   connected accounts' encrypted credentials and every sync; outside copies are
   untouched, and grants at the providers stay until revoked there).
 
-### `20270206180100_notion_integration`
+### `20270206180200_notion_integration`
 
 - **What it adds.** Notion sync ([Integrations](INTEGRATIONS.md#notion);
   roadmap 7.2): the nullable columns `InstanceSetting.notionClientId` and

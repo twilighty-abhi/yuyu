@@ -367,6 +367,8 @@ try {
     "IntegrationSync_failures_nonnegative",
     "IntegrationSyncRow_version_positive",
     "IntegrationQuotaWindow_used_nonnegative",
+    // Notion sync (20270206180100_notion_integration): the adapter's target state.
+    "IntegrationSync_target_state_length",
   ];
   const [integrationTables, integrationConstraints, integrationIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${integrationTableNames})`,

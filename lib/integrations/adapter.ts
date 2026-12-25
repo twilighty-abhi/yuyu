@@ -28,17 +28,37 @@ export type IntegrationColumn = { key: string; header: string };
 /** One registration's values, by column key; `externalId` is null for a row not yet written. */
 export type IntegrationRowWrite = { rowKey: string; externalId: string | null; values: Record<string, string> };
 
-export type IntegrationTarget = { targetId: string; targetLabel: string; targetUrl: string | null };
+/** Longest `targetState` the worker stores (a database CHECK holds the same limit). */
+export const INTEGRATION_TARGET_STATE_MAX = 8000;
+
+/**
+ * `targetState`, when returned, replaces what the worker keeps for the
+ * adapter about this target between passes (Notion: the ids of the database
+ * properties Yuyu created). Opaque to the framework, at most
+ * INTEGRATION_TARGET_STATE_MAX characters, and never a token or a guest's
+ * value. Leave it out to keep the stored state.
+ */
+export type IntegrationTarget = { targetId: string; targetLabel: string; targetUrl: string | null; targetState?: string | null };
 
 /** What every call receives. `credentials` are decrypted for this call only. */
 export type IntegrationCallContext = {
   credentials: IntegrationCredentials;
   signal: AbortSignal;
+  /**
+   * Take `units` more requests from the connection's and the provider's
+   * per-minute budgets, for requests beyond the ones the worker already
+   * took for this call (one per `ensureTarget` or `prepareTarget` call, one
+   * per row request). Throws, ending the sync's pass without counting a
+   * failure, when the minute is spent. Absent outside the worker.
+   */
+  takeQuota?: (units: number) => Promise<void>;
 };
 
 export type IntegrationTargetContext = IntegrationCallContext & {
   targetId: string;
   columns: readonly IntegrationColumn[];
+  /** What the adapter last returned as `targetState` for this target, or null. */
+  targetState?: string | null;
 };
 
 export type IntegrationAdapter = {
@@ -79,8 +99,13 @@ export type IntegrationAdapter = {
    * already stored are still valid afterwards; when not, every row is
    * written as new.
    */
-  prepareTarget(context: IntegrationTargetContext & { reset: boolean }): Promise<{ externalIdsValid: boolean }>;
-  /** Create or update rows; returns the provider's id for each `rowKey` written. */
+  prepareTarget(context: IntegrationTargetContext & { reset: boolean }): Promise<{ externalIdsValid: boolean; targetState?: string | null }>;
+  /**
+   * Create or update rows; returns the provider's id for each `rowKey`
+   * written. When a request fails after some rows were written, throw
+   * `IntegrationPartialWriteError` with those rows and the failure, so the
+   * worker keeps them and still handles the failure by its kind.
+   */
   upsertRows(context: IntegrationTargetContext & { rows: readonly IntegrationRowWrite[] }): Promise<Array<{ rowKey: string; externalId: string }>>;
   /** Delete (or archive) rows by the provider's ids. Ids already gone are not an error. */
   deleteRows(context: IntegrationTargetContext & { externalIds: readonly string[] }): Promise<void>;
@@ -109,8 +134,24 @@ export class IntegrationProviderError extends Error {
   }
 }
 
+/**
+ * Some rows were written before a request failed. `written` is saved like a
+ * normal result; `failure` (an `IntegrationProviderError`, an abort or the
+ * worker's own quota stop) is then handled as if it had been thrown alone.
+ */
+export class IntegrationPartialWriteError extends Error {
+  override name = "IntegrationPartialWriteError";
+  constructor(
+    readonly written: Array<{ rowKey: string; externalId: string }>,
+    readonly failure: unknown,
+  ) {
+    super("Some rows were written before the service refused a request");
+  }
+}
+
 /** A short, UI-safe description of any failure. Never contains a response body, URL or token. */
 export function describeIntegrationFailure(error: unknown): { kind: IntegrationErrorKind; message: string; retryAfterMs?: number } {
+  if (error instanceof IntegrationPartialWriteError) return describeIntegrationFailure(error.failure);
   if (error instanceof IntegrationProviderError) {
     return { kind: error.kind, message: error.message.slice(0, 200) || "The service refused the request", retryAfterMs: error.retryAfterMs };
   }

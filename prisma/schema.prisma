@@ -2893,6 +2893,10 @@ model IntegrationSync {
   targetId            String?
   targetLabel         String                @default("")
   targetUrl           String?
+  /// What the provider adapter keeps about the target between passes (for
+  /// Notion, the ids of the database properties Yuyu created). Opaque, never
+  /// a token or a guest's value. CHECK: at most 8000 characters.
+  targetState         String?
   columns             String[]
   status              IntegrationSyncStatus @default(ACTIVE)
   /// Set on creation, by Resync and by a column change: the next pass rewrites every row.

@@ -8,20 +8,29 @@ import { instanceLogoIdFromPngPath, loadInstanceLogoPng } from "@/lib/instanceLo
 export const SHARE_CARD_SIZE = { width: 1200, height: 630 };
 
 let lockupDataUri: Promise<string> | null = null;
+let lightLockupDataUri: Promise<string> | null = null;
 
-/** The dark dot-sign lockup (public/brand/lockup-horizontal-dark.svg) as a data URI for next/og. */
-function darkLockup(): Promise<string> {
-  lockupDataUri ??= readFile(path.join(process.cwd(), "public", "brand", "lockup-horizontal-dark.svg"), "utf8").then(
-    (svg) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
-  );
+function svgDataUri(file: string): Promise<string> {
+  return readFile(path.join(process.cwd(), "public", "brand", file), "utf8").then((svg) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`);
+}
+
+/** The dot-sign lockup for dark backgrounds (public/brand/lockup-horizontal-dark.svg) as a data URI for next/og. */
+export function darkLockup(): Promise<string> {
+  lockupDataUri ??= svgDataUri("lockup-horizontal-dark.svg");
   return lockupDataUri;
+}
+
+/** The dot-sign lockup for light backgrounds (public/brand/lockup-horizontal.svg). */
+export function lightLockup(): Promise<string> {
+  lightLockupDataUri ??= svgDataUri("lockup-horizontal.svg");
+  return lightLockupDataUri;
 }
 
 const LOGO_HEIGHT = 52;
 const LOGO_MAX_WIDTH = 420;
 
 /** The instance logo as a PNG data URI sized for the card, or null when unavailable. A missing logo never fails the card. */
-async function instanceLogo(branding: InstanceBranding): Promise<{ src: string; width: number; height: number } | null> {
+export async function instanceLogo(branding: InstanceBranding): Promise<{ src: string; width: number; height: number } | null> {
   const id = branding.logo ? instanceLogoIdFromPngPath(branding.logo.pngPath) : null;
   if (!id) return null;
   try {

@@ -175,7 +175,8 @@ judging criteria and awards), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
-operator's published address, and `RetentionState`, retention policy progress
-in ids and times), `RsvpStatusChange` (opaque ids only, see
+operator's published address and whose Google Wallet service account address
+is a machine identity, and `RetentionState`, retention policy progress in ids
+and times), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

@@ -87,6 +87,7 @@ Grants and invites follow changes to the people behind them:
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
 | Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |
@@ -253,7 +254,7 @@ the real server checks for every role.
 | Permission | Label | Owner | Admin | Member | Custom roles | Checked today by |
 | --- | --- | --- | --- | --- | --- | --- |
 | `org.view` | See the organisation | Yes | Yes | Yes | Grantable | `requireOrgMembership`/`requireOrgRole(MEMBER)`, `requireOrgDashboardAccess`; members open every event dashboard read-only (`loadEventDashboard`) |
-| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, Settings layout `guardOrgRole(ADMIN)` |
+| `org.settings` | Edit organisation profile | Yes | Yes | — | Grantable | `updateOrganisation` (`app/actions/org.ts`), `uploadOrganisationLogo`, `setOrganisationWalletPasses` (`lib/core/organisationWallet.ts`, wallet passes switch), Settings layout `guardOrgRole(ADMIN)` |
 | `org.delete` | Delete the organisation | Yes | — | — | Never | `deleteOrganisation`: `canDeleteOrg` and a fresh sign-in |
 | `org.retention` | Set the retention policy | Yes | — | — | Never | `updateOrganisationRetentionAction` (`app/actions/retention.ts`): `canManageRetention`; admins see the policy read-only in Settings. Roadmap 2.3, see [Retention policies](RETENTION.md) |
 | `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |

@@ -216,6 +216,15 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## Wallet passes
+
+Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
+
+- **Add to Apple Wallet** and **Save to Google Wallet** on confirmed tickets, event-group passes and the confirmation email (each confirmed child's ticket too, and crew tickets). Waitlisted, pending, declined and used tickets (unless the event checks in each day), cancelled events and group passes without a confirmed place get none.
+- The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. Version 1 is static: guests add it again to pick up changes.
+- Optional **venue coordinates** (latitude and longitude) in the event's Details let Apple Wallet suggest the pass on the lock screen near the venue.
+- Credentials are write-only and encrypted; nothing is stored per guest.
+
 ## Feedback and certificates
 
 - Per-event feedback form with configurable title, thank-you message, open/closed state, and custom questions. Organisers can start from quick pulse, event review, or session-and-speaker-review templates, then tailor the form before opening it.
@@ -263,6 +272,15 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 - Organiser broadcasts tag their event page and programme links with `utm_source=yuyu`, `utm_medium=email` and the broadcast's campaign, so their visits appear as source `yuyu` and in the email's reach (see the broadcast bullets above).
 - The event Analytics tab and organisation analytics show **Page visits**: views, visitors, the share of entries that signed up, short-link visits (event) or the phone share (organisation), a chart and the top sources with their sign-ups, visible to the same people as the other numbers. The event tab charts the last 30 days; organisation analytics counts only the period's UTC days and charts them by day, week, month or year.
 - Event group pages (`/:orgSlug/g/:groupSlug`) are counted the same way ([Event groups](EVENT_GROUPS.md#page-visits)): `GroupPageVisitBeacon` sends the group id as `g` instead of `e` (the body names exactly one), only on a published group and never for its owners and admins; group short-link visits are counted at the redirect; and a new booking is credited to how the visit began, once per booking however many people or events it holds. The counts go to `EventGroupPageDailyStat` and `EventGroupTrafficSource`, shown in a **Page visits** card on the group's dashboard page and added to organisation analytics for the groups of the events in the period.
+
+## Share kits
+
+- Each published speaker and sponsor gets a **share kit**: an image in three sizes (square 1080×1080, story 1080×1920, landscape 1200×627), ready-to-copy post text and a tracked link to the public event page. Organisers open it with **Share kit** on the speaker or sponsor row in **Event page → Page & programme**, preview each size, download it and copy the text and link to send on. The speaker card shows their photo, name, first published session (or headline), the event and its date ("I'm speaking at …"); the sponsor card shows their logo on a white panel ("Proud partner of …"). Cards are drawn with the same next/og renderer as the event link card (`lib/og/shareKitCard.tsx`) with the instance logo or Yuyu lockup.
+- The tracked link is `/:orgSlug/:eventSlug?utm_source=speaker&utm_medium=social&utm_campaign=sp-<speakerId>` (sponsors `utm_source=sponsor` and `sn-<sponsorId>`). It is counted by page visits like any other source, so no new tracking is added, and the Analytics tab shows **Sign-ups by speaker and sponsor links** (visits and sign-ups per speaker and sponsor, counts only; `lib/eventDashboard/shareKitReach.ts`).
+- Confirmed guests see **Share that you're going** on their ticket page: an "I'm going to …" card in the same three sizes, post text and a link tagged only `utm_source=attendee&utm_medium=social` (no campaign, so nothing identifies the guest). The image never contains the QR code or ticket, and shows the guest's name only when they tick **Show my name** (a name they gave, never one made from their email address).
+- Images are served by `GET /api/share-kit/{speaker|sponsor}/:id?format=` (public; only published speakers and sponsors of published, released, non-invite-only events whose kits are on; every other case is the same empty 404) and `GET /api/ticket/:token/share-card?format=` (the guest's card; private, `no-store`, `no-referrer`). Renders are cached per process by a hash of everything drawn, and only renders that miss the cache count against the per-IP `ogImage` limit.
+- Kits are off by default. Organisers with **Edit details** turn them on for an event (**Offer share kits**) and choose the background: ink, the event colour, light, or the event's cover image under a dark scrim (`EventPage.shareKitsEnabled`, `EventPage.shareKitBackground`; audited as `EVENT_SHARE_KITS_UPDATED`). While kits are off (the default) the images do not work and guests see no share option, so an organisation that never turns them on sees no change.
+- Kits are not emailed yet: speakers and sponsors have no email address until the speaker portal and sponsor contacts. `shareKitEmailRecipient` in `lib/shareKits.ts` is the hook for an organiser-pressed send once they do.
 
 ## Registration form
 

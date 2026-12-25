@@ -48,6 +48,7 @@ const ACTIVE_STATUSES: RsvpStatus[] = [RsvpStatus.CONFIRMED, RsvpStatus.WAITLIST
 export const BADGE_PRINT_NO_MATCH_MESSAGE = "No one matches these filters.";
 export const BADGE_PRINT_RUN_CLOSED_MESSAGE = "This print run has closed. Use Print again to start a new one.";
 export const BADGE_PRINT_RUN_NOT_FOUND_MESSAGE = "This print run was not found.";
+export const BADGE_PRINT_REGISTRATIONS_CHANGED_MESSAGE = "Some registrations changed while the print run started. Try again.";
 
 type BadgePrintEvent = { id: string; title: string; organisationId: string };
 type Access = { ok: true; organisation: { id: string; name: string }; event: BadgePrintEvent } | Fail;
@@ -188,6 +189,26 @@ export async function listBadgePrintRuns(eventId: string, viewerUserId: string, 
   });
 }
 
+/* ---------- The Team filter's options ---------- */
+
+/** Teams offered in the Team filter; larger events can still sort by team. */
+export const BADGE_PRINT_TEAM_OPTIONS = 500;
+
+/**
+ * The teams the Team filter offers (the first `limit` by name) and the
+ * selected team, checked against the event directly: a team further down
+ * the list (a shared or bookmarked link) stays selected and is added to the
+ * options, while a team of another event is dropped.
+ */
+export async function loadBadgePrintTeamOptions(eventId: string, selectedTeamId: string | null, limit = BADGE_PRINT_TEAM_OPTIONS) {
+  const [teams, selected] = await Promise.all([
+    prisma.team.findMany({ where: { eventId }, orderBy: [{ name: "asc" }, { id: "asc" }], take: limit, select: { id: true, name: true } }),
+    selectedTeamId ? prisma.team.findFirst({ where: { id: selectedTeamId, eventId }, select: { id: true, name: true } }) : null,
+  ]);
+  if (selected && !teams.some((team) => team.id === selected.id)) teams.push(selected);
+  return { teams, selectedTeamId: selected?.id ?? null };
+}
+
 /* ---------- Starting a print run ---------- */
 
 export type BadgePrintRunStarted = {
@@ -199,6 +220,18 @@ export type BadgePrintRunStarted = {
 };
 
 export type CreateBadgePrintRunResult = { ok: true; data: BadgePrintRunStarted } | Fail;
+
+/** Every chosen registration was deleted between choosing and recording the run. */
+class RegistrationsChanged extends Error {}
+
+/**
+ * A registration deleted while the run was being recorded (P2003), a
+ * duplicate place (P2002) or a transaction that timed out on a busy database
+ * (P2028): the person can simply try again.
+ */
+function isRunStartConflict(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2003", "P2028"].includes(error.code);
+}
 
 async function referencesBelongToEvent(eventId: string, filter: BadgePrintFilter) {
   if (filter.teamId && !(await prisma.team.findFirst({ where: { id: filter.teamId, eventId }, select: { id: true } }))) return "Choose a team of this event.";
@@ -244,40 +277,54 @@ export async function createBadgePrintRunForUser(actorUserId: string | null, inp
   if (rsvpIds.length === 0) return fail(source.kind === "filter" ? BADGE_PRINT_NO_MATCH_MESSAGE : "No one from that print run is still registered.");
 
   const matched = rsvpIds.length;
-  const chosen = rsvpIds.slice(0, MAX_BADGES_PER_RUN);
-  const run = await prisma.$transaction(async (tx) => {
-    const created = await tx.badgePrint.create({
-      data: { eventId: event.id, printedByUserId: actorUserId, badgeCount: chosen.length, layout, sort },
-      select: { id: true, createdAt: true },
+  const candidates = rsvpIds.slice(0, MAX_BADGES_PER_RUN);
+  let run: { id: string; createdAt: Date; badgeCount: number; matched: number };
+  try {
+    run = await prisma.$transaction(async (tx) => {
+      // The people were chosen outside the transaction: drop anyone whose
+      // registration was deleted since, keeping the print order.
+      const stillThere = new Set(
+        (await tx.rSVP.findMany({ where: { id: { in: candidates }, eventId: event.id }, select: { id: true } })).map((row) => row.id),
+      );
+      const chosen = candidates.filter((rsvpId) => stillThere.has(rsvpId));
+      if (chosen.length === 0) throw new RegistrationsChanged();
+      const matchedNow = matched - (candidates.length - chosen.length);
+      const created = await tx.badgePrint.create({
+        data: { eventId: event.id, printedByUserId: actorUserId, badgeCount: chosen.length, layout, sort },
+        select: { id: true, createdAt: true },
+      });
+      await tx.badgePrintItem.createMany({ data: chosen.map((rsvpId, position) => ({ badgePrintId: created.id, rsvpId, position })) });
+      const filter = source.kind === "filter" ? source.filter : null;
+      await recordAuditEvent({
+        action: "BADGES_PRINTED",
+        actorUserId,
+        organisationId: organisation.id,
+        targetType: "BadgePrint",
+        targetId: created.id,
+        // Counts and filter names only: never a name, email, team, list or QR value.
+        metadata: {
+          eventId: event.id,
+          badgeCount: chosen.length,
+          matched: matchedNow,
+          layout,
+          sort,
+          reprintOf,
+          status: filter?.status ?? null,
+          crew: filter?.crew ?? null,
+          checkedIn: filter?.checkedIn ?? null,
+          team: filter ? filter.teamId !== null : null,
+          list: filter?.list?.state ?? null,
+          printed: filter?.printed ?? null,
+        },
+        client: tx,
+      });
+      return { ...created, badgeCount: chosen.length, matched: matchedNow };
     });
-    await tx.badgePrintItem.createMany({ data: chosen.map((rsvpId, position) => ({ badgePrintId: created.id, rsvpId, position })) });
-    const filter = source.kind === "filter" ? source.filter : null;
-    await recordAuditEvent({
-      action: "BADGES_PRINTED",
-      actorUserId,
-      organisationId: organisation.id,
-      targetType: "BadgePrint",
-      targetId: created.id,
-      // Counts and filter names only: never a name, email, team, list or QR value.
-      metadata: {
-        eventId: event.id,
-        badgeCount: chosen.length,
-        matched,
-        layout,
-        sort,
-        reprintOf,
-        status: filter?.status ?? null,
-        crew: filter?.crew ?? null,
-        checkedIn: filter?.checkedIn ?? null,
-        team: filter ? filter.teamId !== null : null,
-        list: filter?.list?.state ?? null,
-        printed: filter?.printed ?? null,
-      },
-      client: tx,
-    });
-    return created;
-  });
-  return { ok: true, data: { runId: run.id, badgeCount: chosen.length, matched, createdAt: run.createdAt.toISOString() } };
+  } catch (error) {
+    if (error instanceof RegistrationsChanged || isRunStartConflict(error)) return fail(BADGE_PRINT_REGISTRATIONS_CHANGED_MESSAGE);
+    throw error;
+  }
+  return { ok: true, data: { runId: run.id, badgeCount: run.badgeCount, matched: run.matched, createdAt: run.createdAt.toISOString() } };
 }
 
 /* ---------- Fetching a batch to print ---------- */

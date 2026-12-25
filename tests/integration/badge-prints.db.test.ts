@@ -14,12 +14,14 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }
 import { prisma } from "@/lib/db";
 import {
   BADGE_PRINT_NO_MATCH_MESSAGE,
+  BADGE_PRINT_REGISTRATIONS_CHANGED_MESSAGE,
   BADGE_PRINT_RUN_CLOSED_MESSAGE,
   BADGE_PRINT_RUN_NOT_FOUND_MESSAGE,
   createBadgePrintRunForUser,
   findBadgeCandidates,
   listBadgePrintRuns,
   loadBadgePrintBatchForUser,
+  loadBadgePrintTeamOptions,
 } from "@/lib/core/badgePrints";
 import { BADGE_PRINT_RUN_OPEN_MS, DEFAULT_BADGE_PRINT_FILTER, MAX_BADGES_PER_RUN, type BadgePrintFilter } from "@/lib/badgePrint";
 
@@ -218,6 +220,63 @@ describe.sequential("bulk badge printing", () => {
     expect(await names(ids.eventTeam, { teamId: ids.teamBees })).toEqual(["Abe Bee", "Dee Bee"]);
     const rows = await findBadgeCandidates(ids.eventA, filter(), "lastName");
     expect(Object.keys(rows[0]).sort()).toEqual(["checkedIn", "displayName", "isCrew", "lastPrintedAt", "registeredAt", "rsvpId", "status", "teamName", "timesPrinted"]);
+  });
+
+  it("keeps a team beyond the Team filter's options selected, and drops another event's team", async () => {
+    // Options are the first teams by name ("Bees"); "Owls" lies beyond a cap of one.
+    expect(await loadBadgePrintTeamOptions(ids.eventTeam, ids.teamOwls, 1)).toEqual({
+      teams: [{ id: ids.teamBees, name: "Bees" }, { id: ids.teamOwls, name: "Owls" }],
+      selectedTeamId: ids.teamOwls,
+    });
+    expect(await loadBadgePrintTeamOptions(ids.eventTeam, ids.teamBees, 1)).toEqual({ teams: [{ id: ids.teamBees, name: "Bees" }], selectedTeamId: ids.teamBees });
+    expect(await loadBadgePrintTeamOptions(ids.eventTeam, ids.teamOther, 1)).toEqual({ teams: [{ id: ids.teamBees, name: "Bees" }], selectedTeamId: null });
+    expect(await loadBadgePrintTeamOptions(ids.eventTeam, null)).toEqual({
+      teams: [{ id: ids.teamBees, name: "Bees" }, { id: ids.teamOwls, name: "Owls" }],
+      selectedTeamId: null,
+    });
+  });
+
+  it("starts cleanly when registrations are deleted while the run starts", async () => {
+    const eventId = await makeEvent(ids.orgA, "race");
+    await addRsvp("race1", eventId, { guestName: "Ada Race" }, 1);
+    await addRsvp("race2", eventId, { guestName: "Bo Race" }, 2);
+    await addRsvp("race3", eventId, { guestName: "Cy Race" }, 3);
+    const startRace = () =>
+      createBadgePrintRunForUser(ids.owner, { organisationSlug: orgASlug, eventId, layout: "a4", sort: "lastName", source: { kind: "filter", filter: filter() } });
+    const original = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+
+    // Deleted after the people were chosen, before the run is recorded: left out, order kept.
+    const spy = vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: unknown[]) => {
+      await prisma.rSVP.delete({ where: { id: rsvp.race2.id } });
+      return original(...args);
+    }) as never);
+    try {
+      const result = await startRace();
+      expect(result).toMatchObject({ ok: true, data: { badgeCount: 2, matched: 2 } });
+      if (!result.ok) return;
+      const items = await prisma.badgePrintItem.findMany({ where: { badgePrintId: result.data.runId }, orderBy: { position: "asc" } });
+      expect(items.map((item) => item.rsvpId)).toEqual([rsvp.race1.id, rsvp.race3.id]);
+
+      // Everyone deleted meanwhile: a clear refusal, and no run recorded.
+      spy.mockImplementationOnce((async (...args: unknown[]) => {
+        await prisma.rSVP.deleteMany({ where: { id: { in: [rsvp.race1.id, rsvp.race3.id] } } });
+        return original(...args);
+      }) as never);
+      expect(await startRace()).toEqual({ ok: false, error: BADGE_PRINT_REGISTRATIONS_CHANGED_MESSAGE });
+
+      // A deletion inside the transaction's window (P2003) or a timeout (P2028) fails cleanly too.
+      await addRsvp("race5", eventId, { guestName: "Ed Race" }, 5);
+      for (const code of ["P2003", "P2028"]) {
+        spy.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("conflict", { code, clientVersion: "test" }));
+        expect(await startRace()).toEqual({ ok: false, error: BADGE_PRINT_REGISTRATIONS_CHANGED_MESSAGE });
+      }
+      spy.mockRejectedValueOnce(new Error("database down"));
+      await expect(startRace()).rejects.toThrow("database down");
+      expect(await prisma.badgePrint.count({ where: { eventId } })).toBe(1);
+    } finally {
+      spy.mockRestore();
+      await prisma.event.delete({ where: { id: eventId } });
+    }
   });
 
   let runId = "";

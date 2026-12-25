@@ -127,14 +127,19 @@ export function BulkBadgePrintClient(props: {
   const startPrintRun = (source: { kind: "filter"; filter: BadgePrintFilter } | { kind: "reprint"; runId: string }) => {
     setMessage(null);
     startRun(async () => {
-      const result = await createBadgePrintRun({ organisationSlug, eventId, layout, sort: view.sort, source });
-      if (!result.ok) {
-        setMessage({ tone: "danger", text: result.error });
-        return;
+      try {
+        const result = await createBadgePrintRun({ organisationSlug, eventId, layout, sort: view.sort, source });
+        if (!result.ok) {
+          setMessage({ tone: "danger", text: result.error });
+          return;
+        }
+        setActiveRun({ runId: result.data.runId, badgeCount: result.data.badgeCount, matched: result.data.matched, layout, reprint: source.kind === "reprint" });
+        setBatches({});
+        router.refresh();
+      } catch {
+        // A network failure or server error: show it here rather than the error page.
+        setMessage({ tone: "danger", text: "Could not start the print run. Please try again." });
       }
-      setActiveRun({ runId: result.data.runId, badgeCount: result.data.badgeCount, matched: result.data.matched, layout, reprint: source.kind === "reprint" });
-      setBatches({});
-      router.refresh();
     });
   };
 

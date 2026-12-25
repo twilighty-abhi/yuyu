@@ -6,7 +6,7 @@ import { canAccessEvent } from "@/lib/eventAccess";
 import { EventManageHeader } from "@/components/dashboard/EventManageHeader";
 import { BulkBadgePrintClient } from "@/components/checkin/badge-print/BulkBadgePrintClient";
 import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
-import { findBadgeCandidates, listBadgePrintRuns } from "@/lib/core/badgePrints";
+import { findBadgeCandidates, listBadgePrintRuns, loadBadgePrintTeamOptions } from "@/lib/core/badgePrints";
 import { BADGE_PRINT_PREVIEW_ROWS, parseBadgePrintSearchParams } from "@/lib/badgePrint";
 import { formatDayTime } from "@/lib/format/datetime";
 
@@ -16,9 +16,6 @@ type Props = {
 };
 
 export const metadata = { title: "Print badges", robots: { index: false, follow: false } };
-
-/** Teams offered in the Team filter; larger events can still sort by team. */
-const TEAM_OPTIONS = 500;
 
 /**
  * Bulk badge printing (docs/FEATURES.md, "Bulk badge printing"). The check-in
@@ -42,7 +39,7 @@ export default async function BadgePrintPage({ params, searchParams }: Props) {
   if (!(await canAccessEvent({ userId: access.userId, organisationId: organisation.id, eventId: event.id, permission: EventPermission.CHECK_IN }))) notFound();
 
   const teamEvent = event.registrationMode === "TEAM";
-  const [organisationBrand, runs, sharedBadgeDesign, registrationForm, lists, teams] = await Promise.all([
+  const [organisationBrand, runs, sharedBadgeDesign, registrationForm, lists, teamOptions] = await Promise.all([
     prisma.organisation.findUnique({ where: { id: organisation.id }, select: { logoUrl: true } }),
     listBadgePrintRuns(event.id, access.userId),
     loadSharedBadgeDesign(event, organisation.name),
@@ -51,15 +48,14 @@ export default async function BadgePrintPage({ params, searchParams }: Props) {
       select: { fields: { select: { key: true, label: true }, orderBy: { sortOrder: "asc" } } },
     }),
     prisma.checkInList.findMany({ where: { eventId: event.id }, orderBy: [{ archived: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, name: true, archived: true } }),
-    teamEvent
-      ? prisma.team.findMany({ where: { eventId: event.id }, orderBy: [{ name: "asc" }, { id: "asc" }], take: TEAM_OPTIONS, select: { id: true, name: true } })
-      : Promise.resolve([]),
+    teamEvent ? loadBadgePrintTeamOptions(event.id, view.filter.teamId) : Promise.resolve({ teams: [], selectedTeamId: null }),
   ]);
+  const { teams } = teamOptions;
 
   // A team or list from another event (an edited link) matches no one; show it as no filter.
   const filter = {
     ...view.filter,
-    teamId: view.filter.teamId && teams.some((team) => team.id === view.filter.teamId) ? view.filter.teamId : null,
+    teamId: teamOptions.selectedTeamId,
     list: view.filter.list && lists.some((list) => list.id === view.filter.list?.id) ? view.filter.list : null,
   };
   const shown = await findBadgeCandidates(event.id, filter, view.sort);

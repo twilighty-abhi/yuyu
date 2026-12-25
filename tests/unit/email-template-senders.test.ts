@@ -59,6 +59,7 @@ const cases: Array<[string, string, () => Promise<void>]> = [
   ["waitlisted", "registration-waitlisted", () => sendRSVPConfirmation({ ...base, status: RsvpStatus.WAITLISTED, checkInToken: "ticket-token" })],
   ["pending", "registration-pending", () => sendRSVPConfirmation({ ...base, status: RsvpStatus.PENDING_APPROVAL, checkInToken: "ticket-token", teamName: "Owls" })],
   ["crew", "crew-ticket", () => sendRSVPConfirmation({ ...base, status: RsvpStatus.CONFIRMED, checkInToken: "ticket-token", crew: true, calendarEvent })],
+  ["staff pass", "sponsor-staff-pass", () => sendRSVPConfirmation({ ...base, status: RsvpStatus.CONFIRMED, checkInToken: "ticket-token", staffPassSponsor: "Acme <Robotics>", calendarEvent })],
   ["declined", "registration-declined", () => sendApprovalNotification({ ...base, approved: false, recipientName: "Asha", alsoFor: ["Ravi", "Mo"] })],
   ["invite", "event-invite", () => sendEventInvitation({ ...base, organisationName: "Riverside", orgSlug: "riverside", eventSlug: "launch" })],
   ["sign-in", "registration-sign-in", () => sendRegistrationSignInEmail({ ...base, eventPath: "/riverside/launch" })],
@@ -83,7 +84,7 @@ describe("organisation email senders", () => {
   });
 
   it("covers every kind in the catalogue", () => {
-    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit"]));
+    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit", "sponsor-staff-pass"]));
   });
 
   it.each(cases)("%s asks for its kind with every required value and sends the design", async (_label, kind, send) => {

@@ -28,12 +28,14 @@ import { loadSponsorPortalView } from "@/lib/core/sponsorPortalPublic";
 import { loadSponsorPortalData } from "@/lib/eventDashboard/sponsorPortal";
 import { cancelRsvpForUser, STAFF_PASS_CANCEL_ERROR } from "@/lib/core/rsvpCancel";
 import { deleteRsvpForUser, updateRsvpRegistrationForUser } from "@/lib/core/rsvpAdmin";
-import { submitRsvpCore } from "@/lib/rsvpCore";
+import { findPersonRegistrationTx, submitRsvpCore } from "@/lib/rsvpCore";
 import { countConfirmedForCapacity } from "@/lib/teamUnits";
 import { anonymiseRegistrations } from "@/lib/personalData/run";
 import { SPONSOR_PORTAL_INVITE_KIND } from "@/lib/sponsorPortalOutbox";
 import { sponsorStaffAttendeeKey } from "@/lib/sponsorStaff";
 import { loadFeatureAdoption } from "@/lib/featureAdoption";
+import { buildScope, loadAudienceMix, loadOrgAnalyticsRows, rowIds, withAnalyticsSnapshot } from "@/lib/orgAnalytics";
+import { parseOrgAnalyticsFilters, resolveWindow } from "@/lib/orgAnalytics/filters";
 
 const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
 const ORIGIN = "https://events.example.test";
@@ -283,6 +285,39 @@ describe.sequential("sponsor staff passes", () => {
       expect(await addSponsorStaff({ token: otherToken, name: "Already Here", email: registered })).toEqual({ ok: true });
     });
 
+    it("answers a person's own registration, never their staff pass, when both share an email", async () => {
+      const event = await makeEvent();
+      const sponsor = await makeSponsor(event.id, 5);
+      const { token } = await portalToken(event, sponsor.id);
+      // A sequential scan returns rows in insertion order, so an unordered lookup would answer the older row.
+      const lookup = (email: string) =>
+        prisma.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL enable_indexscan = off");
+          await tx.$executeRawUnsafe("SET LOCAL enable_bitmapscan = off");
+          return findPersonRegistrationTx(tx, { eventId: event.id }, { email: email.toUpperCase(), userId: null });
+        });
+
+      // Own registration first, then the pass.
+      const early = staffEmail("early");
+      const earlyOwn = await guestRsvp(event.id, early);
+      expect(await addSponsorStaff({ token, name: "Early", email: early })).toEqual({ ok: true });
+      expect((await lookup(early))?.id).toBe(earlyOwn.id);
+
+      // The pass first, then the person's own registration (for example added by an organiser later).
+      const late = staffEmail("late");
+      expect(await addSponsorStaff({ token, name: "Late", email: late })).toEqual({ ok: true });
+      const latePass = await prisma.rSVP.findFirstOrThrow({ where: { sponsorId: sponsor.id, guestEmail: late } });
+      await prisma.rSVP.update({ where: { id: latePass.id }, data: { createdAt: new Date(Date.now() - 60_000) } });
+      const lateOwn = await guestRsvp(event.id, late);
+      expect((await lookup(late))?.id).toBe(lateOwn.id);
+
+      // With only the pass, the pass still counts as the person's registration.
+      const only = staffEmail("only");
+      expect(await addSponsorStaff({ token, name: "Only", email: only })).toEqual({ ok: true });
+      const onlyPass = await prisma.rSVP.findFirstOrThrow({ where: { sponsorId: sponsor.id, guestEmail: only } });
+      expect((await lookup(only))?.id).toBe(onlyPass.id);
+    });
+
     it("refuses unknown, retired and closed links, and an ended or cancelled event", async () => {
       const event = await makeEvent();
       const sponsor = await makeSponsor(event.id, 5);
@@ -384,6 +419,33 @@ describe.sequential("sponsor staff passes", () => {
       // The guest form answers as for a new sign-up and sends the existing ticket.
       expect(await submitRsvpCore({ orgSlug: orgASlug, eventSlug: event.slug, guestEmail: email, name: "Ada", answers: {} }, { userId: null })).toMatchObject({ ok: true });
       expect(await prisma.rSVP.count({ where: { eventId: event.id, guestEmail: email } })).toBe(1);
+    });
+  });
+
+  describe("analytics", () => {
+    it("gives staff passes their own audience-mix bucket, so the mix adds up to the confirmed total", async () => {
+      const event = await makeEvent();
+      const sponsor = await makeSponsor(event.id, 5);
+      const { token } = await portalToken(event, sponsor.id);
+      await guestRsvp(event.id, staffEmail("guest"));
+      expect(await addSponsorStaff({ token, name: "Ada", email: staffEmail("ada") })).toEqual({ ok: true });
+      expect(await addSponsorStaff({ token, name: "Bo", email: staffEmail("bo") })).toEqual({ ok: true });
+
+      const now = new Date(Date.now() + 1_000);
+      const { filters } = parseOrgAnalyticsFilters(new URLSearchParams("range=all&basis=activity"), { orgTimeZone: "UTC", now });
+      const window = resolveWindow(filters, now);
+      const range = { from: window.from, toExclusive: window.toExclusive };
+      const { mix, eventIds } = await withAnalyticsSnapshot(async (db) => {
+        const { rows } = await loadOrgAnalyticsRows(db, orgAId, filters, range);
+        return { mix: await loadAudienceMix(db, buildScope(orgAId, filters, range), rows), eventIds: rowIds(rows).eventIds };
+      });
+      expect(eventIds).toContain(event.id);
+      const confirmed = { eventId: { in: eventIds }, status: RsvpStatus.CONFIRMED, isCrew: false };
+      expect(mix.sponsorStaff).toBe(await prisma.rSVP.count({ where: { ...confirmed, sponsorId: { not: null } } }));
+      expect(mix.sponsorStaff).toBeGreaterThanOrEqual(2);
+      const { crew: _crew, ...kinds } = mix;
+      void _crew;
+      expect(Object.values(kinds).reduce((sum, value) => sum + value, 0)).toBe(await prisma.rSVP.count({ where: confirmed }));
     });
   });
 

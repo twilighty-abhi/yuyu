@@ -127,7 +127,7 @@ test("a speaker sends a proposal by email, then edits and withdraws it from the 
   await expect(page.getByRole("heading", { name: "Fixing things together" })).toBeVisible();
 
   await page.getByRole("button", { name: "Withdraw" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Withdraw" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Withdraw" }).click();
   await expect(page.getByText("Withdrawn", { exact: true })).toBeVisible();
   expect((await prisma.speakerProposal.findUniqueOrThrow({ where: { id: proposal.id } })).status).toBe("WITHDRAWN");
 

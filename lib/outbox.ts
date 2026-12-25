@@ -25,6 +25,7 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
 import { calendarUid } from "@/lib/calendarInvite";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
@@ -868,7 +869,7 @@ export async function requeueFailedOutboxMessages(since: Date): Promise<number> 
  * one click). They wait behind every other kind, so a large send never delays
  * a password reset, verification, ticket, or team email queued after it.
  */
-export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite"];
+export const BULK_OUTBOX_KINDS: readonly string[] = ["event-broadcast", "attendance-check", "results-published", "event-invite", CREW_SHIFT_SCHEDULE_KIND];
 
 /**
  * Kinds that let someone into their account or a dashboard: password reset,
@@ -947,7 +948,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1479,6 +1480,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           brand: broadcastBrandFor(event),
           messageId: stableMessageId,
         });
+      } else if (CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)) {
+        // Volunteer shift emails (docs/VOLUNTEER_SHIFTS.md), read fresh at delivery.
+        const outcome = await deliverCrewShiftEmail(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (message.kind === "email-template-test") {
         const payload = asEmailTemplateTestPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();

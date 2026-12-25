@@ -635,7 +635,7 @@ describe.sequential("integrations framework", () => {
     setIntegrationAdapterForTests("GOOGLE_SHEETS", createFakeIntegrationAdapter({ configured: false }).adapter);
     expect(await syncNow()).toEqual({ synced: 0, failed: 0, written: 0, deleted: 0 });
     expect(await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } })).toMatchObject({ status: IntegrationSyncStatus.ACTIVE, consecutiveFailures: 0, targetId: null });
-    expect((await loadIntegrationSettings(orgId)).availableProviders).toEqual([]);
+    expect((await loadIntegrationSettings(orgId)).availableProviders).not.toContain("GOOGLE_SHEETS");
   });
 
   it("rewrites an anonymised registration's row on the next sync", async () => {

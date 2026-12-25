@@ -49,7 +49,7 @@ set it (its broadcasts are always event messages).
 
 ## Data
 
-`EmailPreference` (migration `20270201020000_email_preferences`):
+`EmailPreference` (migration `20270201120500_email_preferences`):
 
 | Column | Meaning |
 | --- | --- |

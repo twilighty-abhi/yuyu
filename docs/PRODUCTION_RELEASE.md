@@ -1036,7 +1036,23 @@ if they really are invalid. A cleared image simply disappears from its page.
   worker and is requeued by this release.
 
 
-### `20270201020000_email_preferences`
+### `20270201120000_event_badge_designs`
+
+- **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
+  printing"; roadmap 5.2, step 1): the table `EventBadgeDesign` (unique
+  `eventId`, CHECKs `EventBadgeDesign_design_object`, `_design_size` and
+  `_version_positive`), with an `ON DELETE CASCADE` foreign key to `Event` and
+  an `ON DELETE SET NULL` key to `User`. No enum values and no existing row
+  changes. `npm run db:verify` checks the table, its CHECKs, index and keys.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Event` and `User` for the catalogue change
+  only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: desks print with the design kept in their own
+  browser, exactly as before, and the shared design is used again after the
+  roll-forward. Nothing needs to be removed.
+
+### `20270201120500_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1
   ([Email preferences](EMAIL_PREFERENCES.md)): the table `EmailPreference`
@@ -1067,20 +1083,3 @@ if they really are invalid. A cleared image simply disappears from its page.
   roll-forward. Recorded opt-outs are never lost by a rollback. The previous
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
-
-### `20270201120000_event_badge_designs`
-
-- **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
-  printing"; roadmap 5.2, step 1): the table `EventBadgeDesign` (unique
-  `eventId`, CHECKs `EventBadgeDesign_design_object`, `_design_size` and
-  `_version_positive`), with an `ON DELETE CASCADE` foreign key to `Event` and
-  an `ON DELETE SET NULL` key to `User`. No enum values and no existing row
-  changes. `npm run db:verify` checks the table, its CHECKs, index and keys.
-- **Locks.** The table is empty; adding the two foreign keys takes a brief
-  SHARE ROW EXCLUSIVE lock on `Event` and `User` for the catalogue change
-  only, which does not block reads or writes of those rows.
-- **Rollback.** The previous release ignores the table, so an image-only
-  rollback keeps working: desks print with the design kept in their own
-  browser, exactly as before, and the shared design is used again after the
-  roll-forward. Nothing needs to be removed.
-

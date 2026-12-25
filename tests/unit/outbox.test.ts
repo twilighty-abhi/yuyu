@@ -149,6 +149,7 @@ describe("outbox delivery", () => {
 
   it("stores only bounded failure metadata and releases the claim for a retry", async () => {
     mocks.eventInvite.mockRejectedValue(Object.assign(new Error("private@example.test token-secret"), { code: "ETIMEDOUT" }));
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "event", organisationId: "org_1", organisation: { slug: "org" } });
     mocks.findMany.mockResolvedValue([message({
       payload: { to: "person@example.test", eventTitle: "Event", organisationName: "Org", orgSlug: "org", eventSlug: "event", expiresAt: "2035-01-01T00:00:00.000Z" },
     })]);

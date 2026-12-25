@@ -146,6 +146,8 @@ type EventInvitePayload = {
   organisationName: string;
   orgSlug: string;
   eventSlug: string;
+  /** The invited event's id; absent from invitations queued before email preferences, which are found by slugs. */
+  eventId?: string;
   expiresAt?: string;
 };
 
@@ -671,9 +673,23 @@ function asEventInvitePayload(value: Prisma.JsonValue): EventInvitePayload | nul
     !isBoundedString(payload.organisationName, 120) ||
     !isBoundedString(payload.orgSlug, 64) ||
     !isBoundedString(payload.eventSlug, 64) ||
+    (payload.eventId !== undefined && !isBoundedString(payload.eventId, 128)) ||
     (payload.expiresAt !== undefined && !isIsoDate(payload.expiresAt))
   ) return null;
   return payload as EventInvitePayload;
+}
+
+/**
+ * The event an invitation is about. By id when the payload has one (within the
+ * message's organisation when it has one); otherwise by the slugs it was queued
+ * with. Null when it no longer exists (or was renamed, for older payloads).
+ */
+async function findInvitedEvent(payload: EventInvitePayload, organisationId: string | null) {
+  const select = { id: true, slug: true, organisationId: true, organisation: { select: { slug: true } } } as const;
+  if (payload.eventId) {
+    return prisma.event.findFirst({ where: { id: payload.eventId, ...(organisationId ? { organisationId } : {}) }, select });
+  }
+  return prisma.event.findFirst({ where: { slug: payload.eventSlug, organisation: { slug: payload.orgSlug } }, select });
 }
 
 function asEmailVerificationPayload(value: Prisma.JsonValue): EmailVerificationPayload | null {
@@ -1309,14 +1325,23 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
-        // The invitation names its event by slugs; the preference is per event id.
-        const invited = await prisma.event.findFirst({ where: { slug: payload.eventSlug, organisation: { slug: payload.orgSlug } }, select: { id: true, organisationId: true } });
-        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: invited?.organisationId ?? message.organisationId, eventId: invited?.id ?? null });
+        // The preference is per event, so the invitation needs its event:
+        // by id (slugs can change after queueing), or by slugs for an
+        // invitation queued before the id was stored. An event that cannot
+        // be found is gone or renamed past its link: the invitation is
+        // dropped rather than sent with an organisation-wide unsubscribe.
+        const invited = await findInvitedEvent(payload, message.organisationId);
+        if (!invited) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: invited.organisationId, eventId: invited.id });
         if (preference.optedOut) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
-        await sendEventInvitation({ ...payload, messageId: stableMessageId, organisationId: message.organisationId, unsubscribe: preference.unsubscribe });
+        // The current slugs, so a renamed event's invitation still links to it.
+        await sendEventInvitation({ ...payload, orgSlug: invited.organisation.slug, eventSlug: invited.slug, messageId: stableMessageId, organisationId: message.organisationId, unsubscribe: preference.unsubscribe });
       } else if (message.kind === "collaborator-invite") {
         const payload = asCollaboratorInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1332,7 +1357,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const [broadcast, rsvp] = await Promise.all([
           prisma.eventBroadcast.findUnique({
             where: { id: payload.broadcastId },
-            select: { subject: true, body: true, design: true, statuses: true, attendance: true, eventId: true, event: { select: { ...broadcastEventSelect, organisationId: true } } },
+            select: { subject: true, body: true, design: true, statuses: true, attendance: true, essentialNotice: true, eventId: true, event: { select: { ...broadcastEventSelect, organisationId: true } } },
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
@@ -1351,7 +1376,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         }
         // The recipient opted out of this event's (or the organisation's)
         // emails, possibly while this broadcast was draining: skipped too.
-        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: broadcast.event.organisationId, eventId: broadcast.eventId });
+        // An essential notice the organiser marked (cancelled, or a new date,
+        // time or venue) is essential mail: always sent, with no unsubscribe link.
+        const preference = broadcast.essentialNotice
+          ? { optedOut: false, unsubscribe: null }
+          : await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: broadcast.event.organisationId, eventId: broadcast.eventId });
         if (preference.optedOut) {
           await finishMessage(payload.broadcastId, "skipped", (client) =>
             client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));

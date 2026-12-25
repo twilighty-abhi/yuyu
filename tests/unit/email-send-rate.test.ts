@@ -17,7 +17,7 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     instanceSetting: { findUnique: mocks.instanceSetting },
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
-    event: { findFirst: async () => null },
+    event: { findFirst: async () => ({ id: "evt_1", slug: "workshop", organisationId: "org_1", organisation: { slug: "org" } }) },
     // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
     $queryRaw: async () => [],
   },

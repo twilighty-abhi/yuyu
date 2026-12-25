@@ -118,7 +118,7 @@ test("1. the privacy page shows the built-in policy", async ({ browser }) => {
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: "Children" })).toBeVisible();
   await expect(page.getByText("Yuyu is not designed for children.")).toBeVisible();
-  await expect(page.getByText("Last updated 24 December 2026")).toBeVisible();
+  await expect(page.getByText("Last updated 25 December 2026")).toBeVisible();
   await context.close();
 });
 

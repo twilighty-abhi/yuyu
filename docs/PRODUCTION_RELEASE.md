@@ -1051,6 +1051,52 @@ if they really are invalid. A cleared image simply disappears from its page.
   browser, exactly as before, and the shared design is used again after the
   roll-forward. Nothing needs to be removed.
 
+### `20270201120500_share_kits`
+
+- **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT false` and
+  `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
+  `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
+  No enum values, no new tables, no existing value changes. Kits start off
+  for every event, existing ones included, so nothing changes until an
+  organiser turns them on.
+- **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
+  catalogue only (no table rewrite). Prisma applies the file as one
+  transaction, so the ACCESS EXCLUSIVE lock on `EventPage` from `ADD COLUMN`
+  is held until it commits, including while the CHECK (added `NOT VALID`) is
+  validated. The lock is brief: the column is new and holds the constant
+  default on every row, so the validation scan is trivial.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working; share kit routes simply do not exist
+  there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT
+  "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
+  DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).
+
+### `20270201140000_wallet_passes`
+
+- **What it adds.** [Wallet passes](WALLET_PASSES.md), version 1: nullable
+  `InstanceSetting` columns `appleWalletPassTypeId`, `appleWalletTeamId`,
+  `appleWalletKeysEncrypted`, `appleWalletCertExpiresAt`,
+  `googleWalletIssuerId`, `googleWalletAccountEmail` and
+  `googleWalletKeyEncrypted`; `Organisation.walletPassesEnabled` (boolean,
+  `NOT NULL DEFAULT false`, a catalogue-only change with no table rewrite);
+  and nullable `Event.latitude` and `Event.longitude` (double precision) with
+  the CHECK `Event_venue_coordinates` (both or neither, within range). No
+  enum values, no backfill, no new outbox kind.
+- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting`, on
+  `Organisation` and on `Event` takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
+  and validated in the same transaction, one scan of `Event` with every new
+  value NULL. Event reads and writes, including registration, wait for it:
+  quick, but run it outside doors-open hours.
+- **Rollback.** The previous release ignores the columns, so an image-only
+  rollback keeps working; wallet buttons disappear while it runs and come back
+  after the roll-forward with the saved settings. To remove the schema:
+  `ALTER TABLE "Event" DROP CONSTRAINT "Event_venue_coordinates", DROP COLUMN
+  "latitude", DROP COLUMN "longitude";`, `ALTER TABLE "Organisation" DROP
+  COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
+  columns (this deletes saved wallet credentials, organisations' choices and
+  venue coordinates).
+
 ### `20270203120000_badge_print_runs`
 
 - **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
@@ -1069,4 +1115,3 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working: the Print badges page and its runs are gone while
   it runs (badges still print one at a time at the desk), and the recorded
   runs are there again after the roll-forward. Nothing needs to be removed.
-

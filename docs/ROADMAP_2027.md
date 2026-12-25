@@ -312,6 +312,8 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
   title, event, date ("I'm speaking at …"). Sponsor: logo ("Proud partner of
@@ -461,6 +463,11 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 **Branch** `feat/standalone-walk-ins`.
 
 ### 5.3 Apple and Google Wallet passes · L
+
+**Version 1 built** on `feat/wallet-passes` (instance settings, static passes,
+buttons, confirmation email, per-child passes, venue coordinates): see
+[Features](FEATURES.md#wallet-passes) and [Wallet passes](WALLET_PASSES.md).
+Version 2 (live updates) below is still to do.
 
 - **Instance settings** (super-admin, write-only, encrypted): Apple pass type
   ID, team ID, signing certificate and key, WWDR certificate; Google Wallet

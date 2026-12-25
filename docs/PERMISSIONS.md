@@ -87,6 +87,7 @@ Grants and invites follow changes to the people behind them:
 | Guests · Invites | `app/actions/invites.ts`: `MANAGE_INVITATIONS` | Yes | — | — | — | Yes | — | — | — | Yes |
 | Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |

@@ -1,0 +1,172 @@
+# Personal data registry
+
+[Documentation index](README.md) · [Security](SECURITY.md) · [Roadmap 2027](ROADMAP_2027.md)
+
+Design contract for how Yuyu knows where personal data lives and what happens
+to it. Roadmap item 2.1; account deletion (2.2) and retention policies (2.3)
+build on it.
+
+## What it is
+
+`lib/personalData/registry.ts` lists **every Prisma model**, in schema order,
+as personal or not personal. A not-personal entry gives the reason. A personal
+entry answers four questions, each with a rule and, where application code
+has to act, a handler:
+
+| Question | Rule (`lib/personalData/types.ts`) | Handler |
+| --- | --- | --- |
+| What goes in the personal export? | `exportForUser`: owns a section (`section` + `load`), is part of one (`includedIn`), or is `excluded` with the reason | `load(client, { userId, user })` |
+| What does account deletion do? | `deleteForUser`: `cascade` from a parent, `set-null` (row stays, link cleared), `delete` (handler), `anonymise` (through the anonymise rules), `none` (with what does remove it), or `account` (the `User` row itself) | `run(client, { userId, email })` for `delete` |
+| What does anonymising a registration or booking do? | `anonymise`: a handler for the `registration` or `booking` target, `keep` (with the reason), or `not-applicable` | `run(client, ids, now)` |
+| What does retention remove? | `retention`: `remove` (scoped handlers), `expires` (an existing clean-up job deletes it), or `keep` (with the reason) | `eventGroup: { counter, count, run }` |
+
+Handlers take the database client as an argument and never import it, so the
+registry can be read and checked without a database, and every handler runs in
+the caller's transaction. Handlers never audit, never open a transaction and
+never decide whose data may be touched: callers own access checks, locks and
+audit.
+
+The runners in `lib/personalData/run.ts` walk the personal entries in registry
+order, so a model added to the registry is covered without changing callers:
+
+- `loadPersonalExport(client, userId)`: the profile first, then every
+  section's loader in parallel. Used by `lib/accountDataExport.ts`
+  (`GET /api/exports/account`). The file format is unchanged (format
+  version 1); shaping stays in `buildAccountDataExport`.
+- `countRetention` / `runRetention(client, { kind: "eventGroup", groupId })`:
+  the organiser's **Remove personal details** after an event group ends
+  (`lib/core/groupPersonalData.ts`, [Event groups](EVENT_GROUPS.md#removing-personal-details)),
+  which keeps the access rule, end check, locks and audit.
+- `anonymiseRegistrations(client, rsvpIds, now)` and
+  `anonymiseBookings(client, bookingIds, now)`: keep each row for counts and
+  drop the person. Not called from any user action yet; account deletion and
+  retention policies will call them.
+- `deleteForUser(client, { userId, email })`: the rows no foreign key reaches
+  (keyed by email, or the user id inside a text column). Run it in the
+  transaction that deletes the `User` row; the database then applies the
+  cascades and set-nulls the registry records. Not called from any user
+  action yet.
+
+## Adding or changing a model
+
+A pull request that adds a Prisma model adds its registry entry in the same
+pull request; TypeScript refuses a registry without it, and
+`tests/unit/personal-data-registry.test.ts` reads the Prisma DMMF and fails
+when:
+
+- a model is missing, or an entry names no model;
+- a listed column does not exist;
+- a model with a foreign key to `User`, `RSVP`, `PassBooking` or `Pass` is
+  classified not personal;
+- a not-personal model has a column that looks personal (an `email`, `phone`
+  or user id) not listed in `reviewedFields`;
+- a `cascade` or `set-null` claim does not match the real foreign key, or a
+  cascade chain does not end at `User`;
+- an export section has no loader or two, or an `includedIn` names no section;
+- a `registration` handler is on a model not keyed by a registration, or a
+  `booking` handler on a model not keyed by a booking; a personal model that
+  hangs off a registration or booking says `not-applicable`;
+- the event-group removal gains or loses a model.
+
+The same test checks that this page names every personal model, so update the
+table below too. If the new table holds personal data, describe what the
+export, account deletion, anonymising and retention do with it in the pull
+request as well.
+
+## Anonymised values
+
+Anonymising keeps the row, its status, check-ins and links (team, pass,
+crew flag), so event counts, analytics and history stay correct.
+
+- Names become **Deleted person** (`ANONYMISED_NAME`).
+- Emails become `removed+<row id>@anonymised.invalid`. `.invalid` is reserved
+  (RFC 2606) and never resolves, so the address can never receive mail, and
+  the row id keeps it unique where an email column is unique per event or
+  group. `isAnonymisedEmail()` (lib/personalData/placeholder.ts) recognises
+  one, and Yuyu never mails it: broadcast recipient lists and counts skip it,
+  and outbox delivery drops any queued message addressed to it before it uses
+  the per-minute send allowance (counted as skipped on a broadcast).
+- A registration's dedupe key built from an account or email (`user:…`,
+  `guest:…`) becomes `removed:<id>`, so the person can register again. Pass
+  (`pass:<passId>`) and child (`child:<parentRsvpId>:<n>`) keys hold only ids
+  and stay, as their CHECK constraints require.
+- A child a parent registered in the same form is anonymised with the parent,
+  since the child's registration holds the parent's name and email. The
+  consent time and wording version stay (required on child registrations).
+- Feedback is detached from the registration and its certificate stops
+  working (the token and the name-bearing template snapshot are cleared).
+  Answers to email and phone questions are deleted, since they would still
+  name the person; other answers, free text included, stay with the anonymous
+  response. Removing free text is left to the organisation retention setting
+  (roadmap 2.3).
+- A booking is marked `dataRemovedAt` (the first time is kept).
+
+## Classification
+
+### Personal models
+
+| Model | Export | Account deletion | Anonymise | Retention |
+| --- | --- | --- | --- | --- |
+| `User` | `user` section (profile) | the account row | – | kept until deleted |
+| `Account` | `signInProviders` (provider names) | cascade | – | account lifetime |
+| `Session` | excluded (secret) | cascade | – | expires |
+| `MobileSession` | excluded (credentials) | cascade | – | expires |
+| `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers) | – | expires |
+| `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
+| `Membership` | `memberships` | cascade | – | while a member |
+| `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent |
+| `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian |
+| `PassAnswer` | in `passBookings` | anonymise | deleted | group removal: deleted |
+| `EventBroadcast` | excluded | set null (sender) | – | event lifetime |
+| `EventBroadcastDraft` | excluded | cascade | – | until sent |
+| `EventInvite` | excluded | delete (by email) | – | event lifetime |
+| `EventCollaborator` | `collaborations` | cascade | – | while granted |
+| `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
+| `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
+| `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
+| `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |
+| `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |
+| `TeamSeekerProfile` | excluded (not yet) | anonymise | deleted | event lifetime |
+| `TeamJoinRequest` | excluded (not yet) | anonymise | deleted | event lifetime |
+| `Submission` | in `registrations` (projects) | anonymise | kept (results) | event lifetime |
+| `SubmissionLink` | excluded (digest) | anonymise | deleted | event lifetime |
+| `AttendanceCheck` | in `registrations` | anonymise | deleted | event lifetime |
+| `JudgeAssignment` | excluded | cascade | – | event lifetime |
+| `JudgeScore` | excluded | cascade (2.2 plans "Removed account") | – | event lifetime |
+| `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
+| `RsvpDeletionUndo` | excluded | cascade | – | expires |
+| `RsvpAnswer` | in `registrations` | anonymise | deleted | event lifetime |
+| `EventFeedbackResponse` | `feedback` | anonymise | detached, email and phone answers deleted, certificate stops | event lifetime |
+| `EventFeedbackAnswer` | in `feedback` | anonymise | email and phone answers deleted, others kept (anonymous) | event lifetime |
+| `AuditEvent` | excluded (security) | set null ("Removed account") | – | kept (2.3 adds a limit) |
+| `CheckInEvent` | excluded (door log) | set null (actor) | kept | event lifetime |
+| `RsvpDayCheckIn` | in `registrations` | set null (actor) | kept | event lifetime |
+| `CheckInListRecord` | excluded | set null (actor) | kept | event lifetime |
+| `CheckInListEvent` | excluded | set null (actor) | kept | event lifetime |
+| `OutboxMessage` | excluded (private links) | delete (by `payload.to`, not while sending) | – | expires |
+| `Asset` | excluded (files) | none (unused-upload sweep) | – | expires |
+| `WebhookEndpoint` | excluded | set null (creator) | – | organisation lifetime |
+| `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
+| `SavedView` | excluded | cascade | – | until deleted |
+| `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
+| `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+
+"Not yet" marks personal data the export leaves out today; adding it is a
+follow-up that needs no registry change beyond moving the rule to
+`includedIn`.
+
+### Not personal
+
+Organisation and event configuration and content (`Organisation`, `Event`,
+`EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
+registration, feedback and group question definitions, `CheckInList`,
+judging criteria and awards), machine identities (`ApiClient`,
+`ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
+`EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
+`OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
+operator's published address and whose Google Wallet service account address
+is a machine identity), `RsvpStatusChange` (opaque ids only, see
+[Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
+gives each one's reason.

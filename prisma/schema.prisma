@@ -247,6 +247,7 @@ model User {
   dayCheckIns                  RsvpDayCheckIn[]
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
+  badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
 }
 
 model Account {
@@ -583,6 +584,7 @@ model Event {
   /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
+  badgeDesign         EventBadgeDesign?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
   eventGroup          EventGroup?               @relation(fields: [eventGroupId], references: [id], onDelete: NoAction)
 
@@ -2235,6 +2237,28 @@ model OrganisationEmailTemplate {
   updatedBy    User?        @relation("OrganisationEmailTemplateUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([organisationId, kind])
+}
+
+/// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one
+/// per event, so every check-in desk and the door station print the same
+/// badge. `design` is the badge designer's settings (the design file's
+/// `settings`), validated by `lib/badgeDesignSchema.ts` and normalised before
+/// it is stored. It holds layout and organiser text only, never guest data.
+model EventBadgeDesign {
+  id              String   @id @default(cuid())
+  eventId         String   @unique
+  design          Json
+  /// Starts at 1 and goes up by one on every save. Desks compare it to pick up
+  /// a newer design; a save names the version it replaces, so one desk never
+  /// silently overwrites another's design.
+  version         Int      @default(1)
+  /// The person who last saved it; kept when they leave (audit has the history).
+  updatedByUserId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  updatedBy User? @relation("EventBadgeDesignUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 }
 
 /// Visits to one event group's public page (/{orgSlug}/g/{groupSlug}) on one

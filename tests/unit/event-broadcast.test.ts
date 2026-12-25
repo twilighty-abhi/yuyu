@@ -52,6 +52,19 @@ describe("broadcast audience selection", () => {
     }));
   });
 
+  it("skips anonymised registrations' placeholder addresses, so they are neither mailed nor counted", async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      { id: "rsvp_1", status: "CONFIRMED", guestEmail: "removed+rsvp_1@anonymised.invalid", user: null },
+      { id: "rsvp_2", status: "CONFIRMED", guestEmail: "Removed+rsvp_2@Anonymised.Invalid", user: null },
+      { id: "rsvp_3", status: "CONFIRMED", guestEmail: "person@example.test", user: null },
+    ]);
+    const client = { rSVP: { findMany } } as unknown as Parameters<typeof resolveBroadcastRecipients>[0];
+
+    await expect(resolveBroadcastRecipients(client, "event_1", { statuses: ["CONFIRMED"], attendance: "ANY" })).resolves.toEqual([
+      { rsvpId: "rsvp_3", email: "person@example.test" },
+    ]);
+  });
+
   it("uses a person's confirmed registration so their email carries the ticket link", async () => {
     const findMany = vi.fn().mockResolvedValue([
       { id: "rsvp_waitlisted", status: "WAITLISTED", guestEmail: "person@example.test", user: null },

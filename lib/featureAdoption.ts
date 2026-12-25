@@ -44,6 +44,7 @@ export const EVENT_FEATURES: EventFeature[] = [
   // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
   // doesn't count; opening /now records nothing.
   { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },
+  { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
   { key: "feedback", label: "Feedback form", group: "After the event", where: { feedbackForm: { isNot: null } } },
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },

@@ -299,6 +299,8 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
   title, event, date ("I'm speaking at …"). Sponsor: logo ("Proud partner of

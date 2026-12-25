@@ -57,7 +57,7 @@ describe("question references", () => {
     expect(storedFieldKey("q:dietary", live)).toBe("dietary");
     expect(storedFieldKey("q:removed_question", live)).toBeNull();
     expect(storedFieldKey("b:email", live)).toBe("@email");
-    expect(storedFieldKey("b:events", live)).toBeNull();
+    expect(storedFieldKey("b:unknownPart", live)).toBeNull();
     expect(storedFieldKey(undefined, live)).toBeNull();
     // An organiser's question may be called "__name"; it stays a question.
     expect(storedFieldKey("q:__name", live)).toBe("__name");

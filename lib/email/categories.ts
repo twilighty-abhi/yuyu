@@ -45,6 +45,7 @@ export const OUTBOX_KIND_CATEGORIES = {
   // Receipts and links the person asked for.
   "submission-received": "essential",
   "submission-link": "essential",
+  "proposal-received": "essential",
   "feedback-certificate": "essential",
   // Account mail.
   "password-reset": "essential",

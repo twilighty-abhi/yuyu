@@ -111,7 +111,7 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, `/{org}/{event}/door?k={key}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
@@ -124,6 +124,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
     // "Now and next" display links carry their token in the path.
     || /^\/display\/[^/]+\/?$/.test(pathname)
+    // Door registration links (?k=<key>) open a registration form.
+    || /^\/[^/]+\/[^/]+\/door\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate
     // links (?c=<signed claim>) carry a capability that the page renders.
     || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)

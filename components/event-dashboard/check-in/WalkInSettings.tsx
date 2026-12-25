@@ -11,6 +11,12 @@ import { useToast } from "@/components/feedback/ToastProvider";
 import { setEntryMode, setStationWalkIns } from "@/app/actions/walk-in";
 import { ENTRY_MODES, ENTRY_MODE_LABELS, MAX_WALK_IN_PLACES } from "@/lib/walkInRules";
 
+const STANDALONE_MODE_HELP: Record<EventEntryMode, string> = {
+  REGISTRATION_ONLY: "Only people who registered can check in. Nobody is added at the door.",
+  WALK_IN: "No online registration. Add people at the desk with Add walk-in, or let them register on their phone with the door registration QR, while there is room.",
+  BOTH: "People can register online, and you can add walk-ins at the desk or through the door registration QR while there is room. Hold places back for the door below.",
+};
+
 const MODE_HELP: Record<EventEntryMode, string> = {
   REGISTRATION_ONLY: "Only people who registered can check in. Scanning never adds anyone.",
   WALK_IN: "No registration needed. Scanning a pass from this group adds the person and checks them in while there is room.",
@@ -19,12 +25,13 @@ const MODE_HELP: Record<EventEntryMode, string> = {
 
 /**
  * Walk-in entry (docs/EVENT_GROUPS.md, "Walk-in entry"), on the Check-in tab
- * of an event in an event group. The entry mode, the places held for the
+ * of an event in an event group, or of an individual event outside a group
+ * (`standalone`, docs/FEATURES.md, "On-the-spot registration"). The entry mode, the places held for the
  * door and the door-station switches change who can get in and how many, so
  * only organisation owners and admins can change them; others see the
  * settings read-only. The server re-checks this and every rule.
  */
-export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPlaces, capacity, stationCanAdmitWalkIns, stationCanOverrideCapacity, canManage }: {
+export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPlaces, capacity, stationCanAdmitWalkIns, stationCanOverrideCapacity, canManage, standalone = false }: {
   organisationSlug: string;
   eventId: string;
   entryMode: EventEntryMode;
@@ -34,7 +41,10 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
   stationCanOverrideCapacity: boolean;
   /** Organisation owners and admins: every setting here. */
   canManage: boolean;
+  /** An individual event outside a group: walk-ins are added at the desk and through the door link, not by a pass scan. */
+  standalone?: boolean;
 }) {
+  const modeHelp = standalone ? STANDALONE_MODE_HELP : MODE_HELP;
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
@@ -93,7 +103,7 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
     <div className="flex flex-col gap-3">
       <p role="status" aria-live="polite" className="sr-only">{status}</p>
       {!canManage ? <p className="text-sm text-ink-secondary">Only owners, admins and roles that manage every event can change walk-in entry, because it changes who can register and how many places are free.</p> : null}
-      <Field label="Entry" helperText={MODE_HELP[mode]}>
+      <Field label="Entry" helperText={modeHelp[mode]}>
         <Dropdown
           value={mode}
           disabled={pending || !canManage}
@@ -135,7 +145,7 @@ export function WalkInSettings({ organisationSlug, eventId, entryMode, walkInPla
         <>
           <SwitchRow
             label="Door station can add walk-ins"
-            description="Anyone with the station PIN can then add pass holders at the door. Signed-in check-in staff always can."
+            description={standalone ? "Anyone with the station PIN can then use Add walk-in. Signed-in check-in staff always can." : "Anyone with the station PIN can then add pass holders at the door. Signed-in check-in staff always can."}
             checked={stationAdmit}
             onCheckedChange={(next) => {
               setStationAdmit(next);

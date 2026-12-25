@@ -52,7 +52,9 @@ export type ActionErrorCode =
   | "JUDGING_CLOSED"
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"
-  | "NOT_REGISTERED";
+  | "NOT_REGISTERED"
+  /** Add walk-in: the email already holds a registration for the event (docs/FEATURES.md, "On-the-spot registration"). */
+  | "ALREADY_REGISTERED";
 
 export async function createOrganisation(
   input: unknown,

@@ -547,6 +547,18 @@ with a member's `rsvpId` for contact details).
   (exactly one of `rawInput`/`rsvpId`) → `CheckInResult`; `NEEDS_FORCE` when a
   waitlist override is possible (retry with `force: true`).
 - `POST …/check-in/undo` `{ "rsvpId" }` → `null`.
+- Contract 1.7.0, Add walk-in ([Features](FEATURES.md#on-the-spot-registration)):
+  `GET …/check-in/walk-ins` → `{ "available", "questions": [RegistrationField], "placesTaken|null", "capacity|null", "full", "canOverride" }`.
+  `available` is true only for an individual event outside a group whose
+  entry takes walk-ins; `questions` are the ones marked Ask at the door;
+  `canOverride` means this person manages registrations.
+  `POST …/check-in/walk-ins` `{ "name", "email"?, "answers"?, "overrideCapacity": false, "day"? }`
+  → `201` `{ "result": CheckInResult, "placesTaken", "capacity|null", "emailed" }`:
+  the person is registered, confirmed and checked in in one transaction.
+  `409 CAPACITY_FULL` when full (retry with `overrideCapacity: true` only when
+  `canOverride`; overrides are audited), `409 CONFLICT` when walk-ins are off,
+  the event isn't open or the email is already registered. The ticket token is
+  never returned.
 - `GET …/check-in/lookup?q=` (min 2 chars, max 12 rows) → `{ "rows": [Guest] }`.
   Matches guest names and emails and, on team events, team names (teams of the
   same event only, listing their members). Rows carry `teamName`.

@@ -76,6 +76,13 @@ export const fieldSettingsSchema = z
      * Kept out of settingsForType, so event forms and the mobile DTO never carry it.
      */
     askChildren: z.boolean().optional(),
+    /**
+     * Event forms outside a group: also ask this when someone is added at the
+     * door (desk **Add walk-in** and the door registration link,
+     * docs/FEATURES.md, "On-the-spot registration"). Off unless set. Kept out
+     * of settingsForType like askChildren.
+     */
+    askAtDoor: z.boolean().optional(),
     /** Show this question only when an earlier question's answer is one of `values`. */
     showIf: z
       .object({

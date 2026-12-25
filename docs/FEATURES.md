@@ -247,6 +247,74 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## On-the-spot registration
+
+Walk-ins for individual events outside an event group (roadmap 5.1; core in
+`lib/core/standaloneWalkIns.ts` and `lib/core/standaloneWalkInsDesk.ts`,
+rules in `lib/walkInRules.ts`, help article
+`check-in/on-the-spot-registration`). Grouped events keep their pass-scan
+walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
+
+- **Entry.** **Check-in → Check-in settings → Entry** offers **Registration
+  only** (default), **Walk-in only** (no online registration: the event page
+  says "No online registration – register at the door when you arrive", the
+  RSVP endpoints answer that the event takes no online registration, the
+  mobile public DTO reports `registrationOpen: false` with that reason, and
+  the page carries no structured-data offer) and **Registration and walk-in**
+  (with **Places held for walk-ins**: online registration, manual adds and
+  automatic promotion stop at the capacity minus those places). Team events
+  stay registration only, and an event with walk-ins can't switch to team
+  registration. Owners, admins and roles with `events.manage` change it;
+  turning it back to registration only also turns off the door link. An
+  event that leaves a group goes back to the defaults.
+- **Ask at the door.** A question setting (`settings.askAtDoor`, offered in
+  the question builder while the event takes walk-ins). Only those questions
+  are asked at the desk and on the door form; required ones must be answered,
+  the others are skipped.
+- **Add walk-in** at the signed-in desk (CHECK_IN), the PIN door station (only
+  with **Door station can add walk-ins**) and the mobile app: a name, an
+  optional email and the Ask at the door questions. Under the `Event` row lock
+  the event is re-read and the confirmed places counted (crew excluded); the
+  person is registered (`RSVP.isWalkIn`), confirmed and checked in in the same
+  transaction (live ticket update and `registration.created`/`checkin.created`
+  webhooks after commit) and, with an email, sent the usual ticket email.
+  Walk-ins use any free place up to the capacity, including places held for
+  the door. A full event answers **Full** with the count; **Add over capacity**
+  is offered to organisation `events.manage`/`guests.manage` holders and
+  `MANAGE_REGISTRATIONS` collaborators (and to a station with **Door station
+  can add walk-ins when full**), recorded as `EVENT_WALK_IN_CAPACITY_OVERRIDE`.
+  An email that already holds a registration is refused ("search for them to
+  check them in"). A walk-in without an email gets a random `walkin:` attendee
+  key. Undoing the check-in of a walk-in added at the desk removes it, as for
+  pass walk-ins. Walk-ins need a connection; nothing is queued offline.
+- **Door registration QR** (`EventDoorRegistration`, `lib/doorRegistrationKey.ts`).
+  **Create door registration QR** makes `/:orgSlug/:eventSlug/door?k={key}`
+  with a 256-bit key shown once (with **Download QR code (PNG)** and **Copy
+  link**) and stored only as a SHA-256 digest; **Replace link** stops the old QR
+  at once and **Turn off** deletes it. It works from **Opens (minutes before
+  the start)** (60 by default, 0 to 1,440) until the event ends, while the
+  event is published with its page released and takes walk-ins, also after
+  online registration closed. A guest enters a name, an optional email and
+  the Ask at the door answers; while there is a free place they get a
+  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in).
+  Without an email their ticket page opens, to show at the desk; with an email
+  the ticket is only emailed and the page says so, whatever the address (an
+  address already registered for the event is sent its existing ticket and
+  nothing new is made). Before the window, after the end or when full, the
+  page says so; a rush that can't get a turn asks them to try again.
+  Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
+  are a plain 404. Undoing such a guest's check-in keeps the registration.
+- **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`
+  ([Mobile API](MOBILE_API.md)).
+- **Adoption** (super admin): **Walk-ins outside a group** and **Door
+  registration QR**.
+- Audit: `EVENT_ENTRY_MODE_UPDATED`, `EVENT_STATION_WALK_INS_UPDATED`,
+  `EVENT_WALK_IN_CAPACITY_OVERRIDE`, `EVENT_WALK_IN_REMOVED`,
+  `EVENT_DOOR_REGISTRATION_LINK_CREATED` (whether replaced),
+  `EVENT_DOOR_REGISTRATION_WINDOW_UPDATED` and
+  `EVENT_DOOR_REGISTRATION_LINK_TURNED_OFF`; never a key or ticket.
+- Not included: team events, children, offline walk-ins.
+
 ## Wallet passes
 
 Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).

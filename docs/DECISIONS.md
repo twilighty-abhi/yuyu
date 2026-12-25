@@ -94,6 +94,75 @@ routes ship (they add the routes, the idempotency keys and the OpenAPI
 contract) or when custom roles (6.3) want API clients to hold role-based
 permissions instead of scopes.
 
+## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
+
+Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the
+roadmap (owners and admins only, encrypted tokens, explicit columns audited by
+name, the outside-retention warning, turn-taking within provider quotas,
+Resync, disconnect revokes) was accepted by the owner on 2026-12-25 with the
+rest of the roadmap ("recommended option accepted by the owner"). Choices made
+here:
+
+- **No ticket or other bearer links in a sync, ever.** Owner decision on open
+  question 8 (2026-12-25) is that the machine API never returns ticket,
+  check-in, certificate or other bearer links. A sync sends registrations to
+  a third-party service that others may share, so the same line applies:
+  the column catalogue has no link columns and refuses unknown keys, unlike
+  the attendee CSV (which a signed-in admin downloads directly). Revisit only
+  together with question 8.
+- **Recent sign-in to start a sync or add columns**, as for webhooks and API
+  access: those steps decide which personal data leaves Yuyu. Resync, removing
+  columns, stopping and disconnecting reduce or repeat what is sent and need
+  none.
+- **`integrations.manage` is not grantable to custom roles**; it stays with
+  owners and admins. Roadmap 7.2 (accepted by the owner) limits sending
+  personal data to an outside service to owners and admins, and a sync keeps
+  copying after the person who set it up has gone, unlike a one-off CSV
+  download. Revisit only with an explicit owner decision, and then change the
+  catalogue entry, the refusal text, the page gate and docs/PERMISSIONS.md
+  together.
+- **Changes are marked at the existing webhook commit points.**
+  `emitWebhookEvent` is already called after every registration create,
+  status change, check-in and undo commits (26 call sites); marking there
+  covers all of them without a second hook in each. Edits that emit no
+  webhook (guest details and answers, team moves and renames) mark
+  explicitly. Marking runs in the background like emission, so a lost mark is
+  caught up by the next change or by Resync rather than slowing or failing a
+  registration.
+- **A deleted registration is found through the foreign key.**
+  `IntegrationSyncRow.rsvpId` is `ON DELETE SET NULL`: cancelling or removing
+  needs no code path to remember the outside row, and the worker deletes rows
+  whose `rsvpId` is NULL. Rows hold the provider's row id and nothing personal.
+- **`dirty` plus `version`.** The worker clears `dirty` only when `version`
+  is unchanged, so a change that lands while a row is being written is
+  written again instead of lost.
+- **Quotas are counted in PostgreSQL** (`IntegrationQuotaWindow`, one row per
+  provider and per connection, reset each clock minute), not Redis: the
+  worker already needs the database, replicas share it, and an instance
+  without Redis still cannot overrun a provider. A batch the minute cannot
+  hold shrinks to one request's worth.
+- **Both providers are enum values now** (`GOOGLE_SHEETS`, `NOTION`), so the
+  adapter PRs need no enum migration and no rollback note. The framework ships
+  no adapter; a provider without one shows "Not available on this server".
+  The test fake (`tests/helpers/fakeIntegrationAdapter.ts`) can be swapped in
+  only under the test runner (`setIntegrationAdapterForTests` refuses
+  otherwise); there is no test provider a production build could enable.
+- **Credentials are bound to the organisation** (associated data in
+  AES-256-GCM, own HKDF label), so a ciphertext copied to another tenant's
+  row is useless there. Unreadable credentials turn the connection
+  `NEEDS_RECONNECT` rather than failing silently.
+- **Personal data**: a connection stays when the member who connected it
+  deletes their account (the link is cleared; owners and admins disconnect it).
+  Anonymising a registration marks its rows, so the next sync overwrites the
+  outside copy with the anonymised values; copies already taken from the
+  service are beyond Yuyu, which the screen says.
+- **Refusals**: members, co-organisers and outsiders get the same
+  "Only organisation owners and admins can manage integrations." answer
+  (organisation slugs are public); another tenant's connection or sync ids
+  answer "not found" within the caller's own organisation.
+- **One-off events only in v1.** Series dates, event-group booking answers
+  and per-day columns are left out until there is a need.
+
 ## 2026-12-25: Wallet pass live updates are an instance switch, noticed by triggers, with digest tokens per download
 
 Roadmap item 5.3, version 2 ([Live updates](WALLET_PASSES.md#live-updates)).

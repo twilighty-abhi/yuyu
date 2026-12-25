@@ -12,6 +12,7 @@ import {
   type WebhookDataType,
 } from "@/lib/webhooks/payloads";
 import type { WebhookEventType } from "@/lib/webhooks/eventTypes";
+import { markIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 
 /**
  * Commit-point emission for organisation webhooks.
@@ -63,8 +64,18 @@ export function newWebhookEventId() {
   return `evt_${crypto.randomBytes(16).toString("hex")}`;
 }
 
-/** Fire and forget. Safe to call from any commit point; never throws. */
+/**
+ * Fire and forget. Safe to call from any commit point; never throws.
+ *
+ * Registration and check-in commit points are also where integration syncs
+ * learn that a registration changed (docs/INTEGRATIONS.md), so the same call
+ * marks it for its event's syncs, in the background too. A deleted
+ * registration (`snapshot`) needs no mark: the database clears its row's link.
+ */
 export function emitWebhookEvent(emission: WebhookEmission) {
+  if ((emission.type.startsWith("registration.") || emission.type.startsWith("checkin.")) && "rsvpId" in emission && !("snapshot" in emission && emission.snapshot)) {
+    markIntegrationRowsDirtyLater([emission.rsvpId]);
+  }
   const pending = pendingEmits();
   const task = enqueueWebhookEvent(emission)
     .then(() => undefined)

@@ -10,6 +10,8 @@ import { EditEventForm } from "@/components/event/EditEventForm";
 import { EventWebsiteManager, type EventPagePreviewData } from "@/components/event/EventWebsiteManager";
 import { EventRegistrationFormEditor } from "@/components/registration/EventRegistrationFormEditor";
 import { ProgrammeCard } from "../event-page/ProgrammeCard";
+import { SpeakerCallCard } from "../event-page/SpeakerCallCard";
+import { callPhase } from "@/lib/speakerCall";
 import { htmlExcerpt, programmeCounts, programmeSummary } from "../event-page/summary";
 import { SubTabs } from "../SubTabs";
 import { NoPermission } from "./shared";
@@ -21,11 +23,15 @@ import { SponsorPortalPanel } from "../sponsors/SponsorPortalPanel";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now } = ctx;
-  const [fields, registrations, crewShown] = await Promise.all([
+  const [fields, registrations, crewShown, speakerCall] = await Promise.all([
     loadRegistrationFields(event.id),
     permissions.canEditEventDetails ? loadRegistrationLock(event.id) : Promise.resolve(undefined),
     // For the Crew section note only (docs/CREW.md): how many profiles the page would show.
     permissions.canEditPageContent ? prisma.eventCrewMember.count({ where: { eventId: event.id, showOnPage: true } }) : Promise.resolve(0),
+    // Call for speakers (docs/SPEAKER_CALL.md): owners and admins run it.
+    permissions.isAdmin
+      ? prisma.speakerCall.findUnique({ where: { eventId: event.id }, select: { status: true, opensAt: true, closesAt: true, _count: { select: { proposals: { where: { status: "SUBMITTED" } } } } } })
+      : Promise.resolve(null),
   ]);
   const website = {
     page: event.page,
@@ -74,7 +80,15 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
     speakerSessions,
     takesRegistration: takesOnlineRegistration(event),
   };
-  const programme = <ProgrammeCard summary={programmeSummary(counts)} scheduleHref={scheduleHref} />;
+  const programmeCard = <ProgrammeCard summary={programmeSummary(counts)} scheduleHref={scheduleHref} />;
+  const programme = permissions.isAdmin ? (
+    <div className="flex flex-col gap-4">
+      {programmeCard}
+      <SpeakerCallCard href={`/dashboard/${organisation.slug}/event/${event.id}/speaker-call`} phase={speakerCall ? callPhase(speakerCall, now) : null} submitted={speakerCall?._count.proposals ?? 0} />
+    </div>
+  ) : (
+    programmeCard
+  );
   return (
     <SubTabs
       label="Event page sections"

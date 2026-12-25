@@ -380,6 +380,11 @@ and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 
+**Status: part 1 built** (`feat/speaker-call`: the data model, the reserved
+`REVIEW_PROPOSALS` grant, call settings, formats, questions, the public form,
+the manage link and the receipt; see [Call for speakers](SPEAKER_CALL.md)).
+Review and decisions below are still to do.
+
 **Data.**
 - `SpeakerCall` (one per event): status (draft, open, closed), `opensAt`,
   `closesAt`, intro text, **anonymous review** switch, proposals per person.

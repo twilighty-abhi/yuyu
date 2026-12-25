@@ -266,11 +266,10 @@ the Analytics card adds them up.
 
 ### `EmailFeedbackReceipt` (part 3)
 
-Migration `20270202040000_email_provider_events`. One row per message and
+Migration `20270205041000_email_provider_events`. One row per message and
 reason (`outboxMessageId`, `reason` `HARD_BOUNCE` or `COMPLAINT`, primary key
 on both; `receivedAt`): the message's hard bounce or complaint has been
-counted. Plain text with a CHECK rather than the suppression enum, so the
-migration depends on nothing from part 1. No address, key or organisation,
+counted. Plain text with a CHECK rather than the suppression enum. No address, key or organisation,
 no foreign key (delivered outbox rows are deleted). Deleted after 30 days.
 
 ### `EmailProviderWebhook` (part 3)

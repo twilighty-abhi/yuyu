@@ -57,13 +57,72 @@ open:
   idempotent.
 - **Unknown and turned-off providers are one plain 404** checked before any
   other work, so the endpoint does not say which providers are on.
-- **Migration prefix**: the reserved `20270202040000` sorts before part 1's
-  `20270204150100`, so the receipt's `reason` is plain text with a CHECK
-  rather than the suppression enum: the migration depends on nothing from
-  part 1 and replays cleanly in name order.
+- **The receipt's `reason` is plain text with a CHECK**, not the suppression
+  enum: the table records which counted report a message had, not why an
+  address is suppressed, and a later source can add a reason without an
+  enum change.
 
 Revisit if a provider starts signing its webhooks (switch Postmark or Brevo
 to the signature), or if a provider stops echoing the fields above.
+
+## 2026-12-25: Call for speakers, part 1: owners run it, proposals are locked per call, `REVIEW_PROPOSALS` is reserved
+
+Roadmap item 4.4, first pull request (`feat/speaker-call`; [Call for
+speakers](SPEAKER_CALL.md)). It relies on no open question directly; the
+owner accepted the recommended options for the others (questions 1 to 10,
+recommended option accepted by the owner, 2026-12-25), and question 5
+(confirmed speakers get tickets outside capacity like crew) applies to part 3
+and the speaker portal, not here. Choices made where the plan left room or
+the code differed:
+
+- **The whole data model ships now.** All seven tables, including
+  `ProposalReview` and the `eventSpeakerId`/`eventSessionId` links, are in
+  this migration so the review and decision PRs need no schema change; the
+  unused columns are documented and empty.
+- **Owners and admins only.** "Owners and admins run the call" maps to
+  `events.manage` (custom roles holding it too); no co-organiser grant,
+  including `EDIT_DETAILS` and `PUBLISH_AND_SCHEDULE`, reaches it, because a
+  call collects people's personal data and emails them.
+- **`REVIEW_PROPOSALS` is added but reserved.** The enum value, its
+  catalogue mapping (`events.manage` covers it), its rollback note and its
+  `docs/PERMISSIONS.md` row are here, but nothing can assign it until the
+  review workspace exists: a reviewer-only collaborator would otherwise land
+  on a dashboard with nothing to do. It is isolated like `JUDGE` from day
+  one, so no organiser surface ever treats it as a grant.
+- **Signed in or by email, nothing in between.** A signed-in speaker's
+  proposal uses the account's email (a typed one is ignored) and is managed
+  on the call page; a proposal sent signed out gets the `/proposal/:token`
+  link, and only its digest is stored. A signed-in speaker also sees
+  proposals sent to their *verified* address, which is the way back for a
+  lost link without a new "send my link again" email kind.
+- **The per-person limit counts the account and the address** and every
+  status but a withdrawal, under the `SpeakerCall` row lock.
+- **Withdrawing outlives the call; editing doesn't.** Edits need the call to
+  be open; withdrawing a submitted proposal is allowed until a decision.
+- **Formats in use are archived, not deleted,** and an open call keeps at
+  least one; a call with proposals can't go back to a draft.
+- **Account deletion removes the person's own proposals, as the export
+  defines them:** those sent signed in, and those sent signed out to the
+  account's *verified* address. An unverified address matches nothing, so an
+  account holding an unverified copy of someone's address can't delete their
+  proposals; this keeps deletion, export and "Your proposals" on one proof.
+- **The receipt is essential mail** (`proposal-received`): the person just
+  submitted, as rule 6 allows; it is the only email in part 1. Co-speakers'
+  addresses are stored but never emailed yet.
+- **The call page is never indexed.** It follows the event page's visibility
+  but is `noindex`, since it is a working page for invited speakers rather
+  than event content.
+- **Migration name.** The build plan reserved `20270203020000` for this item,
+  but CI requires a new migration to sort after every migration already on
+  the base branch (`scripts/check-migration-order.mjs`), and
+  `20270204100000_custom_roles`, `20270204120000_calendar_feeds` and
+  `20270204120100_badge_print_runs` had landed first, so it is
+  `20270205020000_speaker_call`.
+
+Revisit when proposal review ships (make `REVIEW_PROPOSALS` assignable and
+add the reviewer workspace), if organisers ask for co-organisers to run
+calls (that would be a new grant, not a reuse of `EDIT_DETAILS`), or if a
+lost-link email turns out to be needed.
 
 ## 2026-12-25: Bounces: enhanced status codes only, hard bounces never retried, rates per UTC day
 

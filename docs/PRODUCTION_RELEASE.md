@@ -1218,6 +1218,28 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
+### `20270206180500_google_sheets_sync`
+
+- **What it adds.** Google Sheets sync ([Integrations](INTEGRATIONS.md#google-sheets);
+  roadmap 7.2, second PR): the column
+  `InstanceSetting.googleSheetsSyncEnabled BOOLEAN NOT NULL DEFAULT false`,
+  the super admin's switch. No enum change, no new table, no new outbox kind;
+  existing instances keep Google Sheets sync off. `npm run db:verify` checks
+  the column.
+- **Locks.** Adding a column with a constant default changes only the
+  catalogue (no rewrite); it takes a brief ACCESS EXCLUSIVE lock on the
+  single-row `InstanceSetting` table.
+- **Operator steps (only to turn it on).** Enable the Google Sheets API (and
+  optionally the Google Drive API) on the Google client's project, add
+  `<NEXT_PUBLIC_BASE_URL>/api/integrations/google-sheets/callback` as an
+  authorised redirect URI, then turn on **Super admin → Settings → Google
+  Sheets sync**.
+- **Rollback.** An image-only rollback ignores the column: Google Sheets
+  connections and syncs stay in the integrations tables and simply wait (the
+  previous image ships no Google adapter), resuming after the roll-forward.
+  To remove the column: `ALTER TABLE "InstanceSetting" DROP COLUMN
+  "googleSheetsSyncEnabled";`.
+
 ### `20270206180000_integrations_framework`
 
 - **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);

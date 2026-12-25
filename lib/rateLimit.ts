@@ -89,6 +89,7 @@ export type Bucket =
   | "agenda"
   | "agendaIp"
   | "emailUnsubscribe"
+  | "emailPreferences"
   | "proposalSubmit"
   | "proposalManage"
   | "followRequestIp"
@@ -308,6 +309,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.
   emailUnsubscribe: { max: 120, windowMs: 60_000 },
+  // Changes on the preferences page (/email/preferences/:token) and Account →
+  // Email preferences, per client address and per link or account. Counted
+  // in memory when Redis is down, like one-click unsubscribe.
+  emailPreferences: { max: 30, windowMs: 60_000 },
   // Follow an organisation (docs/FOLLOWERS.md). A guest's request sends a
   // confirmation email, so it is limited per client address and per mailbox
   // (and a repeat within ten minutes sends nothing new).

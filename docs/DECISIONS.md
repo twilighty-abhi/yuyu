@@ -4,6 +4,140 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
+
+Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The
+roadmap plan ("OAuth with an instance Notion app, or an internal integration
+token pasted by the owner"; "a removed registration … archives its page")
+was accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"), as was the owner decision on
+open question 8 (no ticket, check-in, certificate or other bearer links leave
+Yuyu), which this provider keeps: it writes only the framework's columns.
+Choices made here:
+
+- **The organiser names a parent page; Yuyu creates the database.** Notion's
+  API cannot create a database at the top of a workspace, and the framework
+  creates each sync's target on the first pass. Naming the page once, when
+  connecting, keeps **Add sync** the same for every provider. Choosing an
+  existing database (typed properties, someone else's schema) is left out
+  of this version.
+- **Notion is always offered.** An internal integration token needs nothing
+  from the instance, so Notion does not show **Not available on this
+  server**; the instance's Notion app only adds **Connect with Notion**. An
+  organisation that never connects sees no change.
+- **The Notion app lives in Super admin → Settings only**, write-only and
+  encrypted like the wallet keys, with no environment fallback: it is a new
+  setting, so there is no legacy variable to honour.
+- **The OAuth callback is bound to the member and the sign-in that started
+  it** through a signed, path-scoped, 10-minute state cookie, instead of
+  asking for a second recent sign-in at the callback: Notion's page picker
+  can take minutes, and the sign-in was checked when connecting started. A
+  grant that cannot open the named page is revoked at once rather than kept.
+- **A removed registration's page is archived**, as the roadmap says, not
+  deleted for good: Notion's API only archives (moves to the trash), and the
+  workspace can restore a page removed by mistake until Notion empties its
+  trash. Yuyu never edits an archived page again.
+- **Every column is plain text and the first column is the title.** Values
+  are already plain text (lib/integrations/columns.ts); writing them as text
+  objects means nothing is read as a mention, link or equation, and Notion
+  requires exactly one title property. Typed properties are left for later.
+- **Pages are rewritten in place on Resync.** Clearing a database would cost
+  one archive request per page; stored page ids stay valid instead, and a
+  page deleted or trashed in Notion is written anew. Pages added by hand in
+  Notion are not removed.
+- **Only Yuyu's own properties are ever removed or retyped.** Organisers add
+  their own properties (a status, a checkbox, notes) next to the synced
+  ones, and every column change rewrites the schema, so removing whatever is
+  not a chosen column would delete their work. The sync stores the ids of
+  the properties Yuyu created (`IntegrationSync.targetState`, a generic,
+  opaque per-target field any adapter may use); anything else is left
+  alone, and an organiser's property in a column's way is renamed aside
+  rather than converted.
+- **Every Notion request counts against the budget**, including retries
+  and schema reads, and a part-way failure keeps the pages already written
+  and is still handled by its kind (back-off, reconnect, quota stop), so a
+  busy Notion slows a large sync down instead of stopping it.
+- **Connect again revokes the OAuth grant it replaces**, best effort, once
+  the new sign-in is saved: after that Yuyu has forgotten the old token and
+  Disconnect could never revoke it.
+- **Internal tokens cannot be revoked through the API**, so disconnecting
+  one reports that revocation was not confirmed and the screen asks the
+  organiser to remove the integration in Notion.
+
+Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
+only with open question 8.
+
+## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
+
+Roadmap item 4.4, second pull request (`feat/proposal-review`; [Call for
+speakers](SPEAKER_CALL.md#reviewing-proposals)). It relies on no open
+question directly; the owner accepted the recommended options for the others
+(recommended option accepted by the owner, 2026-12-25). Choices made where
+the plan left room:
+
+- **`REVIEW_PROPOSALS` becomes assignable, on one-off events only.** The
+  review pages exist, so `RESERVED_EVENT_GRANTS` is now empty (kept for the
+  next grant that ships ahead of its screen). A call belongs to one event, so
+  the grant is refused on a series like `JUDGE`, `MANAGE_VOLUNTEERS` and
+  `MANAGE_SPONSORS`. It stays isolated: a non-member whose grants are only
+  isolated ones gets the review card (and the judging workspace if they also
+  judge) and nothing else of the event, as the plan says ("sees proposals and
+  reviews only, nothing else").
+- **Two views, not one.** Call organisers (`events.manage`) see every
+  proposal but drafts, names, emails, every review with its comment, the
+  averages and the CSV, because they make the decisions. Reviewers see only
+  their own review: other reviewers' scores, comments and averages would
+  anchor their judgement, and the schema already calls the comment
+  "organiser-only". The plan's "average score, number of reviews, comments,
+  CSV" therefore describe the organiser view.
+- **"Speaker on a proposal" means account, submitter address or co-speaker
+  address**, compared without letter case and whether or not the account's
+  address is verified: the rule only ever hides a proposal, so matching more
+  is the safe side (judging's conflict rule matches account emails the same
+  way). Reviewers never see such a proposal, and it answers like a missing
+  one. Organisers see their own with a note but can't review it; hiding it
+  from the people who decide would make the call unmanageable when an owner
+  also submits. A speaker could name a reviewer as a co-speaker to hide the
+  proposal from them; that loses the proposal a review and grants nothing.
+- **A review whose author later becomes a speaker on the proposal stops
+  counting.** Speakers can edit co-speakers while a proposal is submitted, so
+  a reviewer can be added after reviewing. Their review stays stored, but
+  organisers see it marked "not counted" and it is left out of the average,
+  the counts, the score sort and the CSV numbers (the CSV keeps its comment,
+  marked, and counts it in "Reviews not counted"). The reviewer loses access
+  to the proposal like any speaker on it, so they can't change or remove the
+  review; leaving it out means a speaker can't vote on their own proposal by
+  reviewing first. Judging differs (a review written before the conflict
+  appears still counts, flagged) because a judge's registration is checked by
+  organisers, while a proposal's co-speaker list is the speaker's own choice.
+  The "No reviews yet" filter still treats such a proposal as reviewed.
+- **Search matches co-speaker names too**, for viewers who may see names; with
+  anonymous review it stays titles only.
+- **Reviewers never see contact details**: no email addresses and no answers
+  to EMAIL or PHONE questions, anonymous or not. Anonymous review also hides
+  names and restricts search to titles, so a search can't confirm who wrote
+  a proposal. Organisers keep names under anonymous review: they contact
+  speakers and send the decisions.
+- **Withdrawn proposals are hidden from reviewers** and listed for
+  organisers only through the status filter (and the CSV's).
+- **Reviews are written only while the proposal is `SUBMITTED`**, under the
+  proposal's row lock, which a withdrawal also takes, so no review lands on a
+  withdrawn proposal; part 3's decisions freeze the reviews. Part 3 can widen
+  this (for example to waitlisted proposals) if the owner wants re-review.
+- **The CSV needs `exports.attendees` as well as `events.manage`**, like the
+  judging CSV: it carries speakers' email addresses. It is one row per
+  proposal, with review comments joined in one column, rather than one row
+  per review, so it opens as a shortlist.
+- **The list sorts in memory, up to 5,000 proposals.** Sorting by average
+  score needs every matching proposal's reviews; a call is far smaller than
+  that in practice, and past the cap the page says so and the CSV (streamed,
+  uncapped) has them all.
+- **No migration.** Part 1 created `ProposalReview` with its unique
+  `(proposalId, reviewerUserId)` and CHECKs, which is all part 2 needs, so the
+  reserved migration prefix `20270203040000` is unused (a migration with it
+  would also sort before `20270205020000_speaker_call`, which creates the
+  table).
+
 ## 2026-12-25: Provider bounce webhooks: a signed reference header, each provider checked its own way
 
 Roadmap item 1.3, part 3 ([Bounce handling](EMAIL_BOUNCES.md#provider-webhooks)).
@@ -81,6 +215,77 @@ open:
 Revisit if a provider starts signing its webhooks (switch Postmark or Brevo
 to the signature), or if a provider stops echoing the fields above.
 
+## 2026-12-25: Machine API reads with personal data: one scope per part, a settled check-in feed, disclosures in the registry
+
+Roadmap 2027 item 7.1, second part ([API](API.md)). The decisions this relies
+on: ticket, check-in, certificate and other bearer links are never returned by
+the machine API, not even behind a separate scope (open question 8, **owner
+decision**); reads that return personal data ship only with their personal
+data registry entries (**owner decision**, with the first part of 7.1); and the
+rest of the roadmap's plan for these reads (**recommended option accepted by
+the owner**, 2026-12-25). Choices made here, so they are not loosened by
+accident:
+
+- **One read, optional parts.** `registrations:read` lists registrations with
+  names and flags only; contact details, answers and attendance are added with
+  `include=contact|answers|attendance`, each refused with `403` unless the
+  client has its own scope (`participants:contact:read`,
+  `participants:answers:read`, the existing `participants:attendance:read`).
+  A client therefore receives only what an owner ticked, and one response
+  never mixes in data a scope did not grant. The parts are not offered on the
+  older `participants` roster, which stays as it was.
+- **Contact details are the registration's own.** The email the registration
+  was made with (the account's, else the one typed in) and, for a child, the
+  parent as they registered. Anonymised placeholders are returned as null.
+  Guardian consent, the dedupe key's value, the user id and the pass and
+  booking behind a group registration are never returned; answers to an
+  event group's questions belong to the booking and stay out.
+- **Answers are keyed by the question's key, with the question list.** Keys
+  are stable once answers exist, and `GET /registration-fields` (behind the
+  answers scope) maps them to the wording. Every answer type is returned,
+  email and phone answers included: that is what the scope is for.
+- **The check-in feed is ordered by when a change was recorded, and waits a
+  minute.** `CheckInEvent.occurredAt` is the scan time, which an offline device
+  can sync hours later, so a cursor on it would skip late rows. A new
+  `CheckInEvent.recordedAt` column takes the database's UTC time at the start
+  of the writing transaction (a column default, never the app's clock, so
+  replicas' clocks do not matter). A transaction can commit after one that
+  started later, so the feed hands a change out only once it is 60 seconds old
+  (`FEED_SETTLE_SECONDS`, four times the longest writing transaction's
+  timeout); by then every transaction that could write before it has
+  finished, and a client that follows the cursor never misses one. The cursor
+  is always returned and moves up to that horizon on an empty page. Rows
+  written before the column existed fall back to their scan time; the
+  migration does not backfill, so `CheckInEvent` is never rewritten or locked
+  for long.
+- **Removed registrations are in the feed.** Deleting a registration clears
+  its door-log rows' link to it, so the feed also reports
+  `REGISTRATION_REMOVED` from the registration status history (opaque ids
+  only). A client mirroring check-ins can drop what it holds.
+- **No staff identity.** Who scanned is never returned; `source` is.
+- **No audit row per read.** Polling would flood the audit log; granting and
+  changing scopes is audited (owner only, with a recent sign-in), and the
+  API access page marks scopes that send personal data.
+- **Disclosures are part of the registry.** A personal entry lists each
+  integration route its data can leave by (`disclosures`: channel, scope,
+  columns, note). The existing personal reads (`participants:read`,
+  `participants:attendance:read`, published speakers through
+  `programme:read`, team names through `teams:read`) are listed too, and a
+  unit test keeps `API_PERSONAL_DATA_SCOPES` and the registry in step, so a
+  new scope that returns personal data cannot ship without its entry.
+- **Migration names.** The build plan reserved `20270204120000`, and the branch
+  first used `20270205150500` and `20270205150510`, but CI requires a new
+  migration to sort after every migration already on the base branch, and
+  `20270205153140_wallet_pass_updates`,
+  `20270206180000_integrations_framework`, `20270207160100_agenda_switch`
+  and then `20270207200000_email_provider_events` landed first, so they are
+  `20270207200100_check_in_recorded_at` and
+  `20270207200110_check_in_recorded_at_index`.
+
+Revisit the settling time only together with the transaction timeouts in
+`lib/transactionBusy.ts`: it must stay well above the longest transaction that
+writes a check-in.
+
 ## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
 
 Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
@@ -96,6 +301,71 @@ Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work 
 - **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
 - **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
 - **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
+## 2026-12-25: Sponsor staff passes are registrations of their own, outside capacity, named without revealing anyone's registration
+
+Roadmap item 6.2, part 2 ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)),
+built as the roadmap describes it (the plan as accepted by the owner; open
+questions take the recommended option). The work relies on these choices:
+
+- **Off by default, set per sponsor** (rule 1 of the roadmap; recommended
+  option accepted by the owner). `EventSponsor.staffPassLimit` starts at 0,
+  which shows no staff section in the portal and names nobody. Organisers set
+  0 to 100; the limit can't drop below the passes already named, so nobody
+  loses a ticket because a number changed.
+- **A staff pass is an ordinary registration with `RSVP.sponsorId`**, as the
+  roadmap names it, and like crew it never counts against capacity:
+  `takesCapacity` is now `{ isCrew: false, sponsorId: null }`, moved to
+  `lib/registrationKinds.ts` with `guestRegistration`, which the guest flows
+  (teams, judging, attendance questions, waitlists, event-group checks) use
+  where they used `isCrew: false`. A CHECK keeps a pass `CONFIRMED`, on a
+  one-off event, and out of teams, passes, walk-ins and children. No separate
+  staff table: the registration already holds the name and email, follows the
+  personal data registry, and checks in like any ticket.
+- **Its own key, so the portal never enumerates registrations.** The roadmap
+  did not say what happens when a sponsor names an address that is already
+  registered. Converting that registration (as organisers can for crew) would
+  let a sponsor change a guest's registration and learn that the address is
+  registered; refusing would tell them too. The safest generic design: the
+  key is `sponsor:<sponsorId>:<email>`, which never equals a guest or account
+  key, so the existing registration is untouched and the sponsor gets the same
+  answer as for anyone. The trade-off is that one person can hold their own
+  registration and a staff pass; organisers see both, and the person can
+  cancel their own. Only the same sponsor naming an address twice is refused
+  (its own list). The guest form still finds the staff pass by email and
+  sends that ticket instead of making a second registration.
+- **A daily cap on sending.** Each pass emails a ticket to an address the
+  sponsor typed, and removing a pass frees it, so a sponsor may send at most
+  twice its limit (and at least 20) passes in 24 hours, counted from the
+  `SPONSOR_STAFF_ADDED` audit rows under the sponsor row lock (no new table).
+- **Masked addresses in the portal.** The portal link is a bearer capability
+  (part 1 shows no contact addresses at all), so staff addresses show as the
+  first character and the domain; organisers see them in full.
+- **Who removes a pass.** Contacts remove their own sponsor's passes until
+  the event ends and only before check-in, so attendance stays on record;
+  organisers with `MANAGE_SPONSORS` remove any pass at any time.
+  `MANAGE_REGISTRATIONS` does not cover staff passes (Guests · People refuses
+  to edit or remove them, as for crew), and Page & programme (`EDIT_DETAILS`)
+  refuses to delete a sponsor that still has passes, so tickets are never
+  cancelled as a side effect of editing page content.
+- **No new email kind or status-history reason.** The pass is an
+  `rsvp-confirmation` (it answers what the sponsor just did, like a crew
+  ticket; rule 6) worded by the worker from the row, with the new template
+  kind `sponsor-staff-pass` and a Standard preset (rule 5). The status history
+  records `register` and `organiser-remove`: adding a reason would mean
+  replacing the trigger function and its CHECK for no behaviour change.
+- **Analytics count them, in their own bucket.** Staff passes count as
+  confirmed registrations in the event and organisation analytics (people
+  "Everyone"). The organisation audience mix shows them as **Sponsor staff
+  passes** (only when there are some), so the mix still adds up to the
+  confirmed total. Like group passes and children they are left out of new
+  vs returning people and the cohort filter, which follow account and guest
+  keys only. Excluding them everywhere (including the trigger-written status
+  history) is a separate change if organisers ask.
+- **Migration name.** The orchestration reserved `20270204040000`, which sorts
+  before migrations already on `feat/roadmap-2027` and fails
+  `scripts/check-migration-order.mjs`; the migration is
+  `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first, including `20270208020000_email_bounce_mailbox`).
 
 ## 2026-12-25: Core mutations take an actor; API clients are scoped, draft-only for events, and quiet by default
 
@@ -134,7 +404,7 @@ signed-in user. Choices the plan left open or that the code forced:
   again so a caller that skipped the route is still bounded), with no
   address key. Webhooks fire exactly as for a user, after commit.
 - **The door log names the client** (`CheckInEvent.actorApiClientId`, source
-  `api`, migration `20270207200200_api_client_actor`) rather than writing an
+  `api`, migration `20270208040000_api_client_actor`) rather than writing an
   API check-in as `online` with no actor. Deleting a client clears the actor
   and keeps the row, like a deleted account. The door-operations card does
   not label API check-ins yet (they count with the desk); the write routes
@@ -241,6 +511,74 @@ Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
   `20270206180000_integrations_framework` landed first, so it is
   `20270206180100_organisation_followers`.
 
+## 2026-12-25: Account deletion: 7-day grace, past registrations anonymised, organisations never left without an owner
+
+Roadmap item 2.2 for signed-in accounts ([Account deletion](ACCOUNT_DELETION.md)).
+Two owner answers apply (open questions 3 and 4, recommended options accepted
+by the owner on 2026-12-25): past registrations are **anonymised**, not
+deleted, and deletion waits a **7-day grace period** with a Keep my account
+link. Where the plan was silent or the code differs, the safest generic
+choice was taken:
+
+- **Ownership hand-over does not exist yet** (`org.transferOwnership` is
+  reserved in the permission catalogue). The "transfer ownership first"
+  blocker therefore links to the organisation's members page and says to
+  remove the other members or delete the organisation from its settings, the
+  only ways out that exist (no screen can make another member an owner). When
+  a hand-over screen ships, the blocker links to it; nothing else changes.
+- **An organisation the person is the only member of is deleted at request
+  time**, not after the grace period, once its exact name is typed. Deleting
+  it later would let someone join through an old invite link during the grace
+  period and leave it ownerless. Keep my account does not restore it, and the
+  page says so. Super-admin support never deletes an organisation; it refuses
+  instead.
+- **Owners whose deletion is pending do not count as owners**, for the
+  deletion blocker and for leaving an organisation. The request locks every
+  organisation the person owns, so two co-owners asking at once cannot both
+  pass. The scheduler re-checks and waits, with an operational alert, rather
+  than leave an organisation without an owner.
+- **Judge scores: not decided here, left open.** The roadmap says judge
+  scores stay, shown as "Removed account". This pull request does not build
+  that: scores and reviews are still deleted with the account, as they were
+  before it (the existing `User` cascade). This is **not** an owner decision
+  or an accepted recommended option; it is an open follow-up recorded in
+  [Roadmap 2027](ROADMAP_2027.md) (2.2) that needs the owner's sign-off.
+  Results count only reviews by someone who can still judge the event (a
+  revoked judge drops out the same way), so a deleted judge's scores count
+  until the account is deleted and stop counting from then on. Keeping them
+  would need a nullable judge column that merges several removed judges into
+  one null key in the judging record and progress queries. The open-review
+  blocker stops a judge deleting mid-review while judging is open.
+- **The open-review blocker** counts only unsubmitted reviews on events whose
+  judging is open where the person can still judge, so an organiser removing
+  them as a judge clears it ("submit or leave").
+- **Crew organisers are told by email** (`crew-removed-notice`, essential) to
+  the organisation's owners and admins, naming the event and the crew role,
+  not the person, whose details are about to be anonymised.
+- **Cancellations use the ordinary cancellation** (`cancelRsvpForUser`) and
+  record the existing `guest-cancel` status-history reason; a dedicated reason
+  would need a CHECK constraint change for no behavioural gain. A registration
+  that cannot be cancelled (checked in meanwhile, a project in judging, a
+  declined one) is anonymised instead.
+- **Registrations made while signed out are included only for a verified
+  account email**, as the plan says; for an unverified address they are left
+  alone, since anyone could have typed it.
+- **Sign-in while pending** says the account is scheduled for deletion only
+  after a correct password and second factor (as `email_verification_required`
+  does), so it reveals nothing to someone without the password. The mobile app
+  gets the existing `INVALID_REQUEST` code with that message: no contract
+  change.
+- **Email change confirms from the new address only** and signs out
+  everywhere, because every issued session carries the old address. An address
+  another account uses gets the same answer and no email. The old address gets
+  a notice with the new one masked.
+- **Keep-account and email-change links live in `VerificationToken`**
+  (`keep-account:`, `email-change:` identifiers, SHA-256 digests), so the
+  existing hourly purge and the account-deletion handler cover them without a
+  new table.
+- Guests without an account (`/my-data`) are the next pull request
+  (`feat/guest-data-requests`).
+
 ## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
 
 Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the
@@ -309,6 +647,53 @@ here:
   answer "not found" within the caller's own organisation.
 - **One-off events only in v1.** Series dates, event-group booking answers
   and per-day columns are left out until there is a need.
+
+## 2026-12-25: Email preferences, part 2: "all emails" means every category, account changes need a registration
+
+Roadmap item 1.2, part 2 ([Email preferences](EMAIL_PREFERENCES.md)). It relies
+on the owner's 2026-12-25 answers only where noted (recommended options
+accepted by the owner); the rest are choices made while building it, where
+the roadmap left them open:
+
+- **"Stop all emails from the organisation" writes an organisation-wide row
+  for every opt-out category** (`event_messages` and `org_announcements`), in
+  one statement, and "Subscribe again" removes those rows only. Event rows
+  stay, so restarting an organisation does not silently restart an event the
+  person stopped on its own. A partial state (for example only
+  announcements, after a later one-click unsubscribe from a follower email)
+  is shown as "Partly unsubscribed" with both buttons. Revisit when 3.3 adds
+  follower emails if people want per-category switches.
+- **"Unsubscribe from all" also ends following the organisation**, in the
+  same transaction, because it includes the `org_announcements` opt-out and
+  the followers decision below ends a follow on that opt-out. Both screens
+  say so; "Subscribe again" does not restore the follow.
+- **The preferences page changes nothing when opened.** Mail scanners open
+  links; only a button press records a choice, as for one-click `GET`.
+- **Account → Email preferences needs a link to stop.** A signed-in person may
+  stop an organisation or event only if they registered there (by
+  `RSVP.userId`) or already opted out there; otherwise a stranger's account
+  could probe organisation and event ids. Starting again only ever removes
+  the address's own rows. Unverified addresses see nothing (as in the
+  personal export).
+- **No audit rows for preference changes**, from the page or the account:
+  the page's actor is anonymous (as for one-click), and an account row would
+  tie a named person to an organisation's opt-out in a log organisation
+  admins can read, telling them no more than the guest-row marker does.
+- **Rate limits count in memory when Redis is down** (`emailPreferences`, 30 a
+  minute per client address and per link or account), as one-click does: an
+  unsubscribe must not be lost to an outage.
+- **The CSV column is last** ("Unsubscribed from event emails", "Yes" or
+  empty) so existing columns keep their positions, as earlier columns were
+  added. It appears in every attendee export, filtered or not.
+- **The mobile API's broadcast count is unchanged** (`{ count }` only, strict
+  DTO). Adding `unsubscribed` there means an OpenAPI and app change, left for
+  the mobile app's next release.
+- **`email` becomes a reserved organisation slug**, because the page lives at
+  `/email/preferences/:token`. An existing organisation with that slug keeps
+  its pages (as for every reserved slug).
+- **The attendance card's "not asked" count leaves unsubscribed guests out**
+  (the part 1 contract), and says how many there are. The lookup runs only when
+  the organisation has an opt-out that could apply.
 
 ## 2026-12-25: Wallet pass live updates are an instance switch, noticed by triggers, with digest tokens per download
 

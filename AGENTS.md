@@ -217,7 +217,13 @@ field, constraint, or cascade from a component alone.
   reaches only its contact's own sponsor. Profile changes never reach the
   public page without approval. Deliverable files are private, byte-checked
   and served only as sandboxed attachments to organisers; never route them
-  through `/api/uploads`.
+  through `/api/uploads`. Staff passes (`lib/core/sponsorStaff.ts`) are
+  CONFIRMED registrations with `RSVP.sponsorId` and the key
+  `sponsor:<sponsorId>:<email>`: keep them out of capacity and the guest
+  flows with `takesCapacity`/`guestRegistration` (`lib/registrationKinds.ts`)
+  wherever crew are left out, count the organiser's limit under the
+  `EventSponsor` row lock, and never let the portal touch or reveal another
+  registration.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

@@ -112,6 +112,7 @@ export async function addManualRsvpForActor(
 
 /** Crew tickets are added, edited and removed with their crew record only. */
 const CREW_REGISTRATION_ERROR = "This person is on the event crew. Manage them from Guests → Crew.";
+const STAFF_PASS_ERROR = "This is a sponsor staff pass. Manage it from Event page → Sponsors.";
 
 const cancelRegistrationSchema = z
   .object({
@@ -216,6 +217,8 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
   if (!rsvp) return { ok: false, error: "RSVP not found." };
   // Crew name and email live on the crew record (docs/CREW.md).
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
+  // Staff passes live on the sponsor's staff list (docs/SPONSOR_PORTAL.md).
+  if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
 
   // A child a parent registered answers no questions (docs/FEATURES.md,
   // "Registering children"): only the name changes, and no answers are saved.
@@ -406,6 +409,8 @@ export async function deleteRsvpForUser(actorUserId: string | null, input: unkno
   });
   if (!rsvp) return { ok: false, error: "RSVP not found." };
   if (rsvp.isCrew) return { ok: false, error: CREW_REGISTRATION_ERROR };
+  // Staff passes live on the sponsor's staff list (docs/SPONSOR_PORTAL.md).
+  if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_ERROR };
   const teamEvent = rsvp.eventId && rsvp.event?.registrationMode === RegistrationMode.TEAM ? rsvp.eventId : null;
 
   const snapshot: Record<string, unknown> & { teamId?: string | null; submission?: SubmissionSnapshot | null; children?: unknown[] } = {

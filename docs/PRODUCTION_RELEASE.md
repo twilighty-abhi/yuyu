@@ -312,6 +312,13 @@ policies apply again after the roll-forward. Personal details already
 removed stay removed. A `retention-notice` email queued just before the
 rollback fails once on the older worker and is requeued by this release.
 
+The machine API reads with personal data (`registrations:read`,
+`participants:contact:read`, `participants:answers:read`, `checkins:read`)
+behave the same way: an older image grants nothing for them and drops them
+when a client's scopes are saved there. Their schema changes,
+`20270207200100_check_in_recorded_at` and
+`20270207200110_check_in_recorded_at_index`, are below.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1298,6 +1305,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   connected accounts' encrypted credentials and every sync; outside copies are
   untouched, and grants at the providers stay until revoked there).
 
+### `20270207200400_notion_integration`
+
+- **What it adds.** Notion sync ([Integrations](INTEGRATIONS.md#notion);
+  roadmap 7.2): the nullable columns `InstanceSetting.notionClientId` and
+  `InstanceSetting.notionClientSecretEncrypted` (the instance's Notion app,
+  set in **Super admin → Settings → Notion app**), and the nullable
+  `IntegrationSync.targetState` (what a sync's adapter keeps about its target,
+  for Notion the ids of the properties Yuyu manages) with the CHECK
+  `IntegrationSync_target_state_length` (at most 8,000 characters). No
+  default, no backfill, no enum value. `npm run db:verify` checks the
+  InstanceSetting columns and the CHECK.
+- **Locks.** `ADD COLUMN` without a default changes only the catalogue: a
+  brief ACCESS EXCLUSIVE lock on the one-row `InstanceSetting` table and on
+  `IntegrationSync`, each waiting behind any open transaction on it. The
+  CHECK scans `IntegrationSync` (one row per configured sync, all NULL) once
+  under that lock. Migrate with the usual lock timeout.
+- **Rollback.** An image-only rollback is safe: the previous release ignores
+  the columns. Notion connections stay in `IntegrationConnection` and their
+  syncs wait (the previous release has no Notion adapter) until the
+  roll-forward. To remove the schema:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "notionClientId", DROP COLUMN "notionClientSecretEncrypted";`
+  and `ALTER TABLE "IntegrationSync" DROP COLUMN "targetState";`
+  (this forgets the Notion app; connections made with it keep their tokens
+  but can no longer be refreshed or revoked from Yuyu).
+- **Outbound network.** Syncing to Notion needs outbound HTTPS from the app
+  to `api.notion.com`. For **Connect with Notion**, register
+  `NEXT_PUBLIC_BASE_URL/api/integrations/notion/callback` as the redirect URI
+  of the Notion integration.
+
 ### `20270201141800_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1
@@ -1430,6 +1466,17 @@ if they really are invalid. A cleared image simply disappears from its page.
   ```
 
   PostgreSQL cannot drop an enum value; the value and tables can stay.
+- **Proposal review (call for speakers, part 2; no migration).** The
+  release with proposal review makes `REVIEW_PROPOSALS` assignable (the
+  **Review proposals** co-organiser grant, invites and presets) and starts
+  writing `ProposalReview` rows. It adds no schema change. Rolling back to
+  the part 1 release keeps working: that release reads the value, treats it
+  as an isolated grant that opens nothing (reviewers lose access until the
+  roll-forward) and ignores the reviews, which come back unchanged. While it
+  runs, an owner who edits such a co-organiser's grants must leave out
+  **Review proposals** (the older release refuses it). Rolling back further,
+  to a release without the enum value, needs the counts above to be 0 first:
+  run the removal block, which now finds rows.
 - **Before deploying.** The new `/proposal/{token}` route takes over the
   path `/proposal/…`: an organisation whose slug is exactly `proposal` loses
   its event pages there (they show "This link is no longer valid"); its
@@ -1646,7 +1693,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
-### `20270207200200_api_client_actor`
+### `20270208040000_api_client_actor`
 
 - **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index
@@ -1673,6 +1720,47 @@ if they really are invalid. A cleared image simply disappears from its page.
   CONSTRAINT "CheckInEvent_api_actor_source", DROP CONSTRAINT
   "CheckInEvent_actorApiClientId_fkey", DROP COLUMN "actorApiClientId";` and
   re-add both known-source CHECKs without `'api'`.
+
+### `20270208030000_sponsor_staff_passes`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#staff-passes), part
+  2: `EventSponsor.staffPassLimit INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventSponsor_staff_pass_limit_range`, 0..100) and nullable
+  `RSVP.sponsorId` (index `RSVP_sponsorId_idx`; foreign key
+  `RSVP_sponsorId_fkey` to `EventSponsor`, `ON DELETE CASCADE`), with the
+  CHECKs `RSVP_sponsor_staff_shape` (a staff pass is a confirmed one-off
+  registration, not crew, a team member, a pass, a walk-in or a child, keyed
+  `sponsor:…` or `removed:…`) and `RSVP_sponsor_key` (only staff passes use a
+  `sponsor:` key). No enum values, no backfill, no new outbox kind (a staff
+  pass's ticket is an `rsvp-confirmation`).
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` and `RSVP` is
+  stored without a rewrite but takes ACCESS EXCLUSIVE on each, held until
+  commit, so every later step runs with both tables fully locked (adding the
+  foreign key and CHECKs `NOT VALID` and validating them afterwards gives no
+  lighter lock inside one transaction). The foreign key validation, the
+  CHECK validations (one scan of `EventSponsor` and of `RSVP` each) and the
+  index build (one scan of `RSVP`) all happen under that lock. Registration
+  and check-in wait for the migration: run it in a quiet window on large
+  instances.
+- **Rollback.** The previous release ignores both columns, so an image-only
+  rollback runs, with these effects while it runs: staff passes count against
+  capacity again (an event can show as full or over its limit; nobody is
+  moved or waitlisted), their guests can cancel them and organisers can edit
+  or remove them in Guests · People (an edit that changes the status or the
+  email fails on the CHECK: an email edit rewrites the key to `guest:…`),
+  they are worded as ordinary confirmations, and the portal shows
+  no staff section. Rolling forward restores everything. To remove the
+  schema:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "RSVP" WHERE "sponsorId" IS NOT NULL; -- cancels every staff pass
+  ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_sponsor_key", DROP CONSTRAINT "RSVP_sponsor_staff_shape", DROP CONSTRAINT "RSVP_sponsorId_fkey";
+  DROP INDEX "RSVP_sponsorId_idx";
+  ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
+  ```
 
 ### `20270204150100_email_bounces`
 
@@ -1749,6 +1837,31 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
+### `20270207200300_account_deletion`
+
+- **What it adds.** Self-service account deletion and email change
+  ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,
+  `User.deleteScheduledAt`, `User.deleteAttemptedAt` and `User.pendingEmail`
+  (no defaults) and the index
+  `User_deleteScheduledAt_idx`. No enum values, no backfill. New outbox kinds
+  `account-deletion-scheduled`, `email-change-verification`,
+  `email-changed-notice` and `crew-removed-notice`, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** Each `ADD COLUMN` is a catalogue change under a brief ACCESS
+  EXCLUSIVE lock on `User` (no rewrite). `CREATE INDEX` takes a SHARE lock on
+  `User` for one pass over the table: sign-ups, profile and security changes
+  wait for it; reads (sign-in checks, sessions) continue. On a large instance,
+  run it in a quiet window.
+- **Configuration.** None. The links need `NEXT_PUBLIC_BASE_URL`, already
+  required. Deletions run in the existing outbox scheduler pass (the worker or
+  `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores the columns. While it runs, a
+  pending deletion does not run, an account pending deletion can sign in again
+  (its sessions were already revoked), a pending email change cannot be
+  confirmed, and its worker fails the new email kinds once; this release
+  requeues them after the roll-forward. Deletions due during the rollback run
+  on the first pass after the roll-forward.
+
 ### `20270207200000_email_provider_events`
 
 - **What it adds.** Bounce and complaint handling, part 3
@@ -1780,3 +1893,36 @@ if they really are invalid. A cleared image simply disappears from its page.
   organisation or broadcast after the roll-forward (a hard bounce still
   suppresses the address).
 
+### `20270207200100_check_in_recorded_at`
+
+- **What it adds.** The machine API check-in feed ([API](API.md),
+  `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
+  without a default, then given the default `timezone('UTC'::text, now())`
+  (the UTC start time of the writing transaction). Existing rows keep NULL,
+  and the feed falls back to their `occurredAt`. No enum values, no backfill,
+  no new outbox kind. `npm run db:verify` checks the column and its default.
+- **Locks.** Both statements change the catalogue only (no table rewrite, no
+  row updated), but `ALTER TABLE "CheckInEvent"` takes ACCESS EXCLUSIVE until
+  the migration commits, so check-in writes wait for that moment. It is
+  quick; run it outside doors-open hours anyway.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the database default and an image-only rollback keeps working; the
+  `/api/v1/events/:eventId/check-ins` route does not exist there. To remove
+  the column for good (only together with the release that added it):
+  `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
+
+### `20270207200110_check_in_recorded_at_index`
+
+- **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
+  `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each
+  poll by the client's cursor, so a caught-up client reads only the rows
+  recorded since then (and older rows without a `recordedAt` by their
+  `occurredAt`) instead of every registration of the event. Additive only.
+- **Locks.** A plain `CREATE INDEX IF NOT EXISTS` (Prisma runs migrations in
+  a transaction): it takes a SHARE lock on `CheckInEvent`, so check-in writes
+  wait while it builds. Run it outside doors-open hours; on a large instance
+  create it first with
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS "CheckInEvent_recordedAt_occurredAt_idx" ON "CheckInEvent"("recordedAt", "occurredAt");`,
+  which makes the migration a no-op.
+- **Rollback.** The previous release never uses it; image-only rollback is
+  safe. To remove it: `DROP INDEX "CheckInEvent_recordedAt_occurredAt_idx";`.

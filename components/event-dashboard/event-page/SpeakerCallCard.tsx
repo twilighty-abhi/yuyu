@@ -8,9 +8,10 @@ const PHASE_LABEL: Record<CallPhase, string> = { draft: "Draft", upcoming: "Open
 
 /**
  * The call for speakers in "Page & programme" (docs/SPEAKER_CALL.md), for
- * owners and admins only: its state and a link to the call's page.
+ * owners and admins only: its state, a link to the call's page and, once
+ * proposals arrive, to the review list.
  */
-export function SpeakerCallCard({ href, phase, submitted }: { href: string; phase: CallPhase | null; submitted: number }) {
+export function SpeakerCallCard({ href, reviewHref, phase, submitted }: { href: string; reviewHref?: string; phase: CallPhase | null; submitted: number }) {
   return (
     <section aria-labelledby="speaker-call-card-title" className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-subtle p-5">
       <div className="min-w-0 flex-[1_1_240px]">
@@ -21,12 +22,19 @@ export function SpeakerCallCard({ href, phase, submitted }: { href: string; phas
           {phase ? `${submitted === 1 ? "1 proposal" : `${submitted} proposals`} waiting.` : "Collect talk proposals on a page of your event."}
         </p>
       </div>
-      <Button asChild variant="secondary" className="shrink-0">
-        <Link href={href}>
-          {phase ? "Manage the call" : "Set up a call"}
-          <ArrowRight aria-hidden className="size-4" />
-        </Link>
-      </Button>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {phase && submitted > 0 && reviewHref ? (
+          <Button asChild variant="quiet">
+            <Link href={reviewHref}>Review proposals</Link>
+          </Button>
+        ) : null}
+        <Button asChild variant="secondary">
+          <Link href={href}>
+            {phase ? "Manage the call" : "Set up a call"}
+            <ArrowRight aria-hidden className="size-4" />
+          </Link>
+        </Button>
+      </div>
     </section>
   );
 }

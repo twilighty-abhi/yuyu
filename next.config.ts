@@ -148,6 +148,12 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Email preferences links (docs/EMAIL_PREFERENCES.md) carry their
+      // unsubscribe token in the path.
+      {
+        source: "/email/preferences/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
       {
         source: "/follow/confirm/:token",
@@ -179,6 +185,12 @@ const nextConfig: NextConfig = {
       // the view token in the path, like the pass page.
       {
         source: "/api/pass/:viewToken/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      // The Notion OAuth callback (docs/INTEGRATIONS.md, "Notion") arrives
+      // with the authorization code and state in the query string.
+      {
+        source: "/api/integrations/notion/callback",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       // Invitation, password-reset and email-verification links carry their

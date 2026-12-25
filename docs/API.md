@@ -29,10 +29,16 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `programme:read` | Read an event's published sessions and speakers, public fields only |
 | `teams:read` | Read the teams of a team-registration event: name, status, size, looking-for-members flag |
 | `feedback:read` | Read feedback totals per question: counts and numbers, never written answers |
+| `registrations:read` | Read an event's registrations in every status: id, status, display name, registration time, team id, crew, walk-in and child flags |
+| `participants:contact:read` | With `registrations:read`, add contact details with `include=contact`: the registration's email, and a child's parent |
+| `participants:answers:read` | Read an event's registration questions, and with `registrations:read` add answers by question key with `include=answers` |
+| `checkins:read` | Read an event's check-in changes since a cursor |
 
-`participants:attendance:read` does not grant roster access by itself. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
+`participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 
-The last four scopes hold no personal data about registrants ([Decisions](DECISIONS.md), 2026-12-25). Speakers appear only once the organiser sets them to **Published**, with the fields their public speaker page already shows. No scope returns ticket, check-in, certificate or other link tokens, and none will (owner decision, 2026-12-25).
+The last four scopes return personal data about the people who registered, so grant them only to a service that needs them. Only the organisation owner can grant scopes, and each disclosure is recorded in the [personal data registry](PERSONAL_DATA.md#disclosures). Reads are not audited per request; granting and changing scopes is.
+
+`series:read`, `programme:read`, `teams:read` and `feedback:read` hold no personal data about registrants ([Decisions](DECISIONS.md), 2026-12-25). Speakers appear only once the organiser sets them to **Published**, with the fields their public speaker page already shows. No scope returns ticket, check-in, certificate or other link tokens, and none will (owner decision, 2026-12-25).
 
 ## Endpoints
 
@@ -108,7 +114,7 @@ Requires `programme:read`. Only sessions and speakers set to **Published** are r
 GET /api/v1/events/:eventId/teams?limit=50&cursor=<cursor>&status=CONFIRMED
 ```
 
-Requires `teams:read`. Teams of a team-registration event, newest first: id, name, status (`CONFIRMED`, `WAITLISTED`, `PENDING_APPROVAL` or `REJECTED`; `status` filters), `memberCount`, `lookingForMembers` and creation time. An individual-registration event answers an empty list. Member names, emails, the leader, join and management links, answers and submissions are not returned; a member list will need the registration scopes planned in [Roadmap 2027](ROADMAP_2027.md) 7.1.
+Requires `teams:read`. Teams of a team-registration event, newest first: id, name, status (`CONFIRMED`, `WAITLISTED`, `PENDING_APPROVAL` or `REJECTED`; `status` filters), `memberCount`, `lookingForMembers` and creation time. An individual-registration event answers an empty list. Member names, emails, the leader, join and management links, answers and submissions are not returned; read who is in a team with `registrations:read` (`teamId`).
 
 ### Feedback totals
 
@@ -137,9 +143,77 @@ Requires `feedback:read`. Totals for the event's feedback form ([Features](FEATU
 
 Every current question is listed in form order. `answered` counts the responses that answered it. Choice questions (`SELECT`, `RADIO`, `MULTI_SELECT`, `CHECKBOX`) get a count per option (`Yes`/`No` for a checkbox); an answer that matches no option, for example after an option was renamed, is counted as `Other`, never copied. `NUMBER` questions, and single choices on a numeric scale such as `1` to `5`, get `numeric` (average, lowest, highest). Text, email, phone and date questions report `answered` only. Who responded, written answers and certificates are never returned. An event without a feedback form answers `hasForm: false` with empty totals.
 
+### Registrations
+
+```http
+GET /api/v1/events/:eventId/registrations?limit=50&cursor=<cursor>&status=WAITLISTED&include=contact,answers
+GET /api/v1/events/:eventId/registrations/:registrationId?include=attendance
+```
+
+Requires `registrations:read`. Registrations of a one-off event in every status (`CONFIRMED`, `WAITLISTED`, `PENDING_APPROVAL`, `REJECTED`; `status` filters), newest first. A cancelled or removed registration no longer exists, so it is not listed (the check-in feed below reports removals). Each registration has:
+
+- `id`, `status`, `displayName` (the account's name, else the name given at registration), `registeredAt`;
+- `teamId` (see `teams:read`) or null, `isCrew` ([Event crew](CREW.md)), `isWalkIn` (added at the door of an [event group](EVENT_GROUPS.md) event);
+- `isChild` for a child a parent registered in the same form, and `guardianRegistrationId`, the parent's registration (null once that is removed).
+
+`include` adds optional parts, comma-separated, each needing its own scope; asking without it is refused with `403 INSUFFICIENT_SCOPE`:
+
+| `include` | Scope | Adds |
+| --- | --- | --- |
+| `attendance` | `participants:attendance:read` | `checkedInAt`, and `dayCheckIns` for events with [separate check-in for each day](DAILY_CHECK_IN.md) |
+| `contact` | `participants:contact:read` | `contact: { email, guardianName, guardianEmail }`: the address the registration was made with (the account's, else the one typed in), and for a child the parent as they registered. The address of a [deleted person](PERSONAL_DATA.md#anonymised-values) is null |
+| `answers` | `participants:answers:read` | `answers`: every answer by question key. Text, email, phone, single choices and dates (`YYYY-MM-DD`) are strings, several choices a list of strings in the question's option order (a typed-in "Other" last), numbers numbers and checkboxes booleans. Unanswered questions are left out |
+
+```json
+{
+  "data": [
+    {
+      "id": "example-registration-id",
+      "status": "CONFIRMED",
+      "displayName": "Alex Example",
+      "registeredAt": "2030-02-02T12:00:00.000Z",
+      "teamId": null,
+      "isCrew": false,
+      "isWalkIn": false,
+      "isChild": false,
+      "guardianRegistrationId": null,
+      "contact": { "email": "alex@example.test", "guardianName": null, "guardianEmail": null },
+      "answers": { "tshirt_size": "L", "dietary_needs": ["Vegetarian", "No nuts"], "first_time": true }
+    }
+  ],
+  "pagination": { "nextCursor": null }
+}
+```
+
+Never returned: the ticket, check-in or certificate link, the user id, the registration's internal dedupe key, guardian consent, and the pass and booking behind an event-group registration (answers to an event group's questions belong to the booking and are not included).
+
+### Registration questions
+
+```http
+GET /api/v1/events/:eventId/registration-fields
+```
+
+Requires `participants:answers:read`. The event's registration questions in form order: `key` (what `answers` are keyed by; it stays fixed once answers exist), `label`, `type`, `required`, `options` (choice questions, in order; null otherwise), `allowOther` (a choice question that accepts a typed-in answer) and `helpText`. An event without a form answers an empty list.
+
+### Check-in changes
+
+```http
+GET /api/v1/events/:eventId/check-ins?limit=50&cursor=<cursor>
+GET /api/v1/events/:eventId/check-ins?since=2030-03-01T00:00:00.000Z
+```
+
+Requires `checkins:read`. Every change to who is checked in, oldest first, in the order Yuyu recorded it:
+
+- `CHECKED_IN` and `CHECK_IN_UNDONE`, from any desk, the door station, the apps or an offline device, with `day` for an event with separate check-in for each day (else null) and `source` (`online`, `offline-sync`, `venue-station`, `mobile-scan`, `mobile-manual`; more may be added);
+- `REGISTRATION_REMOVED` when a registration is cancelled or removed: drop any check-in you hold for it (`source` and `day` are null).
+
+Each change has its `id`, `registrationId`, `occurredAt` (when it happened: the scan time for a check-in, which an offline device can sync much later) and `recordedAt` (when Yuyu recorded it, the feed's order).
+
+Changes are handed out about a minute after they are recorded. A check-in is recorded at the start of the transaction that writes it, and a transaction can finish a little later than one that started after it; waiting means a client that follows the cursor never misses a change. Unlike the collections, `pagination.nextCursor` is always set: store it and send it back as `cursor` on the next call, even when the page was empty, and keep going while `hasMore` is true. Without a cursor the feed starts at the beginning, or at `since` (changes recorded at or after that instant). Check-ins recorded before this feed existed are positioned by their scan time. Who scanned, names and tokens are never returned; read names with `registrations:read`.
+
 ## Pagination
 
-Collections use opaque keyset cursors. `limit` defaults to 50 and cannot exceed 100. Send the returned `nextCursor` unchanged to the same collection to fetch the next page; a cursor from another collection may be refused with `INVALID_REQUEST`. A null cursor means the collection is complete.
+Collections use opaque keyset cursors (the check-in feed's cursor works differently, see above). `limit` defaults to 50 and cannot exceed 100. Send the returned `nextCursor` unchanged to the same collection to fetch the next page; a cursor from another collection may be refused with `INVALID_REQUEST`. A null cursor means the collection is complete.
 
 ## Errors
 
@@ -166,7 +240,7 @@ Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`,
 - Client creation, scope changes, credential creation/revocation, and client status changes are audited without secrets or PII.
 - Operational health and outbox endpoints retain their separate bearer-secret mechanisms.
 
-RSVP workflow data in other statuses, participant contact information, registration answers, written feedback, check-in changes since a cursor, and machine writes are not part of v1's current contract yet ([Roadmap 2027](ROADMAP_2027.md) 7.1).
+Written feedback and machine writes are not part of v1's current contract yet ([Roadmap 2027](ROADMAP_2027.md) 7.1).
 
 ## Writes: the core actor (no routes yet)
 

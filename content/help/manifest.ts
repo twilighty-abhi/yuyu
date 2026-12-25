@@ -50,6 +50,7 @@ export const helpSections = [
       { slug: "account/two-step-verification", title: "Two-step verification", summary: "Protect your account with an authenticator app and recovery codes." },
       { slug: "account/profile-and-security", title: "Profile, appearance and security", summary: "Change your name, photo and theme, see recent security activity, and sign out everywhere." },
       { slug: "account/your-data", title: "Your data and memberships", summary: "Download your personal data and leave organisations you no longer help run." },
+      { slug: "account/deleting-your-account", title: "Deleting your account", summary: "Delete your account, what happens to your registrations, and how to keep it within seven days." },
     ],
   },
   {
@@ -64,7 +65,7 @@ export const helpSections = [
       { slug: "attending/your-agenda", title: "Your agenda: starring sessions", summary: "Star the sessions you want to catch, see them with live times and clashes, and keep them in your calendar." },
       { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
-      { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, and which emails always arrive." },
+      { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, from an email or Account → Email preferences, and which emails always arrive." },
       { slug: "attending/following-organisations", title: "Following an organisation", summary: "Get an email when an organisation announces a new event, and stop at any time." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
       { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },
@@ -121,8 +122,9 @@ export const helpSections = [
       { slug: "event-page/now-and-next", title: "Now and next screen", summary: "Show what is on in each room, what is next and any delays on screens at the venue." },
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
       { slug: "event-page/call-for-speakers", title: "Call for speakers", summary: "Collect talk proposals on a public page, with formats, your own questions and a receipt for each speaker." },
+      { slug: "event-page/reviewing-proposals", title: "Reviewing proposals", summary: "Invite reviewers to score call-for-speakers proposals, filter and compare the scores, and download them as a CSV." },
       { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
-      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile and send what you need from them." },
+      { slug: "event-page/sponsor-portal", title: "The sponsor portal", summary: "Give sponsors a private page to update their profile, send what you need from them and name their booth staff." },
     ],
   },
   {
@@ -203,9 +205,9 @@ export const helpSections = [
     description: "For organisation owners and admins: the machine API, outgoing webhooks and Google Sheets or Notion sync.",
     access: "org-admin",
     articles: [
-      { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, series, the published programme, teams and feedback totals from your own systems." },
+      { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, registrations, answers, check-ins, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
-      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date." },
+      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date, and connect Notion with sign-in or a token." },
     ],
   },
   {
@@ -216,7 +218,7 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, alerts, backup posture and the hosting credit." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, the Notion app, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/email-provider-webhooks", title: "Bounce reports from email providers", summary: "Let SES, Postmark, SendGrid, Mailgun or Brevo report bounces and spam complaints as they happen." },
       { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet, and keep those passes up to date." },

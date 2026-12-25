@@ -290,6 +290,16 @@ model User {
   mfaFailedAttempts  Int       @default(0)
   /// Time of the latest counted attempt; the delay before the next one runs from here.
   mfaLastFailedAt    DateTime?
+  /// Self-service account deletion (docs/ACCOUNT_DELETION.md): when it was asked for and when the
+  /// scheduler deletes the account, after the grace period. Both null unless a deletion is pending.
+  deleteRequestedAt  DateTime?
+  deleteScheduledAt  DateTime?
+  /// When the scheduler last tried to delete the account (it retries after a back-off, so a stuck
+  /// account never holds up the others). Null until the first attempt.
+  deleteAttemptedAt  DateTime?
+  /// A new address waiting to be confirmed from the emailed link (lowercase); not the sign-in
+  /// address until then.
+  pendingEmail       String?
   createdAt          DateTime  @default(now())
 
   accounts                     Account[]
@@ -326,6 +336,8 @@ model User {
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                        @relation("BadgePrintPrintedBy")
   calendarFeed                 PersonalCalendarFeed?
+
+  @@index([deleteScheduledAt])
 }
 
 model Account {
@@ -1242,11 +1254,11 @@ model EventSession {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
-  event     Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
-  speakers  EventSessionSpeaker[]
-  resources EventResource[]
-  proposal  SpeakerProposal?
+  event       Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  track       EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
+  speakers    EventSessionSpeaker[]
+  resources   EventResource[]
+  proposal    SpeakerProposal?
   /// Registrations that starred this session (personal agenda).
   agendaItems AgendaItem[]
 
@@ -1426,20 +1438,26 @@ model EventNowScreen {
 }
 
 model EventSponsor {
-  id          String            @id @default(cuid())
-  eventId     String
-  name        String
-  logoUrl     String?
-  description String            @default("")
-  websiteUrl  String?
-  tier        SponsorTier       @default(PARTNER)
-  visibility  ContentVisibility @default(DRAFT)
-  sortOrder   Int               @default(0)
+  id             String            @id @default(cuid())
+  eventId        String
+  name           String
+  logoUrl        String?
+  description    String            @default("")
+  websiteUrl     String?
+  tier           SponsorTier       @default(PARTNER)
+  visibility     ContentVisibility @default(DRAFT)
+  sortOrder      Int               @default(0)
+  /// Staff passes the sponsor may name through the portal (docs/SPONSOR_PORTAL.md,
+  /// "Staff passes"). 0 (the default) means none: the portal shows no staff
+  /// section. 0..100 (CHECK EventSponsor_staff_pass_limit_range).
+  staffPassLimit Int               @default(0)
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
   revisions   EventSponsorRevision[]
   submissions EventSponsorDeliverableSubmission[]
+  /// Staff passes: confirmed registrations outside capacity, deleted with the sponsor.
+  staffPasses RSVP[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1653,6 +1671,13 @@ model RSVP {
   /// wording version (GUARDIAN_CONSENT_VERSION). Registration managers only.
   guardianConsentAt      DateTime?
   guardianConsentVersion String?
+  /// A sponsor staff pass (docs/SPONSOR_PORTAL.md, "Staff passes"): booth
+  /// staff a sponsor named in the portal. Always CONFIRMED, never crew, a
+  /// team member, a pass, a walk-in or a child, and never counted against
+  /// Event.capacity (`takesCapacity` in lib/registrationKinds.ts). The attendeeKey is
+  /// `sponsor:<sponsorId>:<email>` (CHECK RSVP_sponsor_staff_shape), so it
+  /// never collides with the person's own registration. Deleted with the sponsor.
+  sponsorId              String?
   createdAt              DateTime   @default(now())
 
   event              Event?                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
@@ -1680,12 +1705,14 @@ model RSVP {
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
   childRsvps         RSVP[]                  @relation("ChildRegistrations")
+  sponsor            EventSponsor?           @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
 
   @@unique([eventId, passId])
   @@index([eventId])
   @@index([teamId])
   @@index([passId])
   @@index([guardianRsvpId])
+  @@index([sponsorId])
   /// "Your registrations" and the personal data export look RSVPs up by user.
   @@index([userId, createdAt])
   @@index([eventId, status, checkedInAt, createdAt(sort: Desc), id(sort: Desc)], map: "RSVP_eventId_status_checkedInAt_createdAt_id_idx")
@@ -2184,6 +2211,12 @@ model CheckInEvent {
   occurredAt       DateTime  @default(now())
   /// The operating day of a per-day check-in or its undo; null for a whole-event one.
   day              DateTime? @db.Date
+  /// When the row was written: the database's UTC time at the start of the
+  /// writing transaction, set by the column default (never by the app), so an
+  /// offline check-in synced late is recorded late even though occurredAt is
+  /// the scan time. The machine API check-in feed (lib/api/v1/checkIns.ts)
+  /// orders by it. Null on rows written before the column existed.
+  recordedAt       DateTime? @default(dbgenerated("timezone('UTC'::text, now())"))
 
   rsvp           RSVP?      @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
   actor          User?      @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
@@ -2192,6 +2225,8 @@ model CheckInEvent {
   @@index([rsvpId, occurredAt])
   @@index([actorUserId, occurredAt])
   @@index([actorApiClientId])
+  /// The machine API check-in feed's position range (recordedAt, or occurredAt where it is null).
+  @@index([recordedAt, occurredAt])
 }
 
 /// One person's entry check-in on one operating day of an event with
@@ -2435,6 +2470,14 @@ model InstanceSetting {
   /// Audit log entries older than this many months are deleted daily. Null
   /// keeps them (the default). CHECK: at least 12, in the offered periods.
   auditLogRetentionMonths     Int?
+  /// The instance's Notion app for organisations' Notion sync
+  /// (docs/INTEGRATIONS.md, "Notion"). The client ID is not a secret; the
+  /// client secret is write-only AES-GCM ciphertext
+  /// (lib/instanceConfigSecrets.ts). Without both, organisations can still
+  /// connect with an internal integration token; "Connect with Notion" is
+  /// hidden.
+  notionClientId              String?
+  notionClientSecretEncrypted String?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2961,6 +3004,10 @@ model IntegrationSync {
   targetId            String?
   targetLabel         String                @default("")
   targetUrl           String?
+  /// What the provider adapter keeps about the target between passes (for
+  /// Notion, the ids of the database properties Yuyu created). Opaque, never
+  /// a token or a guest's value. CHECK: at most 8000 characters.
+  targetState         String?
   columns             String[]
   status              IntegrationSyncStatus @default(ACTIVE)
   /// Set on creation, by Resync and by a column change: the next pass rewrites every row.

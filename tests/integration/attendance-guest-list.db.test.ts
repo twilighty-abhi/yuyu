@@ -152,10 +152,10 @@ describe("attendee CSV attendance columns", () => {
     const response = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${event.id}/attendees`), { params: Promise.resolve({ eventId: event.id }) });
     const text = (await response.text()).replace(/^﻿/, "");
     const [header, ...rows] = text.split("\n").filter(Boolean);
-    expect(header!.endsWith(",Attendance confirmation,Attendance note")).toBe(true);
-    expect(rows.find((row) => row.startsWith("Declined,"))!.endsWith(",Not coming,'=1+1 cannot come")).toBe(true);
-    expect(rows.find((row) => row.startsWith("Unasked,"))!.endsWith(",Not asked,")).toBe(true);
-    expect(rows.find((row) => row.startsWith("Waiting,"))!.endsWith(",,")).toBe(true);
+    expect(header!.endsWith(",Attendance confirmation,Attendance note,Unsubscribed from event emails")).toBe(true);
+    expect(rows.find((row) => row.startsWith("Declined,"))!.endsWith(",Not coming,'=1+1 cannot come,")).toBe(true);
+    expect(rows.find((row) => row.startsWith("Unasked,"))!.endsWith(",Not asked,,")).toBe(true);
+    expect(rows.find((row) => row.startsWith("Waiting,"))!.endsWith(",,,")).toBe(true);
     expect(rows.some((row) => row.startsWith("Elsewhere,"))).toBe(false);
     for (const hash of tokenHashes) expect(text).not.toContain(hash);
 

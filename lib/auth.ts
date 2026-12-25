@@ -34,6 +34,11 @@ class EmailVerificationRequiredError extends CredentialsSignin {
   code = "email_verification_required";
 }
 
+/** Only after a valid password and second factor: the account is scheduled for deletion. */
+class AccountDeletionPendingError extends CredentialsSignin {
+  code = "account_deletion_pending";
+}
+
 /**
  * Decided before the account is looked up, from the client address and the
  * submitted email alone, so it says nothing about the account or the password.
@@ -96,6 +101,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         if (result.reason === "email_verification_required") throw new EmailVerificationRequiredError();
         if (result.reason === "mfa_required") throw new MfaRequiredError();
         if (result.reason === "mfa_locked") throw new MfaLockedError();
+        if (result.reason === "deletion_pending") throw new AccountDeletionPendingError();
         return null;
       },
     }),
@@ -113,6 +119,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
         providerAccountId: account.providerAccountId,
       });
       if (decision === "deny") return false;
+      // An account waiting to be deleted cannot sign in (docs/ACCOUNT_DELETION.md).
+      if (email && (await prisma.user.findUnique({ where: { email }, select: { deleteScheduledAt: true } }))?.deleteScheduledAt) return "/login?error=account_deletion_pending";
       user.email = email;
       // Returning true lets Auth.js create the adapter user after this callback.
       if (decision === "account_creation_disabled") return "/login?error=account_creation_disabled";
@@ -136,9 +144,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
 
       const currentUser = await prisma.user.findUnique({
         where: { id: userId },
-        select: { sessionVersion: true },
+        select: { sessionVersion: true, deleteScheduledAt: true },
       });
-      if (!currentUser) return null;
+      // No session for an account waiting to be deleted, whichever way it signed in.
+      if (!currentUser || currentUser.deleteScheduledAt) return null;
 
       // Bind credentials to the version checked with the password. A reset
       // racing token issuance must not mint a fresh session from old proof.

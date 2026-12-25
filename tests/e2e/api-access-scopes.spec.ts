@@ -1,13 +1,14 @@
 import crypto, { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { ContentVisibility, EventStatus, MembershipRole, PrismaClient } from "@prisma/client";
+import { ContentVisibility, EventStatus, MembershipRole, PrismaClient, RsvpStatus } from "@prisma/client";
 import { expect, test, type Page } from "@playwright/test";
 
 /*
  * Settings → API access in the browser (docs/API.md): every scope is listed
  * with what it allows, an owner creates a client with only programme:read,
  * and the credential shown once reads the published programme and nothing
- * else.
+ * else; a client given registrations and contact details reads those, and
+ * not answers or check-ins.
  */
 
 // The credential is read from the page; it must never land in a trace.
@@ -19,6 +20,7 @@ const suffix = randomUUID().replaceAll("-", "");
 const orgSlug = `api-scopes-${suffix.slice(0, 20)}`;
 const password = "api-scopes-browser-password";
 const ownerEmail = `api-scopes-owner-${suffix}@example.test`;
+const guestEmail = `api-scopes-guest-${suffix}@example.test`;
 const ipBase = `10.${crypto.randomInt(1, 254)}.${crypto.randomInt(1, 254)}`;
 let organisationId = "";
 let userId = "";
@@ -37,6 +39,7 @@ test.beforeAll(async () => {
   eventId = event.id;
   const track = await prisma.eventScheduleTrack.create({ data: { eventId, name: "Main hall" } });
   await prisma.eventSession.create({ data: { eventId, trackId: track.id, title: "API scopes keynote", slug: "keynote", startDateTime: new Date("2030-04-01T09:00:00.000Z"), endDateTime: new Date("2030-04-01T10:00:00.000Z"), visibility: ContentVisibility.PUBLISHED } });
+  await prisma.rSVP.create({ data: { eventId, attendeeKey: `guest:${guestEmail}`, guestEmail, guestName: "Waitlisted Guest", status: RsvpStatus.WAITLISTED } });
 });
 
 test.afterAll(async () => {
@@ -93,4 +96,43 @@ test("an owner creates a programme-only client whose credential reads the progra
 
   const stored = await prisma.apiClientScope.findMany({ where: { apiClient: { organisationId } }, select: { scope: true } });
   expect(stored.map((row) => row.scope)).toEqual(["programme:read"]);
+});
+
+test("an owner grants registrations with contact details, and the credential reads nothing more", async ({ page }) => {
+  await signIn(page, ownerEmail, `${ipBase}.22`);
+  await page.goto(`/dashboard/${orgSlug}/settings/api`);
+
+  const scopes = page.getByRole("group", { name: "Scopes" });
+  await expect(scopes.getByText(/send people’s details to this application/)).toBeVisible();
+  for (const [scope, description] of [
+    ["registrations:read", "Personal data: registrations in every status, with names."],
+    ["participants:contact:read", "Personal data: with registrations:read, email addresses and a child's parent."],
+    ["participants:answers:read", "Personal data: registration questions and each person's answers."],
+    ["checkins:read", "Personal data: check-ins and undos as they happen, since a cursor."],
+  ] as const) {
+    await expect(scopes.getByText(scope, { exact: true })).toBeVisible();
+    await expect(scopes.getByText(description, { exact: true })).toBeVisible();
+  }
+
+  await page.getByRole("textbox", { name: /^Application name/ }).fill("Badge printer");
+  // The earlier test's client has its own "Credential label" field for a new credential; fill the create form's.
+  await page.getByRole("textbox", { name: /^Credential label/ }).and(page.locator('input[name="credentialName"]')).fill("Print station");
+  await scopes.getByRole("checkbox", { name: /^events:read/ }).click();
+  await scopes.getByRole("checkbox", { name: /^registrations:read/ }).click();
+  await scopes.getByRole("checkbox", { name: /^participants:contact:read/ }).click();
+  await page.getByRole("button", { name: "Create client" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Copy this credential now" });
+  await expect(dialog).toBeVisible();
+  const token = (await dialog.locator("code").innerText()).trim();
+  await dialog.getByRole("button", { name: "I have stored it" }).click();
+  await expect(dialog).toBeHidden();
+
+  const headers = { Authorization: `Bearer ${token}` };
+  const registrations = await page.request.get(`/api/v1/events/${eventId}/registrations?include=contact`, { headers });
+  expect(registrations.status()).toBe(200);
+  await expect(registrations.json()).resolves.toMatchObject({ data: [{ displayName: "Waitlisted Guest", status: "WAITLISTED", contact: { email: guestEmail } }] });
+  expect((await page.request.get(`/api/v1/events/${eventId}/registrations?include=answers`, { headers })).status()).toBe(403);
+  expect((await page.request.get(`/api/v1/events/${eventId}/registration-fields`, { headers })).status()).toBe(403);
+  expect((await page.request.get(`/api/v1/events/${eventId}/check-ins`, { headers })).status()).toBe(403);
 });

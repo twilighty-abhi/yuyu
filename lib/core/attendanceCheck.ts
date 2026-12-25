@@ -2,6 +2,7 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 import { AttendanceResponse, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { prisma } from "@/lib/db";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
@@ -88,7 +89,7 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
  * family, and releasing the parent's place releases the children's.
  */
 function unaskedWhere(eventId: string): Prisma.RSVPWhereInput {
-  return { eventId, status: RsvpStatus.CONFIRMED, isCrew: false, attendanceCheck: { is: null }, NOT: { attendeeKey: { startsWith: "child:" } } };
+  return { eventId, status: RsvpStatus.CONFIRMED, ...guestRegistration, attendanceCheck: { is: null }, NOT: { attendeeKey: { startsWith: "child:" } } };
 }
 
 /** Not-replied checks of still-confirmed guests whose last email is at least 12 hours old. */
@@ -97,11 +98,17 @@ function remindableWhere(eventId: string, now: Date): Prisma.AttendanceCheckWher
     eventId,
     response: null,
     sentAt: { lte: new Date(now.getTime() - ATTENDANCE_REMINDER_INTERVAL_MS) },
-    rsvp: { status: RsvpStatus.CONFIRMED, isCrew: false },
+    rsvp: { status: RsvpStatus.CONFIRMED, ...guestRegistration },
   };
 }
 
 export type AttendanceCheckStatus = AttendanceSummary & {
+  /**
+   * Confirmed guests not asked yet who unsubscribed from this event's emails
+   * (docs/EMAIL_PREFERENCES.md). A send leaves them out, so `notAsked` does
+   * not count them.
+   */
+  notAskedUnsubscribed: number;
   releaseOnDecline: boolean;
   lastSent: { at: string; byName: string | null; recipientCount: number | null } | null;
 };
@@ -114,7 +121,7 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
   const [coming, notComing, noReply, notAsked, remindable, released, last] = await Promise.all([
     prisma.attendanceCheck.count({ where: { eventId: event.id, response: AttendanceResponse.ATTENDING } }),
     prisma.attendanceCheck.count({ where: { eventId: event.id, response: AttendanceResponse.NOT_ATTENDING } }),
-    prisma.attendanceCheck.count({ where: { eventId: event.id, response: null, rsvp: { status: RsvpStatus.CONFIRMED, isCrew: false } } }),
+    prisma.attendanceCheck.count({ where: { eventId: event.id, response: null, rsvp: { status: RsvpStatus.CONFIRMED, ...guestRegistration } } }),
     prisma.rSVP.count({ where: unaskedWhere(event.id) }),
     prisma.attendanceCheck.count({ where: remindableWhere(event.id, now) }),
     prisma.auditEvent.count({ where: { organisationId: event.organisationId, action: ATTENDANCE_AUDIT.released, targetType: "Event", targetId: event.id } }),
@@ -125,12 +132,14 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
     }),
   ]);
   const metadata = last?.metadata && typeof last.metadata === "object" && !Array.isArray(last.metadata) ? (last.metadata as Record<string, unknown>) : null;
+  const notAskedUnsubscribed = notAsked > 0 ? await countUnsubscribedUnasked(event) : 0;
   return {
     asked: coming + notComing + noReply,
     coming,
     notComing,
     noReply,
-    notAsked,
+    notAsked: Math.max(0, notAsked - notAskedUnsubscribed),
+    notAskedUnsubscribed,
     remindable,
     released,
     releaseOnDecline: event.attendanceCheckReleaseOnDecline,
@@ -142,6 +151,22 @@ export async function loadAttendanceCheckStatus(event: { id: string; organisatio
         }
       : null,
   };
+}
+
+/**
+ * How many not-yet-asked confirmed guests opted out of this event's emails.
+ * Skips loading the guests when the organisation has no opt-out that could
+ * apply, which is the usual case.
+ */
+async function countUnsubscribedUnasked(event: { id: string; organisationId: string }): Promise<number> {
+  const any = await prisma.emailPreference.findFirst({
+    where: { organisationId: event.organisationId, category: "event_messages", OR: [{ eventId: null }, { eventId: event.id }] },
+    select: { id: true },
+  });
+  if (!any) return 0;
+  const unasked = await prisma.rSVP.findMany({ where: unaskedWhere(event.id), select: { guestEmail: true, user: { select: { email: true } } } });
+  const optedOut = await optedOutAmong(prisma, event.organisationId, event.id, unasked.map(recipientEmail));
+  return unasked.filter((rsvp) => isOptedOut(optedOut, recipientEmail(rsvp))).length;
 }
 
 /** The confirmation step: how many guests a send would ask right now. Read-only. */
@@ -390,7 +415,7 @@ export async function issueAttendanceLinkForUser(actorUserId: string | null, inp
       const locked = await tx.event.findUnique({ where: { id: eventId }, select: { startDateTime: true, status: true } });
       if (locked?.status === EventStatus.CANCELLED) return { error: CANCELLED_ERROR };
       if (!locked || !attendanceCheckOpen(locked.startDateTime)) return { error: "This event has started, so guests can no longer be asked." };
-      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, attendanceCheck: { select: { id: true } } } });
+      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, sponsorId: true, attendanceCheck: { select: { id: true } } } });
       if (!rsvp) return { error: "Guest not found." };
       if (!isAttendanceCheckRecipient(rsvp)) return { error: "Only confirmed guests can be asked to confirm attendance." };
       const token = generateAttendanceToken();

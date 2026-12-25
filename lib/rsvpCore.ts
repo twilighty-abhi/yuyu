@@ -117,6 +117,10 @@ export async function findPersonRegistrationTx(
         ...(person.userId ? [{ userId: person.userId }] : []),
       ],
     },
+    // A person can hold their own registration and a sponsor staff pass
+    // (lib/sponsorStaff.ts) under one email. Their own registration always
+    // answers first, so a resend or a door lookup never picks the pass.
+    orderBy: [{ sponsorId: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }, { id: "asc" }],
     select: { id: true, status: true, checkInToken: true },
   });
 }

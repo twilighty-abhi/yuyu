@@ -55,4 +55,4 @@ export function withBroadcastUtm(url: string, broadcastId: string): string {
 }
 
 /** Pages opened with a secret in the path, or reached only from one. Never tagged. */
-const CAPABILITY_PATH = /(^|\/)(ticket|pass|feedback|certificates?|manage|invite|join|reset-password|verify-email|attendance|submission|api)(\/|$)/i;
+const CAPABILITY_PATH = /(^|\/)(ticket|pass|feedback|certificates?|manage|invite|join|reset-password|verify-email|confirm-email|keep-account|attendance|submission|api)(\/|$)/i;

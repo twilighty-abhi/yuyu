@@ -39,6 +39,15 @@ export type SponsorProgressRow = {
   submittedAt: string | null;
 };
 
+/** A staff pass as organisers see it (docs/SPONSOR_PORTAL.md, "Staff passes"): never the ticket token. */
+export type SponsorStaffRow = {
+  id: string;
+  name: string;
+  email: string;
+  checkedInAt: string | null;
+  createdAt: string;
+};
+
 export type SponsorPortalRow = {
   id: string;
   name: string;
@@ -50,6 +59,8 @@ export type SponsorPortalRow = {
   contacts: SponsorContactRow[];
   pending: { id: string; logoUrl: string | null; description: string; websiteUrl: string | null; submittedAt: string; submittedBy: string | null } | null;
   progress: SponsorProgressRow[];
+  staffPassLimit: number;
+  staff: SponsorStaffRow[];
 };
 
 export type SponsorPortalData = { deliverables: SponsorDeliverableRow[]; sponsors: SponsorPortalRow[] };
@@ -79,6 +90,8 @@ export async function loadSponsorPortalData(eventId: string): Promise<SponsorPor
           select: { id: true, logoUrl: true, description: true, websiteUrl: true, submittedAt: true, submittedBy: { select: { name: true } } },
         },
         submissions: { select: { id: true, deliverableId: true, status: true, note: true, reviewNote: true, fileName: true, fileSize: true, submittedAt: true } },
+        staffPassLimit: true,
+        staffPasses: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, guestName: true, guestEmail: true, checkedInAt: true, createdAt: true } },
       },
     }),
   ]);
@@ -128,6 +141,14 @@ export async function loadSponsorPortalData(eventId: string): Promise<SponsorPor
               submittedAt: submission?.submittedAt?.toISOString() ?? null,
             };
           }),
+        staffPassLimit: sponsor.staffPassLimit,
+        staff: sponsor.staffPasses.map((pass) => ({
+          id: pass.id,
+          name: pass.guestName ?? "",
+          email: pass.guestEmail ?? "",
+          checkedInAt: pass.checkedInAt?.toISOString() ?? null,
+          createdAt: pass.createdAt.toISOString(),
+        })),
       };
     }),
   };

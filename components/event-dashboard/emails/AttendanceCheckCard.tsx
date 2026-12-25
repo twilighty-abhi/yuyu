@@ -127,7 +127,8 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
       <div role="status" aria-live="polite" className="flex flex-col gap-3">
         {neverSent ? (
           <p className="text-body-ui text-ink">
-            Not sent yet. {data.notAsked > 0 ? <>{people(data.notAsked, "confirmed guest")} would be asked.</> : "There are no confirmed guests to ask yet."}
+            Not sent yet. {data.notAsked > 0 ? <>{people(data.notAsked, "confirmed guest")} would be asked.</> : data.notAskedUnsubscribed > 0 ? "Every confirmed guest has unsubscribed from this event's emails." : "There are no confirmed guests to ask yet."}
+            {data.notAskedUnsubscribed > 0 && data.notAsked > 0 ? <> {people(data.notAskedUnsubscribed)} who unsubscribed won&apos;t be.</> : null}
           </p>
         ) : (
           <>
@@ -146,6 +147,11 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
               <Stat label="No reply" value={data.noReply} />
               <Stat label="Newly confirmed, not asked" value={data.notAsked} />
             </dl>
+            {data.notAskedUnsubscribed > 0 ? (
+              <p className="text-caption text-ink-muted">
+                {people(data.notAskedUnsubscribed, "confirmed guest")} not asked yet unsubscribed from this event&apos;s emails, so {data.notAskedUnsubscribed === 1 ? "isn't" : "aren't"} counted above and won&apos;t be asked.
+              </p>
+            ) : null}
             {data.released > 0 ? (
               <p className="text-caption text-ink-muted">
                 {people(data.released, "place")} released after a guest said No. Released guests are no longer registered, so they are not counted above.

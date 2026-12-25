@@ -100,7 +100,7 @@ export const personalDataRegistry = {
   User: {
     personal: true,
     about: "The account holder.",
-    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt"],
+    fields: ["name", "email", "emailVerified", "image", "profileImageUrl", "passwordHash", "mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaLastFailedAt", "pendingEmail", "deleteRequestedAt", "deleteScheduledAt", "deleteAttemptedAt"],
     exportForUser: {
       section: "user",
       // The runner loads the profile first (lib/personalData/run.ts); this hands it on.
@@ -110,6 +110,11 @@ export const personalDataRegistry = {
     deleteForUser: { action: "account", note: "Deleting the row removes everything that cascades from it and clears every set-null link." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "An account stays until its owner deletes it; organisations cannot remove accounts." },
+    disclosures: [
+      { channel: "machine-api", scope: "participants:read", fields: ["name"], note: "The account name as a registrant's display name." },
+      { channel: "machine-api", scope: "registrations:read", fields: ["name"], note: "The account name as a registrant's display name." },
+      { channel: "machine-api", scope: "participants:contact:read", fields: ["email"], note: "The account email as a registrant's address. Never the user id." },
+    ],
   },
   Account: {
     personal: true,
@@ -149,7 +154,7 @@ export const personalDataRegistry = {
   },
   VerificationToken: {
     personal: true,
-    about: "Pending two-step setup, email verification and password reset links.",
+    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links.",
     fields: ["identifier", "token"],
     exportForUser: { excluded: "Short-lived secrets." },
     deleteForUser: { action: "delete", run: deleteVerificationTokens, note: "Keyed by user id or email in `identifier`, not by a foreign key." },
@@ -279,6 +284,9 @@ export const personalDataRegistry = {
     deleteForUser: { action: "none", reason: "Not linked to an account; the organiser edits or removes it." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Published programme content the organiser manages; deleted with the event." },
+    disclosures: [
+      { channel: "machine-api", scope: "programme:read", fields: ["name", "photoUrl", "headline", "organisation", "bioHtml", "websiteUrl", "linkedinUrl", "xUrl"], note: "Published speakers only, with the fields their public page shows." },
+    ],
   },
   EventSessionSpeaker: { personal: false, reason: "Links a session to a speaker by id." },
   AgendaItem: {
@@ -360,6 +368,12 @@ export const personalDataRegistry = {
       policy: [eventRegistrationsRetention, occurrenceRegistrationsRetention],
       note: "A retention policy anonymises every registration of the event or series date through the registry's anonymise rules, in batches.",
     },
+    disclosures: [
+      { channel: "machine-api", scope: "participants:read", fields: ["guestName"], note: "Confirmed registrations: id, display name and registration time." },
+      { channel: "machine-api", scope: "participants:attendance:read", fields: ["checkedInAt"], note: "Who checked in, and when." },
+      { channel: "machine-api", scope: "registrations:read", fields: ["guestName", "attendeeKey"], note: "Every status: id, display name, status, team id, crew, walk-in and child flags (from the dedupe key; never its value) and the parent's registration id." },
+      { channel: "machine-api", scope: "participants:contact:read", fields: ["guestEmail", "guardianName", "guardianEmail"], note: "The registration's address and a child's parent; anonymised placeholders are sent as null. Never the guardian consent." },
+    ],
   },
   RsvpStatusChange: { personal: false, reason: "Opaque ids, statuses, a reason and a time only (docs/ARCHITECTURE.md)." },
   Team: {
@@ -370,6 +384,9 @@ export const personalDataRegistry = {
     deleteForUser: { action: "anonymise", note: "The team stays for its other members; the person's registration in it is anonymised." },
     anonymise: { action: "keep", reason: "The team stays for its other members." },
     retention: EVENT_LIFETIME,
+    disclosures: [
+      { channel: "machine-api", scope: "teams:read", fields: ["name"], note: "Team name, status and size; never members, the leader or join links." },
+    ],
   },
   TeamSeekerProfile: {
     personal: true,
@@ -431,7 +448,7 @@ export const personalDataRegistry = {
     about: "A judge's score.",
     fields: ["judgeUserId", "score"],
     exportForUser: { excluded: "The organisation's judging records." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account today. Roadmap 2.2 plans to keep scores shown as \"Removed account\", which needs a schema change." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account for now. Roadmap 2.2 plans to keep scores shown as \"Removed account\", which needs a schema change and owner sign-off (open follow-up in docs/ROADMAP_2027.md). Results count only reviews by someone who can still judge the event, so a deleted judge's scores stop counting once the account is deleted." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },
@@ -440,7 +457,7 @@ export const personalDataRegistry = {
     about: "A judge's review and organiser-only comment.",
     fields: ["judgeUserId", "comment"],
     exportForUser: { excluded: "The organisation's judging records." },
-    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account today (see JudgeScore)." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account (see JudgeScore)." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
   },
@@ -465,6 +482,9 @@ export const personalDataRegistry = {
     deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised." },
     anonymise: { target: "registration", run: deleteRsvpAnswers, note: "Deleted." },
     retention: { action: "remove", policy: [eventAnswersRetention], note: "A retention policy's answers period deletes them, or the guests period with the registration." },
+    disclosures: [
+      { channel: "machine-api", scope: "participants:answers:read", fields: ["valueText", "valueBool", "valueNumber", "valueDate"], note: "Every answer by question key, email and phone answers included, with the question list." },
+    ],
   },
   EventFeedbackForm: { personal: false, reason: "An event's feedback form and certificate design." },
   EventFeedbackField: { personal: false, reason: "A feedback question." },
@@ -509,6 +529,9 @@ export const personalDataRegistry = {
     deleteForUser: { action: "set-null", from: "User", note: "Rows stay; a deleted staff member is cleared as actor. A guest's rows stay with their anonymised registration." },
     anonymise: ATTENDANCE_STAYS,
     retention: EVENT_LIFETIME,
+    disclosures: [
+      { channel: "machine-api", scope: "checkins:read", fields: ["rsvpId"], note: "Each check-in and undo with its registration id, day, source and times. Never the acting staff member." },
+    ],
   },
   RsvpDayCheckIn: {
     personal: true,
@@ -518,6 +541,9 @@ export const personalDataRegistry = {
     deleteForUser: { action: "set-null", from: "User", note: "Rows stay; a deleted staff member is cleared as actor. A guest's rows stay with their anonymised registration." },
     anonymise: ATTENDANCE_STAYS,
     retention: EVENT_LIFETIME,
+    disclosures: [
+      { channel: "machine-api", scope: "participants:attendance:read", fields: ["checkedInAt"], note: "Each day a registrant was checked in, for per-day check-in events." },
+    ],
   },
   CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops), or a programme session's list (docs/SESSION_CHECK_IN.md)." },
   CheckInListRecord: actorLink(

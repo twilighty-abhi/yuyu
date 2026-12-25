@@ -9,6 +9,7 @@ import {
 import { purgeExpiredOperationalData } from "@/lib/retention";
 import { flushPageAnalytics } from "@/lib/pageAnalytics/flush";
 import { flushFormAnalytics } from "@/lib/formAnalytics/flush";
+import { processDueAccountDeletions } from "@/lib/core/accountDeletion";
 import { runRetentionPolicies } from "@/lib/retention/job";
 import { logOpsError } from "@/lib/opsAlerts";
 import { deliverWebhookBatch } from "@/lib/webhooks/delivery";
@@ -195,10 +196,12 @@ export async function runOutboxScheduler(options: { webhooks?: boolean; integrat
     const pageVisits = await flushPageAnalytics();
     // Registration form counters (lib/formAnalytics/flush.ts) never fail the pass either.
     const formFunnel = await flushFormAnalytics();
+    // Accounts whose deletion grace period ended (lib/core/accountDeletion.ts); never fails the pass.
+    const accountDeletions = await processDueAccountDeletions().catch(() => null);
     // Retention policies (lib/retention/job.ts): daily work, one read when done; never fails the pass.
     const retention = await runRetentionPolicies().catch(() => null);
     await recordOutboxSchedulerSuccess(result).catch(() => undefined);
-    return { ...result, ...(webhooks ? { webhooks } : {}), ...(integrations ? { integrations } : {}), ...(wallet ? { wallet } : {}), purged, pageVisits, formFunnel, ...(retention ? { retention } : {}) };
+    return { ...result, ...(webhooks ? { webhooks } : {}), ...(integrations ? { integrations } : {}), ...(wallet ? { wallet } : {}), purged, pageVisits, formFunnel, ...(accountDeletions ? { accountDeletions } : {}), ...(retention ? { retention } : {}) };
   } catch (error) {
     await recordOutboxSchedulerFailure(error).catch(() => undefined);
     throw error;

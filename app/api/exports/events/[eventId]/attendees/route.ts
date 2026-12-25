@@ -9,6 +9,8 @@ import { attendanceCsvCells, attendeeBaseWhere, attendeeCheckInDay, attendeeStat
 import { checkInDayFromDbDate, eventCheckInDays } from "@/lib/checkInDays";
 import { zonedIsoWithOffset } from "@/lib/timeZone";
 import { passDetailsSelect, passGroupAnswers, type PassDetails } from "@/lib/eventDashboard/attendees";
+import { normaliseEmailAddress } from "@/lib/email/emailKey";
+import { optedOutAddresses } from "@/lib/email/preferences";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,6 +27,10 @@ const EXPORT_BATCH_SIZE = 500;
  * browser. Same columns either way; any malformed parameter is the same
  * empty 404 as a denial. The attendance confirmation columns come last so
  * existing columns keep their positions.
+ *
+ * "Unsubscribed from event emails" is the very last column: "Yes" when the
+ * guest's address opted out of this event's emails or all of the
+ * organisation's (docs/EMAIL_PREFERENCES.md), empty otherwise. Never a token.
  */
 
 function isFiltered(view: AttendeeListView) {
@@ -211,7 +217,7 @@ export async function GET(request: Request, context: RouteContext) {
   });
 
   return csvStreamResponse({
-    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age", "Guardian consent"] : []), ...(childColumns ? ["Child of", "Parent email", "Guardian consent"] : [])],
+    header: ["Name", "Email", "Status", ...(teamColumns ? ["Team", "Team role"] : []), "Registration Date", "Checked In At", "Ticket URL", ...fields.map((field) => field.label), ...days.map(dayColumnHeader), ...listColumnHeaders(lists, days), "Attendance confirmation", "Attendance note", ...(groupFields ? [...PASS_COLUMNS, ...groupFields.map((field) => field.label), "Walk-in", "Age", "Guardian consent"] : []), ...(childColumns ? ["Child of", "Parent email", "Guardian consent"] : []), "Unsubscribed from event emails"],
     filename: exportFilename("attendees", event.title),
     errorMessage: "Unable to export attendee list.",
     batches: async function* () {
@@ -235,6 +241,12 @@ export async function GET(request: Request, context: RouteContext) {
           },
         });
         if (!rsvps.length) break;
+        const unsubscribed = await optedOutAddresses(prisma, {
+          organisationId: event.organisationId,
+          eventId: event.id,
+          category: "event_messages",
+          addresses: rsvps.map((rsvp) => rsvp.user?.email ?? rsvp.guestEmail ?? "").filter(Boolean),
+        });
 
         const rows = rsvps.map((rsvp) => {
           const answers = new Map(rsvp.answers.map((answer) => [answer.fieldId, answerValue(answer)]));
@@ -254,6 +266,7 @@ export async function GET(request: Request, context: RouteContext) {
             ...attendanceCsvCells(rsvp, { showNotAsked: attendanceAsked }),
             ...(groupFields ? [...passCells((rsvp as { pass?: PassDetails | null }).pass, rsvp.guestName ?? "", groupFields), rsvp.isWalkIn ? "Yes" : "No", ageCell((rsvp as { pass?: PassDetails | null }).pass), passConsentCell((rsvp as { pass?: PassDetails | null }).pass)] : []),
             ...(childColumns ? childCells(rsvp) : []),
+            unsubscribed.has(normaliseEmailAddress(rsvp.user?.email ?? rsvp.guestEmail ?? "")) ? "Yes" : "",
           ];
         });
         yield rows;

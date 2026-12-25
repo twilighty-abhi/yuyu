@@ -43,6 +43,7 @@ vi.mock("@/components/dashboard/EventManageHeader", () => ({ EventManageHeader: 
 vi.mock("@/components/reports/EventReportDownloadButton", () => ({ EventReportDownloadButton: stub("EventReportDownloadButton") }));
 vi.mock("@/components/dashboard/home/CopyEventLink", () => ({ CopyEventLink: stub("CopyEventLink") }));
 vi.mock("@/components/event-groups/EventGroupNotice", () => ({ EventGroupNotice: stub("EventGroupNotice") }));
+vi.mock("@/components/proposal-review/ProposalReviewCard", () => ({ ProposalReviewCard: stub("ProposalReviewCard") }));
 
 import EventManagePage from "@/app/dashboard/[orgSlug]/event/[eventId]/(overview)/page";
 import { activeEventTab, resolveTab } from "@/lib/eventDashboard/tabs";
@@ -145,6 +146,34 @@ describe("event dashboard renders only the active tab", () => {
 
   it("maps legacy tab ids to their new tab", async () => {
     expect((await tabsFor({ tab: "invites" })).panelNames).toEqual([["guests", "GuestsPanel"]]);
+  });
+});
+
+describe("isolated grants (docs/HACKATHON.md, docs/SPEAKER_CALL.md)", () => {
+  async function render(permissions: Record<string, boolean>) {
+    mocks.load.mockResolvedValue(context(permissions));
+    return (await EventManagePage({ params: Promise.resolve({ orgSlug: "acme", eventId: "event_1" }), searchParams: Promise.resolve({ tab: "guests" }) })) as ReactElement;
+  }
+
+  it("gives a REVIEW_PROPOSALS-only collaborator the review link and nothing else", async () => {
+    const page = await render({ isReviewerOnly: true, canReviewProposals: true, canManageRegistrations: false, canManageJudging: false, canDownloadReports: false, canCheckIn: false, canEditRegistrationForm: false });
+    expect(findByName(page, "ProposalReviewCard")).not.toBeNull();
+    expect(findByName(page, "EventDashboardTabs")).toBeNull();
+    expect(findByName(page, "JudgeWorkspace")).toBeNull();
+    expect(mocks.counts).not.toHaveBeenCalled();
+  });
+
+  it("shows both isolated workspaces to a judge who also reviews", async () => {
+    const page = await render({ isJudgeOnly: true, isReviewerOnly: true, canJudge: true, canReviewProposals: true, canManageRegistrations: false, canManageJudging: false });
+    expect(findByName(page, "ProposalReviewCard")).not.toBeNull();
+    expect(findByName(page, "JudgeWorkspace")).not.toBeNull();
+    expect(findByName(page, "EventDashboardTabs")).toBeNull();
+  });
+
+  it("adds the review link above the tabs for a member who reviews, never for admins", async () => {
+    expect(findByName(await render({ canReviewProposals: true, isAdmin: false }), "ProposalReviewCard")).not.toBeNull();
+    expect(findByName(await render({ canReviewProposals: true, isAdmin: true }), "ProposalReviewCard")).toBeNull();
+    expect(findByName(await render({}), "ProposalReviewCard")).toBeNull();
   });
 });
 

@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   eventFindFirst: vi.fn(async () => null),
 }));
 
+// Opt-outs are looked up for real only when MFA_ENCRYPTION_KEY is set (as in CI); none here.
+vi.mock("@/lib/email/preferences", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/email/preferences")>()), optedOutAddresses: async () => new Set<string>() }));
 vi.mock("@/lib/db", () => ({
   prisma: {
     rSVP: { findMany: mocks.findMany, count: mocks.count, groupBy: mocks.groupBy },

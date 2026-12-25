@@ -67,6 +67,7 @@ describe("capability link referrer policy", () => {
       `/api/ticket/${token}/calendar`,
       `/cal/${"c".repeat(43)}.ics`,
       `/api/calendar/personal/${"c".repeat(43)}`,
+      "/api/integrations/notion/callback",
     ]) {
       expect(headerFor(rules, pathname, "Referrer-Policy"), pathname).toBe("no-referrer");
     }

@@ -1305,6 +1305,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   connected accounts' encrypted credentials and every sync; outside copies are
   untouched, and grants at the providers stay until revoked there).
 
+### `20270207200400_notion_integration`
+
+- **What it adds.** Notion sync ([Integrations](INTEGRATIONS.md#notion);
+  roadmap 7.2): the nullable columns `InstanceSetting.notionClientId` and
+  `InstanceSetting.notionClientSecretEncrypted` (the instance's Notion app,
+  set in **Super admin → Settings → Notion app**), and the nullable
+  `IntegrationSync.targetState` (what a sync's adapter keeps about its target,
+  for Notion the ids of the properties Yuyu manages) with the CHECK
+  `IntegrationSync_target_state_length` (at most 8,000 characters). No
+  default, no backfill, no enum value. `npm run db:verify` checks the
+  InstanceSetting columns and the CHECK.
+- **Locks.** `ADD COLUMN` without a default changes only the catalogue: a
+  brief ACCESS EXCLUSIVE lock on the one-row `InstanceSetting` table and on
+  `IntegrationSync`, each waiting behind any open transaction on it. The
+  CHECK scans `IntegrationSync` (one row per configured sync, all NULL) once
+  under that lock. Migrate with the usual lock timeout.
+- **Rollback.** An image-only rollback is safe: the previous release ignores
+  the columns. Notion connections stay in `IntegrationConnection` and their
+  syncs wait (the previous release has no Notion adapter) until the
+  roll-forward. To remove the schema:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "notionClientId", DROP COLUMN "notionClientSecretEncrypted";`
+  and `ALTER TABLE "IntegrationSync" DROP COLUMN "targetState";`
+  (this forgets the Notion app; connections made with it keep their tokens
+  but can no longer be refreshed or revoked from Yuyu).
+- **Outbound network.** Syncing to Notion needs outbound HTTPS from the app
+  to `api.notion.com`. For **Connect with Notion**, register
+  `NEXT_PUBLIC_BASE_URL/api/integrations/notion/callback` as the redirect URI
+  of the Notion integration.
+
 ### `20270201141800_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1
@@ -1701,6 +1730,47 @@ if they really are invalid. A cleared image simply disappears from its page.
   SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'sponsor';
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
+  ```
+
+### `20270208030000_sponsor_staff_passes`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#staff-passes), part
+  2: `EventSponsor.staffPassLimit INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventSponsor_staff_pass_limit_range`, 0..100) and nullable
+  `RSVP.sponsorId` (index `RSVP_sponsorId_idx`; foreign key
+  `RSVP_sponsorId_fkey` to `EventSponsor`, `ON DELETE CASCADE`), with the
+  CHECKs `RSVP_sponsor_staff_shape` (a staff pass is a confirmed one-off
+  registration, not crew, a team member, a pass, a walk-in or a child, keyed
+  `sponsor:…` or `removed:…`) and `RSVP_sponsor_key` (only staff passes use a
+  `sponsor:` key). No enum values, no backfill, no new outbox kind (a staff
+  pass's ticket is an `rsvp-confirmation`).
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` and `RSVP` is
+  stored without a rewrite but takes ACCESS EXCLUSIVE on each, held until
+  commit, so every later step runs with both tables fully locked (adding the
+  foreign key and CHECKs `NOT VALID` and validating them afterwards gives no
+  lighter lock inside one transaction). The foreign key validation, the
+  CHECK validations (one scan of `EventSponsor` and of `RSVP` each) and the
+  index build (one scan of `RSVP`) all happen under that lock. Registration
+  and check-in wait for the migration: run it in a quiet window on large
+  instances.
+- **Rollback.** The previous release ignores both columns, so an image-only
+  rollback runs, with these effects while it runs: staff passes count against
+  capacity again (an event can show as full or over its limit; nobody is
+  moved or waitlisted), their guests can cancel them and organisers can edit
+  or remove them in Guests · People (an edit that changes the status or the
+  email fails on the CHECK: an email edit rewrites the key to `guest:…`),
+  they are worded as ordinary confirmations, and the portal shows
+  no staff section. Rolling forward restores everything. To remove the
+  schema:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "RSVP" WHERE "sponsorId" IS NOT NULL; -- cancels every staff pass
+  ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_sponsor_key", DROP CONSTRAINT "RSVP_sponsor_staff_shape", DROP CONSTRAINT "RSVP_sponsorId_fkey";
+  DROP INDEX "RSVP_sponsorId_idx";
+  ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
   ```
 
 ### `20270204150100_email_bounces`

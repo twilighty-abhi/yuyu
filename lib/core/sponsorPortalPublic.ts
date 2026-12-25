@@ -30,6 +30,7 @@ import { hashSponsorPortalToken } from "@/lib/sponsorPortalToken";
 import { getPublicUrl, uploadFile, uploadPrivateFile } from "@/lib/storage";
 import { releaseUploads } from "@/lib/uploadCleanup";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { loadSponsorStaffForPortal, type SponsorStaffPortalView } from "@/lib/sponsorStaffView";
 
 /*
  * The sponsor's side of the portal (`/sponsor/{token}`, docs/SPONSOR_PORTAL.md).
@@ -76,7 +77,8 @@ const contactSelect = {
   },
 } as const;
 
-async function contactForToken(rawToken: unknown, now: Date) {
+/** The contact a portal link belongs to, while its portal is open; null for anything else. Shared with lib/core/sponsorStaff.ts. */
+export async function sponsorContactForToken(rawToken: unknown, now: Date) {
   if (!isSponsorPortalTokenShape(rawToken)) return null;
   const contact = await prisma.eventSponsorContact.findUnique({ where: { portalTokenHash: hashSponsorPortalToken(rawToken) }, select: contactSelect });
   if (!contact || !sponsorPortalOpen(contact.sponsor.event.endDateTime, now)) return null;
@@ -111,6 +113,8 @@ export type SponsorPortalView = {
   lastDecision: { status: "APPROVED" | "REJECTED"; note: string; reviewedAt: string } | null;
   deliverables: SponsorPortalDeliverableView[];
   shareKit: { link: string; postText: string; imagePath: string } | null;
+  /** Staff passes (lib/core/sponsorStaff.ts), or null when the organisers gave none. */
+  staff: SponsorStaffPortalView | null;
 };
 
 /**
@@ -119,20 +123,21 @@ export type SponsorPortalView = {
  * records when the contact last opened it, at most once an hour.
  */
 export async function loadSponsorPortalView(rawToken: unknown, origin: string, now: Date = new Date()): Promise<SponsorPortalView | null> {
-  const contact = await contactForToken(rawToken, now);
+  const contact = await sponsorContactForToken(rawToken, now);
   if (!contact) return null;
   const { sponsor } = contact;
   const event = sponsor.event;
   if (!contact.lastOpenedAt || now.getTime() - contact.lastOpenedAt.getTime() > SPONSOR_PORTAL_OPEN_RECORD_MS) {
     await prisma.eventSponsorContact.updateMany({ where: { id: contact.id }, data: { lastOpenedAt: now } });
   }
-  const [pending, lastReviewed, deliverables, submissions, card, eventEntry] = await Promise.all([
+  const [pending, lastReviewed, deliverables, submissions, card, eventEntry, staff] = await Promise.all([
     prisma.eventSponsorRevision.findFirst({ where: { sponsorId: sponsor.id, status: SponsorRevisionStatus.PENDING }, select: { logoUrl: true, description: true, websiteUrl: true, submittedAt: true } }),
     prisma.eventSponsorRevision.findFirst({ where: { sponsorId: sponsor.id, status: { not: SponsorRevisionStatus.PENDING } }, orderBy: { reviewedAt: "desc" }, select: { status: true, reviewNote: true, reviewedAt: true } }),
     prisma.eventSponsorDeliverable.findMany({ where: { eventId: event.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { id: true, title: true, description: true, dueOn: true, requiresFile: true, tiers: true } }),
     prisma.eventSponsorDeliverableSubmission.findMany({ where: { sponsorId: sponsor.id }, select: { deliverableId: true, status: true, note: true, reviewNote: true, fileName: true, fileSize: true, submittedAt: true } }),
     loadSponsorShareCard(sponsor.id),
     prisma.event.findUnique({ where: { id: event.id }, select: { eventGroupId: true, entryMode: true } }),
+    loadSponsorStaffForPortal(sponsor.id, now),
   ]);
   const byDeliverable = new Map(submissions.map((submission) => [submission.deliverableId, submission]));
   let shareKit: SponsorPortalView["shareKit"] = null;
@@ -178,10 +183,11 @@ export async function loadSponsorPortalView(rawToken: unknown, origin: string, n
         };
       }),
     shareKit,
+    staff,
   };
 }
 
-function revalidateForOrganisers(contact: NonNullable<Awaited<ReturnType<typeof contactForToken>>>) {
+function revalidateForOrganisers(contact: NonNullable<Awaited<ReturnType<typeof sponsorContactForToken>>>) {
   revalidatePath(`/dashboard/${contact.sponsor.event.organisation.slug}/event/${contact.sponsor.event.id}`);
 }
 
@@ -195,7 +201,7 @@ function revalidateForOrganisers(contact: NonNullable<Awaited<ReturnType<typeof 
 export async function submitSponsorProfileWithToken(rawToken: unknown, input: unknown, logo: File | null, now: Date = new Date()): Promise<ActionResult> {
   if (!isSponsorPortalTokenShape(rawToken)) return { ok: false, error: CLOSED };
   if (await isActionRateLimited(logo ? "upload" : "action", rawToken)) return { ok: false, error: "Too many changes. Please try again shortly." };
-  const contact = await contactForToken(rawToken, now);
+  const contact = await sponsorContactForToken(rawToken, now);
   if (!contact) return { ok: false, error: CLOSED };
   const parsed = sponsorProfileSubmissionSchema.safeParse(input);
   if (!parsed.success) {
@@ -253,7 +259,7 @@ export async function submitSponsorProfileWithToken(rawToken: unknown, input: un
 export async function submitSponsorDeliverableWithToken(rawToken: unknown, input: unknown, file: File | null, now: Date = new Date()): Promise<ActionResult> {
   if (!isSponsorPortalTokenShape(rawToken)) return { ok: false, error: CLOSED };
   if (await isActionRateLimited(file ? "upload" : "action", rawToken)) return { ok: false, error: "Too many uploads. Please try again shortly." };
-  const contact = await contactForToken(rawToken, now);
+  const contact = await sponsorContactForToken(rawToken, now);
   if (!contact) return { ok: false, error: CLOSED };
   const parsed = sponsorDeliverableSubmissionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Shorten the note to 1,000 characters." };

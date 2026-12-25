@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { DotFace } from "@/components/brand/DotFace";
-import { ArrowLeft, ArrowUpRight, Check, MessageSquare, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BadgeCheck, Check, MessageSquare, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
@@ -121,6 +121,7 @@ export default async function TicketPage({ params }: Props) {
     where: { checkInToken: safeToken },
     include: {
       user: { select: { name: true } },
+      sponsor: { select: { name: true } },
       // A parent's children registered with them (docs/FEATURES.md, "Registering children"): cancelling this ticket cancels theirs too.
       childRsvps: { where: { status: { not: "REJECTED" } }, select: { guestName: true }, orderBy: { attendeeKey: "asc" } },
       event: {
@@ -225,6 +226,10 @@ export default async function TicketPage({ params }: Props) {
   // Crew tickets (docs/CREW.md) are issued and removed by the organisers: no
   // self-cancel (the server refuses it too) and no team joining.
   const isCrew = rsvp.isCrew;
+  // A sponsor staff pass (docs/SPONSOR_PORTAL.md) is issued and removed by its
+  // sponsor or the organisers: no self-cancel, team or project either.
+  const staffSponsor = rsvp.sponsor?.name ?? null;
+  const issued = isCrew || staffSponsor !== null;
   const name = displayName(rsvp);
   const eventPageHref = eventSlug ? `/${orgSlug}/${eventSlug}` : `/${orgSlug}`;
 
@@ -233,11 +238,11 @@ export default async function TicketPage({ params }: Props) {
   // never grants team management. Like cancellation, an account-owned
   // registration needs that account signed in before anything can change,
   // and the private seeker lists are only shown to someone who can act.
-  const teamEvent = rsvp.event?.registrationMode === RegistrationMode.TEAM && rsvp.eventId && !isCrew ? rsvp.event : null;
+  const teamEvent = rsvp.event?.registrationMode === RegistrationMode.TEAM && rsvp.eventId && !issued ? rsvp.event : null;
   // Same publication rule as the submission pages themselves (loadEntrantSubmission).
   // Crew tickets (docs/CREW.md) never enter a project.
   const submissionsEvent =
-    !isCrew && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
+    !issued && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
       ? rsvp.event
       : null;
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): a confirmed crew ticket shows My shifts.
@@ -317,7 +322,7 @@ export default async function TicketPage({ params }: Props) {
             : { kind: "not-confirmed" };
     submissionSection = <TicketSubmissionCard ticketToken={rsvp.checkInToken} mode={mode} />;
   } else if (
-    !isCrew &&
+    !issued &&
     rsvp.event?.submissionsEnabled &&
     (rsvp.event.status === "DRAFT" || rsvp.event.status === "HIDDEN") &&
     rsvp.status !== "REJECTED"
@@ -433,6 +438,7 @@ export default async function TicketPage({ params }: Props) {
           <div className="flex flex-wrap justify-end gap-1.5">
             {isCheckedIn ? <Chip tone="success" icon={<Check />}>Checked in</Chip> : <LiveCheckedInChip />}
             {isCrew ? <Chip tone="ink" icon={<Users />}>Crew</Chip> : null}
+            {staffSponsor ? <Chip tone="ink" icon={<BadgeCheck />}>Staff · {staffSponsor}</Chip> : null}
             <Chip tone={status.tone} icon={confirmed ? <Check /> : undefined}>{status.label}</Chip>
           </div>
         </div>
@@ -499,7 +505,7 @@ export default async function TicketPage({ params }: Props) {
           </Button>
         ) : null}
 
-        {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !isCrew ? (
+        {!isCheckedIn && rsvp.status !== "REJECTED" && !rsvp.teamId && !issued ? (
           <HideAfterLiveCheckIn>
             <CancelRsvpButton checkInToken={rsvp.checkInToken} eventPageHref={eventPageHref} childNames={rsvp.childRsvps.map((child) => child.guestName ?? "Your child")} />
           </HideAfterLiveCheckIn>

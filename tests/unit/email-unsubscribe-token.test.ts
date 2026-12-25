@@ -116,6 +116,22 @@ describe("unsubscribe tokens", () => {
     expect(readUnsubscribeToken(token.slice(0, -4))).toBeNull();
   });
 
+  it("refuses a non-canonical spelling of a valid token", () => {
+    // When the bytes don't fill whole base64 groups, the last character has
+    // unused low bits; setting one must not give a second valid spelling.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let checked = 0;
+    for (const eventId of ["evt_a", "evt_ab", "evt_abc"]) {
+      const token = createUnsubscribeToken(scope({ eventId }));
+      if ((token.length - 3) % 4 === 0) continue;
+      const respelled = token.slice(0, -1) + alphabet[alphabet.indexOf(token.at(-1)!) ^ 1]!;
+      expect(readUnsubscribeToken(token)).not.toBeNull();
+      expect(readUnsubscribeToken(respelled)).toBeNull();
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("refuses a token made with another instance key", () => {
     const token = createUnsubscribeToken(scope());
     vi.stubEnv("MFA_ENCRYPTION_KEY", KEY_B);

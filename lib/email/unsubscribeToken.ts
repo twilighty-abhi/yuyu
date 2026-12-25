@@ -90,8 +90,11 @@ export function createUnsubscribeToken(scope: UnsubscribeScope, now: Date = new 
 export function readUnsubscribeToken(token: unknown): UnsubscribeTokenContent | null {
   if (!isUnsubscribeTokenShape(token)) return null;
   const key = emailSubkey(TOKEN_LABEL);
-  const bytes = Buffer.from(token.slice(TOKEN_VERSION.length + 1), "base64url");
-  if (bytes.length <= IV_BYTES + TAG_BYTES) return null;
+  const encoded = token.slice(TOKEN_VERSION.length + 1);
+  const bytes = Buffer.from(encoded, "base64url");
+  // Only the canonical spelling: the last character's unused bits would
+  // otherwise let several strings decode to the same token.
+  if (bytes.length <= IV_BYTES + TAG_BYTES || bytes.toString("base64url") !== encoded) return null;
   let plain: string;
   try {
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, bytes.subarray(0, IV_BYTES));

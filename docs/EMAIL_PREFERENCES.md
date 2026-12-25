@@ -85,7 +85,8 @@ fixed associated data. The plaintext is `{ k: emailKey, o: organisationId,
 e?: eventId, c: category code, t: issued-at seconds }`.
 
 - **Authenticated**: an altered token, or one made with another instance's
-  key, does not decrypt and is refused.
+  key, does not decrypt and is refused. Only the canonical base64url
+  spelling is accepted, so no two strings are the same token.
 - **Reveals nothing**: not the email key, not the ids.
 - **Versioned**: `u1` names the format and key label.
 - **Never expires**: unsubscribing must always work. A token only lets its

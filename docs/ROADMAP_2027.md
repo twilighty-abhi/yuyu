@@ -263,6 +263,8 @@ support request, audited.
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
 
+**Built** in `feat/calendar-feeds` (see [Features](FEATURES.md#calendar-feeds) and [Decisions](DECISIONS.md)). The personal feed lists confirmed registrations; 4.1 adds starred sessions (hook: `loadPersonalFeed` in `lib/calendarFeeds.ts`, reusing `calendarUid("session", id)`).
+
 - **Add to calendar** on the event page, ticket and confirmation: Google and
   Outlook links and an `.ics` download (reusing `lib/calendarInvite.ts`).
 - **Organisation feed** `/:orgSlug/calendar.ics` (also offered as `webcal://`):

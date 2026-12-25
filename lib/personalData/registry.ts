@@ -543,5 +543,14 @@ export const personalDataRegistry = {
     retention: EVENT_LIFETIME,
   },
   EventGroupPageDailyStat: { personal: false, reason: "Daily visit counts; nothing about a visitor is stored." },
+  PersonalCalendarFeed: {
+    personal: true,
+    about: "A person's personal calendar feed link (roadmap 3.2).",
+    fields: ["userId", "tokenHash", "lastUsedAt"],
+    exportForUser: { excluded: "A credential (the link's digest); the feed only repeats registrations the export already holds." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the account, so the link stops working." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "keep", reason: "Kept until its owner turns the link off, replaces it or deletes the account." },
+  },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
 } satisfies PersonalDataRegistry;

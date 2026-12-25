@@ -76,6 +76,7 @@ export type Bucket =
   | "ticketDownload"
   | "walletPass"
   | "walletImage"
+  | "walletService"
   | "ogImage"
   | "certificateMail"
   | "crewShiftEmail"
@@ -259,6 +260,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // client address; the PNG renditions Google Wallet fetches miss the cache rarely.
   walletPass: { max: 60, windowMs: 60_000 },
   walletImage: { max: 120, windowMs: 60_000 },
+  // The PassKit web service Apple devices call for live pass updates
+  // (docs/WALLET_PASSES.md, "Live updates"): registrations, update checks and
+  // pass downloads, per client address. Phones on one venue network share it.
+  walletService: { max: 300, windowMs: 60_000 },
   ogImage: { max: 60, windowMs: 60_000 },
   // Certificate links e-mailed after feedback (lib/feedback.ts), per mailbox
   // and event per day (none at all while a link sent in the last day is unclaimed).

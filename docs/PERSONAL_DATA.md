@@ -169,6 +169,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `OrganisationFollower` | `organisationFollows` (rows tied to the account or made with its verified address; never the token digest or email key) | delete (by account and address; account rows also cascade) | – | expires (unconfirmed after 7 days); confirmed until unfollowed, unsubscribed or the organisation is deleted |
+| `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
+| `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
+| `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
 | `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |

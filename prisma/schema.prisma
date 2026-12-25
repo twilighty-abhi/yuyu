@@ -433,6 +433,7 @@ model Organisation {
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
   emailPreferences  EmailPreference[]
+  walletPasses      WalletPass[]
   emailSuppressions EmailSuppression[]
   emailDeliveryDays EmailDeliveryDay[]
   followers         OrganisationFollower[]
@@ -898,6 +899,7 @@ model Pass {
   eventGroup EventGroup   @relation(fields: [eventGroupId], references: [id], onDelete: Cascade)
   rsvps      RSVP[]
   answers    PassAnswer[]
+  walletPass WalletPass?
 
   @@index([bookingId, sortOrder])
   @@index([eventGroupId])
@@ -1633,6 +1635,7 @@ model RSVP {
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
+  walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
@@ -2373,6 +2376,10 @@ model InstanceSetting {
   googleWalletAccountEmail    String?
   /// JSON { clientEmail, privateKey }, encrypted.
   googleWalletKeyEncrypted    String?
+  /// Keep issued wallet passes up to date (docs/WALLET_PASSES.md, live
+  /// updates): the PassKit web service, APNs pushes and Google object patches.
+  /// Off until a super admin turns it on.
+  walletLiveUpdatesEnabled    Boolean   @default(false)
   /// Daily bounce and complaint rates that raise an operational alert
   /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
   /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.
@@ -2814,6 +2821,90 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// A wallet pass issued while live updates are on (docs/WALLET_PASSES.md,
+/// live updates). One row per ticket or event-group pass, created when the
+/// holder first downloads it, so Yuyu can tell their devices and Google when
+/// it changes. Never holds the QR value or an authentication token; database
+/// triggers (20270205153140_wallet_pass_updates) set refreshAt when what the
+/// pass shows may have changed.
+model WalletPass {
+  id               String    @id @default(cuid())
+  organisationId   String
+  /// "ticket-<rsvpId>" or "pass-<passId>": the Apple serial number and the
+  /// end of the Google object id. Not a secret.
+  serialNumber     String    @unique
+  /// The ticket, or the event-group pass. Cleared when it is deleted; the
+  /// pass then shows as cancelled.
+  rsvpId           String?   @unique
+  passId           String?   @unique
+  /// "e-<eventId>", "s-<seriesId>" or "g-<eventGroupId>": the event, series
+  /// or group the pass belongs to, for the change triggers.
+  classKey         String
+  /// What a cancelled pass shows once its registration is gone: the event
+  /// title, start, end and time zone (no guest details).
+  title            String
+  startsAt         DateTime
+  endsAt           DateTime
+  timeZone         String
+  /// Digest of what the pass shows now (never the QR value).
+  contentVersion   String
+  /// The version devices and Google have been told about.
+  deliveredVersion String?
+  /// When what the pass shows last changed, in whole seconds: the pass's
+  /// Last-Modified and the web service's update tag.
+  changedAt        DateTime
+  /// Due for a check (set by the triggers); also the worker's lease.
+  refreshAt        DateTime?
+  refreshAttempts  Int       @default(0)
+  /// A Google save link was given out under live updates, so the Google
+  /// object may exist and is patched when the pass changes.
+  googleIssued     Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+
+  organisation  Organisation               @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  rsvp          RSVP?                      @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
+  pass          Pass?                      @relation(fields: [passId], references: [id], onDelete: SetNull)
+  tokens        WalletPassToken[]
+  registrations WalletDeviceRegistration[]
+
+  @@index([organisationId])
+  @@index([classKey])
+  @@index([refreshAt])
+  @@index([endsAt])
+}
+
+/// A wallet pass's authentication token for the PassKit web service, stored
+/// only as a SHA-256 digest. Each Apple download gets a new random token; the
+/// newest few stay valid so every device holding the pass keeps updating.
+model WalletPassToken {
+  id           String    @id @default(cuid())
+  walletPassId String
+  tokenHash    String    @unique
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+
+  walletPass WalletPass @relation(fields: [walletPassId], references: [id], onDelete: Cascade)
+
+  @@index([walletPassId, createdAt])
+}
+
+/// An Apple device that asked to hear about changes to a wallet pass. The
+/// push token is encrypted with the instance key; the device library
+/// identifier is Wallet's own random id for that device.
+model WalletDeviceRegistration {
+  id                      String   @id @default(cuid())
+  walletPassId            String
+  deviceLibraryIdentifier String
+  pushTokenEncrypted      String
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  walletPass WalletPass @relation(fields: [walletPassId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceLibraryIdentifier, walletPassId])
+  @@index([walletPassId])
 }
 
 /// Call for speakers state (docs/SPEAKER_CALL.md). DRAFT calls are not

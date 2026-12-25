@@ -349,9 +349,10 @@ walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
 Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
 
 - **Add to Apple Wallet** and **Save to Google Wallet** on confirmed tickets, event-group passes and the confirmation email (each confirmed child's ticket too, and crew tickets). Waitlisted, pending, declined and used tickets (unless the event checks in each day), cancelled events and group passes without a confirmed place get none.
-- The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. Version 1 is static: guests add it again to pick up changes.
+- The pass carries the ticket's own QR value, the event, date, time, venue, guest name, organisation, event colour, cover and organisation logo. With live updates off (the default) passes are static: guests add them again to pick up changes.
+- **Live updates** (off until a super admin turns on **Keep wallet passes up to date** in the same settings): passes handed out from then on update themselves. When the event's time or place (or title, cover, colour, organisation) changes, Apple Wallet devices are told through Apple's push service and fetch the new pass from Yuyu's PassKit web service, and Google Wallet passes are patched through the Google Wallet API. A cancelled ticket (or a group pass with no confirmed place left) is voided, and a ticket used at check-in is marked used, both without a QR code. Apple needs a public https address; an organisation that turns wallet passes off gets no more updates ([live updates](WALLET_PASSES.md#live-updates)).
 - Optional **venue coordinates** (latitude and longitude) in the event's Details let Apple Wallet suggest the pass on the lock screen near the venue.
-- Credentials are write-only and encrypted; nothing is stored per guest.
+- Credentials are write-only and encrypted. Without live updates nothing is stored per guest; live passes keep only delivery state (token digests, encrypted push tokens, version digests), removed 30 days after the event.
 
 ## Feedback and certificates
 

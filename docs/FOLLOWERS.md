@@ -38,7 +38,7 @@ layers on top.
 
 ## Data
 
-`OrganisationFollower` (migration `20270205020100_organisation_followers`):
+`OrganisationFollower` (migration `20270205153200_organisation_followers`):
 
 | Column | Meaning |
 | --- | --- |

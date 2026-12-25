@@ -1044,11 +1044,24 @@ if they really are invalid. A cleared image simply disappears from its page.
   CASCADE` foreign key to `Event`. No enum changes and no existing row
   changes; rows appear only when an organiser sets a notice or a display link.
 - **Locks.** The table is empty; adding the foreign key takes a brief SHARE
-  ROW EXCLUSIVE lock on `Event` for the catalogue change only, which does not
-  block reads or writes of event rows.
+  ROW EXCLUSIVE lock on `Event` (reads go on; writes wait for the catalogue
+  change only).
 - **Rollback.** The previous release ignores the table, so an image-only
   rollback keeps working: `/now` and `/display/` are not found while it runs
   and come back, with the saved notice and display link, after the
   roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
   are lost and must be created again).
+- **Before deploying.** The new `/display/{token}` route takes over the
+  path `/display/…`: an organisation whose slug is exactly `display` loses
+  its event pages there (they answer "not found"); its `/display` home page
+  keeps working. New slugs can't be `display` any more, but check existing
+  data first. Organisers can't change a slug themselves, so if a row comes
+  back, agree a new slug with the organisation's owner and rename it before
+  deploying (links that used the old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'display';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
+  ```
 

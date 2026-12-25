@@ -1,7 +1,7 @@
 -- "Now and next" venue screen settings (docs/FEATURES.md, "Now and next screen").
 -- One new, empty table: no rewrite or backfill of an existing table. The
 -- foreign key takes a brief SHARE ROW EXCLUSIVE lock on "Event" for the
--- catalogue change, which does not block reads or writes of event rows.
+-- catalogue change: reads go on; writes wait for the catalogue change only.
 -- The CHECK constraints are the last line behind the application's own
 -- validation: the notice is one short line and the display link is stored
 -- only as a hex SHA-256 digest, set together with its creation time.

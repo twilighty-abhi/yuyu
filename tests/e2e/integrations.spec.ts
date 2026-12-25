@@ -92,7 +92,7 @@ test("an admin adds a sync behind the acknowledgement, resyncs, stops it and dis
   await expect(page).toHaveURL(new RegExp(`/dashboard/${orgSlug}/settings/integrations$`));
 
   await expect(page.getByText("Copied data leaves Yuyu")).toBeVisible();
-  await expect(page.getByText("Not available on this server")).toHaveCount(2);
+  await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(2);
   const connection = page.getByTestId("integration-connection").filter({ hasText: "sheets@example.test" });
   await expect(connection).toContainText("Connected by Integrations admin");
   // The stored credentials never reach the page.

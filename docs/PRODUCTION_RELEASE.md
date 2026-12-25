@@ -1722,7 +1722,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
-### `20270206190000_account_deletion`
+### `20270207170000_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change
   ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,

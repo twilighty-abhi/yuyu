@@ -111,7 +111,7 @@ function allowedEmbedAncestors() {
 /**
  * Pages that must never be stored: those whose URL is itself the credential
  * (`/ticket/{token}`, `/team/{token}`, `/{org}/{event}/team/{joinToken}`,
- * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, `/proposal/{token}`, `/{org}/{event}/door?k={key}`, every event-group pass page under `/pass/`:
+ * `/submit/{token}`, `/attend/{token}`, `/crew/{token}`, `/display/{token}`, `/sponsor/{token}`, `/proposal/{token}`, `/{org}/{event}/door?k={key}`, `/email/preferences/{token}`, every event-group pass page under `/pass/`:
  * `/pass/{viewToken}` and `/pass/manage/{token}`), and the signed-in entrant's own project page
  * (`/account/submissions/{eventId}`, docs/HACKATHON.md).
  */
@@ -124,6 +124,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
     // "Now and next" display links carry their token in the path.
     || /^\/display\/[^/]+\/?$/.test(pathname)
+    // Email preferences links carry their unsubscribe token in the path.
+    || /^\/email\/preferences\/[^/]+\/?$/.test(pathname)
     // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
     || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
     // Door registration links (?k=<key>) open a registration form.

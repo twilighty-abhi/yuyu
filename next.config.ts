@@ -148,6 +148,12 @@ const nextConfig: NextConfig = {
         source: "/attend/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Email preferences links (docs/EMAIL_PREFERENCES.md) carry their
+      // unsubscribe token in the path.
+      {
+        source: "/email/preferences/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
       {
         source: "/follow/confirm/:token",

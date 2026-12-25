@@ -85,59 +85,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
-**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
-the email key, the token, the headers, `POST /api/email/unsubscribe`,
-enforcement at delivery and `{{unsubscribeUrl}}` are described in
-[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
-is the preferences page, Account → Email preferences, the skipped count on the
-broadcast confirmation and the organiser's marker and CSV column.
-
-**Problem.** Guests can't stop event or organisation emails, and Gmail and
-Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
-push (5.4) need the same preference model.
-
-**Categories** (`lib/email/categories.ts`, every outbox kind mapped; a test
-fails on an unmapped kind):
-
-| Category | Examples | Can opt out? |
-| --- | --- | --- |
-| `essential` | sign-in, password reset, verification, ticket, registration status, event cancelled or moved | No |
-| `event_messages` | organiser broadcasts, attendance confirmation, results announcement, speaker and volunteer messages | Yes, per event or the whole organisation |
-| `org_announcements` | new events from an organisation you follow (3.3) | Yes, per organisation |
-
-**Data.**
-- `EmailPreference`: `emailKey` (HMAC-SHA256 of the normalised address with a
-  domain-separated key from `MFA_ENCRYPTION_KEY`, so the table is not a mailing
-  list), `organisationId`, `eventId` (nullable = whole organisation),
-  `category`, `optedOutAt`. Unique on `(emailKey, organisationId, eventId, category)`.
-- No row per email sent. Unsubscribe links carry a signed, versioned token
-  `{emailKey, organisationId, eventId, category, issuedAt}` that never expires
-  (unsubscribing must always work) and reveals nothing.
-
-**Surfaces.**
-- `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
-  headers on every non-essential email (RFC 8058), pointing at
-  `POST /api/email/unsubscribe` (no login, rate limited, idempotent, answers the
-  same for any valid token).
-- `/email/preferences/:token`: "Stop emails about *this event*", "Stop all
-  emails from *organisation*", re-subscribe. No login; it shows the event and
-  organisation names only.
-- A footer link in every non-essential email. Organisation email templates get
-  a `{{unsubscribeUrl}}` `secretUrl` value; `checkEmailTemplate` warns when a
-  layout leaves it out, and the sender then appends the built-in footer.
-- **Account → Email preferences** for signed-in users (their verified address).
-- Enforcement at delivery time in the outbox worker, not at enqueue: an
-  opted-out recipient is dropped and counted in `EventBroadcast.skippedCount`.
-  The broadcast confirmation step says how many will be skipped.
-- Organisers see an "Unsubscribed from event emails" marker on the guest row
-  and a CSV column. They never see the token, and can't re-subscribe anyone.
-
-**Privacy.** Preferences are in the personal export and survive account
-deletion (an opt-out must outlive the account; it is keyed by HMAC, not the
-address).
-
-**Branch** `feat/email-preferences` (categories and headers), then
-`feat/email-preferences-ui`.
+**Built** on `feat/email-preferences` and `feat/email-preferences-ui`: see
+[Features](FEATURES.md#unsubscribe-and-email-preferences), the design contract
+[Email preferences](EMAIL_PREFERENCES.md) (categories, `EmailPreference`, the
+token, the headers, enforcement, the preferences page, Account → Email
+preferences and what organisers see) and [Decisions](DECISIONS.md)
+(2026-12-25). Later items categorise their email kinds in
+`lib/email/categories.ts` and reuse the email key.
 
 ### 1.3 Bounce and complaint handling · L
 

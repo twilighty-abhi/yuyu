@@ -65,7 +65,7 @@ export const helpSections = [
       { slug: "attending/your-agenda", title: "Your agenda: starring sessions", summary: "Star the sessions you want to catch, see them with live times and clashes, and keep them in your calendar." },
       { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
-      { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, and which emails always arrive." },
+      { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, from an email or Account → Email preferences, and which emails always arrive." },
       { slug: "attending/following-organisations", title: "Following an organisation", summary: "Get an email when an organisation announces a new event, and stop at any time." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
       { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },

@@ -126,15 +126,17 @@ Roadmap 4.1. Off by default (roadmap rule 1): an organiser with **Publish and sc
 
 ### Unsubscribe and email preferences
 
-[Unsubscribe and email preferences](EMAIL_PREFERENCES.md) (roadmap 1.2, part 1):
+[Unsubscribe and email preferences](EMAIL_PREFERENCES.md) (roadmap 1.2). Guests can stop the emails organisers send to an audience, from any email or from their account, and organisers see who did:
 
 - Every outbox kind has a category (`lib/email/categories.ts`): **essential** (tickets, registration status, links people asked for, account mail, organisers' own tests) is always sent; **event messages** (organiser broadcasts, invitations, "Are you still coming?", results announcements) can be stopped per event or for the whole organisation; **organisation announcements** (for following an organisation, later) per organisation.
 - Every event message carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058) and a footer link ("Unsubscribe or change your email preferences"). One-click unsubscribe (`POST /api/email/unsubscribe`, no login, rate limited, idempotent, the same answer for every valid token) stops that event's messages for that address.
 - Opt-outs are stored as `EmailPreference` rows keyed by an HMAC of the address (never the address), and enforced by the outbox worker at delivery: an opted-out broadcast recipient is skipped and counted in the broadcast's skipped count, other event messages are dropped. Unsubscribe links carry a signed, encrypted token that never expires and reveals nothing.
 - An organiser can mark a broadcast as an **essential notice** on the confirmation step (only for a cancellation or a change of date, time or venue). It reaches guests who unsubscribed, without unsubscribe links, is audited, and is labelled in the "Sent before" list. "Are you still coming?" questions and reminders leave unsubscribed guests out and say how many on the confirmation step.
 - Organisation email templates offer `{{unsubscribeUrl}}` in the layout and the three opt-out-able emails; a design without it gets Yuyu's own footer line, and the check warns about it.
+- **Preferences page** (`/email/preferences/:token`, the footer link): no sign-in; shows the organisation's and event's names with two switches, **Emails about this event** and **All emails from the organisation** (every category, in one statement), each with **Unsubscribe** / **Subscribe again**. Opening it changes nothing; a bad link is a 404. Rate limited per address and per link, never cached, indexed or sent as a referrer.
+- **Account → Email preferences** (`/account/email-preferences`): for the signed-in person's verified address, each organisation they registered with (and any they already unsubscribed from), with a switch for all its emails and one per event. Stopping needs a registration there; starting again only removes the person's own choices.
+- **Organisers** see how many of a broadcast's recipients unsubscribed on the confirmation step ("… will be skipped", or that an essential notice reaches them too), an **Unsubscribed from event emails** chip on the guest row in **Guests · People**, a last **Unsubscribed from event emails** column ("Yes" or empty) in the attendee CSV, and unsubscribed guests left out of the attendance card's "not asked" count. They never see a token and cannot subscribe anyone again.
 - Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
-- Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
 
 ### Following organisations
 

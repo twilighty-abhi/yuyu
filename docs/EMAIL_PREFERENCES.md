@@ -8,18 +8,23 @@ of bulk senders. Mail people need or asked for (tickets, account mail, links
 they requested) is never affected. The user guide is the help article
 `attending/stopping-emails`.
 
-This page is the design contract. Part 1 (this page as written) covers the
-categories, the data, the token, the headers, the one-click endpoint,
-enforcement and the template value. Part 2 (`feat/email-preferences-ui`) adds
-the preferences page at `/email/preferences/:token`, **Account → Email
-preferences**, the skipped count on the broadcast confirmation step, and the
-organiser's "Unsubscribed from event emails" marker and CSV column.
+This page is the design contract for roadmap item 1.2, now complete. Part 1
+(`feat/email-preferences`) built the categories, the data, the token, the
+headers, the one-click endpoint, enforcement and the template value. Part 2
+(`feat/email-preferences-ui`) built the [preferences page](#preferences-page)
+at `/email/preferences/:token`, [Account → Email
+preferences](#account--email-preferences), and the [organiser
+surfaces](#what-organisers-see): the skipped count on the broadcast
+confirmation step, the "Unsubscribed from event emails" marker and CSV
+column, and the attendance card's "not asked" count.
 
-For part 2: opting out of an organisation's announcements (`org_announcements`)
-also ends following that organisation ([Following organisations](FOLLOWERS.md)),
-and resubscribing on the preferences page removes only the opt-out, not the
-ended follow. The page's copy for that category must say it unfollows the
-organisation and that following again happens from the organisation's page.
+Opting out of an organisation's announcements (`org_announcements`) also ends
+following that organisation ([Following organisations](FOLLOWERS.md)). That
+includes **Unsubscribe from all** on the preferences page and in Account →
+Email preferences, which deletes the follow in the same transaction as the
+opt-out rows. **Subscribe again** removes only the opt-out, not the ended
+follow; both screens say so, and following again happens from the
+organisation's page.
 
 ## Categories
 
@@ -178,13 +183,112 @@ guests out when they are queued (`lib/core/attendanceCheck.ts`): no
 `AttendanceCheck` row is made for them, so they never count as asked, not
 replied or remindable. The confirmation step says how many unsubscribed guests
 won't be asked, the result toast says how many were skipped, and the audit row
-records `skippedCount`. Part 2 also takes them out of the card's "not asked"
-count (today they stay in it, since they were not asked). The worker still
-checks again at delivery, for an opt-out made after queueing.
+records `skippedCount`. The card's "not asked" count leaves them out too (see
+[What organisers see](#what-organisers-see)). The worker still checks again
+at delivery, for an opt-out made after queueing.
 
 `optedOutAddresses` answers which of a list of addresses opted out (for the
-part 2 broadcast confirmation count and guest marker); organisers never see a
-token or a key.
+broadcast confirmation count, the guest marker and the CSV column);
+organisers never see a token or a key.
+
+## Choices people can make
+
+Two scopes are offered wherever a person manages their emails
+(`lib/core/emailPreferences.ts`):
+
+- **This event**: an event row for the token's category (`event_messages`
+  for every event email today).
+- **All emails from the organisation**: one organisation-wide row for **every**
+  opt-out category (`event_messages` and `org_announcements`), written in one
+  statement. Starting them again removes the organisation-wide rows of
+  every category and leaves event rows alone, so a person who stopped one
+  event and then the whole organisation keeps that event stopped after
+  restarting the organisation.
+
+The organisation's state is `subscribed` (no organisation-wide row),
+`stopped` (one per category) or `partial` (some, for example only
+`org_announcements` from a later one-click unsubscribe); a partial state offers
+both buttons. While the organisation is stopped, an event's own switch shows
+as stopped by it and offers no button of its own.
+
+Essential mail is never affected by any of this, and an organiser's essential
+notice still reaches everyone.
+
+## Preferences page
+
+`/email/preferences/:token` (`app/email/preferences/[token]/page.tsx`), the
+footer link of every non-essential email and the target of a `GET` on the
+one-click address.
+
+- **No sign-in.** The token is the only credential, and only ever changes its
+  own address's preferences for its own organisation.
+- **Read-only until a button is pressed.** Opening the page (or a link
+  scanner opening it) records nothing.
+- **Shows names only**: the organisation's name and, for event email, the
+  event's title, with the two switches. Never the address, the key or ids.
+  An event that no longer exists, or one outside the token's organisation, is
+  left out (only the organisation switch shows).
+- A malformed token, one this instance did not issue, or one whose
+  organisation was deleted is a plain 404.
+- `force-dynamic`, `private, no-store` (proxy.ts), `Referrer-Policy:
+  no-referrer` (next.config.ts and the page metadata), `noindex`, and
+  `/email/` is disallowed in `robots.txt`. It uses Yuyu's site chrome.
+- Changes go through the `changeEmailPreference` Server Action
+  (`app/actions/email-preferences.ts`), validated with a strict Zod schema
+  (`scope: "event" | "organisation"`, `subscribed: boolean`), idempotent, and
+  answer with the page's new state. Rate limited (`emailPreferences`, 30 a
+  minute) per client address and per link, counted in memory when Redis is
+  down so an outage never loses an unsubscribe. Server Actions keep Next.js's
+  origin check.
+- Not audited, for the same reason as one-click unsubscribe.
+
+`email` is a reserved organisation slug from this release
+(`lib/reservedSlugs.ts`); an organisation that already holds it keeps its
+pages, but `/email/preferences/…` belongs to this page.
+
+## Account → Email preferences
+
+`/account/email-preferences` (a tab under **Account**), for the signed-in
+person's **verified** address (`loadAccountEmailPreferences`,
+`changeAccountEmailPreference`):
+
+- Lists the organisations of the events the person registered for (by
+  `RSVP.userId`, never an email match) and of any opt-out already recorded
+  for the address, each with its organisation switch and its events'
+  switches. Bounded: the latest 500 registrations and 1,000 opt-outs, with a
+  note when there are more.
+- An unverified address shows and changes nothing (it may belong to someone
+  else); without `MFA_ENCRYPTION_KEY` the page says preferences are not
+  available.
+- Stopping needs a link to the organisation: a registration of the person's
+  at that event (or anywhere in the organisation, for all its emails), or an
+  opt-out already recorded there. Unknown, foreign and mismatched ids all get
+  the same refusal. Starting again only ever removes the address's own rows.
+- Rate limited per client address and per account like the page; not audited.
+
+## What organisers see
+
+Organisers learn that a guest unsubscribed, never how to reach their token or
+key, and cannot subscribe anyone again:
+
+- **Broadcast confirmation**: the recipient count (`countBroadcastRecipients`)
+  also returns `unsubscribed`, how many of the matching addresses opted out
+  of this event's emails or all of the organisation's. The confirmation step
+  says "2 of them have unsubscribed from this event's emails and will be
+  skipped", or, when the send is marked as an essential notice, that it
+  reaches them too. The mobile API's count keeps its contract (`count`
+  only).
+- **Guests · People**: an "Unsubscribed from event emails" chip on the guest
+  row (`emailUnsubscribed` on the row, computed per page with one indexed
+  lookup). One-off events only; series dates have no event messages.
+- **Attendee CSV**: a last column, "Unsubscribed from event emails" ("Yes" or
+  empty), with the export's own access (`exports.attendees` in the permission
+  catalogue, or the event's registrations grant), looked up once per 500-row
+  batch.
+- **Attendance confirmation card**: "Newly confirmed, not asked" leaves out
+  guests who unsubscribed, and a line says how many there are
+  (`notAskedUnsubscribed`). The lookup is skipped when the organisation has no
+  opt-out that could apply.
 
 ## Organisation templates
 
@@ -201,7 +305,7 @@ footer line. Every layout preset includes it. See [Email templates](EMAIL_TEMPLA
   verified address (organisation, event, category, time), found through its
   email key (a plain index on `emailKey` serves this lookup across
   organisations); an unverified address finds nothing. The key is never
-  exported.
+  exported. Account → Email preferences shows the same rows.
 - **Account deletion**: preferences survive it. They are keyed by an HMAC,
   not the account, so an opt-out outlives the account and the person does
   not start receiving the emails again.
@@ -218,3 +322,9 @@ a message it delivers. A previous-release worker ignores the `eventId` an
 invitation payload now carries. No new outbox kind was added, so
 `OUTBOX_KINDS_ADDED_AFTER_1_1` (created here for the roadmap's new kinds) is
 empty.
+
+Part 2 has no migration. The previous release has no preferences page, so
+during a rolling deploy a footer link opened on an old replica is a 404 until
+the new one serves it (one-click unsubscribe, from part 1, keeps working).
+Rolling back removes the page and the account tab; stored opt-outs stay and
+are still enforced by a part-1 worker.

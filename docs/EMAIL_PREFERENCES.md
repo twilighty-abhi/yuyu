@@ -264,8 +264,9 @@ key, and cannot subscribe anyone again:
   row (`emailUnsubscribed` on the row, computed per page with one indexed
   lookup). One-off events only; series dates have no event messages.
 - **Attendee CSV**: a last column, "Unsubscribed from event emails" ("Yes" or
-  empty), in the same access as before (owners, admins and holders of the
-  registrations grant), looked up once per 500-row batch.
+  empty), with the export's own access (`exports.attendees` in the permission
+  catalogue, or the event's registrations grant), looked up once per 500-row
+  batch.
 - **Attendance confirmation card**: "Newly confirmed, not asked" leaves out
   guests who unsubscribed, and a line says how many there are
   (`notAskedUnsubscribed`). The lookup is skipped when the organisation has no

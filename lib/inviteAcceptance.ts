@@ -14,7 +14,7 @@ export async function acceptOrganisationInviteToken(token: string, userId: strin
     const inviteId = await resolveOrganisationInviteId(tx, token);
     const invite = inviteId ? await tx.organisationInvite.findUnique({
       where: { id: inviteId },
-      select: { id: true, role: true, organisationId: true, usedAt: true, expiresAt: true, organisation: { select: { slug: true } } },
+      select: { id: true, role: true, organisationId: true, usedAt: true, expiresAt: true, organisation: { select: { slug: true } }, customRole: { select: { id: true, organisationId: true, archivedAt: true } } },
     }) : null;
     const now = new Date();
     if (!invite || invite.usedAt || (invite.expiresAt && invite.expiresAt <= now)) return { ok: false, reason: "unavailable" };
@@ -23,9 +23,18 @@ export async function acceptOrganisationInviteToken(token: string, userId: strin
       data: { usedAt: now, usedByUserId: userId },
     });
     if (claim.count !== 1) return { ok: false, reason: "unavailable" };
+    // A custom role on the invite applies only while it is active and belongs to this organisation;
+    // otherwise the newcomer is a plain member. An existing membership is left as it is.
+    const customRole = invite.customRole;
+    let customRoleId = invite.role === "MEMBER" && customRole && !customRole.archivedAt && customRole.organisationId === invite.organisationId ? customRole.id : null;
+    if (customRoleId) {
+      // Serialises with archiving (which locks the role FOR UPDATE): a role archived meanwhile is not applied.
+      const active = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "OrganisationRole" WHERE "id" = ${customRoleId} AND "archivedAt" IS NULL FOR SHARE`;
+      if (active.length === 0) customRoleId = null;
+    }
     await tx.membership.upsert({
       where: { userId_organisationId: { userId, organisationId: invite.organisationId } },
-      create: { userId, organisationId: invite.organisationId, role: invite.role },
+      create: { userId, organisationId: invite.organisationId, role: invite.role, customRoleId },
       update: {},
     });
     await tx.auditEvent.create({ data: { action: "ORGANISATION_INVITE_ACCEPTED", actorUserId: userId, organisationId: invite.organisationId, targetType: "OrganisationInvite", targetId: invite.id } });

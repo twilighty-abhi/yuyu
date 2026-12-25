@@ -3,7 +3,7 @@ import "server-only";
 import { EventPermission, JudgingStatus, Prisma, SubmissionStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
-import { isOrgAdmin } from "@/lib/permissions";
+import { membershipsHoldingWhere } from "@/lib/permissions";
 import { conflictKeysFor, judgeWorkOnSubmitted, judgingPanelFor, listEligibleJudges, reviewCountsDespiteConflict, type ConflictKeys, type EligibleJudgeDto, type JudgingPanel, type JudgingResult } from "@/lib/core/judging";
 import { cachedJudgingAggregate, invalidateJudgingAggregates, judgingKeyDigest } from "@/lib/judgingCache";
 import { entrantDisplayName } from "@/lib/judgingDto";
@@ -85,13 +85,13 @@ function conflictedPairs(projects: ReadonlyArray<{ id: string; teamId: string | 
   return blocked;
 }
 
-/** Org owners/admins and this event's JUDGE collaborators, read on `client` (inside the caller's transaction when given one). */
+/** Members holding `events.manage` and this event's JUDGE collaborators, read on `client` (inside the caller's transaction when given one). */
 async function eligibleJudgeIds(client: Prisma.TransactionClient, organisationId: string, eventId: string): Promise<{ all: Set<string>; admins: Set<string> }> {
   const [admins, grants] = await Promise.all([
-    client.membership.findMany({ where: { organisationId, role: { in: ["OWNER", "ADMIN"] } }, select: { userId: true, role: true } }),
+    client.membership.findMany({ where: membershipsHoldingWhere(organisationId, "events.manage"), select: { userId: true } }),
     client.eventCollaborator.findMany({ where: { eventId, event: { organisationId }, permissions: { has: EventPermission.JUDGE } }, select: { userId: true } }),
   ]);
-  const adminIds = new Set(admins.filter((row) => isOrgAdmin(row.role)).map((row) => row.userId));
+  const adminIds = new Set(admins.map((row) => row.userId));
   return { all: new Set([...adminIds, ...grants.map((row) => row.userId)]), admins: adminIds };
 }
 

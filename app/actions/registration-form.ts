@@ -5,7 +5,7 @@ import { RegistrationFieldType } from "@prisma/client";
 import type { ActionResult } from "@/app/actions/org";
 import { flattenZodErrors } from "@/app/actions/utils";
 import { prisma } from "@/lib/db";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { fieldSettingsSchema, fieldTypeMeta, generateFieldKey, resolveShowIfRule, settingsForType } from "@/lib/registrationFields";
@@ -64,7 +64,7 @@ export async function upsertEventRegistrationField(
   const options = parsed.data.options ?? [];
   const settings = settingsForType(type, parsed.data.settings);
 
-  const { organisation, userId } = await requireOrgRole(organisationSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(organisationSlug, "events.manage");
   if (await isActionRateLimited("rsvp", userId)) return { ok: false, error: "Too many form updates. Try again shortly." };
   const event = await prisma.event.findFirst({
     where: { id: eventId, organisationId: organisation.id },
@@ -194,7 +194,7 @@ export async function deleteEventRegistrationField(
   }
 
   const { organisationSlug, eventId, fieldId } = parsed.data;
-  const { organisation, userId } = await requireOrgRole(organisationSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(organisationSlug, "events.manage");
   if (await isActionRateLimited("rsvp", userId)) return { ok: false, error: "Too many form updates. Try again shortly." };
 
   const event = await prisma.event.findFirst({
@@ -241,7 +241,7 @@ export async function reorderEventRegistrationFields(
   }
 
   const { organisationSlug, eventId, fieldIds } = parsed.data;
-  const { organisation, userId } = await requireOrgRole(organisationSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(organisationSlug, "events.manage");
   if (await isActionRateLimited("rsvp", userId)) return { ok: false, error: "Too many form updates. Try again shortly." };
 
   const event = await prisma.event.findFirst({

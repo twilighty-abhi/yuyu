@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import type { RsvpStatus } from "@prisma/client";
 import { useRouter } from "next/navigation";
@@ -226,8 +227,10 @@ export function EventCheckInClient(props: {
   sharedBadgeDesign?: SharedBadgeDesign | null;
   /** The signed-in desk may save the shared badge design; the PIN station only reads it. */
   canSaveBadgeDesign?: boolean;
+  /** Desk only: the Print badges page (bulk badge printing); absent at the PIN station. */
+  badgePrintHref?: string | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false, sharedBadgeDesign = null, canSaveBadgeDesign = false } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false, sharedBadgeDesign = null, canSaveBadgeDesign = false, badgePrintHref = null } = props;
   const showOverride = !stationMode || stationCanOverride;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
@@ -1173,6 +1176,11 @@ export function EventCheckInClient(props: {
             <label htmlFor="check-in-id-cards" className="text-label text-ink">ID card printing</label>
           </div>
           {idCardPrintingEnabled ? <Button size="sm" variant="secondary" startIcon={<Printer />} onClick={() => { setIdCardAttendee(null); setIdCardOpen(true); }}>Set up cards</Button> : null}
+          {badgePrintHref && !stationMode ? (
+            <Button asChild size="sm" variant="quiet">
+              <Link href={badgePrintHref}>Print badges in bulk</Link>
+            </Button>
+          ) : null}
         </div>
         <p id="check-in-id-cards-help" className="sr-only">Off by default. Enable it when this desk should offer cards after check-in.</p>
       </div>

@@ -57,6 +57,137 @@ was silent:
   registration is anonymised (with the group pass of its booking), and 30 days
   after the event ends.
 
+## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
+
+Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:
+
+- **The ticket links decision stands** (owner decision, roadmap open question 8): no feed, `.ics` file or Add-to-calendar link carries a ticket, check-in, certificate or other bearer link. Personal entries link to the public event page, and only while it is live; the ticket page's `.ics` is reached with the token the page already holds and links back to the event page, not the ticket. The confirmation email keeps its existing Google link and attached invite; the invite now uses the same stable UID (and, for an event, `SEQUENCE`) as the feeds, so a guest who also subscribes, or gets the confirmation again, sees one entry. Queued messages without an event keep the message-ID UID.
+- **No switch; the feeds mirror what is already public** (assumption: the author's reading of roadmap rule 1; the owner has not yet confirmed this point). The organisation feed is exactly the organisation page's listing filter and the programme feed exactly what a signed-out visitor sees on the programme page, so publishing a feed shows nobody anything new and an organisation that never links to it sees no change. Invite-only events never have a programme feed, even for an invited guest, because a feed URL is shared and fetched anonymously. Online events say "Online" in public entries: the stored location can be a join link that the event page itself never shows.
+- **The public addresses are rewritten by the proxy instead of being folders under `app/`.** `/cal/{token}.ics` as an `app/cal` folder would shadow the event pages of any organisation that already holds the slug `cal` (static routes win over `[orgSlug]/[eventSlug]`), and the `.ics` addresses under an organisation would otherwise get the page CSP, the page cache header (which replaces a route's own) and the page render bucket. The proxy matches the five patterns in `lib/calendarPaths.ts`, limits them with their own `calendarFeed` bucket (calendar services fetch many people's feeds from a few addresses) and rewrites them to `/api/calendar/*`. `cal` is now reserved for new organisations. Revisit only if Next gains per-route header control that wins over the proxy.
+- **One personal feed link per account, stored as a SHA-256 digest and shown once** (roadmap rule 7). A lost link is replaced, never recovered; replacing or turning it off makes the old link 404 at once. Changing or resetting the password and **Sign out everywhere** also delete it in the same transaction as the account's other user-bound credentials, so a link made by someone who briefly had the account stops working after recovery. It is user-bound, so it needs no permission from the catalogue (1.1) and lists only `RSVP.userId` rows, never registrations matched by email. A feed shows confirmed registrations ending at most a month ago or later; cancelled events stay, marked cancelled, so subscribed calendars show the cancellation instead of silently dropping the entry; drafts and offline events drop out.
+- **Personal data** (registry, 2.1): `PersonalCalendarFeed` is personal (user id, token digest, last read). Not exported (a credential digest; the feed only repeats registrations the export already holds), deleted with the account, not reached by anonymising, kept until turned off or replaced. `lastUsedAt` is written at most once an hour per feed so a calendar app polling every few minutes adds no write load.
+- **A database trigger owns `Event.calendarSequence`**, like the registration status history trigger: events change through the dashboard form, publishing, the mobile and machine APIs and event groups, and a column every path has to remember would drift. The trigger adds 1 only when the start, end, location, online flag or status really changes (`IS DISTINCT FROM`, so a form saved unchanged keeps the number), overrides any direct write to the column, and reads no other row. Sessions and series dates have no sequence column: their UID is stable and subscribed calendars re-read the whole feed, so a delay still reaches them.
+- **UIDs are built from the row id alone** (`yuyu-event-<id>`, `yuyu-instance-<id>`, `yuyu-session-<id>`), without the host name, so moving the instance to a new address does not duplicate every subscribed entry. Roadmap 4.1 reuses the session UID for starred sessions.
+- **Responses are deterministic.** `DTSTAMP` is the row's creation time rather than the time of the request, so the same data always gives the same bytes and the strong `ETag` only changes when an entry does.
+
+## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
+
+Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
+built as the roadmap describes it (the plan as accepted by the owner). Where
+the plan was silent or the code differs, the safest generic choice was taken:
+
+- **No new setting.** JSON-LD appears exactly where `shouldIndexPublicEvent`
+  (plus a released website, or a published group) already lets search engines
+  index the page, so the organiser's **Who can find it?** choice is the
+  opt-in. An organisation whose events are unlisted sees no change.
+- **Online events never expose their meeting link.** An online event's
+  `location` field holds the meeting URL, which the public page never shows,
+  so the `VirtualLocation` points at the event page instead.
+- **No currency.** Offers say `price: 0` and no `priceCurrency`: Yuyu events
+  are always free and the product has no currency to name.
+- **Cancelled stays private.** The builder maps a cancelled event to
+  `EventCancelled`, but cancelled events are not public pages today, so none
+  is emitted; making cancelled pages public would be a separate decision.
+- **Mixed attendance only for groups.** A Yuyu event is online or in person,
+  never hybrid; a group page is mixed when it has both kinds of part.
+- **Performers respect the page.** The event page lists published speakers
+  only while its **Speakers** section is on; a session page lists the
+  published speakers it shows.
+- **Group sub-events are indexable events only.** The group page also lists
+  hidden-link events, but their addresses never go into structured data;
+  sub-events are capped at 100.
+- **Series dates claim no location**, because a series has no venue or online
+  setting of its own.
+- **Offers match the page.** No offer is claimed when the page has no way to
+  register: sign-ups closed, the event or series date over, a walk-in-only
+  grouped event, a grouped event whose group page isn't published, or a group
+  page with no event that takes registration. The description uses the About
+  text only while the **About** section is on, else only the page's
+  160-character meta description.
+- **Group pages show "Online", not the meeting link.** The public group page
+  listed each event's raw location, which for an online event is its meeting
+  link; it now shows "Online" there, so the "never the meeting link" rule
+  holds on every public page.
+- **Bearer links are never included** (ticket, check-in, certificate, pass,
+  manage), the same rule the owner confirmed for the machine API (open
+  question 8, owner decision 2026-12-25).
+
+Revisit if organisers ask to opt a listed event out of rich results (that
+would be a per-event switch, not a change to these rules), or if Yuyu ever
+gains hybrid events, public cancelled pages or a currency.
+
+## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
+
+Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on
+no open question; the recommended options the owner accepted for the other
+items (questions 1 to 10) do not touch it. Choices made while building it,
+where the plan left room:
+
+- **Who manages roles.** Creating, editing, archiving, restoring and
+  assigning custom roles, and picking one for an invite link, need
+  `members.roles`, which only the owner holds, plus a sign-in within 10
+  minutes. Assigning a role changes someone's access like changing their
+  role does, and that has always been owner-only. Admins can still invite
+  plain members and remove members. Revisit only together with
+  `members.roles` itself.
+- **Members only, never above an admin.** A custom role applies to the
+  Member role (a CHECK in the database as well as the core). Its holder has
+  `org.view` plus the role's grantable permissions; `grantable: false` ids
+  are refused on save and ignored if stored, and so are unknown ids, an
+  archived role and a role of another organisation (`orgPermissionsFor`).
+- **Every check moved to the catalogue.** All direct role checks became
+  `hasOrgPermission`; `isOrgAdmin`, `hasRoleAtLeast`, `requireOrgRole` and
+  `canCreateEvent` are gone, and the unit scan now fails if a direct role
+  check enforces a permission. `customRole` is a required key of
+  `OrgPermissionSubject`, so a membership loaded without its role is a type
+  error, not a silent refusal. Where one check had guarded several things,
+  each now asks for its own permission: creating events and series
+  `events.create` (cloning also `events.manage`), a status change
+  `events.publish`, broadcasts and attendance checks `guests.email`, CSV
+  downloads `exports.attendees` (or the real grant), comparisons and report
+  PDFs `analytics.view`. The built-in roles get the same answers as before;
+  `tests/integration/permission-catalogue.db.test.ts` runs every probe for
+  each grantable permission alone.
+- **Organisation permissions over event grants.** `events.manage` stands in
+  for every co-organiser grant on every event, as its catalogue description
+  says; `guests.manage` for the guest grants (`MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS`, `CHECK_IN`). CSV downloads are not covered: they
+  need `exports.attendees` or the real grant, so a guest manager doesn't
+  silently gain bulk exports.
+- **Publishing is a change of status.** `updateEvent` and series edits ask
+  for `events.publish` only when the status changes, so a role that manages
+  events but cannot publish can still edit a live event. Built-in roles are
+  unaffected (admins hold both).
+- **Archiving ends the role everywhere.** Holders go back to the plain
+  Member role and pending invite links drop it, in one transaction; a
+  restored role comes back with no holders. That keeps "who has what"
+  visible on the Members page instead of hiding inactive assignments.
+- **Stale edits are refused.** The editor sends the role's `updatedAt`; a
+  newer save wins and the older one is refused, so the gain/lose diff the
+  owner confirmed is the change that happens.
+- **Invites follow the permission that made them.** Losing `members.invite`
+  or `events.collaborators` (role edit, archive, reassignment) deletes the
+  unused invites of that kind the person created; demoting an admin to a
+  custom role that still invites keeps their member links.
+- **A custom role removes only plain members**, so it never removes a peer
+  who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
+- **Presets are templates.** `CollaboratorPreset` only fills in the
+  co-organiser invite form; grants never link back to it, so editing or
+  deleting a preset changes nobody's access. Presets are managed by
+  `events.collaborators` holders (owners and admins).
+- **Mobile.** No contract change: `eventPermissionsFor` takes the caller's
+  permission set, so custom roles reach the same flags as the web.
+- Personal data: `OrganisationRole` and `CollaboratorPreset` hold
+  organiser-written labels, not data about a person. `Membership.customRoleId`
+  is part of the membership: the personal export now lists the active custom
+  role name per organisation, and it goes when the membership goes.
+
 ## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
 
 Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of
@@ -314,6 +445,56 @@ The registry records today's behaviour for judge scores (deleted with the
 account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
 schema change in that item. Revisit the classification whenever a table's
 contents change, not only when one is added.
+
+## 2026-12-25: Bulk badge printing prints in the browser, in batches, and keeps no file
+
+Roadmap item 5.2, steps 2 to 4 (recommended option accepted by the owner;
+check-in staff print badges, as the plan says). Choices this relies on:
+
+- **Browser printing, not a server PDF.** The plan offered browser printing in
+  chunks of 200 *or* a `pdf-lib` PDF built in a background job, stored
+  privately and deleted after 24 hours. We built the first option, browser
+  printing, only (the owner accepted the first, recommended option for open
+  choices on 2026-12-25). A
+  badge carries the guest's check-in QR (their ticket), so a server PDF would
+  be a stored file of bearer values that needs private storage, a deletion
+  job and a download link; printing in the browser keeps none of that, uses
+  the exact renderer the desk already prints with (so a bulk badge and a desk
+  badge always match), and still gives organisers a PDF through the browser's
+  own **Save as PDF**. Revisit if organisers need unattended PDFs for a print
+  shop that browsers cannot produce; the run record and batch endpoint would
+  stay as they are.
+- **Batches of 200, runs of at most 5,000.** One print window per 200 badges
+  keeps the window responsive; one run takes at most 5,000 (25 batches) and
+  the rest are next under **Not printed yet**, which continues the same sort.
+- **QR values only per batch, only for the run's starter, only for 24
+  hours.** The page lists names and states, never a QR value. Each batch fetches its
+  badges with their QR values at the moment it prints; another person, even
+  an owner, starts their own audited run (**Print again**) instead of reusing
+  someone else's. Losing check-in access closes the run at once.
+- **The run is the record.** `BadgePrint` (who, when, layout, sort, count) and
+  `BadgePrintItem` (whose badge, at which place) are written when a run
+  starts, which is the step that hands out QR values; the browser cannot tell
+  whether the printer actually printed. One audit row per run
+  (`BADGES_PRINTED`) with counts and filter names; batch fetches are rate
+  limited rather than audited one by one. No ticket token is stored with a
+  run.
+- **"New since the last print run" is "not printed yet".** A registration in
+  no run yet, rather than one created after the latest run's time, so a run
+  that was capped or filtered never hides people who were left out of it.
+  Badges printed one at a time at the desk are not recorded as runs.
+- **Reprint keeps the people and order, not the paper.** **Print again** uses
+  the earlier run's people in its order (and its sort), with the current
+  design and the paper chosen now, leaving out anyone rejected since.
+- **Permissions.** `canAccessEvent` with `CHECK_IN` (owners and admins, or the
+  event grant), the same people who can already print one badge at a time;
+  event grants sit outside the organisation catalogue (roadmap 1.1), so no new
+  catalogue entry or `EventPermission` value is added.
+- **Personal data.** `BadgePrint` is an actor link (the printer is cleared when
+  their account is deleted); `BadgePrintItem` points at a registration and is
+  kept with it when it is anonymised. Neither is in the personal export (an
+  organiser's print record holding no name, answer or QR value); both live and
+  go with their event ([Personal data](PERSONAL_DATA.md)).
 
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 

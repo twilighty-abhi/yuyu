@@ -1,8 +1,8 @@
-import { guardOrgRole } from "@/lib/dashboardGuards";
+import { guardOrgPermission } from "@/lib/dashboardGuards";
 
-// Organisation analytics are for owners and admins. Awaited here, outside this
+// Organisation analytics need analytics.view. Awaited here, outside this
 // segment's loading.tsx, so a refusal is a real 404/307 rather than a streamed
-// 200 (lib/dashboardGuards.ts). The page checks the role again itself.
+// 200 (lib/dashboardGuards.ts). The page checks the permission again itself.
 export default async function AnalyticsGuardLayout({
   children,
   params,
@@ -11,6 +11,6 @@ export default async function AnalyticsGuardLayout({
   params: Promise<{ orgSlug: string }>;
 }) {
   const { orgSlug } = await params;
-  await guardOrgRole(orgSlug, "ADMIN");
+  await guardOrgPermission(orgSlug, "analytics.view");
   return children;
 }

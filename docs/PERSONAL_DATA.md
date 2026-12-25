@@ -114,7 +114,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
 | `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
-| `Membership` | `memberships` | cascade | – | while a member |
+| `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent |
 | `Pass` | in `passBookings` | anonymise | names, minor, age, guardian | group removal: minor, age, guardian |
 | `PassAnswer` | in `passBookings` | anonymise | deleted | group removal: deleted |
@@ -156,6 +156,9 @@ crew flag), so event counts, analytics and history stay correct.
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
+| `BadgePrint` | excluded | set null (printer) | – | event lifetime |
+| `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
+| `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
 follow-up that needs no registry change beyond moving the rule to
@@ -166,6 +169,9 @@ follow-up that needs no registry change beyond moving the rule to
 Organisation and event configuration and content (`Organisation`, `Event`,
 `EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
 registration, feedback and group question definitions, `CheckInList`,
+custom roles and co-organiser presets (`OrganisationRole`,
+`CollaboratorPreset`: organiser-written labels and permission ids; who holds
+a role is on `Membership`),
 judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,

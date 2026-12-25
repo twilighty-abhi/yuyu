@@ -11,6 +11,10 @@ import { GroupRegistrationForm, type GroupFormEvent } from "@/components/group-p
 import { LostPassForm } from "@/components/group-passes/LostPassForm";
 import { GroupDescription } from "@/components/group-passes/GroupDescription";
 import { GroupPageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { groupJsonLd } from "@/lib/structuredData";
+import { loadIndexableGroupEvents } from "@/lib/structuredDataPages";
 
 type Props = { params: Promise<{ orgSlug: string; groupSlug: string }> };
 
@@ -66,15 +70,38 @@ export default async function EventGroupPage({ params }: Props) {
     ? `${formatDayLong(group.startDateTime, group.timezone)}, ${formatTimeRange(group.startDateTime, group.endDateTime, group.timezone, { withZone: true })}`
     : `${formatDayLong(group.startDateTime, group.timezone)} – ${formatDayLong(group.endDateTime, group.timezone)}`;
 
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // a published group only, never an owner's preview; sub-events only for
+  // the listed events that may be indexed on their own.
+  const structuredData = group.isPublished && !preview
+    ? groupJsonLd(await getRequestOrigin(), { name: group.organisationName, slug: group.organisationSlug }, {
+        title: group.title,
+        slug: group.slug,
+        description: group.description,
+        start: group.startDateTime,
+        end: group.endDateTime,
+        timezone: group.timezone,
+        location: group.location,
+        mapLinkUrl: group.mapLinkUrl,
+        coverImageUrl: group.coverImageUrl,
+        // Sold out when no event that takes registration has a place left;
+        // no offer at all when the page lists none (walk-in-only events take none online).
+        full: group.events.filter((event) => !event.noRegistration).every((event) => event.full),
+        registrationOpen: group.events.some((event) => !event.noRegistration),
+        subEvents: await loadIndexableGroupEvents(group.organisationId, group.id, group.events.map((event) => event.id)),
+      })
+    : null;
+
   // Form first (docs/EVENT_GROUPS.md, "Registering through a group"): a
   // compact header, then the registration form across the main width, with
   // the group's events listed inside it as the choices.
   return (
     <div style={accentStyle(group.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[880px] flex-col gap-5 py-2 sm:py-6">
+      <JsonLd data={structuredData} />
       {countVisit ? <GroupPageVisitBeacon groupId={group.id} orgSlug={group.organisationSlug} groupSlug={group.slug} /> : null}
       {preview ? (
         <Callout tone="warning" role="status" title="Preview — not published">
-          Only owners and admins of {group.organisationName} can see this page. Registering here creates real passes.
+          Only people who manage {group.organisationName}&apos;s events can see this page. Registering here creates real passes.
         </Callout>
       ) : null}
 

@@ -396,9 +396,9 @@ describe.sequential("wallet passes", () => {
       expect((await ticket(rsvp.checkInToken, "apple")).status).toBe(200);
     });
 
-    it("lets only owners and admins change it, and tells strangers nothing", async () => {
+    it("needs org.settings (owners and admins), and tells strangers nothing", async () => {
       env.userId = memberId;
-      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toMatchObject({ ok: false, error: expect.stringMatching(/owners and admins/) });
+      expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toMatchObject({ ok: false, error: "You do not have permission to change wallet passes." });
       env.userId = outsiderId;
       expect(await setOrganisationWalletPassesAction({ organisationSlug: orgSlug, enabled: false })).toEqual({ ok: false, error: "Organisation not found." });
       expect(await setOrganisationWalletPassesAction({ organisationSlug: `missing-${suffix}`, enabled: false })).toEqual({ ok: false, error: "Organisation not found." });

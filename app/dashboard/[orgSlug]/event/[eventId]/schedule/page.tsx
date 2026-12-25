@@ -7,11 +7,10 @@ import { canAccessEvent, canViewEventDashboard } from "@/lib/eventAccess";
 import { EventPermission } from "@prisma/client";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { conflictingTrackSessionIds } from "@/lib/eventProgram";
-import { requireOrgDashboardAccess } from "@/lib/permissions";
+import { canPublishEvents, requireOrgDashboardAccess } from "@/lib/permissions";
 import type { Metadata } from "next";
 import { HelpLink } from "@/components/help/HelpLink";
 import { NowScreenSettings } from "@/components/nowScreen/NowScreenSettings";
-import { isOrgAdmin } from "@/lib/permissions";
 
 export const metadata: Metadata = { title: "Manage event schedule", robots: { index: false, follow: false } };
 
@@ -39,7 +38,7 @@ export default async function EventScheduleManagePage({ params }: { params: Prom
         trackNames={event.scheduleTracks.map((track) => track.name)}
         notice={event.nowScreen?.notice ?? ""}
         eventPagePublic={event.privacyType !== "INVITE_ONLY"}
-        canManageLink={Boolean(access.membership && isOrgAdmin(access.membership.role))}
+        canManageLink={canPublishEvents(access.membership ?? null)}
         linkCreatedAt={event.nowScreen?.displayTokenCreatedAt?.toISOString() ?? null}
         timeZone={event.timezone}
       />

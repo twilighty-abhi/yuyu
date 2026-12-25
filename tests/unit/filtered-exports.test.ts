@@ -7,11 +7,13 @@ const mocks = vi.hoisted(() => ({
   resolve: vi.fn(),
   list: vi.fn(),
   submissions: vi.fn(),
+  canExport: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
 vi.mock("@/lib/audit", () => ({ recordAuditEvent: mocks.audit }));
 vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.event }, submission: { findMany: mocks.submissions } } }));
+vi.mock("@/lib/eventAccess", () => ({ canExportEventGuests: mocks.canExport }));
 vi.mock("@/lib/core/teams", () => ({
   ORGANISER_TEAMS_EXPORT_BATCH_SIZE: 200,
   listEventTeamsForOrganiser: mocks.list,
@@ -196,6 +198,10 @@ describe("Teams CSV export route", () => {
     mocks.resolve.mockResolvedValue(null);
     expect((await GET(request(), routeContext)).status).toBe(404);
     mocks.resolve.mockResolvedValue(ctx);
+    // A guest manager without exports.attendees or the event grant (custom roles) gets the same 404.
+    mocks.canExport.mockResolvedValueOnce(false);
+    expect((await GET(request(), routeContext)).status).toBe(404);
+    expect(mocks.list).not.toHaveBeenCalled();
     mocks.event.mockResolvedValue({ id: "event_1", title: "Talk", registrationMode: "INDIVIDUAL", organisation: { slug: "club" } });
     expect((await GET(request(), routeContext)).status).toBe(404);
     mocks.auth.mockResolvedValue(null);

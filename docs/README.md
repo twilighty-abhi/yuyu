@@ -18,6 +18,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
 | [Unsubscribe and email preferences](EMAIL_PREFERENCES.md) | Design contract for email categories, opt-outs keyed by an HMAC of the address, the never-expiring unsubscribe token, RFC 8058 one-click headers and endpoint, and enforcement at delivery |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
+| [Retention policies](RETENTION.md) | Design contract for removing guests' personal details after events: the organisation, event and instance settings, the 14-day notice, what each part removes, the daily job and its audit |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |
 | [Configuration](CONFIGURATION.md) | Environment-variable reference for development and production |

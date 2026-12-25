@@ -1067,6 +1067,12 @@ anything. The privacy page's optional children's section (super-admin
 settings, see [Configuration](CONFIGURATION.md#privacy-page)) describes this
 step to the people registering.
 
+
+An organisation [retention policy](RETENTION.md) goes further, on a
+schedule: after the chosen period it anonymises each booking (contact, the
+people on it, ages, guardian details and answers) and its pass registrations
+through the personal data registry, counting from the group's end. Events in a
+group follow the group and cannot set their own shorter period.
 ## Group analytics
 
 The group's dashboard page (`/dashboard/:orgSlug/groups/:groupId`, owners and

@@ -51,6 +51,8 @@ export const OUTBOX_KIND_CATEGORIES = {
   "email-verification": "essential",
   "mfa-lockout-notice": "essential",
   "collaborator-invite": "essential",
+  // Notices to an organisation's owners about their own organisation's data.
+  "retention-notice": "essential",
   // Tests an organiser sends to their own address.
   "event-broadcast-test": "essential",
   "email-template-test": "essential",

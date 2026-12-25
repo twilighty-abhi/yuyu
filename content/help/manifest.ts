@@ -84,6 +84,7 @@ export const helpSections = [
       { slug: "organisations/co-organisers", title: "Event co-organisers", summary: "Give someone outside your organisation exact permissions on one event." },
       { slug: "organisations/settings", title: "Organisation settings", summary: "Name, address, logo, public page, wallet passes, and deleting an organisation." },
       { slug: "organisations/email-templates", title: "Email templates", summary: "Design the emails Yuyu sends for your organisation, from presets or your own HTML." },
+      { slug: "organisations/data-retention", title: "Retention policy", summary: "Remove guests' personal details a set time after each event ends." },
       { slug: "organisations/analytics", title: "Organisation analytics", summary: "Guests, turnout, feedback and people who come back, across all your events." },
     ],
   },

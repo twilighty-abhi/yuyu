@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition, type FormEvent } from "react";
-import { ArrowDown, ArrowUp, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FilterChip } from "@/components/ui/choice";
 import { Callout, Chip, EmptyState } from "@/components/ui/display";
@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { deleteScheduleTrack, deleteWebsiteContent, reorderScheduleTracks, saveScheduleTrack, saveSession, setEventSessionDelay } from "@/app/actions/event-website";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { RichTextEditor } from "@/components/editor/RichTextEditor";
+import { starredCountLabel } from "@/lib/agenda";
 
 export type ProgramScheduleTrack = { id: string; name: string; sortOrder: number };
 export type ProgramScheduleRow = {
@@ -19,6 +20,8 @@ export type ProgramScheduleRow = {
   startDateTime: string; endDateTime: string; effectiveStartDateTime: string; effectiveEndDateTime: string;
   type: string; visibility: string; sortOrder: number; speakerIds: string[]; speakerNames?: string[];
   delayMinutes: number; cumulativeDelayMinutes: number; hasConflict: boolean;
+  /** Registrations that starred this session in their personal agenda (counts only). */
+  starredCount?: number;
 };
 
 const types = ["Keynote", "Talk", "Panel", "Workshop", "Fireside chat", "Networking", "Break", "Other"];
@@ -231,6 +234,7 @@ export function EventProgramScheduleManager({ organisationSlug, eventId, eventSt
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <p className="min-w-0 text-[16px] font-bold text-ink wrap-anywhere">{session.title}</p>
                                 {session.hasConflict ? <Chip size="sm" tone="warning">Time overlap</Chip> : null}
+                                {session.starredCount ? <Chip size="sm" tone="accent" icon={<Star />}>{starredCountLabel(session.starredCount)}</Chip> : null}
                               </div>
                               <p className="text-sm text-ink-muted">Planned: {display(session.startDateTime, timeZone)} – {display(session.endDateTime, timeZone)}</p>
                               <p className={cn("text-sm", session.cumulativeDelayMinutes ? "font-semibold text-warning-fg" : "text-ink-muted")}>Live: {display(session.effectiveStartDateTime, timeZone)} – {display(session.effectiveEndDateTime, timeZone)}{session.cumulativeDelayMinutes ? ` (${session.cumulativeDelayMinutes} min behind)` : ""}</p>

@@ -49,6 +49,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
+  // Personal agendas (docs/FEATURES.md): the organiser turned them on for the event (off by default).
+  { key: "personalAgenda", label: "Personal agendas", group: "On the day", where: { page: { is: { agendaEnabled: true } } } },
   // Call for speakers (docs/SPEAKER_CALL.md): a call that has been opened at least once (a draft alone doesn't count).
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.

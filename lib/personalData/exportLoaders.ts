@@ -1,0 +1,154 @@
+import "server-only";
+
+import type { AccountExportSource } from "@/lib/accountDataExport";
+import type { ExportContext, PersonalDataClient } from "@/lib/personalData/types";
+
+/**
+ * Personal export loaders, one per export section, registered on the model
+ * that owns the section (lib/personalData/registry.ts). Every query is keyed
+ * on the user (directly or through the user's own RSVP), except event-group
+ * bookings, which also match the user's verified email as their contact (the
+ * contact manages them). Each fetches one row beyond the cap so truncation
+ * can be reported. Selects are explicit; no secret column is read.
+ */
+
+/**
+ * Per-collection safety cap. A personal export is the user's own data, so the
+ * caps are generous; `truncated` tells the reader when one was reached.
+ */
+export const ACCOUNT_EXPORT_LIMIT = 2000;
+
+const take = ACCOUNT_EXPORT_LIMIT + 1;
+
+const answerSelect = { valueText: true, valueBool: true, valueNumber: true, valueDate: true } as const;
+
+// Explicit project fields only; `disqualifiedReason` is organiser-only and never read.
+const submissionSelect = {
+  title: true,
+  summary: true,
+  repoUrl: true,
+  demoUrl: true,
+  videoUrl: true,
+  status: true,
+  submittedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+/** The profile row. Loaded first: no row means no account, and the other sections need its email. */
+export async function loadProfile(client: PersonalDataClient, userId: string): Promise<AccountExportSource["user"] | null> {
+  return client.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true, emailVerified: true, createdAt: true, mfaEnabledAt: true },
+  });
+}
+
+/** Linked sign-in providers: the provider name only, never an OAuth token. */
+export async function loadSignInProviders(client: PersonalDataClient, { userId }: ExportContext): Promise<AccountExportSource["signInProviders"]> {
+  return client.account.findMany({ where: { userId }, select: { provider: true }, take: 20 });
+}
+
+export async function loadMemberships(client: PersonalDataClient, { userId }: ExportContext): Promise<AccountExportSource["memberships"]> {
+  return client.membership.findMany({
+    where: { userId },
+    orderBy: { createdAt: "asc" },
+    take,
+    select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } } },
+  });
+}
+
+export async function loadRegistrations(client: PersonalDataClient, { userId }: ExportContext): Promise<AccountExportSource["registrations"]> {
+  return client.rSVP.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      checkedInAt: true,
+      // Team name, leader, and the team's project only; join and management tokens are never read.
+      team: { select: { name: true, leaderRsvpId: true, submission: { select: submissionSelect } } },
+      submission: { select: submissionSelect },
+      // The reply, its time and note; the check's token hash is never read.
+      attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
+      dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
+      event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
+      eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
+      answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
+    },
+  });
+}
+
+export async function loadFeedback(client: PersonalDataClient, { userId }: ExportContext): Promise<AccountExportSource["feedback"]> {
+  return client.eventFeedbackResponse.findMany({
+    where: { rsvp: { is: { userId } } },
+    orderBy: { submittedAt: "desc" },
+    take,
+    select: {
+      submittedAt: true,
+      // Read only to report whether a certificate exists; the value is never exported.
+      certificateToken: true,
+      form: { select: { event: { select: { title: true, organisation: { select: { name: true } } } } } },
+      answers: { select: { ...answerSelect, fieldLabel: true }, orderBy: { createdAt: "asc" }, take: 200 },
+    },
+  });
+}
+
+export async function loadCollaborations(client: PersonalDataClient, { userId }: ExportContext): Promise<AccountExportSource["collaborations"]> {
+  return client.eventCollaborator.findMany({
+    where: { userId },
+    orderBy: { createdAt: "asc" },
+    take,
+    select: {
+      permissions: true,
+      createdAt: true,
+      event: { select: { title: true, organisation: { select: { name: true } } } },
+      series: { select: { title: true, organisation: { select: { name: true } } } },
+    },
+  });
+}
+
+/** Scan codes, view tokens and the manage token hash are never read. */
+export async function loadPassBookings(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["passBookings"]>> {
+  // Booking contact emails are stored lower-cased (lib/core/groupPasses.ts).
+  const contactEmail = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  return client.passBooking.findMany({
+    where: contactEmail ? { OR: [{ userId }, { contactEmail }] } : { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: {
+      contactName: true,
+      contactEmail: true,
+      createdAt: true,
+      guardianConsentAt: true,
+      dataRemovedAt: true,
+      eventGroup: { select: { title: true, organisation: { select: { name: true } } } },
+      answers: { select: { ...answerSelect, passId: true, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 2000 },
+      passes: {
+        orderBy: { sortOrder: "asc" },
+        take: 50,
+        select: {
+          id: true,
+          name: true,
+          isMinor: true,
+          guardianName: true,
+          guardianPhone: true,
+          age: true,
+          rsvps: { select: { status: true, checkedInAt: true, event: { select: { title: true, startDateTime: true } } }, take: 500 },
+        },
+      },
+    },
+  });
+}
+
+/** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
+export const ACCOUNT_EXPORT_SECTIONS = {
+  user: true,
+  signInProviders: true,
+  memberships: true,
+  registrations: true,
+  feedback: true,
+  passBookings: true,
+  collaborations: true,
+} as const satisfies Record<keyof AccountExportSource, true>;

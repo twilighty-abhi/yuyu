@@ -199,7 +199,7 @@ else in the table is noticed by the database triggers below.
   `<issuer>.yuyu-live-ticket-<rsvpId>` (or `-pass-<passId>`) for the object and
   `<issuer>.yuyu-live-e-<eventId>` (`-s-<seriesId>`, `-g-<groupId>`) for the
   class, and marks the row `googleIssued`.
-- **Change triggers** (migration `20270203140000_wallet_pass_updates`). One
+- **Change triggers** (migration `20270204153140_wallet_pass_updates`). One
   trigger function marks matching `WalletPass` rows due (`refreshAt`) after a
   shown column changes on `RSVP` (status, check-in, crew, guest name or email,
   account, pass link; a group pass also on a new or deleted place), `Event`,

@@ -2473,7 +2473,7 @@ model EventGroupTrafficSource {
 /// live updates). One row per ticket or event-group pass, created when the
 /// holder first downloads it, so Yuyu can tell their devices and Google when
 /// it changes. Never holds the QR value or an authentication token; database
-/// triggers (20270203140000_wallet_pass_updates) set refreshAt when what the
+/// triggers (20270204153140_wallet_pass_updates) set refreshAt when what the
 /// pass shows may have changed.
 model WalletPass {
   id               String    @id @default(cuid())

@@ -1195,7 +1195,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270203140000_wallet_pass_updates`
+### `20270204153140_wallet_pass_updates`
 
 - **What it adds.** [Wallet pass live updates](WALLET_PASSES.md#live-updates):
   `InstanceSetting.walletLiveUpdatesEnabled` (boolean, `NOT NULL DEFAULT

@@ -347,7 +347,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // Wallet pass live updates (20270203140000_wallet_pass_updates): the switch,
+  // Wallet pass live updates (20270204153140_wallet_pass_updates): the switch,
   // the three tables, the source foreign keys (cleared, never cascaded, so a
   // cancellation is delivered) and the change triggers.
   const walletTriggerNames = [

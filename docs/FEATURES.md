@@ -275,6 +275,22 @@ Only eligible confirmed attendees receive a scannable ticket by default. Organis
 - Public-event discovery with paginated, database-bounded search.
 - Search by event title, tags, and organisation name.
 - Public sitemap and crawler controls; ticket and administrative paths are not intended for indexing.
+
+### Structured data for search engines
+
+Public pages that search engines may index carry [schema.org](https://schema.org) JSON-LD in a `<script type="application/ld+json">` block (`lib/structuredData.ts`, rendered by `components/seo/JsonLd.tsx` with the request's CSP nonce and `<`, `>`, `&`, U+2028 and U+2029 written as JSON escapes). There is no setting: it follows the event's existing **Who can find it?** choice, so an organisation that keeps events unlisted sees no change.
+
+| Page | JSON-LD |
+| --- | --- |
+| Event page `/:orgSlug/:eventSlug` | `Event`: `name`, `url`, `startDate`/`endDate` with the event time zone's offset, `eventStatus` (`EventScheduled`, or `EventCancelled` for a cancelled event if one is ever public), `eventAttendanceMode` and `location` (`Place` with the venue text and a safe map link, or `VirtualLocation` pointing at the event page), `image` (the uploaded cover only), plain-text `description` (up to 1,000 characters), `organizer` (`Organization` with its page), `isAccessibleForFree: true`, `offers` (price 0, `InStock` or `SoldOut` when every place is taken, linking to the group page for a grouped event), `performer` (published speakers, while the page's **Speakers** section is on) and, for an event in a published group, `superEvent` |
+| Session page `/:orgSlug/:eventSlug/sessions/:sessionSlug` | `Event` with the effective (delayed) times, the session's published speakers as `performer` and the event as `superEvent` |
+| Event group page `/:orgSlug/g/:groupSlug` | `Event` with the listed events that may be indexed on their own as `subEvent` (at most 100); attendance mode is mixed only when the group has both online and in-person parts |
+| Series date `/:orgSlug/i/:instanceId` | `Event` with an `EventSeries` as `superEvent`; no location is claimed because a series has none |
+| Organisation page `/:orgSlug` | `Organization`: name, page, uploaded logo, description |
+
+- **Only where indexing is allowed.** Event and session pages use `shouldIndexPublicEvent` (live and listed: **Everyone**, or **Approval required** with public listing) and need a released website; series dates need a live public series; group pages need the group to be published. Hidden-link, unlisted approval, invite-only, draft, offline and cancelled pages, and an organiser's preview of an unpublished group, emit nothing.
+- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows).
+- The super-admin **Adoption** page counts organisations with events **Listed for search engines**.
 - Installable web app named "Yuyu" (`app/manifest.ts`, start URL `/dashboard`).
 - Missing pages return a real HTTP 404 with the "lost ticket" not-found page.
 

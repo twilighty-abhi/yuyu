@@ -4,6 +4,42 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
+
+Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
+built as the roadmap describes it (the plan as accepted by the owner). Where
+the plan was silent or the code differs, the safest generic choice was taken:
+
+- **No new setting.** JSON-LD appears exactly where `shouldIndexPublicEvent`
+  (plus a released website, or a published group) already lets search engines
+  index the page, so the organiser's **Who can find it?** choice is the
+  opt-in. An organisation whose events are unlisted sees no change.
+- **Online events never expose their meeting link.** An online event's
+  `location` field holds the meeting URL, which the public page never shows,
+  so the `VirtualLocation` points at the event page instead.
+- **No currency.** Offers say `price: 0` and no `priceCurrency`: Yuyu events
+  are always free and the product has no currency to name.
+- **Cancelled stays private.** The builder maps a cancelled event to
+  `EventCancelled`, but cancelled events are not public pages today, so none
+  is emitted; making cancelled pages public would be a separate decision.
+- **Mixed attendance only for groups.** A Yuyu event is online or in person,
+  never hybrid; a group page is mixed when it has both kinds of part.
+- **Performers respect the page.** The event page lists published speakers
+  only while its **Speakers** section is on; a session page lists the
+  published speakers it shows.
+- **Group sub-events are indexable events only.** The group page also lists
+  hidden-link events, but their addresses never go into structured data;
+  sub-events are capped at 100.
+- **Series dates claim no location**, because a series has no venue or online
+  setting of its own.
+- **Bearer links are never included** (ticket, check-in, certificate, pass,
+  manage), the same rule the owner confirmed for the machine API (open
+  question 8, owner decision 2026-12-25).
+
+Revisit if organisers ask to opt a listed event out of rich results (that
+would be a per-event switch, not a change to these rules), or if Yuyu ever
+gains hybrid events, public cancelled pages or a currency.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

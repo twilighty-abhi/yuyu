@@ -20,6 +20,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
 | [Bounce and complaint handling](EMAIL_BOUNCES.md) | Design contract for classifying SMTP refusals, hard/soft/complaint suppressions keyed by the email HMAC, enforcement at delivery, the broadcast's bounced count, daily rates and alerts, the super-admin lookup and the organiser's "Email bouncing" marker |
 | [Unsubscribe and email preferences](EMAIL_PREFERENCES.md) | Design contract for email categories, opt-outs keyed by an HMAC of the address, the never-expiring unsubscribe token, RFC 8058 one-click headers and endpoint, and enforcement at delivery |
+| [Follow an organisation](FOLLOWERS.md) | Design contract for followers: double opt-in, the same answer for every address, the organiser's once-per-event announcement, unsubscribing ends the follow, counts only for organisers |
 | [Agent references](agents/README.md) | References written for AI agents, starting with [email templates](agents/email-templates.md): the exact template rules, every kind and value (generated from the catalogue), worked examples that pass the check, and how to validate a draft |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
 | [Retention policies](RETENTION.md) | Design contract for removing guests' personal details after events: the organisation, event and instance settings, the 14-day notice, what each part removes, the daily job and its audit |
@@ -31,6 +32,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Permissions](PERMISSIONS.md) | Event and series dashboard matrix: every control, its server check, and what owners, admins, members and each co-organiser grant see |
 | [Machine API v1](API.md) | Server-to-server authentication, scopes, contracts, and credential lifecycle, with an [OpenAPI 3.1 spec](api-v1.openapi.yaml) and [fixtures](api-v1-fixtures/) |
 | [Organisation webhooks](WEBHOOKS.md) | Outgoing signed webhooks: event types, payloads, signature verification, retries, auto-disable, and SSRF rules |
+| [Integrations](INTEGRATIONS.md) | Design contract for Google Sheets and Notion sync: connections and encrypted credentials, columns, what triggers a sync, the worker, quotas and failures, Resync and disconnect, and writing a provider adapter |
 | [Mobile API v1](MOBILE_API.md) | User-authenticated API for the Yuyu mobile apps (Android and iOS), with an [OpenAPI 3.1 spec](mobile-api.openapi.yaml) and [fixtures](mobile-api-fixtures/) |
 | [Testing](TESTING.md) | Test suites, CI checks, coverage, and release verification |
 | [Performance](PERFORMANCE.md) | Large-event load test: data set, query measurements, indexes, and the before/after results |

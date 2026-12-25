@@ -60,6 +60,7 @@ export type Bucket =
   | "mobileApi"
   | "clientError"
   | "webhookManage"
+  | "integrationManage"
   | "emailTemplateManage"
   | "badgeDesign"
   | "badgePrintRun"
@@ -83,10 +84,17 @@ export type Bucket =
   | "crewShiftScheduleEvent"
   | "calendarFeed"
   | "calendarFeedManage"
+  | "agenda"
+  | "agendaIp"
   | "emailUnsubscribe"
   | "emailPreferences"
   | "proposalSubmit"
-  | "proposalManage";
+  | "proposalManage"
+  | "followRequestIp"
+  | "followRequestEmail"
+  | "follow"
+  | "followConfirm"
+  | "followerAnnouncement";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -222,6 +230,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   clientError: { max: 10, windowMs: 60_000 },
   // Organisation webhook endpoint changes (create, edit, rotate, enable, delete).
   webhookManage: { max: 30, windowMs: 60_000 },
+  // Integrations (docs/INTEGRATIONS.md): sync changes, Resync, disconnecting,
+  // and loading an event's column choices in the "Add sync" dialog.
+  integrationManage: { max: 30, windowMs: 60_000 },
   // Organisation email templates (docs/EMAIL_TEMPLATES.md): saves and resets,
   // the editor's live preview (debounced while typing), and test sends.
   emailTemplateManage: { max: 30, windowMs: 60_000 },
@@ -276,6 +287,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   calendarFeed: { max: 600, windowMs: 60_000 },
   // Making a new personal feed link or turning it off, per signed-in person.
   calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
+  // Personal agenda stars and the ticket holder's agenda read
+  // (lib/core/agenda.ts): per signed-in person, or per ticket. Wide enough
+  // to star a whole programme in a minute.
+  agenda: { max: 120, windowMs: 60_000 },
+  // Ticket holders' agenda stars and reads per client address. Hundreds of
+  // guests star from one venue network (one NAT address) in the opening
+  // hour, so this is venue-sized; the ticket key above bounds each link.
+  agendaIp: { max: 3000, windowMs: 60_000 },
   // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.
@@ -284,6 +303,17 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Email preferences, per client address and per link or account. Counted
   // in memory when Redis is down, like one-click unsubscribe.
   emailPreferences: { max: 30, windowMs: 60_000 },
+  // Follow an organisation (docs/FOLLOWERS.md). A guest's request sends a
+  // confirmation email, so it is limited per client address and per mailbox
+  // (and a repeat within ten minutes sends nothing new).
+  followRequestIp: { max: 30, windowMs: 60 * 60_000 },
+  followRequestEmail: { max: 5, windowMs: 60 * 60_000 },
+  // Signed-in follow and unfollow (web and mobile), per user.
+  follow: { max: 60, windowMs: 60 * 60_000 },
+  // Confirmation links opened, per client address.
+  followConfirm: { max: 30, windowMs: 60_000 },
+  // "Email N followers": at most once per event anyway; per organiser.
+  followerAnnouncement: { max: 10, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

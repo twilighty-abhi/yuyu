@@ -47,6 +47,139 @@ the roadmap left them open:
   (the part 1 contract), and says how many there are. The lookup runs only when
   the organisation has an opt-out that could apply.
 
+## 2026-12-25: Personal agenda stars belong to a registration, a ticket link may change its own agenda, and organisers see counts only
+
+Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work relies on:
+
+- **An agenda belongs to a registration (`AgendaItem.rsvpId`), not to an account** (the roadmap's data shape). Guests without an account get one through their ticket, a cancelled registration takes its stars with it (cascade), and anonymising a registration deletes them (roadmap open question on past registrations: recommended option accepted by the owner). A signed-in person with several registrations for one event uses their own earliest one; children's registrations (no account) hold stars only through their own ticket.
+- **A ticket link may change its own registration's agenda, even an account's** (safest generic reading of "save to the server from their ticket page"). Cancelling and team changes need the owning account signed in because they are destructive; an agenda is a list of published sessions, and the ticket link already shows the ticket and QR itself, so it grants nothing more here. The ticket token is never returned, logged or audited by the agenda, and is never put in a URL by it.
+- **The programme pages use a ticket only if this browser already saved it** (`yuyu:rsvp:<org>:e:<event>`, written when an account registers in that browser). The ticket page does not save a guest's ticket to the browser, so opening a ticket on a shared computer leaves nothing behind. A guest's stars made before registering stay in the browser and are offered back on the ticket page, then cleared there.
+- **Off by default; organisers turn agendas on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change", as share kits do; the default was not one of the owner-settled open questions, so the owner may revisit it). Stars on the public programme and session pages and **My agenda** on the ticket would otherwise appear on every live event with a published programme without organiser action. `EventPage.agendaEnabled` defaults to false, existing events included; **Offer personal agendas** on the dashboard **Programme schedule** page turns it on and needs **Publish and schedule**, like the rest of that page. Turning it off hides stars, agendas, feed entries and the mobile agenda and refuses new stars, but keeps existing stars, so turning it on again restores guests' lists. Organiser counts keep showing on the schedule page either way (organisers only).
+- **Stars need the published programme of a live event.** Only published sessions of the registration's own event can be starred, and only while the event is published with its website released (the programme page's public rule) and agendas are turned on; declined registrations have no agenda. Unstarring always works. An unpublished session keeps its row (so stars return if it is republished) but is hidden from every agenda, feed and count shown to guests.
+- **Clashes use live times, including a session's own overrun.** Two starred sessions clash when they overlap after live delays (`lib/eventProgram.ts`, published sessions only, as on the programme page); sessions that only touch don't clash. A session's live delay (`delayMinutes`, "it overran") moves the sessions after it in its track but not its own shown end, so the agenda adds it to that session's end for clash checks only: a keynote marked 30 minutes over clashes with a starred talk in another track that starts at its planned end. The shown end stays the programme page's end, with a **Running N min over** chip, so the agenda and the programme never disagree about times.
+- **Organisers see counts only** (roadmap open question 2's principle applied to agendas: counts, never the list). The schedule editor shows **N starred** per session to anyone who can open it; declined registrations don't count. No new permission is needed (roadmap rule 9 applies to new grants only).
+- **Starring is not audited.** It is a personal bookmark with no effect on anyone else; auditing every star would flood the audit log. Changes are rate limited instead: `agenda`, 120 a minute per signed-in person or per ticket (keyed by a hash of the token), and for ticket holders also `agendaIp`, 3,000 a minute per client address. The address bucket is venue-sized because hundreds of guests on one venue network share a NAT address in the opening hour; ticket tokens are far too long to guess, so a tight address limit would protect nothing and would only make stars revert for guests.
+- **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
+- **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
+- **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
+## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
+
+Roadmap item 3.3 ([Followers](FOLLOWERS.md)).
+
+- **The organiser chooses at publish** whether to email followers (owner
+  decision: open question 1, recommended option accepted by the owner). The
+  publish dialog's tick box starts unticked, the Emails tab offers the same
+  announcement later, and each event can be announced once. Nothing sends
+  automatically when an event goes live.
+- **Organisers see the follower count only, never addresses** (owner
+  decision: open question 2, recommended option accepted by the owner). No
+  screen, export, API or webhook returns follower addresses.
+- **Unsubscribing from an organisation's announcements ends the follow**, and
+  following again removes that opt-out. Keeping a follower who opted out would
+  make the count include people who will never be emailed; keeping an opt-out
+  after someone asks to follow would make the follow silently useless. The
+  follow row stores an HMAC email key so the unsubscribe token, which knows
+  only the key, can find it.
+- **An unverified account follows by email confirmation, untied to the
+  account.** Tying it to the account before the address is proved would let
+  an account claim, see or remove someone else's follow.
+- **Which events notify**: live, released, listed (Everyone, or approval with
+  listing on) and not ended; invite-only, unlisted approval and hidden-link
+  events never notify. The plan's "approval-only unlisted" is read as
+  unlisted approval events; a listed approval event is public on the
+  organisation page and Discover, so it may notify.
+- **The publish dialog is on the Overview's Publish button**, the only
+  publish dialog Yuyu has. Publishing from the event form has no dialog, so
+  the Emails tab carries the same announcement.
+- **New permission `followers.email`** (owners and admins, grantable), rather
+  than reusing `guests.email`: followers are not an event's guests, and a
+  custom role may want one without the other. Follower counts sit under
+  `analytics.view`.
+- **No row means not following; no history is kept.** Growth is counted from
+  current followers by the month they confirmed, so people who stopped are
+  not counted. A follow-history table would hold personal data for little
+  gain.
+- **No preferences page link to re-follow.** The part 2 preferences page may
+  resubscribe an address to announcements; without a follow there is nothing
+  to send, so the person follows again from the organisation page.
+- **Migration name.** The build plan reserved `20270202140000`, and the
+  branch first used `20270205020100_organisation_followers`, but CI requires a
+  new migration to sort after every migration already on the base branch
+  (`scripts/check-migration-order.mjs`), and
+  `20270205153140_wallet_pass_updates` and then
+  `20270206180000_integrations_framework` landed first, so it is
+  `20270206180100_organisation_followers`.
+
+## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
+
+Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the
+roadmap (owners and admins only, encrypted tokens, explicit columns audited by
+name, the outside-retention warning, turn-taking within provider quotas,
+Resync, disconnect revokes) was accepted by the owner on 2026-12-25 with the
+rest of the roadmap ("recommended option accepted by the owner"). Choices made
+here:
+
+- **No ticket or other bearer links in a sync, ever.** Owner decision on open
+  question 8 (2026-12-25) is that the machine API never returns ticket,
+  check-in, certificate or other bearer links. A sync sends registrations to
+  a third-party service that others may share, so the same line applies:
+  the column catalogue has no link columns and refuses unknown keys, unlike
+  the attendee CSV (which a signed-in admin downloads directly). Revisit only
+  together with question 8.
+- **Recent sign-in to start a sync or add columns**, as for webhooks and API
+  access: those steps decide which personal data leaves Yuyu. Resync, removing
+  columns, stopping and disconnecting reduce or repeat what is sent and need
+  none.
+- **`integrations.manage` is not grantable to custom roles**; it stays with
+  owners and admins. Roadmap 7.2 (accepted by the owner) limits sending
+  personal data to an outside service to owners and admins, and a sync keeps
+  copying after the person who set it up has gone, unlike a one-off CSV
+  download. Revisit only with an explicit owner decision, and then change the
+  catalogue entry, the refusal text, the page gate and docs/PERMISSIONS.md
+  together.
+- **Changes are marked at the existing webhook commit points.**
+  `emitWebhookEvent` is already called after every registration create,
+  status change, check-in and undo commits (26 call sites); marking there
+  covers all of them without a second hook in each. Edits that emit no
+  webhook (guest details and answers, team moves and renames) mark
+  explicitly. Marking runs in the background like emission, so a lost mark is
+  caught up by the next change or by Resync rather than slowing or failing a
+  registration.
+- **A deleted registration is found through the foreign key.**
+  `IntegrationSyncRow.rsvpId` is `ON DELETE SET NULL`: cancelling or removing
+  needs no code path to remember the outside row, and the worker deletes rows
+  whose `rsvpId` is NULL. Rows hold the provider's row id and nothing personal.
+- **`dirty` plus `version`.** The worker clears `dirty` only when `version`
+  is unchanged, so a change that lands while a row is being written is
+  written again instead of lost.
+- **Quotas are counted in PostgreSQL** (`IntegrationQuotaWindow`, one row per
+  provider and per connection, reset each clock minute), not Redis: the
+  worker already needs the database, replicas share it, and an instance
+  without Redis still cannot overrun a provider. A batch the minute cannot
+  hold shrinks to one request's worth.
+- **Both providers are enum values now** (`GOOGLE_SHEETS`, `NOTION`), so the
+  adapter PRs need no enum migration and no rollback note. The framework ships
+  no adapter; a provider without one shows "Not available on this server".
+  The test fake (`tests/helpers/fakeIntegrationAdapter.ts`) can be swapped in
+  only under the test runner (`setIntegrationAdapterForTests` refuses
+  otherwise); there is no test provider a production build could enable.
+- **Credentials are bound to the organisation** (associated data in
+  AES-256-GCM, own HKDF label), so a ciphertext copied to another tenant's
+  row is useless there. Unreadable credentials turn the connection
+  `NEEDS_RECONNECT` rather than failing silently.
+- **Personal data**: a connection stays when the member who connected it
+  deletes their account (the link is cleared; owners and admins disconnect it).
+  Anonymising a registration marks its rows, so the next sync overwrites the
+  outside copy with the anonymised values; copies already taken from the
+  service are beyond Yuyu, which the screen says.
+- **Refusals**: members, co-organisers and outsiders get the same
+  "Only organisation owners and admins can manage integrations." answer
+  (organisation slugs are public); another tenant's connection or sync ids
+  answer "not found" within the caller's own organisation.
+- **One-off events only in v1.** Series dates, event-group booking answers
+  and per-day columns are left out until there is a need.
+
 ## 2026-12-25: Wallet pass live updates are an instance switch, noticed by triggers, with digest tokens per download
 
 Roadmap item 5.3, version 2 ([Live updates](WALLET_PASSES.md#live-updates)).

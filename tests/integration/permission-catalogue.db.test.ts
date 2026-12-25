@@ -38,6 +38,7 @@ import { BUILT_IN_ROLE_PERMISSIONS, GRANTABLE_ORG_PERMISSIONS, ORG_PERMISSIONS, 
 import { getMembership, requireOrgMembership } from "@/lib/permissions";
 import { canManageRegistrationsFor } from "@/lib/eventAccess";
 import { countBroadcastRecipientsForUser } from "@/lib/core/broadcasts";
+import { announceEventToFollowersForUser } from "@/lib/core/followers";
 import { updateOrganisation } from "@/app/actions/org";
 import { deleteOrganisation, removeMember, updateMemberRole } from "@/app/actions/membership";
 import { revokeOrgInvite } from "@/app/actions/org-invites";
@@ -46,6 +47,7 @@ import { cancelEventCollaboratorInvite } from "@/app/actions/event-collaborators
 import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
 import { revokeApiCredential } from "@/app/actions/api-clients";
+import { requestIntegrationResyncAction } from "@/app/actions/integrations";
 import { updateOrganisationRetentionAction } from "@/app/actions/retention";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
 import { GET as exportAttendeeEmails } from "@/app/api/exports/events/[eventId]/attendee-emails/route";
@@ -130,6 +132,13 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
       "You do not have permission to email attendees.",
       "ok",
     ),
+  // The event is a draft, so an allowed call stops at the live check and queues nothing.
+  "followers.email": async (userId) =>
+    decide(
+      await announceEventToFollowersForUser(userId, { organisationSlug: orgSlug, eventId }),
+      "You do not have permission to email followers.",
+      "Followers can only be told about a live event.",
+    ),
   // Both guest downloads (the full CSV and the email list) must give the same answer.
   "exports.attendees": async () => {
     const full = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${eventId}/attendees`), { params: Promise.resolve({ eventId }) });
@@ -170,6 +179,12 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
     ),
   "emailTemplates.manage": async () =>
     decide(await resetEmailTemplate({ organisationSlug: orgSlug, kind: "layout" }), "You do not have permission to change email templates.", "ok"),
+  "integrations.manage": async () =>
+    decide(
+      await requestIntegrationResyncAction({ organisationSlug: orgSlug, syncId: `missing-${suffix}` }),
+      "Only organisation owners and admins can manage integrations.",
+      "Sync not found.",
+    ),
 };
 
 async function user(name: string, role?: MembershipRole, customRoleId?: string) {

@@ -308,8 +308,11 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  integrationsConnected        IntegrationConnection[]     @relation("IntegrationConnectionConnectedBy")
+  integrationSyncsCreated      IntegrationSync[]           @relation("IntegrationSyncCreatedBy")
   speakerProposals             SpeakerProposal[]
   proposalReviews              ProposalReview[]
+  organisationsFollowed        OrganisationFollower[]
   sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
@@ -431,10 +434,13 @@ model Organisation {
   savedViews        SavedView[]
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
+  integrationConnections IntegrationConnection[]
+  integrationSyncs  IntegrationSync[]
   emailPreferences  EmailPreference[]
   walletPasses      WalletPass[]
   emailSuppressions EmailSuppression[]
   emailDeliveryDays EmailDeliveryDay[]
+  followers         OrganisationFollower[]
   retentionStates   RetentionState[]
   customRoles       OrganisationRole[]
   grantPresets      CollaboratorPreset[]
@@ -684,6 +690,12 @@ model Event {
   allowChildren                       Boolean            @default(false)
   /// Most children one parent may register in one go. CHECK keeps it in 1..10.
   maxChildrenPerRegistration          Int                @default(3)
+  /// When the organisation's followers were emailed about this event
+  /// (docs/FOLLOWERS.md). At most once per event: set in the transaction
+  /// that queues the emails, under the Event row lock; null until then.
+  followersNotifiedAt                 DateTime?
+  /// How many follower emails that send queued.
+  followersNotifiedCount              Int?
   /// A shorter retention period for this event only (docs/RETENTION.md), in
   /// months after it ends; never longer than the organisation's. Null
   /// follows the organisation. CHECK keeps it in the offered periods.
@@ -737,6 +749,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  integrationSyncs    IntegrationSync[]
   speakerCall         SpeakerCall?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
@@ -1116,6 +1129,10 @@ model EventPage {
   /// Share kit image background: ink, accent, light or cover
   /// (EventPage_share_kit_background_known CHECK).
   shareKitBackground String   @default("ink")
+  /// Personal agendas (docs/FEATURES.md, "Personal agenda"): stars on the
+  /// programme and session pages and My agenda on tickets and in the
+  /// account. Off by default; an organiser turns them on for the event.
+  agendaEnabled      Boolean  @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -1220,6 +1237,8 @@ model EventSession {
   speakers  EventSessionSpeaker[]
   resources EventResource[]
   proposal  SpeakerProposal?
+  /// Registrations that starred this session (personal agenda).
+  agendaItems AgendaItem[]
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1259,6 +1278,22 @@ model EventSessionSpeaker {
 
   @@id([eventSessionId, speakerId])
   @@index([speakerId, sortOrder])
+}
+
+/// A session a registration starred: the guest's personal agenda
+/// (docs/FEATURES.md, "Personal agenda"). Only published sessions of the
+/// registration's own event are starred (checked in lib/core/agenda.ts).
+/// Organisers see counts per session only, never who starred what.
+model AgendaItem {
+  rsvpId    String
+  sessionId String
+  createdAt DateTime @default(now())
+
+  rsvp    RSVP         @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  session EventSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([rsvpId, sessionId])
+  @@index([sessionId])
 }
 
 /// A member of the event's organising crew (docs/CREW.md). Each member owns
@@ -1627,8 +1662,10 @@ model RSVP {
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
+  integrationRows    IntegrationSyncRow[]
   walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
+  agendaItems        AgendaItem[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
@@ -2815,6 +2852,127 @@ model EventGroupTrafficSource {
   @@id([groupId, day, source, medium, campaign])
 }
 
+/// Outside services an organisation copies registrations to (docs/INTEGRATIONS.md,
+/// roadmap 7.2). Provider adapters live in lib/integrations/adapters.ts.
+enum IntegrationProvider {
+  GOOGLE_SHEETS
+  NOTION
+}
+
+enum IntegrationConnectionStatus {
+  ACTIVE
+  /// The provider refused the stored credentials: an owner or admin must connect again.
+  NEEDS_RECONNECT
+}
+
+enum IntegrationSyncStatus {
+  ACTIVE
+  /// Stopped after repeated failures or a missing target; Resync starts it again.
+  ERROR
+}
+
+/// One outside account an organisation connected (Settings → Integrations,
+/// owners and admins). The credentials are write-only: AES-256-GCM ciphertext
+/// under their own HKDF label, bound to the organisation, never sent to the
+/// browser, logged or audited (lib/integrations/credentials.ts).
+model IntegrationConnection {
+  id                   String                      @id @default(cuid())
+  organisationId       String
+  provider             IntegrationProvider
+  /// What the provider calls the account (an address or a workspace name), shown so admins know which one it is.
+  accountLabel         String                      @default("")
+  credentialsEncrypted String
+  /// When the access token expires, if the provider says; not secret.
+  credentialsExpireAt  DateTime?
+  scopes               String[]                    @default([])
+  status               IntegrationConnectionStatus @default(ACTIVE)
+  /// Short, UI-safe reason for NEEDS_RECONNECT (never a provider response body).
+  lastError            String?
+  /// The provider asked Yuyu to slow down (HTTP 429): no requests before this time.
+  backoffUntil         DateTime?
+  /// Lease while one worker refreshes the access token, so replicas do not refresh at once.
+  refreshingUntil      DateTime?
+  connectedByUserId    String?
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  connectedBy  User?             @relation("IntegrationConnectionConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  syncs        IntegrationSync[]
+
+  @@index([organisationId])
+}
+
+/// One event copied to one target (a spreadsheet or a Notion database) through
+/// a connection. `columns` are the column keys the organiser chose explicitly
+/// (lib/integrations/columns.ts). The worker (lib/integrations/worker.ts)
+/// claims due syncs with FOR UPDATE SKIP LOCKED under a lease (`lockedAt`).
+model IntegrationSync {
+  id                  String                @id @default(cuid())
+  organisationId      String
+  connectionId        String
+  eventId             String
+  /// The provider's id for the target; null until the first pass creates it.
+  targetId            String?
+  targetLabel         String                @default("")
+  targetUrl           String?
+  columns             String[]
+  status              IntegrationSyncStatus @default(ACTIVE)
+  /// Set on creation, by Resync and by a column change: the next pass rewrites every row.
+  resyncRequestedAt   DateTime?
+  lastSyncedAt        DateTime?
+  /// Short, UI-safe failure summary.
+  lastError           String?
+  consecutiveFailures Int                   @default(0)
+  nextAttemptAt       DateTime              @default(now())
+  lockedAt            DateTime?
+  createdByUserId     String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  organisation Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  connection   IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  event        Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  createdBy    User?                 @relation("IntegrationSyncCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  rows         IntegrationSyncRow[]
+
+  @@index([status, nextAttemptAt])
+  @@index([organisationId])
+  @@index([connectionId])
+  @@index([eventId])
+}
+
+/// Which row (or Notion page) holds each registration. Holds no personal
+/// values: only the registration id and the provider's row id. When the
+/// registration is deleted (cancelled or removed) `rsvpId` becomes NULL and
+/// the worker deletes the outside row. `dirty` with `version` marks rows to
+/// push; the worker clears `dirty` only if `version` is unchanged.
+model IntegrationSyncRow {
+  id         String    @id @default(cuid())
+  syncId     String
+  rsvpId     String?
+  externalId String?
+  dirty      Boolean   @default(true)
+  version    Int       @default(1)
+  syncedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  sync IntegrationSync @relation(fields: [syncId], references: [id], onDelete: Cascade)
+  rsvp RSVP?           @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
+
+  @@unique([syncId, rsvpId])
+  @@index([syncId, dirty])
+  @@index([rsvpId])
+}
+
+/// Requests made in the current minute, per provider (instance-wide) and per
+/// connection, so the worker stays inside each provider's quota across replicas.
+model IntegrationQuotaWindow {
+  key         String   @id
+  windowStart DateTime
+  used        Int
+}
+
 /// A wallet pass issued while live updates are on (docs/WALLET_PASSES.md,
 /// live updates). One row per ticket or event-group pass, created when the
 /// holder first downloads it, so Yuyu can tell their devices and Google when
@@ -3182,4 +3340,49 @@ model EventDoorRegistration {
   updatedAt          DateTime @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+/// Someone who asked to hear about an organisation's future events (roadmap
+/// item 3.3, docs/FOLLOWERS.md). A signed-in person with a verified address
+/// follows at once; anyone else confirms by email first (double opt-in), so
+/// nobody can make someone else follow. Organisers see counts only, never
+/// these rows.
+model OrganisationFollower {
+  id               String    @id @default(cuid())
+  organisationId   String
+  /// The account that followed, when signed in. Account deletion removes the row.
+  userId           String?
+  /// The address announcements go to: trimmed, NFC and lower case
+  /// (normaliseEmailAddress in lib/email/emailKey.ts).
+  email            String
+  /// HMAC of `email` (lib/email/emailKey.ts), so an unsubscribe from the
+  /// organisation's announcements, which knows only the key, ends the follow.
+  /// Null when the instance has no MFA_ENCRYPTION_KEY.
+  emailKey         String?
+  /// Null while the confirmation email is unanswered; only confirmed rows
+  /// receive announcements or count as followers.
+  confirmedAt      DateTime?
+  /// Where the follow started: organisation_page, event_page, registration
+  /// or mobile_app (a CHECK keeps it to these).
+  source           String
+  /// SHA-256 (hex) of the confirmation link's token; the token itself is
+  /// only in the email. Cleared on confirmation.
+  confirmTokenHash String?   @unique
+  /// When the confirmation link stops working; an unconfirmed row is
+  /// deleted by the hourly clean-up after this (lib/retention.ts).
+  confirmExpiresAt DateTime?
+  /// When the latest confirmation email was queued, so repeated requests
+  /// for one address don't send a new one every time.
+  confirmSentAt    DateTime?
+  createdAt        DateTime  @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, email])
+  @@index([organisationId, confirmedAt])
+  @@index([organisationId, emailKey])
+  @@index([userId])
+  @@index([email])
+  @@index([confirmExpiresAt])
 }

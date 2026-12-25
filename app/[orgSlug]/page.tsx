@@ -18,6 +18,8 @@ import { organisationFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { organisationJsonLd } from "@/lib/structuredData";
+import { followStateForUser } from "@/lib/core/followers";
+import { FollowOrganisationButton } from "@/components/followers/FollowOrganisationButton";
 
 type Props = { params: Promise<{ orgSlug: string }> };
 const PUBLIC_COLLECTION_LIMIT = 250;
@@ -99,10 +101,11 @@ export default async function OrganisationPage({ params }: Props) {
     orderBy: { startDateTime: "asc" },
     take: PUBLIC_COLLECTION_LIMIT + 1,
   });
-  const [membership, events, instances, origin] = await Promise.all([
+  const [membership, events, instances, followState, origin] = await Promise.all([
     session?.user?.id ? getMembership(session.user.id, org.id) : Promise.resolve(null),
     eventQuery,
     instanceQuery,
+    session?.user?.id ? followStateForUser(session.user.id, org.id) : Promise.resolve("none" as const),
     getRequestOrigin(),
   ]);
   const collectionTruncated = events.length > PUBLIC_COLLECTION_LIMIT || instances.length > PUBLIC_COLLECTION_LIMIT;
@@ -164,11 +167,20 @@ export default async function OrganisationPage({ params }: Props) {
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="text-display-m min-w-0 wrap-anywhere text-ink">{org.name}</h1>
-            {membership ? (
-              <Button asChild variant="secondary" size="sm">
-                <Link href={`/dashboard/${org.slug}`}>Dashboard</Link>
-              </Button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Follow (docs/FOLLOWERS.md): an email when this organisation announces a new event. */}
+              <FollowOrganisationButton
+                organisationSlug={org.slug}
+                organisationName={org.name}
+                source="organisation_page"
+                viewer={{ signedIn: Boolean(session?.user?.id), following: followState === "following" }}
+              />
+              {membership ? (
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/dashboard/${org.slug}`}>Dashboard</Link>
+                </Button>
+              ) : null}
+            </div>
           </div>
           <p className="max-w-[640px] text-body-l text-ink-secondary">
             {org.description || "Community, events, and updates—check back soon for what’s next."}

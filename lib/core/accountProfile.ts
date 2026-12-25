@@ -9,6 +9,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { isUploadedImageUrl, isUserUploadUrl } from "@/lib/uploadUrl";
 import { releaseUploads } from "@/lib/uploadCleanup";
+import { markUserIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 import { isValidAttendeeName } from "@/lib/validators";
 
 /* Profile updates shared by the account page and the mobile API. */
@@ -55,11 +56,14 @@ export async function updateAccountProfileForUser(
   ) {
     return { ok: false, error: "Choose your uploaded profile image." };
   }
-  const previous = await prisma.user.findUnique({ where: { id: userId }, select: { profileImageUrl: true } });
+  const previous = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, profileImageUrl: true } });
   await prisma.user.update({
     where: { id: userId },
     data: { name, profileImageUrl: savedProfileImageUrl },
   });
+  // The account's name is the Name column of its registrations in integration
+  // syncs (docs/INTEGRATIONS.md): resend them after a rename.
+  if (previous && previous.name !== name) markUserIntegrationRowsDirtyLater(userId);
   // A replaced or removed photo stops being served (lib/uploadCleanup.ts).
   await releaseUploads([previous?.profileImageUrl], [savedProfileImageUrl]);
   await recordAuditEvent({

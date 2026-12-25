@@ -202,6 +202,9 @@ describe("inventory of state-changing route handlers", () => {
     // Anonymous; called by the feedback page and the mobile apps (JSON, no Origin).
     "app/api/feedback/route.ts": "guarded",
     "app/api/feedback/certificate/claim/route.ts": "guarded",
+    // Anonymous follow requests and confirmations (docs/FOLLOWERS.md): JSON from Yuyu's own pages only.
+    "app/api/follow/route.ts": "guarded",
+    "app/api/follow/confirm/route.ts": "guarded",
     // Anonymous browser crash reports; always an empty 204, so only the origin check applies.
     "app/api/client-errors/route.ts": "same-origin",
     // Anonymous page visit counts; always an empty 204, no cookie read or set.

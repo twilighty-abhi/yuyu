@@ -7,6 +7,7 @@ import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
+import type { FollowViewer } from "@/components/followers/FollowOrganisationButton";
 import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
 import { SectionNav } from "./SectionNav";
@@ -77,6 +78,8 @@ type Props = {
    * is live (results published; gallery public after the window closed).
    */
   judging?: { resultsHref: string | null; projectsHref: string | null } | null;
+  /** The Follow button by "Hosted by" (docs/FOLLOWERS.md); null in an organiser's preview. */
+  follow?: FollowViewer | null;
   /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null for past, cancelled or unreleased events. */
   calendarLinks?: AddToCalendarLinks | null;
   /** The public programme feed (absolute URL), offered beside the schedule; null when there is none. */
@@ -223,6 +226,7 @@ export function EventWebsiteShell(p: Props) {
               maxChildren={p.maxChildren ?? null}
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
+              follow={p.follow ?? null}
               walkInOnly={p.walkInOnly ?? false}
               calendarLinks={p.calendarLinks ?? null}
             />

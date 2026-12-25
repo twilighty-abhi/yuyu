@@ -3,6 +3,7 @@ import "server-only";
 import {
   deleteCollaboratorInvitesToEmail,
   deleteEventInvitesToEmail,
+  deleteOrganisationFollowsForAccount,
   deleteOutboxMessagesToEmail,
   deleteSeriesInvitesToEmail,
   deleteSpeakerProposalsOfAccount,
@@ -13,6 +14,7 @@ import {
   anonymisePassBookings,
   anonymisePasses,
   anonymiseRsvps,
+  deleteAgendaItems,
   deleteAttendanceChecks,
   deletePassAnswers,
   deleteRsvpAnswers,
@@ -28,12 +30,14 @@ import {
   loadEmailSuppressions,
   loadFeedback,
   loadMemberships,
+  loadOrganisationFollows,
   loadPassBookings,
   loadRegistrations,
   loadSignInProviders,
   loadSpeakerProposals,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
+import { markIntegrationRowsDirty } from "@/lib/integrations/dirty";
 import {
   eventAnswersRetention,
   eventInviteRetention,
@@ -277,6 +281,15 @@ export const personalDataRegistry = {
     retention: { action: "keep", reason: "Published programme content the organiser manages; deleted with the event." },
   },
   EventSessionSpeaker: { personal: false, reason: "Links a session to a speaker by id." },
+  AgendaItem: {
+    personal: true,
+    about: "The sessions a registration starred (personal agenda, roadmap 4.1).",
+    fields: ["rsvpId"],
+    exportForUser: { includedIn: "registrations", note: "Each registration's starred sessions: title and planned start." },
+    deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised; deleted with a cancelled registration by the cascade." },
+    anonymise: { target: "registration", run: deleteAgendaItems, note: "Deleted." },
+    retention: WITH_REGISTRATION,
+  },
   EventCrewMember: {
     personal: true,
     about: "A member of an event's crew.",
@@ -642,6 +655,42 @@ export const personalDataRegistry = {
     retention: { action: "keep", reason: "Kept until its owner turns the link off, replaces it or deletes the account." },
   },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  IntegrationConnection: {
+    personal: true,
+    about: "An outside account a member connected for the organisation (docs/INTEGRATIONS.md).",
+    fields: ["connectedByUserId", "accountLabel", "credentialsEncrypted"],
+    exportForUser: { excluded: "Organisation settings; the credentials are secrets." },
+    deleteForUser: {
+      action: "set-null",
+      from: "User",
+      note: "The connection belongs to the organisation and stays; who connected it is cleared. The account label (often the outside account's address) is kept on purpose: the stored sign-in still acts as that outside account, so owners and admins need it to know what they would disconnect and where to revoke access. Disconnecting deletes the label with the connection.",
+    },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: ORGANISATION_LIFETIME,
+  },
+  IntegrationSync: actorLink(
+    "The member who set up an integration sync.",
+    ["createdByUserId"],
+    "Organisation settings: which columns of an event are copied, never a value.",
+    "The sync stays; its creator is cleared.",
+  ),
+  IntegrationSyncRow: {
+    personal: true,
+    about: "Which outside row holds a registration; no personal values.",
+    fields: ["rsvpId", "externalId"],
+    exportForUser: { excluded: "A mapping to the organisation's outside copy; holds no values." },
+    deleteForUser: { action: "none", reason: "The person's registrations are anonymised (RSVP rule), and that marks these rows so the next sync rewrites the outside copy." },
+    anonymise: {
+      target: "registration",
+      run: (client, ids) => markIntegrationRowsDirty(client, ids),
+      note: "Marked for the next sync, which writes the anonymised registration over the outside row. Copies already taken from the outside service are beyond Yuyu.",
+    },
+    retention: {
+      action: "anonymised",
+      note: "Holds no values. When a retention policy anonymises the guests, the registration's anonymise rule marks these rows and the next sync writes the anonymised values over the outside copy; a deleted registration's row is deleted outside and here by the next sync.",
+    },
+  },
+  IntegrationQuotaWindow: { personal: false, reason: "Request counts per provider or connection in the current minute." },
   WalletPass: {
     personal: true,
     about: "A live wallet pass's delivery state: which ticket or group pass it is, the event's title and dates, and what devices were last told.",
@@ -707,6 +756,15 @@ export const personalDataRegistry = {
     deleteForUser: { action: "cascade", from: "User", note: "Deleted with the reviewer's account (as JudgeReview)." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
+  },
+  OrganisationFollower: {
+    personal: true,
+    about: "Someone who follows an organisation to hear about its new events: their address, account and when they confirmed (docs/FOLLOWERS.md).",
+    fields: ["userId", "email", "emailKey", "confirmTokenHash"],
+    exportForUser: { section: "organisationFollows", load: loadOrganisationFollows, note: "Follows tied to the account or made with its verified address; never the token digest or email key." },
+    deleteForUser: { action: "delete", run: deleteOrganisationFollowsForAccount, note: "Rows tied to the account also cascade; this removes follows made with the account's address before signing in." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Unconfirmed requests are deleted when their link expires (7 days, lib/retention.ts); a confirmed follow lasts until the person unfollows or unsubscribes, or its organisation is deleted." },
   },
   RetentionState: { personal: false, reason: "Retention policy progress of an event, group or series date: ids and times only." },
 } satisfies PersonalDataRegistry;

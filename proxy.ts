@@ -126,6 +126,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/display\/[^/]+\/?$/.test(pathname)
     // Email preferences links carry their unsubscribe token in the path.
     || /^\/email\/preferences\/[^/]+\/?$/.test(pathname)
+    // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
+    || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
     // Door registration links (?k=<key>) open a registration form.
     || /^\/[^/]+\/[^/]+\/door\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate

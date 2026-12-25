@@ -1113,6 +1113,48 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270207160100_agenda_switch`
+
+- **What it adds.** The organiser's personal agenda switch
+  ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
+  NOT NULL DEFAULT false`. Agendas are off on every existing event until an
+  organiser turns them on. No enum values, no backfill, no existing row
+  change.
+- **Locks.** `ADD COLUMN` with a constant default is catalogue-only (no
+  rewrite, no scan) but takes ACCESS EXCLUSIVE on `EventPage` until the file
+  commits; the wait is sub-second.
+- **Mixed releases.** The previous release never reads the column. While both
+  run, the old release shows no agenda at all (it predates it) and the new one
+  shows agendas only where turned on. An image-only rollback is safe.
+- **Rollback.** To remove it: `ALTER TABLE "EventPage" DROP COLUMN
+  "agendaEnabled";` (organisers' choices are lost; guests' stars stay in
+  `AgendaItem`).
+- **Check.** `npm run db:verify` reports the column.
+
+### `20270207160000_personal_agenda`
+
+- **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
+  the `AgendaItem` table (one row per starred session: registration id,
+  session id, creation time; primary key `(rsvpId, sessionId)`, an index on
+  `sessionId`, and foreign keys `ON DELETE CASCADE` to `RSVP` and
+  `EventSession`). No enum values, no backfill, no change to an existing
+  column, row or outbox kind.
+- **Locks.** `CREATE TABLE` and its index touch no existing table. Each
+  foreign key takes SHARE ROW EXCLUSIVE on `RSVP` and on `EventSession` while
+  it validates the new, empty table, held until the file commits: reads
+  continue, registrations, check-ins and programme edits wait a sub-second
+  moment. Run it outside doors-open hours, like every migration that touches
+  `RSVP`.
+- **Mixed releases.** The previous release never reads the table; while both
+  run, stars made on the new release are simply not shown by the old one, and
+  deleting a registration or a session on either release still cascades. An
+  image-only rollback is safe.
+- **Rollback.** To remove it: `DROP TABLE "AgendaItem";` (every guest's
+  starred sessions are lost; subscribed calendars drop the session entries at
+  their next refresh).
+- **Check.** `npm run db:verify` reports the table, its primary key, the
+  session index and both cascading foreign keys.
+
 ### `20270204150000_standalone_walk_ins`
 
 - **What it adds.** On-the-spot registration
@@ -1218,6 +1260,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
+### `20270206180000_integrations_framework`
+
+- **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
+  roadmap 7.2, first PR): the tables `IntegrationConnection`,
+  `IntegrationSync`, `IntegrationSyncRow` and `IntegrationQuotaWindow`, with
+  CHECKs `IntegrationConnection_account_label_length`,
+  `IntegrationConnection_last_error_length`, `IntegrationSync_columns_count`,
+  `IntegrationSync_last_error_length`, `IntegrationSync_failures_nonnegative`,
+  `IntegrationSyncRow_version_positive` and
+  `IntegrationQuotaWindow_used_nonnegative`; foreign keys to `Organisation`
+  (cascade), `User` (set null), `Event` (cascade) and `RSVP`
+  (`IntegrationSyncRow.rsvpId`, set null, indexed). Three **new enum types**:
+  `IntegrationProvider` (`GOOGLE_SHEETS`, `NOTION`),
+  `IntegrationConnectionStatus` (`ACTIVE`, `NEEDS_RECONNECT`) and
+  `IntegrationSyncStatus` (`ACTIVE`, `ERROR`). No value is added to an existing
+  enum, no existing row changes, and no new outbox kind. `npm run db:verify`
+  checks the tables, the CHECKs, the two row-map indexes and the three
+  foreign-key actions that matter.
+- **Locks.** The tables are empty; adding the foreign keys takes a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation`, `User`, `Event` and `RSVP`. Reads
+  continue, but inserts, updates and deletes on those tables wait while it is
+  held, and the lock itself queues behind any long-running transaction, so
+  migrate with a lock timeout (step 2 of the release checklist above).
+  After the deploy, every registration delete also checks
+  `IntegrationSyncRow` through the `rsvpId` index (an empty index until an
+  organisation adds a sync).
+- **Rollback.** The previous release never reads these tables or enum types,
+  so an image-only rollback keeps working: syncs simply stop while it runs
+  and resume, from the changes marked since, after the roll-forward (changes
+  made while the older image runs are not marked; **Resync** catches them up).
+  The new enum types are only used by the new tables, so no row an older
+  image reads holds one of their values. To remove the schema:
+  `DROP TABLE "IntegrationSyncRow", "IntegrationSync", "IntegrationConnection",
+  "IntegrationQuotaWindow"; DROP TYPE "IntegrationSyncStatus",
+  "IntegrationConnectionStatus", "IntegrationProvider";` (this deletes
+  connected accounts' encrypted credentials and every sync; outside copies are
+  untouched, and grants at the providers stay until revoked there).
+
 ### `20270201141800_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1
@@ -1249,6 +1329,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   roll-forward. Recorded opt-outs are never lost by a rollback. The previous
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
+
+### `20270206180100_organisation_followers`
+
+- **What it adds.** Follow an organisation ([Followers](FOLLOWERS.md)): the
+  table `OrganisationFollower` (organisation, optional account, normalised
+  address, HMAC email key, confirmation time, source, confirmation token
+  digest and expiry) with CHECKs `OrganisationFollower_known_source`,
+  `_email_key_shape`, `_token_hash_shape` and `_email_trimmed`, unique indexes
+  on `(organisationId, email)` and `confirmTokenHash`, four plain indexes, and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `User`; and the
+  nullable columns `Event.followersNotifiedAt` and
+  `Event.followersNotifiedCount` (no default). No enum values (the source is
+  text), no backfill. Two new outbox kinds, `follower-confirm` and
+  `follower-new-event`, listed in `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** The table is empty; the two foreign keys take a brief SHARE ROW
+  EXCLUSIVE lock on `Organisation` and `User` for the catalogue change only.
+  The two `Event` columns are nullable without a default, so PostgreSQL adds
+  them without rewriting `Event`; the ACCESS EXCLUSIVE lock lasts only for
+  the catalogue change.
+- **Configuration.** None. Follower email keys derive from
+  `MFA_ENCRYPTION_KEY` like email preferences; rotating it means an
+  unsubscribe no longer finds the follow to end (the opt-out itself still
+  stops the emails at delivery).
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release ignores the table and columns. A previous-release worker
+  fails any `follower-confirm` or `follower-new-event` row it claims; this
+  release requeues them once after the roll-forward. To remove the feature's
+  data entirely (not needed for a rollback): `DROP TABLE "OrganisationFollower";`
+  and `ALTER TABLE "Event" DROP COLUMN "followersNotifiedAt", DROP COLUMN "followersNotifiedCount";`.
+- **Before deploying.** The new `/follow/confirm/{token}` route takes over
+  only `/follow/confirm/…`: an organisation whose slug is exactly `follow`
+  keeps its home page and event pages, and loses only the sub-pages of an
+  event whose slug is `confirm`. New slugs can't be `follow` any more; check
+  existing data first:
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'follow';
+  ```
 
 ### `20270205020000_speaker_call`
 

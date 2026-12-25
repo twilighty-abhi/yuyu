@@ -139,6 +139,29 @@ export const myTeamSchema = z.object({
 
 export const myTeamResultDtoSchema = z.object({ team: myTeamSchema.nullable() }).strict();
 
+/** One starred session in the caller's agenda, at live times (delays included). */
+export const agendaSessionSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  title: z.string(),
+  type: z.string(),
+  trackName: z.string(),
+  /** Live start and end: the planned times moved by `delayMinutes`. */
+  startDateTime: iso,
+  endDateTime: iso,
+  delayMinutes: z.number().int(),
+  speakers: z.array(z.string()),
+  /** Other starred sessions that overlap this one at live times. */
+  clashesWith: z.array(z.string()),
+}).strict();
+
+/** The caller's personal agenda for one registration (contract 1.8.0). */
+export const agendaDtoSchema = z.object({
+  /** False when the event isn't live (or is a series date): nothing shows and nothing can be starred. */
+  open: z.boolean(),
+  sessions: z.array(agendaSessionSchema),
+}).strict();
+
 export const registrationDtoSchema = z.object({
   rsvpId: z.string(),
   status: rsvpStatusSchema,
@@ -150,6 +173,21 @@ export const registrationDtoSchema = z.object({
   instanceId: z.string().nullable(),
   /** Present only for a registration in a team. */
   team: myTeamSchema.optional(),
+}).strict();
+
+/** Organisations the caller follows (docs/FOLLOWERS.md). */
+export const followingDtoSchema = z.object({
+  organisations: z.array(z.object({
+    slug: z.string(),
+    name: z.string(),
+    logoUrl: url.nullable(),
+    followingSince: iso,
+  }).strict()),
+}).strict();
+
+/** The result of a follow: at once for a verified address, else a confirmation email was sent. */
+export const followResultDtoSchema = z.object({
+  status: z.enum(["following", "confirmation_sent"]),
 }).strict();
 
 export const registrationsDtoSchema = z.object({
@@ -599,5 +637,6 @@ export type EventPermissionsDto = z.infer<typeof eventPermissionsSchema>;
 export type EventCountsDto = z.infer<typeof eventCountsSchema>;
 export type RegistrationFieldDto = z.infer<typeof registrationFieldSchema>;
 export type MyTeamDto = z.infer<typeof myTeamSchema>;
+export type AgendaDto = z.infer<typeof agendaDtoSchema>;
 export type OrganiserTeamMobileDto = z.infer<typeof organiserTeamSchema>;
 export type JudgeSubmissionMobileDto = z.infer<typeof judgeSubmissionSchema>;

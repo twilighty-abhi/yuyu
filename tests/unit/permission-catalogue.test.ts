@@ -53,6 +53,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "events.collaborators": { roles: "OA", grantable: false },
   "guests.manage": { roles: "OA", grantable: true },
   "guests.email": { roles: "OA", grantable: true },
+  "followers.email": { roles: "OA", grantable: true },
   "exports.attendees": { roles: "OA", grantable: true },
   "analytics.view": { roles: "OA", grantable: true },
   "members.invite": { roles: "OA", grantable: true },
@@ -61,6 +62,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "webhooks.manage": { roles: "OA", grantable: true },
   "api.manage": { roles: "O", grantable: false },
   "emailTemplates.manage": { roles: "OA", grantable: true },
+  "integrations.manage": { roles: "OA", grantable: false },
 };
 
 const ROLE_LETTER: Record<MembershipRole, string> = { OWNER: "O", ADMIN: "A", MEMBER: "M" };

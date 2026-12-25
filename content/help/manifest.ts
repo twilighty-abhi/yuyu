@@ -61,9 +61,11 @@ export const helpSections = [
       { slug: "attending/finding-events", title: "Finding events", summary: "Discover, search, organisation pages and short links." },
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar or phone wallet, or cancel." },
+      { slug: "attending/your-agenda", title: "Your agenda: starring sessions", summary: "Star the sessions you want to catch, see them with live times and clashes, and keep them in your calendar." },
       { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
       { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, from an email or Account → Email preferences, and which emails always arrive." },
+      { slug: "attending/following-organisations", title: "Following an organisation", summary: "Get an email when an organisation announces a new event, and stop at any time." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
       { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },
       { slug: "attending/teams", title: "Registering as a team", summary: "Create or join a team, register solo, find teammates, and manage your team page." },
@@ -100,6 +102,7 @@ export const helpSections = [
       { slug: "events/cover-photo", title: "The cover photo editor", summary: "Crop, straighten and adjust your cover before it goes live." },
       { slug: "events/publishing", title: "Publishing and visibility", summary: "Draft, Live and Offline; who can find the event; and sign-up rules." },
       { slug: "events/sharing", title: "Sharing your event", summary: "Event links, short links, social cards and the embeddable event card." },
+      { slug: "events/telling-followers", title: "Telling your followers", summary: "Email the people who follow your organisation about a new event, once per event." },
       { slug: "events/search-engines", title: "How search engines see your event", summary: "Which pages Yuyu describes to search engines, what the description holds, and how to keep an event out." },
       { slug: "events/clone-cancel-delete", title: "Cloning, cancelling and deleting", summary: "Reuse an event as a template, call one off, or remove it." },
       { slug: "events/recurring-series", title: "Recurring series", summary: "Weekly meetups and other repeating events, each date with its own guest list." },
@@ -197,11 +200,12 @@ export const helpSections = [
   {
     id: "developers",
     title: "Connecting other tools",
-    description: "For organisation owners and admins: the machine API and outgoing webhooks.",
+    description: "For organisation owners and admins: the machine API, outgoing webhooks and Google Sheets or Notion sync.",
     access: "org-admin",
     articles: [
       { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
+      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date." },
     ],
   },
   {

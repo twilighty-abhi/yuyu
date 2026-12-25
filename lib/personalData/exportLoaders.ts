@@ -2,7 +2,7 @@ import "server-only";
 
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import type { ExportContext, PersonalDataClient } from "@/lib/personalData/types";
-import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
+import { emailKey, emailKeysConfigured, normaliseEmailAddress } from "@/lib/email/emailKey";
 
 /**
  * Personal export loaders, one per export section, registered on the model
@@ -74,6 +74,8 @@ export async function loadRegistrations(client: PersonalDataClient, { userId }: 
       // The reply, its time and note; the check's token hash is never read.
       attendanceCheck: { select: { sentAt: true, response: true, respondedAt: true, note: true } },
       dayCheckIns: { select: { day: true, checkedInAt: true }, orderBy: { day: "asc" }, take: 31 },
+      // Personal agenda: the starred sessions' titles and planned starts only.
+      agendaItems: { select: { createdAt: true, session: { select: { title: true, startDateTime: true } } }, orderBy: { session: { startDateTime: "asc" } }, take: 1000 },
       event: { select: { title: true, startDateTime: true, endDateTime: true, timezone: true, organisation: { select: { name: true } } } },
       eventInstance: { select: { startDateTime: true, endDateTime: true, series: { select: { title: true, timezone: true, organisation: { select: { name: true } } } } } },
       answers: { select: { ...answerSelect, field: { select: { label: true } } }, orderBy: { field: { sortOrder: "asc" } }, take: 200 },
@@ -207,6 +209,21 @@ export async function loadEmailSuppressions(client: PersonalDataClient, { user }
   });
 }
 
+/**
+ * Organisations the account follows (docs/FOLLOWERS.md): rows tied to the
+ * account, and rows made with its verified address (an unverified address
+ * may be someone else's, so it matches only rows tied to the account).
+ */
+export async function loadOrganisationFollows(client: PersonalDataClient, { userId, user }: ExportContext): Promise<NonNullable<AccountExportSource["organisationFollows"]>> {
+  const verified = user.emailVerified && user.email ? normaliseEmailAddress(user.email) : null;
+  return client.organisationFollower.findMany({
+    where: verified ? { OR: [{ userId }, { email: verified }] } : { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { email: true, source: true, createdAt: true, confirmedAt: true, organisation: { select: { name: true } } },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -219,4 +236,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   emailPreferences: true,
   speakerProposals: true,
   emailSuppressions: true,
+  organisationFollows: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

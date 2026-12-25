@@ -22,6 +22,19 @@ enum EventPermission {
   /// Hackathon judging workspace only (docs/HACKATHON.md). A collaborator with
   /// just this grant sees no guests, answers, emails, check-in, or editing.
   JUDGE
+  /// Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift board, crew
+  /// assignments, shift check-in, hours and shift emails. One-off events only.
+  MANAGE_VOLUNTEERS
+}
+
+/// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
+enum CrewShiftAssignmentStatus {
+  /// Put on the shift by an organiser.
+  ASSIGNED
+  /// Signed themselves up from their crew ticket.
+  SIGNED_UP
+  /// Removed by an organiser or withdrawn by the crew member; kept for history.
+  CANCELLED
 }
 
 enum EventStatus {
@@ -607,6 +620,9 @@ model Event {
   allowChildren                       Boolean            @default(false)
   /// Most children one parent may register in one go. CHECK keeps it in 1..10.
   maxChildrenPerRegistration          Int                @default(3)
+  /// Crew may sign themselves up for open volunteer shifts from their crew
+  /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
+  crewShiftSignupEnabled              Boolean            @default(false)
   /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
   /// SEQUENCE, so subscribed calendars replace their copy. Written only by
   /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
@@ -647,6 +663,7 @@ model Event {
   emailPreferences    EmailPreference[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
+  crewShifts          CrewShift[]
   /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
@@ -1189,11 +1206,68 @@ model EventCrewMember {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  rsvp  RSVP  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  event            Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rsvp             RSVP                  @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  shiftAssignments CrewShiftAssignment[]
 
   @@unique([eventId, email])
+  /// Target of CrewShiftAssignment's (crewMemberId, eventId) foreign key.
+  @@unique([id, eventId])
   @@index([eventId, sortOrder])
+}
+
+/// A volunteer shift on a one-off event (docs/VOLUNTEER_SHIFTS.md):
+/// organiser-written title, role, place and description, with times and the
+/// number of crew it needs. CHECKs keep `endsAt` after `startsAt` (at most
+/// 24 hours later) and `peopleNeeded` in 1..500.
+model CrewShift {
+  id           String   @id @default(cuid())
+  eventId      String
+  title        String
+  /// Groups the board, such as "Registration desk".
+  role         String   @default("")
+  place        String   @default("")
+  description  String   @default("")
+  startsAt     DateTime
+  endsAt       DateTime
+  peopleNeeded Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  event       Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  assignments CrewShiftAssignment[]
+
+  /// Target of CrewShiftAssignment's (shiftId, eventId) foreign key.
+  @@unique([id, eventId])
+  @@index([eventId, startsAt])
+}
+
+/// A crew member on a shift. Both foreign keys carry `eventId`, so the shift
+/// and the crew member always belong to the same event. CHECKs: a check-out
+/// needs a check-in and is not before it; `hoursOverrideMinutes` is 0..1440.
+model CrewShiftAssignment {
+  id                   String                    @id @default(cuid())
+  eventId              String
+  shiftId              String
+  crewMemberId         String
+  status               CrewShiftAssignmentStatus @default(ASSIGNED)
+  checkedInAt          DateTime?
+  checkedOutAt         DateTime?
+  /// Hours recorded by an organiser instead of the check-in times, in minutes.
+  hoursOverrideMinutes Int?
+  /// Set when an organiser took this person off the shift (status CANCELLED);
+  /// null for a self-withdrawal. Crew can't sign back up for a shift an
+  /// organiser took them off; assigning them again clears it.
+  removedByOrganiserAt DateTime?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
+
+  shift      CrewShift       @relation(fields: [shiftId, eventId], references: [id, eventId], onDelete: Cascade)
+  crewMember EventCrewMember @relation(fields: [crewMemberId, eventId], references: [id, eventId], onDelete: Cascade)
+
+  @@unique([shiftId, crewMemberId])
+  @@index([crewMemberId])
+  @@index([eventId])
 }
 
 /// The shareable crew sign-up link for one event. Like a team join link the

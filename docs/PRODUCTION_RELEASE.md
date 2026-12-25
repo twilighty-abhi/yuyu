@@ -1195,36 +1195,6 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270204153140_wallet_pass_updates`
-
-- **What it adds.** [Wallet pass live updates](WALLET_PASSES.md#live-updates):
-  `InstanceSetting.walletLiveUpdatesEnabled` (boolean, `NOT NULL DEFAULT
-  false`, catalogue-only, no rewrite); new tables `WalletPass`,
-  `WalletPassToken` and `WalletDeviceRegistration` (foreign keys to
-  `Organisation` cascade, to `RSVP` and `Pass` `ON DELETE SET NULL`); the
-  trigger function `wallet_pass_mark_changed()` with triggers on `RSVP`,
-  `Event`, `EventPage`, `EventInstance`, `EventSeries`, `EventGroup`,
-  `Organisation` and `Pass`, and `wallet_pass_source_removed()` on
-  `WalletPass`. No enum values, no backfill, no new outbox kind. Nothing
-  happens until a super admin turns live updates on; the triggers write only
-  the (empty) `WalletPass` table and catch their own errors.
-- **Locks.** One transaction. `ALTER TABLE "InstanceSetting"` (one row) takes
-  ACCESS EXCLUSIVE briefly; the new tables' foreign keys take SHARE ROW
-  EXCLUSIVE on `Organisation`, `RSVP` and `Pass`, and each `CREATE TRIGGER`
-  takes SHARE ROW EXCLUSIVE on its table until commit, so registrations,
-  check-ins and event edits wait. Nothing is scanned: sub-second, but run it
-  outside doors-open hours.
-- **Rolling deploy.** The previous release never reads the new tables; while
-  both run, its writes still fire the triggers (harmless marks on an empty or
-  unused table). A pass downloaded from the new release during the rollout
-  may call the web service on an old replica, which answers 404: Wallet
-  retries later.
-- **Rollback.** Image-only rollback is safe: the old release ignores the
-  column and tables, and live passes simply stop updating (their QR codes
-  keep working). To remove the schema: drop the eleven `wallet_pass_*`
-  triggers, the two functions, the three tables and the column (this forgets
-  which passes were live; they stay static on guests' phones).
-
 ### `20270204100000_custom_roles`
 
 - **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
@@ -1272,3 +1242,84 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working: the Print badges page and its runs are gone while
   it runs (badges still print one at a time at the desk), and the recorded
   runs are there again after the roll-forward. Nothing needs to be removed.
+
+### `20270204130000_volunteer_shifts`
+
+- **What it adds.** [Volunteer shifts](VOLUNTEER_SHIFTS.md): the enum
+  `CrewShiftAssignmentStatus` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), the
+  value `MANAGE_VOLUNTEERS` on `EventPermission`, the boolean
+  `Event.crewShiftSignupEnabled` (`NOT NULL DEFAULT false`, a catalogue-only
+  change with no rewrite), the tables `CrewShift` and `CrewShiftAssignment`
+  (CHECKs `CrewShift_times`, `CrewShift_people_needed`,
+  `CrewShiftAssignment_check_out`, `CrewShiftAssignment_hours_override`,
+  `CrewShiftAssignment_removed`; composite foreign keys that carry
+  `eventId`), and a unique index on
+  `EventCrewMember(id, eventId)`. No backfill. New outbox kinds
+  `crew-shift-schedule` and `crew-shift-change` (in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so this release requeues them once if an
+  older worker failed them; both are opt-out-able `event_messages`).
+- **Locks.** The enum value takes a brief lock on the type. `ALTER TABLE
+  "Event"` takes ACCESS EXCLUSIVE until commit (no scan or rewrite).
+  `CREATE UNIQUE INDEX` on `EventCrewMember` takes SHARE while it builds, so
+  crew edits wait for a moment. The new tables start empty. Run it outside
+  doors-open hours like any migration that touches `Event`.
+- **Rollback.** The previous release cannot read an `EventCollaborator` row
+  whose permissions include `MANAGE_VOLUNTEERS` (its Prisma client fails on
+  the unknown enum value, so that co-organiser's dashboards throw). Before an
+  image-only rollback, check:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  ```
+
+  When it is 0, an image-only rollback is safe: the older release ignores
+  the shift tables and the new column, and its outbox worker fails any
+  queued shift email (requeued once after the roll-forward). Otherwise
+  remove the grant first, accepting that those co-organisers lose shift
+  access:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_VOLUNTEERS']::"EventPermission"[];
+  UPDATE "EventCollaborator"
+  SET permissions = array_remove(permissions, 'MANAGE_VOLUNTEERS'::"EventPermission")
+  WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  To remove the schema entirely (this deletes every shift and assignment):
+  `DROP TABLE "CrewShiftAssignment"; DROP TABLE "CrewShift"; DROP TYPE
+  "CrewShiftAssignmentStatus"; DROP INDEX "EventCrewMember_id_eventId_key";
+  ALTER TABLE "Event" DROP COLUMN "crewShiftSignupEnabled";`. PostgreSQL
+  cannot drop an enum value, so `MANAGE_VOLUNTEERS` stays in the type
+  (unused once the grants are removed).
+
+### `20270204153140_wallet_pass_updates`
+
+- **What it adds.** [Wallet pass live updates](WALLET_PASSES.md#live-updates):
+  `InstanceSetting.walletLiveUpdatesEnabled` (boolean, `NOT NULL DEFAULT
+  false`, catalogue-only, no rewrite); new tables `WalletPass`,
+  `WalletPassToken` and `WalletDeviceRegistration` (foreign keys to
+  `Organisation` cascade, to `RSVP` and `Pass` `ON DELETE SET NULL`); the
+  trigger function `wallet_pass_mark_changed()` with triggers on `RSVP`,
+  `Event`, `EventPage`, `EventInstance`, `EventSeries`, `EventGroup`,
+  `Organisation` and `Pass`, and `wallet_pass_source_removed()` on
+  `WalletPass`. No enum values, no backfill, no new outbox kind. Nothing
+  happens until a super admin turns live updates on; the triggers write only
+  the (empty) `WalletPass` table and catch their own errors.
+- **Locks.** One transaction. `ALTER TABLE "InstanceSetting"` (one row) takes
+  ACCESS EXCLUSIVE briefly; the new tables' foreign keys take SHARE ROW
+  EXCLUSIVE on `Organisation`, `RSVP` and `Pass`, and each `CREATE TRIGGER`
+  takes SHARE ROW EXCLUSIVE on its table until commit, so registrations,
+  check-ins and event edits wait. Nothing is scanned: sub-second, but run it
+  outside doors-open hours.
+- **Rolling deploy.** The previous release never reads the new tables; while
+  both run, its writes still fire the triggers (harmless marks on an empty or
+  unused table). A pass downloaded from the new release during the rollout
+  may call the web service on an old replica, which answers 404: Wallet
+  retries later.
+- **Rollback.** Image-only rollback is safe: the old release ignores the
+  column and tables, and live passes simply stop updating (their QR codes
+  keep working). To remove the schema: drop the eleven `wallet_pass_*`
+  triggers, the two functions, the three tables and the column (this forgets
+  which passes were live; they stay static on guests' phones).

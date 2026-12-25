@@ -1184,8 +1184,10 @@ if they really are invalid. A cleared image simply disappears from its page.
   and `auditLogRetentionMonths` (CHECKs `InstanceSetting_retention_max_offered`
   and `InstanceSetting_audit_retention_offered`), and the table
   `RetentionState` (CHECK `RetentionState_one_target`; unique `eventId`,
-  `eventGroupId` and `eventInstanceId`; every foreign key `ON DELETE
-  CASCADE`). No enum values, no backfill and no existing row changes. The
+  `eventGroupId` and `eventInstanceId`; index `RetentionState_noticeBatch_idx`;
+  every foreign key `ON DELETE CASCADE`), and the nullable
+  `OperationalHeartbeat.resumeAfter` (the retention job's hand-over cursor;
+  older releases never read it). No enum values, no backfill and no existing row changes. The
   release also adds the outbox kind `retention-notice` (listed in
   `OUTBOX_KINDS_ADDED_AFTER_1_1`) and the `OperationalHeartbeat` row
   `retention-policies`, written on the first scheduler pass. `npm run
@@ -1196,14 +1198,17 @@ if they really are invalid. A cleared image simply disappears from its page.
   same transaction over all-NULL columns, so registration waits only for the
   scan of `Event` (run it outside doors-open hours on a very large instance).
   The new table's foreign keys take a brief SHARE ROW EXCLUSIVE lock on
-  `Organisation`, `Event`, `EventGroup` and `EventInstance`.
+  `Organisation`, `Event`, `EventGroup` and `EventInstance`. Adding
+  `OperationalHeartbeat.resumeAfter` is a catalogue change on a table of a
+  few rows.
 - **After the upgrade.** Nothing changes until an owner or the super-admin
   chooses a period. The first daily run happens on the first scheduler pass;
   Super admin → Operations shows when it last completed.
 - **Rollback.** The previous release ignores the columns and the table, so an
   image-only rollback keeps working (no retention runs while it is in place).
   Remove the schema only if you must, after rolling back the image:
-  `DROP TABLE "RetentionState"; ALTER TABLE "Event" DROP COLUMN "retentionMonths";
+  `DROP TABLE "RetentionState"; ALTER TABLE "OperationalHeartbeat" DROP COLUMN "resumeAfter";
+  ALTER TABLE "Event" DROP COLUMN "retentionMonths";
   ALTER TABLE "Organisation" DROP COLUMN "retentionGuestMonths", DROP COLUMN
   "retentionAnswerMonths", DROP COLUMN "retentionFeedbackTextMonths"; ALTER
   TABLE "InstanceSetting" DROP COLUMN "retentionMaxGuestMonths", DROP COLUMN

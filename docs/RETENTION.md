@@ -71,25 +71,41 @@ Accounts are never deleted by a retention policy.
 
 ## Notice before removal
 
-Nothing is removed sooner than **14 days** after the organisation's owners
-were told (`RETENTION_NOTICE_DAYS`):
+Nothing is removed sooner than **14 days** after the organisation's owners'
+notice was delivered (`RETENTION_NOTICE_DAYS`; `lib/retention/notices.ts`):
 
-1. When a target's first pending part becomes due within 14 days and it has
-   no `RetentionState` row, the job creates the row (`noticeAt`) and queues
-   one `retention-notice` email per owner for all of that organisation's newly
-   noticed targets: titles, dates and what goes first, with a link to
-   Settings (`lib/email/retentionNotice.ts`). At most 50 items, then "and N
-   more". Delivery re-checks that the recipient is still an owner at the
-   address on their account and drops the message otherwise.
-2. A part is removed once its due date has passed **and** `noticeAt` is at
-   least 14 days old. The date shown is `max(due, notice + 14 days)`; before
-   the notice it assumes the notice goes out today, so turning a policy on for
-   events that ended long ago gives 14 days' warning, not an immediate
-   removal.
-3. Any change to a policy (organisation, event, or the instance limit)
-   deletes `RetentionState` rows that have not led to a removal yet, so the
-   owners are told again under the new policy and the 14 days start again. A
-   row with some part removed is kept (its notice stands for the rest).
+1. When a target's first pending part becomes due within 14 days and no
+   notice stands for it, the job records one on its `RetentionState` row
+   (`noticeAt`, and a random `noticeBatch`) and queues one `retention-notice`
+   email per owner for all of that organisation's newly noticed targets:
+   titles, dates and what goes first, with a link to Settings
+   (`lib/email/retentionNotice.ts`). At most 50 items, then "and N more".
+   The email carries the `noticeBatch`.
+2. Delivery re-checks that the recipient is still an owner at the address on
+   their account, and that the notice is still current (a policy change or a
+   resend replaces it), and drops the message otherwise. When the outbox has
+   handed the first owner's email to the mail server it sets
+   `noticeDeliveredAt` on every row of that batch; the 14 days run from
+   there, not from when the email was queued. If SMTP is down or every
+   owner's address is refused, nothing is removed. Each permanent failure
+   raises the usual "Email delivery failed permanently" operational alert,
+   and a notice still undelivered 14 days after it was queued is queued
+   again under a new batch. When no owner has an address the email can go to
+   (every owner account deleted), nobody can be told: the notice counts as
+   delivered when it is recorded (`recipients: 0` in the audit), so the
+   policy still applies.
+3. A part is removed once its due date has passed **and** the notice was
+   delivered at least 14 days ago. The date shown is
+   `max(due, delivery + 14 days)`; until the delivery it assumes the notice
+   is delivered today, so turning a policy on for events that ended long ago
+   gives 14 days' warning, not an immediate removal.
+4. Any change to a policy (organisation, event, or the instance limit)
+   withdraws every notice that still has a part left to remove: rows that
+   only record a notice are deleted, and rows where some part was already
+   removed keep their removal times but lose the notice (`noticeAt`,
+   `noticeBatch` and `noticeDeliveredAt` cleared). The owners are told again
+   under the new policy and the 14 days start again from that delivery.
+   Saving the same values again is not a change and withdraws nothing.
 
 The event dashboard's **Overview** shows "Personal details will be removed
 on 3 Jun 2027" (or the answers date first) to people who manage its
@@ -107,15 +123,19 @@ guests, and the date it happened afterwards.
   a time. When the day's run is done, a pass costs one read.
 - **Work.** For each organisation with a period of its own or on an event
   (every organisation when the instance limit is set): plan its targets,
-  send notices (one transaction per organisation, `createMany ... skipDuplicates`
-  so a racing pass queues nothing twice), then remove due parts in batches
+  send notices (one transaction per organisation; a row is given a new
+  notice only when none stands, and new rows use `createMany ...
+  skipDuplicates`, so a racing pass queues nothing twice), then remove due parts in batches
   of 200 rows, each batch in its own transaction under the target's row lock
   (`Event` FOR UPDATE; `EventGroup` FOR UPDATE then its events FOR SHARE in id
   order; `EventInstance` FOR UPDATE). Each batch re-reads the notice, and each
   target re-reads the policy before it starts.
-- **Budget.** A pass works for up to 15 seconds. If time runs out it releases
-  the claim and the next minute's pass carries on; the run is recorded as
-  complete only when everything due is done.
+- **Budget.** A pass works for up to 15 seconds. If time runs out it records
+  the last organisation it finished in `OperationalHeartbeat.resumeAfter`,
+  releases the claim, and the next minute's pass resumes after that
+  organisation (organisations are taken in id order), so a long day always
+  moves forward. The run is recorded as complete, and the cursor cleared,
+  only when everything due is done.
 - **Audit log.** With an audit retention set, entries older than that many
   months are deleted in batches of 5,000.
 - **Heartbeat.** On a complete run `lastSucceededAt` is set, `lastSent` holds
@@ -144,9 +164,12 @@ Counts only, never names, addresses, titles or answers:
 
 `RetentionState` (one row per noticed event, event group or series date;
 exactly one of `eventId`, `eventGroupId`, `eventInstanceId`, each unique and
-cascading): `noticeAt`, `answersRemovedAt`, `feedbackTextRemovedAt`,
-`guestsRemovedAt`. Ids and times only, classified not personal in the
-registry. Migration `20270202100000_retention_policies`; see
+cascading): `noticeAt`, `noticeBatch` (indexed), `noticeDeliveredAt`,
+`answersRemovedAt`, `feedbackTextRemovedAt`, `guestsRemovedAt`. Ids, a random
+batch id and times only, classified not personal in the
+registry. The job's hand-over cursor is the nullable
+`OperationalHeartbeat.resumeAfter` (an organisation id). Migration
+`20270202100000_retention_policies`; see
 [Production release](PRODUCTION_RELEASE.md).
 
 ## Tests
@@ -157,7 +180,10 @@ registry. Migration `20270202100000_retention_policies`; see
 - `tests/unit/retention-notice-email.test.ts`: payload checks and escaping.
 - `tests/integration/retention-policies.db.test.ts`: off by default, notice
   then staged removal in batches, other tenants untouched, late additions,
-  hand-over between passes, racing passes, an event's shorter period, groups
-  and series dates, who may change what, withdrawn notices, the instance
-  limit, the audit log limit, the daily claim and notice delivery.
+  hand-over between passes and resuming after the cursor, racing passes, an
+  event's shorter period, groups and series dates, who may change what,
+  withdrawn notices (also after a part was removed, and none when nothing
+  changed), the 14 days running from delivery, resent and replaced notices,
+  owners who cannot be emailed, the instance limit, the audit log limit, the
+  daily claim and notice delivery.
 - `tests/e2e/retention-policies.spec.ts`: owner and admin flows in the browser.

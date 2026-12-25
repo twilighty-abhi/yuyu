@@ -21,19 +21,29 @@ change relies on:
   roadmap asked for "one email 14 days before an event's first removal"; we
   made it a guarantee rather than a best effort: a part is removed only when
   it is due *and* its notice is 14 days old, and the date shown is the later
-  of the two. Turning a policy on for events that ended years ago therefore
+  of the two. "Told" means the email was delivered: the 14 days run from
+  when the outbox handed the first owner's notice to the mail server, not
+  from when it was queued, so an SMTP outage or a refused address delays
+  removal instead of letting it happen unannounced. A notice still
+  undelivered 14 days after it was queued is sent again. The one exception
+  is an organisation with no owner who can receive email (every owner
+  account deleted): nobody can be told, so the notice counts as delivered
+  when it is recorded rather than the policy never applying. Turning a
+  policy on for events that ended years ago therefore
   gives two weeks to download what is needed instead of an immediate,
   irreversible removal. The notice is one email per owner per organisation
   per day listing every newly affected event, group and series date, not one
   email per event, so an owner turning on a policy for hundreds of past
   events gets one message.
 - **A policy change withdraws pending notices.** Any change to the
-  organisation's policy, an event's period or the instance limit deletes
-  `RetentionState` rows that have not led to a removal yet, so the owners are
-  told again under the new policy and the 14 days start again. Simpler and
-  safer than tracking which notice announced which date; the cost is that
-  repeated changes postpone removal, which errs towards keeping data a little
-  longer rather than removing it without notice.
+  organisation's policy, an event's period or the instance limit withdraws
+  every notice that still has a part left to remove, including where an
+  earlier part (answers, feedback text) was already removed, so the owners
+  are told again under the new policy and the 14 days start again. Saving the
+  same values again is not a change. Simpler and safer than tracking which
+  notice announced which date; the cost is that repeated changes postpone
+  removal, which errs towards keeping data a little longer rather than
+  removing it without notice.
 - **The instance limit is a maximum for every organisation.** The roadmap's
   "the longest any organisation may keep guests' personal details" is read
   literally: an organisation whose own policy is off is still capped. Owners

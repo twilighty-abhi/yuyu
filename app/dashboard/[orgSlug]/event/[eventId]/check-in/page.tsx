@@ -138,6 +138,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         capacity={event.capacity}
         sharedBadgeDesign={sharedBadgeDesign}
         canSaveBadgeDesign
+        badgePrintHref={`${deskPath}/badges`}
       />
       {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash) && !stationExpired} expired={stationExpired} /> : null}
     </div>

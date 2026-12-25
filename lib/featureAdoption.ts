@@ -174,6 +174,11 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
     prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
   ]);
+  // Notion sync (docs/INTEGRATIONS.md#notion): organisations with a Notion connection; "recent" counts new Notion syncs.
+  const [notionOrgs, notionRecent] = await Promise.all([
+    prisma.integrationConnection.groupBy({ by: ["organisationId"], where: { provider: "NOTION" } }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: { ...recentItem, connection: { provider: "NOTION" } } }),
+  ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -184,6 +189,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
+    { key: "notionSync", label: "Notion sync", group: "Organisation", organisations: notionOrgs, recent: notionRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];

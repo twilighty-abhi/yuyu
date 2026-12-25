@@ -222,6 +222,21 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "nowScreen").recent! - feature(before, "nowScreen").recent!).toBe(1);
   });
 
+  it("counts a call for speakers once it has been opened, never a draft", async () => {
+    const before = await loadFeatureAdoption();
+    const open = await organisation();
+    await prisma.speakerCall.create({ data: { eventId: (await event(open)).id, status: "OPEN" } });
+    const closed = await organisation();
+    await prisma.speakerCall.create({ data: { eventId: (await event(closed, { daysAgo: 400 })).id, status: "CLOSED" } });
+    const draft = await organisation();
+    await prisma.speakerCall.create({ data: { eventId: (await event(draft)).id } });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "speakerCall")).toMatchObject({ label: "Call for speakers", group: "Organising" });
+    expect(feature(after, "speakerCall").organisations - feature(before, "speakerCall").organisations).toBe(2);
+    expect(feature(after, "speakerCall").recent! - feature(before, "speakerCall").recent!).toBe(1);
+  });
+
   it("says whether page visit counting is on, read fresh from the instance settings", async () => {
     const saved = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } });
     try {

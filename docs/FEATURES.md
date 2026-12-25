@@ -71,6 +71,12 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - An optional one-line **notice** (up to 200 characters) shown on every screen, set by owners, admins and `PUBLISH_AND_SCHEDULE` co-organisers on the same page.
 - The screen polls `GET /api/now/:orgSlug/:eventSlug` (or `/api/display/:token`) every 30 seconds with `If-None-Match`; an unchanged programme costs a `304`. Answers hold programme fields only (event title, time zone and dates, the notice, tracks and their running and upcoming sessions with titles, types, speaker names and live times), are never stored by caches, and are rate limited per address (`nowScreen`, 240 a minute). Between polls the screen moves on by itself, uses the server's clock rather than the device's, keeps showing the last programme with a note when the server can't be reached, offers a **Full screen** button, and keeps the display awake with the Screen Wake Lock API where the browser allows. It renders no page-visit beacon, so screens are never counted as visits.
 
+### Call for speakers
+
+- Owners and admins (`events.manage`) can run a **call for speakers** for an event from **Event page → Page & programme → Call for speakers** (`/dashboard/:orgSlug/event/:eventId/speaker-call`). A call starts as a draft with three formats (Talk 30 min, Workshop 90 min, Lightning talk 5 min) that organisers rename, reorder, add to or remove; a format a proposal uses is archived instead of deleted. Settings: an introduction (plain text), an optional opening and closing time in the event's time zone, proposals per person (1 to 20, default 3; withdrawn ones don't count) and **Anonymous review** (used when review ships). Questions use the registration question builder, with the same types, limits and "show only if" rules. The call is opened, closed and reopened by hand; opening needs a format. No co-organiser grant reaches it. Design contract: [Call for speakers](SPEAKER_CALL.md).
+- The public page `/:orgSlug/:eventSlug/call-for-speakers` follows the event page's visibility (draft calls show only to organisers who can preview the page) and shows the introduction, the formats, the window and the form: title, format, level (optional), abstract, notes for the reviewers (optional), up to four co-speakers and the call's questions. Speakers send it signed in (tied to the account and its email) or with a name and email address. Proposals are taken only while the call is open; the per-person limit is held under a row lock, so simultaneous proposals can't pass it together.
+- Every proposal gets a **Proposal received** email (`proposal-received`, essential mail, sent because the person just submitted). A proposal sent by email carries a private link (`/proposal/:token`; 256 random bits stored only as a SHA-256 digest) to edit it while the call is open or withdraw it until a decision; signed-in speakers see **Your proposals** on the call page instead, including proposals sent to their verified address. Organisers see the number of proposals; reviewing them, decisions and confirmations follow in later parts of roadmap item 4.4.
+
 ## Recurring series
 
 - RRULE-based event series.
@@ -110,6 +116,18 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Organisation email templates offer `{{unsubscribeUrl}}` in the layout and the three opt-out-able emails; a design without it gets Yuyu's own footer line, and the check warns about it.
 - Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
 - Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
+
+### Bounce and complaint handling
+
+[Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, part 1):
+
+- When the mail server refuses a recipient while Yuyu sends, the refusal is classified by its RFC 3463 enhanced status code (never its wording). A **hard bounce** (no such mailbox or domain, mailbox disabled) finishes the message at once, stops all non-essential mail to that address on the instance and counts as **bounced** on its broadcast. **Three soft bounces** (mailbox full) in seven days stop non-essential mail for seven days. Policy and spam refusals stay ordinary failures.
+- A **complaint** (bounce mailbox and provider webhooks, parts 2 and 3) stops one organisation's non-essential mail to that address and counts against the organisation.
+- Essential mail (password resets, sign-in links, verification, tickets, registration status, essential notices) is still attempted.
+- Suppressions are `EmailSuppression` rows keyed by the email HMAC of 1.2 and checked at delivery; a suppressed broadcast recipient counts as skipped.
+- Organisers see **Email bouncing** on the guest in Guests → People and correct the address with Edit; never the reason or the server's reply. A sent email's delivery line says how many bounced.
+- Super admin → **Email**: sent, bounce and complaint rates today and over seven days, the busiest organisations' rates, suppressions in force by reason, a lookup of one typed address (Remove, Suppress this address), and the thresholds of the daily operational alert (defaults 5% bounces, 0.3% complaints, after 100 emails in the day).
+- Suppressions are in the personal data export and survive account deletion; soft-bounce suppressions end after seven days.
 
 ### Registering children
 

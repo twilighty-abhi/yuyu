@@ -195,7 +195,13 @@ crew flag), so event counts, analytics and history stay correct.
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
+| `EmailSuppression` | `emailSuppressions` (verified address, by its email key; never the key) | none: a suppression is about the mailbox and outlives the account | – | soft bounces expire after seven days; others until a super-admin removes them (complaints also go with their organisation) |
+| `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
+| `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
+| `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
+| `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
 | `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
 | `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
@@ -212,7 +218,9 @@ registration, feedback and group question definitions, `CheckInList`,
 custom roles and co-organiser presets (`OrganisationRole`,
 `CollaboratorPreset`: organiser-written labels and permission ids; who holds
 a role is on `Membership`),
-judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`), machine identities (`ApiClient`,
+judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`, the call for speakers'
+settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
+`SpeakerCallField`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the

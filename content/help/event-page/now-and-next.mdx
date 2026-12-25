@@ -1,0 +1,69 @@
+The **Now and next** screen is a read-only page for TVs and monitors at the venue. It shows the time where the event is, what is on in each track with a bar for how far through it is, what comes next, and any delays. It updates itself every 30 seconds, so once it is open you can leave it running all day.
+
+## Opening the screen
+
+The screen's address is your event's address followed by `/now`, for example `https://events.example.org/example-org/example-conference/now`.
+
+<Callout kind="permission">
+
+Owners and admins, and co-organisers with the **Publish and schedule** permission, see the screen's settings. Owners and admins create display links.
+
+</Callout>
+
+<Steps>
+
+1. Open the event, choose the **Event page** tab, then **Page & programme**, and choose **Open schedule**.
+2. In **Now and next screen**, choose **Open screen**. The screen opens in a new tab.
+3. Choose **Full screen** in its top corner to fill the monitor.
+
+</Steps>
+
+The screen keeps the display awake while it is open, where the browser allows it. If the browser asks, allow it.
+
+## One room per screen
+
+A track is one room, stage or stream (see [Building the programme](/help/event-page/programme)). To show only one, add `?track=` and the track's name to the address, for example `/now?track=Main Hall`. `?room=` does the same, so `/now?room=Workshop room` also works. Names ignore capitals. To show two tracks on one screen, repeat it: `/now?track=Main Hall&track=Workshop room`.
+
+When the programme has more than one track, the settings list a ready-made link for each one under **Open screen**.
+
+## What the screen shows
+
+- The time in the event's time zone, and today's date. The screen uses the server's clock, so a monitor with the wrong time still shows the right one.
+- For each track, **Now**: the session running, its speakers, its times and a progress bar. Between sessions it says **Nothing on right now**; after the last one, **No more sessions here**.
+- **Next**: the next session in that track, when it starts and how many minutes until then.
+- Delays: when you add a [live delay](/help/event-page/live-delays) to a session that is running over, the screen keeps it under **Now** until it really ends and shows **Running 15 min over**. Later sessions pushed back by it show **Running 15 min late**, or **Delayed 15 min** with their planned time under **Next**. Screens show a new delay within 30 seconds.
+- Before the event, the time it starts; after the last session, a short thank-you.
+
+Only **Published** sessions and speakers appear, as on the public programme. The screen shows nothing about registrations or guests.
+
+## A notice for the screens
+
+Type one line in **Notice on the screens**, such as "Lunch is served in the foyer until 13:30", and choose **Save notice**. Every screen shows it at the top within 30 seconds. Choose **Remove** to take it down. A notice is up to 200 characters.
+
+## Events that aren't public
+
+The screen follows the event page: anyone can open it for a live public event, but for an invite-only event only people who can see the page can, and nobody can before the event is live. A screen at the venue usually isn't signed in, so use a **display link** instead.
+
+<Steps>
+
+1. In **Now and next screen**, choose **Create display link**.
+2. Copy the link straight away: for safety it is shown only once.
+3. Open it on each venue screen. You can add `?track=` to it as well.
+
+</Steps>
+
+Anyone with a display link can see the programme without signing in, so put it only on venue screens and don't post it publicly. A display link works only while the event is live.
+
+- **Replace link** creates a new link. Screens using the old one stop showing the programme at their next update and say the screen is no longer available.
+- **Turn off** removes the link in the same way.
+
+<Callout kind="note">
+
+A lost display link can't be shown again. Replace it and open the new link on your screens.
+
+</Callout>
+
+## Good to know
+
+- Screens aren't counted as page visits in your event's analytics.
+- If a screen loses its connection, it keeps showing the last programme it had and moving on to the next session at the right time, with a note saying when it last updated.

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   responses: vi.fn(),
   collaborators: vi.fn(),
   passBookings: vi.fn(),
+  emailPreferences: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -24,6 +25,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   eventFeedbackResponse: { findMany: mocks.responses },
   eventCollaborator: { findMany: mocks.collaborators },
   passBooking: { findMany: mocks.passBookings },
+  emailPreference: { findMany: mocks.emailPreferences },
 } }));
 
 import { GET } from "@/app/api/exports/account/route";
@@ -256,6 +258,7 @@ describe("account data export route", () => {
     mocks.responses.mockResolvedValue([]);
     mocks.collaborators.mockResolvedValue([]);
     mocks.passBookings.mockResolvedValue([]);
+    mocks.emailPreferences.mockResolvedValue([]);
   });
 
   it("requires a signed-in user and reads nothing otherwise", async () => {

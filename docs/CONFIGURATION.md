@@ -88,7 +88,7 @@ Keep an HTTPS redirect from the old hostname to the new one for as long as invit
 | Variable | Production | Purpose |
 | --- | --- | --- |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Required | Stable base64 AES key shared by the build and every replica; 16, 24, or 32 decoded bytes |
-| `MFA_ENCRYPTION_KEY` | Required | Independent base64 key used to encrypt TOTP seeds; exactly 32 decoded bytes. A domain-separated subkey also encrypts the SMTP password, Google client secret, and alert webhook URL saved in Super admin → Settings, and another one the organisation webhook signing secrets. Must be identical on every replica and job (app pods, migration job, any one-off container) and stable |
+| `MFA_ENCRYPTION_KEY` | Required | Independent base64 key used to encrypt TOTP seeds; exactly 32 decoded bytes. A domain-separated subkey also encrypts the SMTP password, Google client secret, and alert webhook URL saved in Super admin → Settings, and another one the organisation webhook signing secrets. Two more key email preferences ([Email preferences](EMAIL_PREFERENCES.md)): the HMAC email key stored instead of an address, and the encrypted unsubscribe tokens in emails, so rotating it voids stored opt-outs and sent unsubscribe links. Must be identical on every replica and job (app pods, migration job, any one-off container) and stable |
 | `CRON_SECRET` | Required | Bearer secret for the outbox scheduler, at least 32 characters |
 | `HEALTHCHECK_SECRET` | Required | Bearer secret for database readiness, at least 32 characters |
 
@@ -100,7 +100,7 @@ Generate independent keys with `openssl rand -base64 32`. Both `npm run producti
 node --env-file=/secure/path/yuyu.env scripts/check-instance-secrets.mjs
 ```
 
-It reports which stored values cannot be decrypted, never printing them, and exits non-zero (it is also included in the `migrator` image and can run in the Helm migration job with `migration.checkInstanceSecrets=true`). Fix it by restoring the original key on every replica and job. If the original key is lost, set one new key everywhere, re-enter the SMTP password, Google client secret, and alert webhook in Super admin → Settings, and have enrolled users re-enrol MFA. Recovery codes issued before the MFA key-derivation change are keyed with `AUTH_SECRET` and still work in that case; codes issued since are keyed from `MFA_ENCRYPTION_KEY` and stop working with it, so those users need an operator to clear their two-step verification in the database before they can enrol again.
+It reports which stored values cannot be decrypted, never printing them, and exits non-zero (it is also included in the `migrator` image and can run in the Helm migration job with `migration.checkInstanceSecrets=true`). Fix it by restoring the original key on every replica and job. If the original key is lost, set one new key everywhere (stored email opt-outs then no longer match anyone, and unsubscribe links in emails already sent stop working), re-enter the SMTP password, Google client secret, and alert webhook in Super admin → Settings, and have enrolled users re-enrol MFA. Recovery codes issued before the MFA key-derivation change are keyed with `AUTH_SECRET` and still work in that case; codes issued since are keyed from `MFA_ENCRYPTION_KEY` and stop working with it, so those users need an operator to clear their two-step verification in the database before they can enrol again.
 
 ## Redis and request trust
 

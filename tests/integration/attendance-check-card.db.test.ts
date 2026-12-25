@@ -101,7 +101,7 @@ describe("loadAttendanceCheckCard", () => {
     await addGuest(event.id, RsvpStatus.CONFIRMED);
 
     const sent = await sendAttendanceChecksForUser(ownerId, { organisationSlug: orgSlug, eventId: event.id });
-    expect(sent).toEqual({ ok: true, data: { queued: 3 } });
+    expect(sent).toEqual({ ok: true, data: { queued: 3, skipped: 0 } });
 
     await prisma.attendanceCheck.update({ where: { rsvpId: first.id }, data: { response: AttendanceResponse.ATTENDING, respondedAt: new Date() } });
     await prisma.attendanceCheck.update({ where: { rsvpId: second.id }, data: { response: AttendanceResponse.NOT_ATTENDING, respondedAt: new Date() } });

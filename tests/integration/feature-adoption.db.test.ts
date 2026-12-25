@@ -151,6 +151,27 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "pageVisits").recent! - feature(before, "pageVisits").recent!).toBe(1);
   });
 
+  it("counts now and next screen settings only while a notice or a display link is in use", async () => {
+    const before = await loadFeatureAdoption();
+
+    // A notice in one organisation, a display link in another.
+    const notice = await organisation();
+    const noticeEvent = await event(notice);
+    await prisma.eventNowScreen.create({ data: { eventId: noticeEvent.id, notice: "Doors open at ten" } });
+    const link = await organisation();
+    const linkEvent = await event(link, { daysAgo: 400 });
+    await prisma.eventNowScreen.create({ data: { eventId: linkEvent.id, displayTokenHash: "a".repeat(64), displayTokenCreatedAt: new Date() } });
+    // Settings that were cleared again (no notice, link turned off) leave a row that doesn't count.
+    const cleared = await organisation();
+    const clearedEvent = await event(cleared);
+    await prisma.eventNowScreen.create({ data: { eventId: clearedEvent.id, notice: "", displayTokenHash: null, displayTokenCreatedAt: null } });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "nowScreen")).toMatchObject({ label: "Now and next screen settings", group: "On the day" });
+    expect(feature(after, "nowScreen").organisations - feature(before, "nowScreen").organisations).toBe(2);
+    expect(feature(after, "nowScreen").recent! - feature(before, "nowScreen").recent!).toBe(1);
+  });
+
   it("says whether page visit counting is on, read fresh from the instance settings", async () => {
     const saved = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } });
     try {

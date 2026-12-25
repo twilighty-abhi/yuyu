@@ -10,13 +10,15 @@ import { conflictingTrackSessionIds } from "@/lib/eventProgram";
 import { requireOrgDashboardAccess } from "@/lib/permissions";
 import type { Metadata } from "next";
 import { HelpLink } from "@/components/help/HelpLink";
+import { NowScreenSettings } from "@/components/nowScreen/NowScreenSettings";
+import { isOrgAdmin } from "@/lib/permissions";
 
 export const metadata: Metadata = { title: "Manage event schedule", robots: { index: false, follow: false } };
 
 export default async function EventScheduleManagePage({ params }: { params: Promise<{ orgSlug: string; eventId: string }> }) {
   const { orgSlug, eventId } = await params;
   const access = await requireOrgDashboardAccess(orgSlug);
-  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: access.organisation.id }, include: { page: { select: { accentColor: true } }, scheduleTracks: { orderBy: { sortOrder: "asc" } }, sessions: { include: { speakers: { include: { speaker: { select: { id: true, name: true } } } } }, orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }] }, speakers: { select: { id: true, name: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] } } });
+  const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: access.organisation.id }, include: { page: { select: { accentColor: true } }, nowScreen: { select: { notice: true, displayTokenCreatedAt: true } }, scheduleTracks: { orderBy: { sortOrder: "asc" } }, sessions: { include: { speakers: { include: { speaker: { select: { id: true, name: true } } } } }, orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }] }, speakers: { select: { id: true, name: true }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }] } } });
   if (!event) notFound();
   if (!access.membership && !(await canViewEventDashboard({ userId: access.userId, organisationId: access.organisation.id, eventId: event.id }))) notFound();
   if (!(await canAccessEvent({ userId: access.userId, organisationId: access.organisation.id, eventId: event.id, permission: EventPermission.PUBLISH_AND_SCHEDULE }))) notFound();
@@ -30,6 +32,17 @@ export default async function EventScheduleManagePage({ params }: { params: Prom
       />
       <SectionHeading as="h2" title="Programme schedule" description="Plan parallel tracks and manage live timing changes independently." action={<HelpLink article="event-page/programme" />} />
       <EventProgramScheduleManager organisationSlug={access.organisation.slug} eventId={event.id} eventStart={event.startDateTime.toISOString()} timeZone={event.timezone} tracks={event.scheduleTracks} sessions={sessions} speakers={event.speakers} />
+      <NowScreenSettings
+        organisationSlug={access.organisation.slug}
+        eventId={event.id}
+        screenPath={`/${access.organisation.slug}/${event.slug}/now`}
+        trackNames={event.scheduleTracks.map((track) => track.name)}
+        notice={event.nowScreen?.notice ?? ""}
+        eventPagePublic={event.privacyType !== "INVITE_ONLY"}
+        canManageLink={Boolean(access.membership && isOrgAdmin(access.membership.role))}
+        linkCreatedAt={event.nowScreen?.displayTokenCreatedAt?.toISOString() ?? null}
+        timeZone={event.timezone}
+      />
     </div>
   );
 }

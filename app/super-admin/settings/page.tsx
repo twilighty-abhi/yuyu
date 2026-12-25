@@ -7,6 +7,7 @@ import { InstanceServiceSettingsForm, type InstanceServiceSettingsFallback } fro
 import { OpsWebhookSettingsForm } from "@/components/super-admin/OpsWebhookSettingsForm";
 import { WalletSettingsForm } from "@/components/super-admin/WalletSettingsForm";
 import { getWalletSettingsStatus } from "@/lib/wallet/settings";
+import { appleWebServiceUrl } from "@/lib/wallet/live";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
@@ -116,7 +117,7 @@ export default async function SuperAdminSettingsPage() {
         }}
       />
       {/* Write-only: identifiers and the certificate expiry only (lib/wallet/settings.ts). */}
-      <WalletSettingsForm initial={{ apple: { ...wallet.apple, expiresAt: wallet.apple.expiresAt?.toISOString() ?? null }, google: wallet.google }} />
+      <WalletSettingsForm initial={{ liveUpdates: wallet.liveUpdates, appleWebServiceReady: appleWebServiceUrl() !== null, apple: { ...wallet.apple, expiresAt: wallet.apple.expiresAt?.toISOString() ?? null }, google: wallet.google }} />
       <OpsWebhookSettingsForm initial={{ enabled: settings?.opsWebhookEnabled ?? false, includeWarnings: settings?.opsWebhookIncludeWarnings ?? true, configuredHost: webhookHost(settings?.opsWebhookUrlEncrypted) }} />
       {/* Saved values only; blank fields mean the built-in default (lib/hostingCredit.ts). */}
       <HostingCreditSettingsForm

@@ -14,6 +14,10 @@ import { formatDateBlock, formatDayLong, formatTimeRange, formatDayShort } from 
 import { recurrenceChip } from "@/lib/format/recurrence";
 import { Button } from "@/components/ui/button";
 import { Chip, DateBlock, ProgressBar } from "@/components/ui/display";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import { addToCalendarLinks } from "@/lib/calendarLinks";
+import { instanceCalendarPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
 
 type Props = { params: Promise<{ orgSlug: string; instanceId: string }> };
 
@@ -87,6 +91,19 @@ export default async function InstanceEventPage({ params }: Props) {
   const full = spotsLeft !== null && spotsLeft <= 0;
   const timeZone = safeTimeZone(series.timezone);
   const dateBlock = formatDateBlock(instance.startDateTime, timeZone);
+  // Add to calendar (docs/FEATURES.md, "Calendar feeds"): until the date has ended.
+  const calendarLinks = isPast
+    ? null
+    : addToCalendarLinks(
+        {
+          title: series.title,
+          startDateTime: instance.startDateTime,
+          endDateTime: instance.endDateTime,
+          timezone: series.timezone,
+          details: `${await getRequestOrigin()}/${org.slug}/i/${instance.id}`,
+        },
+        instanceCalendarPath(org.slug, instance.id),
+      );
 
   return (
     <div style={accentStyle(INK_ACCENT)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_360px] md:gap-14">
@@ -107,7 +124,7 @@ export default async function InstanceEventPage({ params }: Props) {
             <p className="text-body-ui text-ink-secondary">{formatTimeRange(instance.startDateTime, instance.endDateTime, timeZone, { withZone: true })}</p>
           </div>
         </div>
-        <div>
+        <div className="flex flex-wrap gap-2">
           <Button asChild variant="secondary">
             <Link href={`/${org.slug}/i/${instance.id}/schedule`}>
               <Clock aria-hidden className="size-[18px]" />
@@ -115,6 +132,7 @@ export default async function InstanceEventPage({ params }: Props) {
               <ArrowRight aria-hidden className="size-4" />
             </Link>
           </Button>
+          {calendarLinks ? <AddToCalendarMenu links={calendarLinks} eventTitle={series.title} align="start" /> : null}
         </div>
         {series.description ? (
           <section aria-labelledby="about-title" className="mt-2">
@@ -140,7 +158,7 @@ export default async function InstanceEventPage({ params }: Props) {
                 {series.capacity != null ? <ProgressBar value={confirmedCount} max={series.capacity} tone="ink" label="Places taken" /> : null}
                 {full ? <p className="text-caption text-ink-muted">Join the waitlist below.</p> : null}
               </div>
-              <RsvpForm orgSlug={org.slug} eventInstanceId={instance.id} refreshPageOnSave />
+              <RsvpForm orgSlug={org.slug} eventInstanceId={instance.id} refreshPageOnSave calendarLinks={calendarLinks} calendarTitle={series.title} />
             </>
           ) : (
             <p className="text-body-ui text-ink-muted">

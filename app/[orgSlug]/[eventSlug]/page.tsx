@@ -20,6 +20,9 @@ import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
 import { groupPagePath } from "@/lib/passPaths";
+import { addToCalendarLinks, publicEventLocation } from "@/lib/calendarLinks";
+import { eventCalendarPath, programmeFeedPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 
@@ -165,6 +168,28 @@ export default async function EventPage({ params }: Props) {
   ]);
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
+  // Add to calendar and the programme feed (docs/FEATURES.md, "Calendar
+  // feeds"): live, upcoming events only. The programme feed is public, so an
+  // invite-only event never offers it.
+  const origin = await getRequestOrigin();
+  const live = event.status === "PUBLISHED" && release?.isPublished === true && event.endDateTime > new Date();
+  const calendarLinks = live
+    ? addToCalendarLinks(
+        {
+          title: event.title,
+          startDateTime: event.startDateTime,
+          endDateTime: event.endDateTime,
+          timezone: event.timezone,
+          location: publicEventLocation(event),
+          details: `${origin}/${org.slug}/${event.slug}`,
+        },
+        eventCalendarPath(org.slug, event.slug),
+      )
+    : null;
+  const programmeFeedUrl =
+    event.status === "PUBLISHED" && release?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && sessions.length > 0
+      ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
+      : null;
   return (
     <>
       {countVisit ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
@@ -249,6 +274,8 @@ export default async function EventPage({ params }: Props) {
         team={publicTeamRegistrationConfig(event)}
         funnelEventId={countVisit ? event.id : null}
         maxChildren={event.allowChildren && event.registrationMode === "INDIVIDUAL" && !event.eventGroupId ? event.maxChildrenPerRegistration : null}
+        calendarLinks={calendarLinks}
+        programmeFeedUrl={programmeFeedUrl}
         judging={{
           resultsHref: event.submissionsEnabled && event.resultsPublishedAt ? resultsPath(org.slug, event.slug) : null,
           projectsHref: isProjectGalleryVisible(event) ? projectGalleryPath(org.slug, event.slug) : null,

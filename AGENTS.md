@@ -169,8 +169,12 @@ field, constraint, or cascade from a component alone.
   email kind to `BULK_OUTBOX_KINDS` when an organiser sends it to a whole
   audience. The previous release's worker fails unknown kinds permanently
   while both releases run, so also list a new kind in
-  `OUTBOX_KINDS_ADDED_AFTER_1_0` (or its successor); the new release then
-  requeues those rows once.
+  `OUTBOX_KINDS_ADDED_AFTER_1_0` (or its successor,
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`); the new release then requeues those rows
+  once. Every kind also needs a category in `lib/email/categories.ts`
+  (`docs/EMAIL_PREFERENCES.md`): non-essential kinds are checked against the
+  recipient's opt-outs at delivery and carry unsubscribe headers and a footer
+  link; `email-categories` fails on an uncategorised kind.
 - Hackathon emails (results published, submission receipts) are off by
   default per event, and attendance confirmation is sent (or one guest's
   link shared by hand) only by an owner/admin; never add an automatic send

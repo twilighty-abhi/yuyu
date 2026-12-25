@@ -51,6 +51,12 @@ Values are written in double curly brackets and are filled in for each recipient
 
 Each email has one link it exists to deliver, such as the ticket in **Registration confirmed**. You can't save the email without it.
 
+### The unsubscribe link
+
+Guests can stop invitations, **Are you still coming?** questions and results announcements (see [Stopping emails from an organiser](/help/attending/stopping-emails)). Those emails, and your layout, offer `{{unsubscribeUrl}}`: the recipient's own page for stopping these emails. It is a private link, so use it as a whole link, for example `{{#if unsubscribeUrl}}<a href="{{unsubscribeUrl}}">Unsubscribe</a>{{/if}}`. It is empty in emails people can't unsubscribe from, such as tickets, so the `{{#if}}` hides the link there.
+
+Every layout preset already includes it. If your layout, or a complete HTML email, leaves it out, the check shows a note under **Worth a look** and Yuyu adds its own short unsubscribe line at the bottom of those emails, so the link is never missing.
+
 ## Upload your own HTML
 
 Choose **Upload HTML** to load an `.html` file from an email design tool. If it starts with `<html>` or `<body>`, it is sent exactly as designed, without your layout. Otherwise it is placed inside your layout.

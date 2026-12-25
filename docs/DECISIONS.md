@@ -4,6 +4,55 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
+
+Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of
+the ten open questions in the roadmap applies to this part (the owner's
+2026-12-25 answers, recommended options accepted, concern later items). The
+choices below were made while building it, where the roadmap left them open,
+and are flagged for the owner in the pull request:
+
+- **One-click unsubscribe stops the event the email is about**, not the whole
+  organisation. A guest who leaves
+  one event's emails keeps getting the next event they sign up for; the
+  preferences page (part 2) offers the organisation-wide choice. Invitations
+  follow the same rule as the other event messages, so the category stays
+  one rule rather than one per kind.
+- **Invitations to private events are `event_messages`**, not essential: they
+  are sent by an organiser to a list, unsolicited, which is exactly the mail
+  one-click unsubscribe exists for. An organiser's broadcast is
+  `event_messages` whatever it says, including a cancellation; the roadmap's
+  essential "event cancelled or moved" means a future system email.
+- **Enforcement at delivery, not at enqueue**, as the roadmap says: an
+  opt-out made while a large broadcast drains (at 20 emails a minute by
+  default) stops the rest of it. A skipped broadcast recipient counts in
+  `skippedCount`; other event messages are dropped like any message that no
+  longer applies (neither sent nor failed).
+- **The token is encrypted (AES-256-GCM), not only signed.** The roadmap asks
+  for a signed token that reveals nothing; authenticated encryption gives
+  both, so not even the organisation and event ids or the email key are
+  readable. It is versioned (`u1.`) and never expires; no row is stored per
+  email.
+- **The email key keeps plus tags and dots.** The address is trimmed, NFC
+  normalised and lower-cased only. Folding `name+tag@` or Gmail dots (as the
+  rate limits do) would let one person's opt-out silence a different mailbox
+  on providers that treat them as separate.
+- **No audit row for an unsubscribe.** The actor is anonymous and the row
+  would only tie an organisation to an email key.
+- **The one-click limit is wide and survives a Redis outage** (120 a minute
+  per address, counted in memory when Redis is down), because mail providers
+  post from shared servers and a refused unsubscribe is lost: providers do not
+  retry. The token is the authorisation.
+- **The personal export lists opt-outs of the verified address only**, since an
+  unverified address may belong to someone else. Opt-outs survive account
+  deletion (roadmap).
+- **`OUTBOX_KINDS_ADDED_AFTER_1_1` is created here, empty** (roadmap rule 5):
+  this part adds no email kind, and later roadmap kinds go in it.
+
+Revisit the one-click scope if mailbox providers start treating event-scoped
+unsubscribes as ignored; changing it means organisation-wide tokens for some
+kinds, not a migration.
+
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 
 Organisations can redesign the emails Yuyu sends for them ([Email templates](EMAIL_TEMPLATES.md)).

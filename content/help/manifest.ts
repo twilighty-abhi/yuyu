@@ -62,6 +62,7 @@ export const helpSections = [
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar, or cancel." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
+      { slug: "attending/stopping-emails", title: "Stopping emails from an organiser", summary: "Unsubscribe from an event's or an organisation's emails, and which emails always arrive." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
       { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },
       { slug: "attending/teams", title: "Registering as a team", summary: "Create or join a team, register solo, find teammates, and manage your team page." },

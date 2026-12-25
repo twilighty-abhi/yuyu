@@ -5,7 +5,7 @@ import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { hasOrgPermission } from "@/lib/permissionCatalogue";
+import { CUSTOM_ROLE_GRANT_SELECT, hasOrgPermission } from "@/lib/permissionCatalogue";
 import { integrationAdapterFor } from "@/lib/integrations/adapters";
 import { auditColumnNames, isSyncColumnKey, MAX_SYNC_COLUMNS, syncColumnOptions, validateSyncColumns, type SyncColumnOption } from "@/lib/integrations/columns";
 import { decryptIntegrationCredentials } from "@/lib/integrations/credentials";
@@ -50,7 +50,7 @@ async function requireIntegrationAdmin(userId: string | null, slug: string): Pro
   if (!userId) return { ok: false, error: "You must be signed in." };
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   const membership = organisation
-    ? await prisma.membership.findUnique({ where: { userId_organisationId: { userId, organisationId: organisation.id } }, select: { role: true } })
+    ? await prisma.membership.findUnique({ where: { userId_organisationId: { userId, organisationId: organisation.id } }, select: { role: true, organisationId: true, customRole: CUSTOM_ROLE_GRANT_SELECT } })
     : null;
   if (!organisation) return { ok: false, error: "Organisation not found." };
   // Members, co-organisers and outsiders get the same answer (organisation slugs are public).

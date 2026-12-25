@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ContentVisibility } from "@prisma/client";
+import { ContentVisibility, EventPrivacyType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
@@ -11,6 +11,9 @@ import { Breadcrumb } from "@/components/event/Breadcrumb";
 import { Chip, EmptyState } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import type { Metadata } from "next";
+import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
+import { programmeFeedPath } from "@/lib/calendarPaths";
+import { getRequestOrigin } from "@/lib/publicUrl";
 
 export const metadata: Metadata = { title: "Event programme" };
 
@@ -24,6 +27,11 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
   if (!access.allowed) notFound();
   const tracks = event.scheduleTracks.map((track) => ({ ...track, sessions: effectiveEventProgram(track.sessions) })).filter((track) => track.sessions.length > 0);
   const zone = formatTimeZoneName(event.startDateTime, event.timezone);
+  // The public programme feed (docs/FEATURES.md, "Calendar feeds"): never for invite-only events or a preview.
+  const feedUrl =
+    event.status === "PUBLISHED" && event.page?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && tracks.length > 0
+      ? `${await getRequestOrigin()}${programmeFeedPath(org.slug, event.slug)}`
+      : null;
 
   return (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope flex flex-col gap-6">
@@ -33,6 +41,11 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
       <header>
         <h1 className="text-display-m text-ink">Programme</h1>
         <p className="mt-3 text-body-ui text-ink-muted">{formatDayLong(event.startDateTime, event.timezone)} · all times {zone}</p>
+        {feedUrl ? (
+          <div className="mt-4">
+            <SubscribeCalendarMenu feedUrl={feedUrl} label="Subscribe to the programme" />
+          </div>
+        ) : null}
       </header>
 
       {tracks.length === 0 ? (

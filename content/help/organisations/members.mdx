@@ -2,7 +2,7 @@ The **Members** page lists everyone in your organisation and their role. Owners 
 
 <Callout kind="permission">
 
-Everyone in the organisation can see the Members page. Owners and admins can create invite links and remove members. Only the owner can change roles or remove admins.
+Everyone in the organisation can see the Members page. Owners and admins can create invite links and remove members, and so can members whose [custom role](/help/organisations/custom-roles) allows it. Only the owner can change roles or remove admins.
 
 </Callout>
 
@@ -27,7 +27,7 @@ A link is shown only once, when you create it. Yuyu keeps only a fingerprint of 
 
 ### Making someone an admin
 
-Everyone joins as a Member. If they should help run events, the owner can make them an admin after they join. See [Change a role](#change-a-role).
+Everyone joins as a Member. If they should help run events, the owner can make them an admin after they join. See [Change a role](#change-a-role). The owner can also pick a custom role for a link under **Joins as**, so the person joins with it.
 
 ### Revoking a link
 
@@ -53,11 +53,12 @@ Only the owner.
 <Steps>
 
 1. Find the person in the **Team** list.
-2. Pick **Admin** or **Member** from the role menu next to their name.
+2. Pick **Admin**, **Member**, or a custom role from the role menu next to their name.
+3. Check what they will gain and lose, then choose **Change role**.
 
 </Steps>
 
-The change takes effect straight away. The owner's own role can't be changed.
+The change takes effect straight away. The owner's own role can't be changed. Custom roles are created in **Settings** → **Roles**; see [Custom roles and presets](/help/organisations/custom-roles).
 
 For security, Yuyu only allows role changes within 10 minutes of signing in. If you see "For security, sign in again before changing member roles", sign out, sign back in and try again.
 
@@ -70,11 +71,11 @@ For security, Yuyu only allows role changes within 10 minutes of signing in. If 
 
 </Steps>
 
-They lose access to the organisation and its events immediately. Admins can remove people with the Member role. The owner can remove anyone except themselves. Nobody can remove the owner.
+They lose access to the organisation and its events immediately. Admins can remove people with the Member role. The owner can remove anyone except themselves. Nobody can remove the owner. A member whose custom role includes **Remove members** can remove plain members only.
 
 Removing someone also ends any [co-organiser](/help/organisations/co-organisers) access they hold on the organisation's events and series, and cancels co-organiser invites sent to their email that haven't been accepted. The confirmation says how many co-organiser roles will end. If they should keep helping with one event, invite them as a co-organiser again after removing them.
 
-Invite links and co-organiser invites that the person created and nobody has used yet stop working when they're removed, when an admin is changed to a member, or when they leave.
+Invite links and co-organiser invites that the person created and nobody has used yet stop working when they're removed, when an admin is changed to a member, or when they leave. When someone's custom role stops including **Invite members**, the invite links they made stop working too.
 
 ## Good to know
 

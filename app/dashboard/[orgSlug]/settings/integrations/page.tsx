@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { canManageIntegrations, requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/display";
 import { HelpLink } from "@/components/help/HelpLink";
 import { IntegrationSettings } from "@/components/integrations/IntegrationSettings";
@@ -15,9 +14,9 @@ export const metadata: Metadata = { title: "Integrations", description: "Copy ev
 
 export default async function IntegrationsPage({ params }: { params: Promise<{ orgSlug: string }> }) {
   const { orgSlug } = await params;
-  // Owners and admins (`integrations.manage`); members and co-organisers are redirected away.
-  const { organisation, membership } = await requireOrgRole(orgSlug, "ADMIN");
-  if (!canManageIntegrations(membership)) notFound();
+  // Owners and admins (`integrations.manage`, never part of a custom role);
+  // members and co-organisers are redirected away. The layout checks it too.
+  const { organisation } = await requireOrgPermission(orgSlug, "integrations.manage");
   const [settings, events] = await Promise.all([loadIntegrationSettings(organisation.id), listSyncableEvents(organisation.id)]);
   const paths = await integrationConnectPaths(
     organisation.slug,

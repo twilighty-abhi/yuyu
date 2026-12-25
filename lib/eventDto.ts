@@ -12,6 +12,8 @@ export type EventClientDto = Omit<Event,
   | "attendanceCheckReleaseOnDecline"
   // Walk-in entry settings live on the Check-in tab (components/event-dashboard/check-in/WalkInSettings.tsx).
   | "entryMode" | "walkInPlaces" | "stationCanAdmitWalkIns" | "stationCanOverrideCapacity"
+  // Written by a database trigger for calendar feeds only (lib/calendarFeeds.ts).
+  | "calendarSequence"
 >;
 
 export function toEventClientDto(event: Event): EventClientDto {

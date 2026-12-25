@@ -19,8 +19,10 @@ import type { AttendanceCheckCardData } from "@/lib/eventDashboard/attendanceChe
  */
 
 const people = (count: number, noun = "guest") => `${count} ${count === 1 ? noun : `${noun}s`}`;
+/** Guests who unsubscribed from the event's emails are left out of a send (docs/EMAIL_PREFERENCES.md). */
+const unsubscribedNote = (skipped: number) => (skipped > 0 ? ` ${people(skipped)} who unsubscribed ${skipped === 1 ? "was" : "were"} skipped.` : "");
 
-type SendPreview = { count: number; firstSend: boolean };
+type SendPreview = { count: number; firstSend: boolean; unsubscribed: number };
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
@@ -67,7 +69,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
       const result = await previewAttendanceCheckSend(ref);
       if (!result.ok) return showToast(result.error, "error");
       if (!result.data) return showToast("Could not count the guests. Please try again.", "error");
-      setPreview({ count: result.data.count, firstSend: result.data.firstSend });
+      setPreview({ count: result.data.count, firstSend: result.data.firstSend, unsubscribed: result.data.unsubscribed });
     });
   };
 
@@ -81,7 +83,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
         return;
       }
       const queued = result.data?.queued ?? 0;
-      showToast(`Asking ${people(queued)} to confirm. Emails are on their way.`, "success");
+      showToast(`Asking ${people(queued)} to confirm. Emails are on their way.${unsubscribedNote(result.data?.skipped ?? 0)}`, "success");
       router.refresh();
     });
   };
@@ -95,7 +97,7 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
         router.refresh();
         return;
       }
-      showToast(`Reminder queued for ${people(result.data?.queued ?? 0)}.`, "success");
+      showToast(`Reminder queued for ${people(result.data?.queued ?? 0)}.${unsubscribedNote(result.data?.skipped ?? 0)}`, "success");
       router.refresh();
     });
   };
@@ -226,8 +228,13 @@ export function AttendanceCheckCard({ organisationSlug, eventId, data }: { organ
                 </div>
               </dl>
             ) : (
-              <p className="text-body-ui text-ink">Every confirmed guest has already been asked.</p>
+              <p className="text-body-ui text-ink">{preview && preview.unsubscribed > 0 ? "Everyone left to ask has unsubscribed from this event's emails." : "Every confirmed guest has already been asked."}</p>
             )}
+            {preview && preview.unsubscribed > 0 ? (
+              <p className="text-body-ui text-ink">
+                {people(preview.unsubscribed)} unsubscribed from this event&apos;s emails and won&apos;t be asked.
+              </p>
+            ) : null}
             <p className="text-caption text-ink-muted">
               Each guest gets one email, and it counts towards your email sending limit. Anyone already asked is skipped. They can change their answer until the event starts.
               {releaseOnDecline ? " A No frees their place." : " A No is recorded only."}

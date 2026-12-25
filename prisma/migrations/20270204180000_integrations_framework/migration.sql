@@ -3,8 +3,10 @@
 -- and per-minute quota windows. Four new tables and three new enum types;
 -- no rewrite of an existing table, no new values in an existing enum and no
 -- existing row changes. The foreign keys take a brief SHARE ROW EXCLUSIVE lock
--- on "Organisation", "User", "Event" and "RSVP" for the catalogue change, which
--- does not block reads or writes of those rows.
+-- on "Organisation", "User", "Event" and "RSVP": reads continue, but inserts,
+-- updates and deletes on those tables wait until it is released, and the lock
+-- itself waits behind any long transaction. Migrate with a lock timeout
+-- (docs/PRODUCTION_RELEASE.md).
 -- "IntegrationSyncRow"."rsvpId" is ON DELETE SET NULL, so deleting a
 -- registration (cancelled or removed) leaves its row for the worker to delete
 -- outside; the index on "rsvpId" keeps that action an index lookup.

@@ -5,7 +5,7 @@ import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { canManageEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
+import { getMembership, hasOrgPermission, isUserEmailVerified, type OrgPermission } from "@/lib/permissions";
 import {
   addEventToGroup,
   createEventGroup,
@@ -34,15 +34,17 @@ const groupEventSchema = groupSchema.extend({ eventId: z.string().trim().min(1).
 
 type Gate = { ok: true; ctx: OrganiserGroupContext; orgSlug: string } | { ok: false; error: string };
 
-async function gate(organisationSlug: string, bucket: "action" | "create" = "action"): Promise<Gate> {
+/** Every group action needs `events.manage`; creating also needs `events.create`, publishing `events.publish`. */
+async function gate(organisationSlug: string, bucket: "action" | "create" = "action", also?: OrgPermission): Promise<Gate> {
   const session = await auth();
   const userId = session?.user?.id;
   if (!userId) return { ok: false, error: "You must be signed in." };
   if (await isActionRateLimited(bucket, userId)) return { ok: false, error: "Too many changes. Try again shortly." };
   const organisation = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!organisation) return { ok: false, error: "Organisation not found." };
-  if (!canManageEvents(await getMembership(userId, organisation.id))) {
-    return { ok: false, error: "Only owners and admins can manage event groups." };
+  const membership = await getMembership(userId, organisation.id);
+  if (!hasOrgPermission(membership, "events.manage") || (also && !hasOrgPermission(membership, also))) {
+    return { ok: false, error: "You do not have permission to manage event groups." };
   }
   return { ok: true, ctx: { organisationId: organisation.id, actorUserId: userId }, orgSlug: organisation.slug };
 }
@@ -64,7 +66,7 @@ function payload(data: Record<string, unknown>, ...omit: string[]): Record<strin
 export async function createEventGroupAction(input: unknown): Promise<GroupResult<{ id: string; slug: string }>> {
   const parsed = orgSchema.passthrough().safeParse(input);
   if (!parsed.success) return invalid;
-  const access = await gate(parsed.data.organisationSlug, "create");
+  const access = await gate(parsed.data.organisationSlug, "create", "events.create");
   if (!access.ok) return access;
   if (!(await isUserEmailVerified(access.ctx.actorUserId))) return { ok: false, error: "Verify your email before creating an event group." };
   const result = await createEventGroup(access.ctx, payload(parsed.data));
@@ -157,7 +159,7 @@ export async function reorderGroupFieldsAction(input: unknown): Promise<GroupRes
 export async function setEventGroupPublishedAction(input: unknown): Promise<GroupResult<{ isPublished: boolean }>> {
   const parsed = groupSchema.extend({ published: z.boolean() }).safeParse(input);
   if (!parsed.success) return invalid;
-  const access = await gate(parsed.data.organisationSlug);
+  const access = await gate(parsed.data.organisationSlug, "action", "events.publish");
   if (!access.ok) return access;
   const result = await setEventGroupPublished(access.ctx, parsed.data.groupId, parsed.data.published);
   if (result.ok) {

@@ -118,7 +118,7 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
           {desk.canManageStation ? (
             <DoorStationControls organisationSlug={organisation.slug} eventId={event.id} stationUrl={desk.stationUrl} enabled={desk.stationEnabled} expired={desk.stationExpired} pinSet={desk.stationPinSet} />
           ) : (
-            <p className="text-sm text-ink-muted">Only organisation admins can turn the station on, show its PIN, or change it.</p>
+            <p className="text-sm text-ink-muted">Only owners, admins and roles that manage every event can turn the station on, show its PIN, or change it.</p>
           )}
         </section>
 

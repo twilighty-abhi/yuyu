@@ -7,17 +7,17 @@ decided, why, and what would have to change before revisiting it.
 ## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
 
 Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
-adds only reads that hold no personal data about registrants, before the
-personal data registry (2.1): series and dates (`series:read`), the published
-programme (`programme:read`), teams (`teams:read`) and feedback totals
-(`feedback:read`). The owner agreed that non-personal reads may ship before
-2.1 (owner decision). Choices made here, so they are not loosened by accident:
+adds only reads that hold no personal data about registrants: series and
+dates (`series:read`), the published programme (`programme:read`), teams
+(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
+non-personal reads may ship before the personal data registry (2.1) (owner
+decision); reads that return personal data wait for their registry entries.
+Choices made here, so they are not loosened by accident:
 
 - **Machine API scopes stay separate from the organisation permission
   catalogue (1.1).** A scope limits what one credential can read; it is not a
   member permission. Creating and revoking credentials stays `api.manage`,
   which only the owner holds.
-
 - **Ticket and other bearer links are never returned** by the machine API, not
   even behind a separate scope (open question 8; owner decision). Integrators
   that send their own messages link to Yuyu's pages instead.
@@ -53,6 +53,62 @@ programme (`programme:read`), teams (`teams:read`) and feedback totals
 
 Revisit only together with the personal data registry (2.1): a scope that
 returns personal data needs its registry entry first.
+
+## 2026-12-25: Share kits are off by default, tracked through page visits, and not emailed yet
+
+Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relies on:
+
+- **Off by default; organisers turn kits on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change"; the default was not one of the owner-settled open questions, so the owner may revisit it). The guest "Share that you're going" panel follows the same switch and would otherwise appear on the ticket page of every confirmed guest of every public event with no organiser action. `EventPage.shareKitsEnabled` defaults to false, existing events included; the **Offer share kits** switch in Event page → Page & programme turns kits on, and the Share kit dialog points there while they are off.
+- **Tracked through existing page visits, no new tracking.** Links carry `utm_source=speaker|sponsor&utm_medium=social&utm_campaign=sp-<id>|sn-<id>`, which page visits already count per day in `EventTrafficSource`. There is no click redirect, pixel or per-person counter. Guest links carry only `utm_source=attendee&utm_medium=social`, never a campaign, so a visit can never be tied to a registration.
+- **Invite-only events get no kits**, matching the event link card, which also hides invite-only events: their page is not public, so a public image of them would reveal more than the page does. Unlisted public and approval-only events do get kits, because anyone with the link can see their page.
+- **Guest cards use the ticket token to find the registration, and show the name only on request.** The roadmap allows an attendee card "never with the QR or, unless they choose, their name". A public guest route without a token would let anyone print any name on an event's card, so the guest card hangs off the existing ticket capability (`/api/ticket/:token/share-card`, private, `no-store`, `no-referrer`), like the ticket download. The image never contains the token or the QR code, and only a name the guest gave is shown (never one made from the email address).
+- **No email yet** (owner decision: emailing kits waits for 4.5 and 6.2). Speakers and sponsors have no email address until the speaker portal and sponsor contacts exist. `shareKitEmailRecipient` in `lib/shareKits.ts` is the hook; a send added later must be organiser-pressed, never automatic (roadmap rule 6), and use a categorised outbox kind.
+- **Backgrounds are a short fixed list** (ink, the event colour, light, the cover image under a scrim), stored as a string with a CHECK constraint rather than a Prisma enum, so adding one later needs no enum value the previous release cannot read. Text keeps at least 4.5:1 contrast on each.
+- **The ticket links decision stands** (owner decision, roadmap open question 8): nothing in a kit, its post text or its link is a ticket, check-in, certificate or other bearer link.
+
+Revisit the default only with the owner's agreement: turning kits on by default would show the guest panel on existing tickets without organiser action, so it would need either a separate opt-in for the guest panel or an explicit exception to roadmap rule 1. The switch already exists, so the change itself is a default change plus a migration for new rows.
+
+## 2026-12-25: Personal data registry: every model classified, handlers take the client, deletion primitives ship unwired
+
+Roadmap item 2.1 ([Personal data registry](PERSONAL_DATA.md)). `lib/personalData/registry.ts`
+is typed over `Prisma.ModelName`, so a missing model fails TypeScript, and a
+unit test reads the DMMF so a model added to the schema fails until it is
+classified. The test also checks the claims it can: listed columns exist,
+models that reference an account, registration, booking or pass are personal,
+and every "cascade" or "set null" answer matches the real foreign key, so the
+registry cannot silently drift from the schema. Handlers take the database
+client as an argument and never import it: the registry is readable without a
+database, and every handler runs in its caller's transaction. Handlers never
+audit or check access; callers keep those.
+
+The personal export and the event-group personal-data removal now load and
+remove through the registry. Their behaviour is deliberately unchanged:
+export format version 1 with the same sections, selects and caps; the group
+removal still clears only guardian details, consent and answers, under the
+same locks, with the same audit counts. Personal data the export leaves out
+today (crew card details, "Looking for a team" listings, team requests) is
+marked "not in the export yet" rather than silently missing; adding it is a
+follow-up.
+
+The anonymise handlers and `deleteForUser` ship now, tested on PostgreSQL,
+but nothing calls them from a route or action: self-service account deletion
+(2.2) and retention policies (2.3) will, with their own access checks,
+grace period and audit. They rely on the recommended option the owner
+accepted for open question 3 (**recommended option accepted by the owner**,
+2026-12-25): past registrations are anonymised on account deletion, not
+deleted, so counts and analytics stay correct. Anonymised names read
+"Deleted person"; emails become `removed+<row id>@anonymised.invalid` (a
+reserved domain that never receives mail, unique per row); an email- or
+account-based dedupe key becomes `removed:<id>`, while pass and child keys
+(ids only, required by CHECKs) stay; a parent's child registrations are
+anonymised with it; feedback is detached, its email and phone answers are
+deleted and its certificate stops working. Placeholder addresses are never
+mailed: broadcast recipient lists skip them and outbox delivery drops any
+message queued to one before it uses the send allowance.
+The registry records today's behaviour for judge scores (deleted with the
+account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
+schema change in that item. Revisit the classification whenever a table's
+contents change, not only when one is added.
 
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 

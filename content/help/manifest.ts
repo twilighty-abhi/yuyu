@@ -111,6 +111,7 @@ export const helpSections = [
       { slug: "event-page/programme", title: "Building the programme", summary: "Tracks and sessions for a public schedule." },
       { slug: "event-page/live-delays", title: "Running late: live delays", summary: "Tell guests about delays on the day without editing every session." },
       { slug: "event-page/speakers-and-sponsors", title: "Speakers and sponsors", summary: "Speaker profiles and pages, and sponsors with their tiers." },
+      { slug: "event-page/share-kits", title: "Share kits for speakers and sponsors", summary: "Ready-made images, posts and tracked links your speakers, sponsors and guests can share." },
     ],
   },
   {
@@ -202,6 +203,7 @@ export const helpSections = [
       { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
+      { slug: "instance/personal-data", title: "Personal data in Yuyu", summary: "What Yuyu stores about people, what people can download, and what goes away on its own." },
     ],
   },
   {

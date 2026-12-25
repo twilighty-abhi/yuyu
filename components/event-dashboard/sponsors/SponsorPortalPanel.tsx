@@ -27,7 +27,7 @@ export async function SponsorPortalPanel({ ctx }: { ctx: EventDashboardContext }
     <div className="flex flex-col gap-5">
       <Callout tone="info" title="Sponsor portal">
         Invite people at each sponsor to a private portal where they update their logo, description and website (you approve each change before it
-        appears) and send the items on your checklist.{" "}
+        appears), send the items on your checklist and, when you give them staff passes, name their booth staff.{" "}
         <Link href="/help/event-page/sponsor-portal" className="font-semibold underline underline-offset-4">
           How the sponsor portal works
         </Link>

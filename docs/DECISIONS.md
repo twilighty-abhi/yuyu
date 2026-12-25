@@ -60,6 +60,69 @@ confirmation. Choices made where the plan left room:
   is pinned and changing it is the owner's call); operators who edit their
   own policy can point to `/my-data`.
 
+## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
+
+Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The
+roadmap plan ("OAuth with an instance Notion app, or an internal integration
+token pasted by the owner"; "a removed registration … archives its page")
+was accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"), as was the owner decision on
+open question 8 (no ticket, check-in, certificate or other bearer links leave
+Yuyu), which this provider keeps: it writes only the framework's columns.
+Choices made here:
+
+- **The organiser names a parent page; Yuyu creates the database.** Notion's
+  API cannot create a database at the top of a workspace, and the framework
+  creates each sync's target on the first pass. Naming the page once, when
+  connecting, keeps **Add sync** the same for every provider. Choosing an
+  existing database (typed properties, someone else's schema) is left out
+  of this version.
+- **Notion is always offered.** An internal integration token needs nothing
+  from the instance, so Notion does not show **Not available on this
+  server**; the instance's Notion app only adds **Connect with Notion**. An
+  organisation that never connects sees no change.
+- **The Notion app lives in Super admin → Settings only**, write-only and
+  encrypted like the wallet keys, with no environment fallback: it is a new
+  setting, so there is no legacy variable to honour.
+- **The OAuth callback is bound to the member and the sign-in that started
+  it** through a signed, path-scoped, 10-minute state cookie, instead of
+  asking for a second recent sign-in at the callback: Notion's page picker
+  can take minutes, and the sign-in was checked when connecting started. A
+  grant that cannot open the named page is revoked at once rather than kept.
+- **A removed registration's page is archived**, as the roadmap says, not
+  deleted for good: Notion's API only archives (moves to the trash), and the
+  workspace can restore a page removed by mistake until Notion empties its
+  trash. Yuyu never edits an archived page again.
+- **Every column is plain text and the first column is the title.** Values
+  are already plain text (lib/integrations/columns.ts); writing them as text
+  objects means nothing is read as a mention, link or equation, and Notion
+  requires exactly one title property. Typed properties are left for later.
+- **Pages are rewritten in place on Resync.** Clearing a database would cost
+  one archive request per page; stored page ids stay valid instead, and a
+  page deleted or trashed in Notion is written anew. Pages added by hand in
+  Notion are not removed.
+- **Only Yuyu's own properties are ever removed or retyped.** Organisers add
+  their own properties (a status, a checkbox, notes) next to the synced
+  ones, and every column change rewrites the schema, so removing whatever is
+  not a chosen column would delete their work. The sync stores the ids of
+  the properties Yuyu created (`IntegrationSync.targetState`, a generic,
+  opaque per-target field any adapter may use); anything else is left
+  alone, and an organiser's property in a column's way is renamed aside
+  rather than converted.
+- **Every Notion request counts against the budget**, including retries
+  and schema reads, and a part-way failure keeps the pages already written
+  and is still handled by its kind (back-off, reconnect, quota stop), so a
+  busy Notion slows a large sync down instead of stopping it.
+- **Connect again revokes the OAuth grant it replaces**, best effort, once
+  the new sign-in is saved: after that Yuyu has forgotten the old token and
+  Disconnect could never revoke it.
+- **Internal tokens cannot be revoked through the API**, so disconnecting
+  one reports that revocation was not confirmed and the screen asks the
+  organiser to remove the integration in Notion.
+
+Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
+only with open question 8.
+
 ## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
 
 Roadmap item 4.4, second pull request (`feat/proposal-review`; [Call for
@@ -294,6 +357,71 @@ Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work 
 - **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
 - **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
 - **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
+## 2026-12-25: Sponsor staff passes are registrations of their own, outside capacity, named without revealing anyone's registration
+
+Roadmap item 6.2, part 2 ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)),
+built as the roadmap describes it (the plan as accepted by the owner; open
+questions take the recommended option). The work relies on these choices:
+
+- **Off by default, set per sponsor** (rule 1 of the roadmap; recommended
+  option accepted by the owner). `EventSponsor.staffPassLimit` starts at 0,
+  which shows no staff section in the portal and names nobody. Organisers set
+  0 to 100; the limit can't drop below the passes already named, so nobody
+  loses a ticket because a number changed.
+- **A staff pass is an ordinary registration with `RSVP.sponsorId`**, as the
+  roadmap names it, and like crew it never counts against capacity:
+  `takesCapacity` is now `{ isCrew: false, sponsorId: null }`, moved to
+  `lib/registrationKinds.ts` with `guestRegistration`, which the guest flows
+  (teams, judging, attendance questions, waitlists, event-group checks) use
+  where they used `isCrew: false`. A CHECK keeps a pass `CONFIRMED`, on a
+  one-off event, and out of teams, passes, walk-ins and children. No separate
+  staff table: the registration already holds the name and email, follows the
+  personal data registry, and checks in like any ticket.
+- **Its own key, so the portal never enumerates registrations.** The roadmap
+  did not say what happens when a sponsor names an address that is already
+  registered. Converting that registration (as organisers can for crew) would
+  let a sponsor change a guest's registration and learn that the address is
+  registered; refusing would tell them too. The safest generic design: the
+  key is `sponsor:<sponsorId>:<email>`, which never equals a guest or account
+  key, so the existing registration is untouched and the sponsor gets the same
+  answer as for anyone. The trade-off is that one person can hold their own
+  registration and a staff pass; organisers see both, and the person can
+  cancel their own. Only the same sponsor naming an address twice is refused
+  (its own list). The guest form still finds the staff pass by email and
+  sends that ticket instead of making a second registration.
+- **A daily cap on sending.** Each pass emails a ticket to an address the
+  sponsor typed, and removing a pass frees it, so a sponsor may send at most
+  twice its limit (and at least 20) passes in 24 hours, counted from the
+  `SPONSOR_STAFF_ADDED` audit rows under the sponsor row lock (no new table).
+- **Masked addresses in the portal.** The portal link is a bearer capability
+  (part 1 shows no contact addresses at all), so staff addresses show as the
+  first character and the domain; organisers see them in full.
+- **Who removes a pass.** Contacts remove their own sponsor's passes until
+  the event ends and only before check-in, so attendance stays on record;
+  organisers with `MANAGE_SPONSORS` remove any pass at any time.
+  `MANAGE_REGISTRATIONS` does not cover staff passes (Guests · People refuses
+  to edit or remove them, as for crew), and Page & programme (`EDIT_DETAILS`)
+  refuses to delete a sponsor that still has passes, so tickets are never
+  cancelled as a side effect of editing page content.
+- **No new email kind or status-history reason.** The pass is an
+  `rsvp-confirmation` (it answers what the sponsor just did, like a crew
+  ticket; rule 6) worded by the worker from the row, with the new template
+  kind `sponsor-staff-pass` and a Standard preset (rule 5). The status history
+  records `register` and `organiser-remove`: adding a reason would mean
+  replacing the trigger function and its CHECK for no behaviour change.
+- **Analytics count them, in their own bucket.** Staff passes count as
+  confirmed registrations in the event and organisation analytics (people
+  "Everyone"). The organisation audience mix shows them as **Sponsor staff
+  passes** (only when there are some), so the mix still adds up to the
+  confirmed total. Like group passes and children they are left out of new
+  vs returning people and the cohort filter, which follow account and guest
+  keys only. Excluding them everywhere (including the trigger-written status
+  history) is a separate change if organisers ask.
+- **Migration name.** The orchestration reserved `20270204040000`, which sorts
+  before migrations already on `feat/roadmap-2027` and fails
+  `scripts/check-migration-order.mjs`; the migration is
+  `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first, including `20270208020000_email_bounce_mailbox`).
 
 ## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
 

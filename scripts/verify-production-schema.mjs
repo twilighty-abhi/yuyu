@@ -355,7 +355,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // Integrations framework (20270204180000_integrations_framework).
+  // Integrations framework (20270206180000_integrations_framework).
   const integrationTableNames = ["IntegrationConnection", "IntegrationSync", "IntegrationSyncRow", "IntegrationQuotaWindow"];
   const integrationCheckNames = [
     "IntegrationConnection_account_label_length",

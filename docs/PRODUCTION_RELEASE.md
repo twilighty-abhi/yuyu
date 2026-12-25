@@ -1218,7 +1218,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
-### `20270204180000_integrations_framework`
+### `20270206180000_integrations_framework`
 
 - **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
   roadmap 7.2, first PR): the tables `IntegrationConnection`,

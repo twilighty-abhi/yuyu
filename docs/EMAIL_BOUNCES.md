@@ -9,12 +9,13 @@ organisers which guests' addresses bounce, and gives the super-admin rates,
 an alert and a way to look one address up. The user guide is the help
 article `guests/bouncing-emails`.
 
-This page is the design contract. Part 1 (this page as written) covers the
-classification of SMTP refusals at send time, the data, the rules,
-enforcement, the super-admin Email page and the organiser's marker. Part 2
-(`feat/email-bounce-mailbox`) adds the bounce mailbox and part 3
-(`feat/email-provider-events`) the provider webhooks; both record through
-the same functions (`lib/core/emailSuppressions.ts`).
+This page is the design contract. Part 1 covers the classification of SMTP
+refusals at send time, the data, the rules, enforcement, the super-admin
+Email page and the organiser's marker. Part 2 (`feat/email-bounce-mailbox`)
+adds the bounce mailbox. Part 3 (`feat/email-provider-events`, built) adds
+the provider webhooks and the signed message reference that matches a late
+report to its organisation and broadcast ([Provider webhooks](#provider-webhooks)).
+All sources record through the same functions (`lib/core/emailSuppressions.ts`).
 
 ## Sources
 
@@ -22,7 +23,7 @@ the same functions (`lib/core/emailSuppressions.ts`).
 | --- | --- | --- |
 | `SMTP`: the mail server refuses the recipient while Yuyu sends | 1 (built) | Hard and soft bounces |
 | `BOUNCE_MAILBOX`: delivery status notifications and complaint reports (RFC 3464, RFC 5965) in a VERP mailbox | 2 | Hard and soft bounces, complaints |
-| `PROVIDER_WEBHOOK`: signed event webhooks from SES, Postmark, SendGrid, Mailgun and Brevo | 3 | Hard and soft bounces, complaints |
+| `PROVIDER_WEBHOOK`: signed event webhooks from SES, Postmark, SendGrid, Mailgun and Brevo | 3 (built) | Hard and soft bounces, complaints |
 | `SUPER_ADMIN`: added by hand on the Email page | 1 (built) | Manual suppressions |
 
 Which source production uses is the owner's configuration choice; all three
@@ -69,6 +70,124 @@ the error Nodemailer throws for one message:
   message is handled. No alert either.
 - The super-admin **Retry failed email** action leaves hard bounces failed:
   the mailbox does not exist, and they are counted as bounced, not failed.
+
+## Provider webhooks
+
+`POST /api/email-events/:provider` (`app/api/email-events/[provider]/route.ts`),
+for instances that send through an email provider's SMTP relay. Each
+provider is optional and turned on by the super-admin on the Email page
+([Super-admin Email page](#super-admin-email-page)); a provider that is
+unknown or not turned on answers a plain 404 before anything else.
+
+### Checking a request
+
+Each request is checked the provider's own way (`lib/email/providerEvents/`)
+against the value saved for it; any failure is one generic 401 and records
+nothing.
+
+| Provider (path) | Saved value | Check |
+| --- | --- | --- |
+| Amazon SES through SNS (`ses`) | SNS topic ARN | `TopicArn` must be the saved topic. The signing certificate is fetched only from `https://sns.<topic's region>.amazonaws.com/SimpleNotificationService-<hex>.pem` (verified TLS, no redirects, 16 KiB and 10 seconds at most; only a certificate that has verified a signature is cached for a day, while fetched-but-unused certificates and failed fetches wait in a separate 10-minute cache, so unknown certificate URLs cannot push the genuine one out or make the server fetch again on every request) and must be currently valid; the SNS signature (version 1 SHA1withRSA or 2 SHA256withRSA) is checked over the canonical string; `Timestamp` within a day. A verified subscription confirmation is confirmed by fetching its `SubscribeURL`, which must be the same SNS host and topic. |
+| Postmark (`postmark`) | A password the super-admin chose (secret) | HTTP Basic credentials in the webhook URL; the password must match (constant time); the user name is not checked. Postmark does not sign webhooks. |
+| SendGrid (`sendgrid`) | The signed event webhook's verification key (ECDSA P-256, public) | ECDSA SHA-256 over timestamp + raw body from the `X-Twilio-Email-Event-Webhook-Signature` and `-Timestamp` headers; timestamp within a day (10 minutes ahead at most). |
+| Mailgun (`mailgun`) | The HTTP webhook signing key (secret) | HMAC-SHA256 of the body's `signature.timestamp` + `signature.token`, hex; timestamp within a day. The HMAC does not cover `event-data`, so each token is then claimed once (`claimProviderToken`): a keyed digest of the token is stored as a `VerificationToken` with a keyed digest of the event, expiring when the timestamp would be refused anyway. The same token with the same event (a retry) passes; with any other event it is refused. |
+| Brevo (`brevo`) | A token the super-admin chose (secret) | `Authorization: Bearer <token>`, or HTTP Basic with the token as password (constant time). Brevo does not sign webhooks. |
+
+A day covers providers' retries; a replayed report changes nothing, because
+every report is idempotent (below). Secrets are 24 to 256 URL-safe
+characters (Mailgun's key: 16 to 256), encrypted like the SMTP password
+(`lib/instanceConfigSecrets.ts`) and never sent to the browser, logged or
+audited. Bodies are capped at 2 MiB and 1,000 reports; the global API limit
+per address applies (`proxy.ts`).
+
+### What a report means
+
+Each parser keeps three kinds of report and ignores everything else
+(deliveries, opens, clicks, the provider's own suppressions of unknown
+cause):
+
+- **Hard bounce**: the mailbox does not exist or is disabled. When the
+  provider gives an RFC 3463 enhanced status code, the send-time table
+  decides ([Classifying an SMTP refusal](#classifying-an-smtp-refusal),
+  `classifyEnhancedStatusCode`), so a policy or spam block (`5.7.x`) is never
+  a hard bounce. Without a code the provider's own verdict decides: SES
+  Permanent bounces of subtype General, NoEmail, Suppressed or
+  OnAccountSuppressionList; Postmark HardBounce and BadEmailAddress;
+  SendGrid `bounce` events of type `bounce` (and its "Invalid Address"
+  classification); Mailgun permanent failures whose reason is `bounce` or
+  `suppress-bounce`; Brevo `hard_bounce`.
+- **Soft bounce**: a soft code (mailbox full, not taking mail), or without a
+  code SES Transient MailboxFull, Postmark SoftBounce and Brevo
+  `soft_bounce`. SendGrid `blocked` and `deferred` and Mailgun temporary
+  failures count only with a soft code.
+- **Complaint**: SES complaints (not feedback type `not-spam`), Postmark
+  SpamComplaint, SendGrid `spamreport`, Mailgun `complained`, Brevo `spam`.
+
+Bounce message texts (`Details`, `diagnosticCode`, `reason`) are never read
+or kept.
+
+### The message reference
+
+Delivered outbox rows are deleted, so a late report could not otherwise be
+matched to its organisation and broadcast. Every message the outbox sends
+carries (`lib/email/messageReference.ts`, added in the mail transport's
+compile step only for the outbox message being sent, to one address):
+
+```text
+X-Yuyu-Ref: <outboxMessageId>.<organisationId>.<broadcastId>.<mac>
+```
+
+with an empty part for no organisation or broadcast. The MAC is an
+HMAC-SHA256 under its own HKDF subkey of `MFA_ENCRYPTION_KEY`
+(`yuyu-email-message-reference-v1`) over the three ids and the recipient's
+email key, cut to 22 base64url characters (132 bits). A report's reference
+counts only when it verifies for the reported recipient, so a copied
+reference reported for another address, or one made without the key, is
+treated as missing. The ids are not secrets (the outbox id is already in the
+Message-ID, the broadcast id in its tracked links) and the header holds no
+address.
+
+For each provider turned on, the outbox also puts the reference where that
+provider echoes it back: SES `X-SES-MESSAGE-TAGS` with one tag per part,
+`yuyu_ref_m`, `yuyu_ref_o`, `yuyu_ref_b` and `yuyu_ref_s` (`-` for an empty
+part), because SES tag values allow only letters, digits, `_` and `-`, so
+the dotted form cannot be one tag; they come back as `mail.tags` from
+configuration-set event publishing and are joined again (identity
+notifications return `X-Yuyu-Ref` itself when "Include original headers" is
+on), Postmark `X-PM-Metadata-yuyu-ref-a` and `-b` (Postmark caps a value
+at 80 characters), SendGrid `X-SMTPAPI` unique argument `yuyu_ref`, Mailgun
+`X-Mailgun-Variables` `yuyu_ref`, Brevo `X-Mailin-custom`. The list of
+providers is read once per outbox batch; a failure to read it only leaves
+those headers out.
+
+### Recording
+
+`recordReportedFeedback` and `recordDeliveryFeedback`
+(`lib/core/emailProviderEvents.ts`), with source `PROVIDER_WEBHOOK`:
+
+- **Hard bounce with a reference**: in one transaction, claim the message's
+  `EmailFeedbackReceipt` (`HARD_BOUNCE`), record the instance-wide
+  suppression, and, only if the receipt was new, add one hard bounce to the
+  day's counts (instance and organisation) and move one recipient of the
+  broadcast from delivered to bounced (only a tracked broadcast of the
+  organisation the reference names, never below zero). The send-time hard
+  bounce claims the same receipt, so a provider's later report of a refusal
+  the mail server already gave counts nothing.
+- **Hard bounce without a verified reference**: the suppression only; no
+  count moves.
+- **Soft bounce**: counted once per message through `EmailSoftBounce`
+  (unique on the outbox message id, shared with the send-time source), so
+  provider retries and a send-time soft bounce of the same message count
+  once. Without a reference it is not recorded: it could not be counted
+  once.
+- **Complaint**: needs a reference naming an organisation (a complaint is
+  about one organisation's email; account mail has none). The receipt
+  (`COMPLAINT`) and the complaint are written in one transaction; a repeat
+  counts nothing. An organisation deleted since records nothing.
+
+A database error answers 500 so the provider retries; every step above is
+idempotent, so the retry records exactly what was missed. Concurrent copies
+of one report serialise on the receipt's primary key.
 
 ## Rules
 
@@ -148,6 +267,23 @@ the Analytics card adds them up.
 `bounceAlertBasisPoints` and `complaintAlertBasisPoints` (1 = 0.01%, CHECK
 1..10000; null uses the defaults).
 
+### `EmailFeedbackReceipt` (part 3)
+
+Migration `20270207200000_email_provider_events`. One row per message and
+reason (`outboxMessageId`, `reason` `HARD_BOUNCE` or `COMPLAINT`, primary key
+on both; `receivedAt`): the message's hard bounce or complaint has been
+counted. Plain text with a CHECK rather than the suppression enum. No address, key or organisation,
+no foreign key (delivered outbox rows are deleted). Deleted after 30 days.
+
+### `EmailProviderWebhook` (part 3)
+
+One row per provider turned on (`provider`, enum `EmailEventProvider`: `SES`,
+`POSTMARK`, `SENDGRID`, `MAILGUN`, `BREVO`). `publicValue` holds the SES
+topic ARN or SendGrid key; `secretEncrypted` the Postmark password, Mailgun
+signing key or Brevo token as AES-GCM ciphertext. A CHECK
+(`EmailProviderWebhook_value_shape`) keeps exactly the right one per
+provider. Deleting the row turns the webhook off.
+
 ## Enforcement
 
 At delivery, in `deliveryPreference` (`lib/email/preferences.ts`), before the
@@ -197,11 +333,19 @@ message's organisation only. Essential kinds never ask.
 - **Operational alert**: the two thresholds as percentages (empty for the
   default).
 - The **Failed** tile says how many of the failed messages were hard bounces.
+- **Provider webhooks** (part 3): one row per provider with its webhook URL
+  (from `NEXT_PUBLIC_BASE_URL`), On or Off, a short setup note, and the value
+  it is checked with. SES's topic and SendGrid's key are shown; a secret field
+  is always empty, says only that a secret is saved, and is replaced by
+  typing a new one. **Turn off** deletes the row. A saved secret this server
+  cannot decrypt (a different `MFA_ENCRYPTION_KEY`) is marked, and the
+  webhook answers 404 until it is saved again.
 
 Audit: `EMAIL_SUPPRESSION_LOOKED_UP` (how many rows were found),
 `EMAIL_SUPPRESSION_REMOVED` and `EMAIL_SUPPRESSION_ADDED` (the suppression id
-and reason), `EMAIL_ALERT_THRESHOLDS_UPDATED` (the values). Never the address
-or its key.
+and reason), `EMAIL_ALERT_THRESHOLDS_UPDATED` (the values),
+`EMAIL_PROVIDER_WEBHOOK_SAVED` and `EMAIL_PROVIDER_WEBHOOK_REMOVED` (the
+provider only). Never the address, its key or a secret.
 
 ## Organisers
 
@@ -229,6 +373,10 @@ and a failure only hides the marker.
   manual suppressions stay until a super-admin removes them (complaints also
   go with their organisation). Daily counts are deleted after 90 days.
 - `EmailDeliveryDay` holds counts only and is not personal data.
+- `EmailFeedbackReceipt` (an outbox message id and a reason, 30 days) and
+  `EmailProviderWebhook` (configuration) are not personal data. Provider
+  reports are not stored: only the suppression, soft bounce and counts they
+  lead to.
 
 ## Rollout
 
@@ -239,3 +387,10 @@ image-only rollback stays possible. While both releases run, the previous
 release's worker retries hard bounces up to eight times, does not enforce
 suppressions and does not count sent mail, so the day's rates read low until
 the new release has the worker to itself. No outbox kind was added.
+
+Part 3's migration adds two tables and an enum type used only by one of
+them, and alters no existing table, so it takes no lock on existing tables
+and an image-only rollback stays possible. The previous release's worker
+sends mail without the reference header, so provider reports about mail it
+sent while both ran are recorded without an organisation or broadcast (a
+hard bounce still suppresses the address).

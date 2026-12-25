@@ -104,25 +104,33 @@ export async function recordSoftBounce(input: { emailKey: string; source: EmailS
  * meanwhile records nothing.
  */
 export async function recordComplaint(input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }, client: typeof prisma = prisma): Promise<{ recorded: boolean }> {
-  assertKey(input.emailKey);
-  const at = input.at ?? new Date();
   try {
-    return await client.$transaction(async (tx) => {
-      const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
-      if (!organisation) return { recorded: false };
-      await tx.$executeRaw`
-        INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
-        VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
-        ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
-        DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
-      await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
-      return { recorded: true };
-    });
+    return await client.$transaction((tx) => recordComplaintIn(tx, input));
   } catch (error) {
     // The organisation was deleted between the check and the insert.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return { recorded: false };
     throw error;
   }
+}
+
+/**
+ * The complaint recorder inside a caller's transaction (for example one
+ * that first claims the report's receipt, lib/core/emailProviderEvents.ts).
+ * The caller handles an organisation deleted between the check and the
+ * insert (P2003), which aborts the transaction.
+ */
+export async function recordComplaintIn(tx: Prisma.TransactionClient, input: { emailKey: string; organisationId: string; source: EmailSuppressionSource; at?: Date }): Promise<{ recorded: boolean }> {
+  assertKey(input.emailKey);
+  const at = input.at ?? new Date();
+  const organisation = await tx.organisation.findUnique({ where: { id: input.organisationId }, select: { id: true } });
+  if (!organisation) return { recorded: false };
+  await tx.$executeRaw`
+    INSERT INTO "EmailSuppression" ("id", "emailKey", "reason", "source", "organisationId", "expiresAt", "createdAt", "updatedAt")
+    VALUES (${randomUUID()}, ${input.emailKey}, 'COMPLAINT'::"EmailSuppressionReason", ${input.source}::"EmailSuppressionSource", ${input.organisationId}, NULL, ${sqlUtcTimestamp(at)}, ${sqlUtcTimestamp(at)})
+    ON CONFLICT ("emailKey", "reason", "organisationId") WHERE "organisationId" IS NOT NULL
+    DO UPDATE SET "updatedAt" = EXCLUDED."updatedAt"`;
+  await addDeliveryCounts(tx, { organisationId: input.organisationId, counts: { complaints: 1 }, at });
+  return { recorded: true };
 }
 
 /**

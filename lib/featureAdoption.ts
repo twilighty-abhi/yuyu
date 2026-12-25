@@ -177,9 +177,14 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   ]);
   // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
   // email hard-bounced in the period, and how many bounces. Daily counts only.
-  const [bounceOrgs, bounceRecent] = await Promise.all([
+  // Complaints arrive only from a bounce mailbox or a provider webhook
+  // (docs/EMAIL_BOUNCES.md#provider-webhooks): organisations with one in the
+  // period, and how many. Daily counts only.
+  const [bounceOrgs, bounceRecent, complaintOrgs, complaintRecent] = await Promise.all([
     prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
     prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, complaints: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { complaints: true } }).then((row) => row._sum.complaints ?? 0),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -192,6 +197,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
+    { key: "emailComplaints", label: "Email reported as spam (complaints)", group: "Organisation", organisations: complaintOrgs, recent: complaintRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
     { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];

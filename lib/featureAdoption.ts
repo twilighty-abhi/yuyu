@@ -83,6 +83,12 @@ export type AdoptionData = {
   activeOrganisers: { week: number; month: number };
   /** People signed in to the Yuyu app in the last ACTIVE_DAYS days. */
   appUsers: number;
+  /**
+   * Self-service account lifecycle (docs/ACCOUNT_DELETION.md): accounts waiting to
+   * be deleted now, and accounts deleted and email addresses changed in the last
+   * RECENT_DAYS days (audit counts only).
+   */
+  accountLifecycle: { pendingDeletions: number; deletedRecently: number; emailChangesRecently: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
   features: FeatureRow[];
@@ -148,12 +154,19 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
   ];
 
+  const [pendingDeletions, deletedRecently, emailChangesRecently] = await Promise.all([
+    prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),
+    prisma.auditEvent.count({ where: { action: "ACCOUNT_DELETED", createdAt: { gte: recentSince } } }),
+    prisma.auditEvent.count({ where: { action: "ACCOUNT_EMAIL_CHANGED", createdAt: { gte: recentSince } } }),
+  ]);
+
   return {
     organisationsWithEvents: new Set([...withEvents, ...withSeries].map((row) => row.organisationId)).size,
     activeOrganisations: new Set([...activeEventOrgs, ...activeSeriesOrgs].map((row) => row.organisationId)).size,
     recentEvents,
     activeOrganisers: { week: weekActors.length, month: monthActors.length },
     appUsers: appUsers.length,
+    accountLifecycle: { pendingDeletions, deletedRecently, emailChangesRecently },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
     features: [...eventRows, ...organisationRows],
   };

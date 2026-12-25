@@ -37,7 +37,7 @@ export type AccountExportSource = {
     mfaEnabledAt: Date | null;
   };
   signInProviders: Array<{ provider: string }>;
-  memberships: Array<{ role: MembershipRole; createdAt: Date; organisation: { name: string; slug: string } }>;
+  memberships: Array<{ role: MembershipRole; createdAt: Date; organisation: { name: string; slug: string }; customRole?: { name: string; archivedAt: Date | null } | null }>;
   registrations: Array<{
     /** Used only to tell whether the user leads their team; never exported. */
     id?: string;
@@ -135,6 +135,8 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       organisation: membership.organisation.name,
       organisationSlug: membership.organisation.slug,
       role: membership.role,
+      // The custom role the person holds there (docs/PERMISSIONS.md#custom-roles), when active.
+      customRole: membership.customRole && !membership.customRole.archivedAt ? membership.customRole.name : null,
       joinedAt: membership.createdAt.toISOString(),
     })),
     registrations: cap(source.registrations).flatMap((rsvp) => {
@@ -284,7 +286,7 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
       where: { userId },
       orderBy: { createdAt: "asc" },
       take,
-      select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } } },
+      select: { role: true, createdAt: true, organisation: { select: { name: true, slug: true } }, customRole: { select: { name: true, archivedAt: true } } },
     }),
     prisma.rSVP.findMany({
       where: { userId },

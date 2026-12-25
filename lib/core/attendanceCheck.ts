@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { AttendanceResponse, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
-import { canManageEvents, getMembership } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { attendanceCheckRefSchema, attendanceCheckSettingsSchema, attendanceLinkSchema, attendanceReplySchema } from "@/lib/validators";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
@@ -30,7 +30,7 @@ import { cancelRsvpForUser } from "@/lib/core/rsvpCancel";
  * never creates an AttendanceCheck. Every email is queued by an explicit
  * organiser action (send, or remind people who have not replied), with the
  * exact permission of the Emails tab's broadcasts: organisation OWNER/ADMIN
- * (`canManageEvents`, as in lib/core/broadcasts.ts). No collaborator grant
+ * (`guests.email`, as in lib/core/broadcasts.ts). No collaborator grant
  * covers emailing guests.
  *
  * Recipients are CONFIRMED registrations of this one-off event, one email per
@@ -66,7 +66,8 @@ async function requireAttendanceContext(userId: string, organisationSlug: string
   const org = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!org) return { ok: false, error: "Organisation not found." };
   const membership = await getMembership(userId, org.id);
-  if (!canManageEvents(membership)) return { ok: false, error: SEND_PERMISSION_ERROR };
+  // The broadcast composer's rule: guests.email.
+  if (!hasOrgPermission(membership, "guests.email")) return { ok: false, error: SEND_PERMISSION_ERROR };
   const event = await prisma.event.findFirst({
     where: { id: eventId, organisationId: org.id },
     select: { id: true, title: true, status: true, startDateTime: true, attendanceCheckReleaseOnDecline: true, eventGroupId: true },

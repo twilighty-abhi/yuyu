@@ -192,7 +192,7 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "unsubscribe-token"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
@@ -210,6 +210,10 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/auth/[...nextauth]/route.ts": "authjs",
     // Scheduler endpoint: CRON_SECRET bearer, no cookie.
     "app/api/internal/outbox/route.ts": "bearer-secret",
+    // RFC 8058 one-click unsubscribe: mail providers POST from their own
+    // servers without an Origin; the signed token in the URL is the only
+    // authorisation, and no cookie is read (docs/EMAIL_PREFERENCES.md).
+    "app/api/email/unsubscribe/route.ts": "unsubscribe-token",
   };
   const MUTATION_EXPORT = /export\s+(?:const|async\s+function|function)\s+(?:POST|PUT|PATCH|DELETE)\b|export\s+const\s+\{[^}]*\b(?:POST|PUT|PATCH|DELETE)\b[^}]*\}/;
   const root = process.cwd();
@@ -236,6 +240,10 @@ describe("inventory of state-changing route handlers", () => {
       if (decision === "guarded") expect(source, file).toContain("refuseCrossSiteJsonMutation(request)");
       if (decision === "same-origin") expect(source, file).toContain("isSameOriginMutation(request)");
       if (decision === "authjs") expect(source, file).toMatch(/export const \{ GET, POST \} = handlers;/);
+      if (decision === "unsubscribe-token") {
+        expect(source, file).toContain("unsubscribeWithToken(token)");
+        expect(source, file).not.toMatch(/cookies\(|auth\(\)/);
+      }
       if (decision === "bearer-secret") {
         expect(source, file).toContain("bearerSecretMatches(request.headers.get(\"authorization\")");
         expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);

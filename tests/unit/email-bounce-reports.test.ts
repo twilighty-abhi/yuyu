@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBounceReport, parseFieldGroups, reportOutcome } from "@/lib/email/bounceReports";
+import { bounceVerdictFor, parseBounceReport, parseFieldGroups, reportOutcome } from "@/lib/email/bounceReports";
 import { canonicalEnhancedStatus, classifyEnhancedStatus } from "@/lib/email/bounceClassification";
 import { sampleArf, sampleDsn } from "../helpers/bounceReportSamples";
 
@@ -41,13 +41,14 @@ describe("field groups", () => {
 describe("delivery status notifications", () => {
   it("reads a hard bounce with its recipient and the VERP address it was sent to", async () => {
     const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "Dead.Guest@Example.net" }));
-    expect(report).toEqual({ kind: "dsn", recipients: [{ action: "failed", status: "5.1.1", finalRecipient: "dead.guest@example.net", originalRecipient: null }], envelopeAddresses: [VERP] });
-    expect(reportOutcome(report)).toEqual({ type: "bounce", kind: "hard", status: "5.1.1", recipients: ["dead.guest@example.net"] });
+    expect(report).toEqual({ kind: "dsn", recipients: [{ action: "failed", status: "5.1.1", finalRecipient: "dead.guest@example.net", originalRecipient: null, hasFinalRecipient: true }], envelopeAddresses: [VERP] });
+    expect(reportOutcome(report)).toEqual({ type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: "dead.guest@example.net" }] });
   });
 
-  it("reads a soft bounce in a base64 status part, with the original recipient", async () => {
+  it("reads a soft bounce in a base64 status part, about the final recipient and not the original one", async () => {
     const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "full@example.net", status: "5.2.2", base64: true, originalRecipient: "alias@example.net" }));
-    expect(reportOutcome(report)).toEqual({ type: "bounce", kind: "soft", status: "5.2.2", recipients: ["full@example.net", "alias@example.net"] });
+    expect(report.kind === "dsn" && report.recipients[0]).toMatchObject({ finalRecipient: "full@example.net", originalRecipient: "alias@example.net" });
+    expect(reportOutcome(report)).toEqual({ type: "bounce", failures: [{ kind: "soft", status: "5.2.2", address: "full@example.net" }] });
   });
 
   it("ignores warnings, successes and refusals that are not about the mailbox", async () => {
@@ -61,14 +62,43 @@ describe("delivery status notifications", () => {
     expect(reportOutcome(report)).toBeNull();
   });
 
-  it("takes the hardest verdict of several failed recipients and lists them all", async () => {
+  it("lists every failed recipient group with its own verdict", async () => {
     const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "a@example.net", status: "5.2.2", extraRecipients: [{ recipient: "b@example.net", action: "failed", status: "5.1.1" }] }));
-    expect(reportOutcome(report)).toEqual({ type: "bounce", kind: "hard", status: "5.1.1", recipients: ["a@example.net", "b@example.net"] });
+    expect(reportOutcome(report)).toEqual({ type: "bounce", failures: [{ kind: "soft", status: "5.2.2", address: "a@example.net" }, { kind: "hard", status: "5.1.1", address: "b@example.net" }] });
   });
 
-  it("gives no recipient when Final-Recipient is missing", async () => {
+  it("gives no address when Final-Recipient is missing, and falls back to Original-Recipient only then", async () => {
     const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "a@example.net", noFinalRecipient: true }));
-    expect(reportOutcome(report)).toEqual({ type: "bounce", kind: "hard", status: "5.1.1", recipients: [] });
+    expect(reportOutcome(report)).toEqual({ type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: null }] });
+    const withOriginal = await parseBounceReport(sampleDsn({ to: VERP, recipient: "a@example.net", noFinalRecipient: true, originalRecipient: "sent-to@example.net" }));
+    expect(reportOutcome(withOriginal)).toEqual({ type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: "sent-to@example.net" }] });
+  });
+
+  it("never falls back to Original-Recipient when Final-Recipient is not an email address", async () => {
+    const raw = sampleDsn({ to: VERP, recipient: "a@example.net", originalRecipient: "sent-to@example.net" }).replace("Final-Recipient: rfc822; a@example.net", "Final-Recipient: x400; /C=XX/O=Example/");
+    expect(reportOutcome(await parseBounceReport(raw))).toEqual({ type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: null }] });
+  });
+});
+
+describe("the verdict for the message's recipient", () => {
+  const isSentTo = (address: string) => address === "sent-to@example.net";
+
+  it("ignores an alias expansion whose final mailbox failed (Final-Recipient another address, Original-Recipient the recipient)", async () => {
+    const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "expanded@example.net", status: "5.1.1", originalRecipient: "sent-to@example.net" }));
+    const outcome = reportOutcome(report);
+    expect(outcome?.type).toBe("bounce");
+    expect(bounceVerdictFor(outcome?.type === "bounce" ? outcome.failures : [], isSentTo)).toBeNull();
+  });
+
+  it("takes the verdict from the recipient's own group, not the hardest of all groups", async () => {
+    const report = await parseBounceReport(sampleDsn({ to: VERP, recipient: "sent-to@example.net", status: "5.2.2", extraRecipients: [{ recipient: "other@example.net", action: "failed", status: "5.1.1" }] }));
+    const outcome = reportOutcome(report);
+    expect(bounceVerdictFor(outcome?.type === "bounce" ? outcome.failures : [], isSentTo)).toEqual({ kind: "soft", status: "5.2.2" });
+  });
+
+  it("takes the hardest of several groups about the recipient", () => {
+    expect(bounceVerdictFor([{ kind: "soft", status: "5.2.2", address: "sent-to@example.net" }, { kind: "hard", status: "5.1.1", address: "sent-to@example.net" }, { kind: "hard", status: "5.1.1", address: null }], isSentTo)).toEqual({ kind: "hard", status: "5.1.1" });
+    expect(bounceVerdictFor([{ kind: "hard", status: "5.1.1", address: null }], isSentTo)).toBeNull();
   });
 });
 
@@ -101,7 +131,7 @@ describe("anything else", () => {
   it("reads a report cut off after its status part (the poll reads at most 256 KiB)", async () => {
     const raw = sampleDsn({ to: VERP, recipient: "cut@example.net" });
     const cut = raw.slice(0, raw.indexOf("Content-Type: text/rfc822-headers"));
-    expect(reportOutcome(await parseBounceReport(cut))).toMatchObject({ type: "bounce", kind: "hard" });
+    expect(reportOutcome(await parseBounceReport(cut))).toEqual({ type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: "cut@example.net" }] });
   });
 
   it("reads at most 40 addresses", async () => {

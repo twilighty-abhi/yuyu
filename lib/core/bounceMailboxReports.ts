@@ -4,7 +4,7 @@ import { EmailSuppressionSource, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { emailKey } from "@/lib/email/emailKey";
 import { addDeliveryCounts } from "@/lib/email/deliveryStats";
-import type { ReportOutcome } from "@/lib/email/bounceReports";
+import { bounceVerdictFor, type ReportOutcome } from "@/lib/email/bounceReports";
 import { isDeletedOrganisationError, recordComplaintWith, recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
 
 /*
@@ -17,10 +17,13 @@ import { isDeletedOrganisationError, recordComplaintWith, recordHardBounce, reco
  * (lib/email/verp.ts) and is matched to that record, because the outbox row
  * itself may be gone (link-bearing messages are deleted once sent).
  *
- * - A bounce counts only when the report's failed recipient (Final-Recipient
- *   or Original-Recipient) is the message's recipient: a failure further
- *   down a forwarding chain is about another mailbox and must not silence
- *   this one.
+ * - A bounce counts only when a failed recipient group of the report is
+ *   about the message's recipient: its Final-Recipient (or, only when the
+ *   group has none, its Original-Recipient). A failure further down a
+ *   forwarding chain or alias expansion (Final-Recipient another mailbox,
+ *   Original-Recipient the message's recipient) is about another mailbox
+ *   and must not silence this one. The verdict comes from the matching
+ *   groups alone, never from a group about another mailbox.
  * - Each message's hard bounce and complaint count once (`hardBouncedAt`,
  *   `complainedAt`, claimed with a conditional update in the transaction that
  *   records them), so a report read twice, by a retried poll or a second
@@ -76,9 +79,9 @@ export async function recordMailboxReport(input: { outboxMessageId: string; outc
   const source = EmailSuppressionSource.BOUNCE_MAILBOX;
 
   if (input.outcome.type === "bounce") {
-    const matches = input.outcome.recipients.some((address) => emailKey(address) === record.emailKey);
-    if (!matches) return "recipient_mismatch";
-    if (input.outcome.kind === "soft") {
+    const verdict = bounceVerdictFor(input.outcome.failures, (address) => emailKey(address) === record.emailKey);
+    if (!verdict) return "recipient_mismatch";
+    if (verdict.kind === "soft") {
       const result = await recordSoftBounce({ emailKey: record.emailKey, source, organisationId: record.organisationId, outboxMessageId: record.outboxMessageId, at }, client);
       return result.counted ? "recorded" : "duplicate";
     }

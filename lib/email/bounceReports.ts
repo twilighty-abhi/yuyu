@@ -51,6 +51,8 @@ export type DsnRecipient = {
   /** Lower-case addresses with the address type removed, or null. */
   finalRecipient: string | null;
   originalRecipient: string | null;
+  /** Whether the group had a Final-Recipient field at all (even one that is not an email address). */
+  hasFinalRecipient: boolean;
 };
 
 export type BounceReport =
@@ -135,6 +137,7 @@ function dsnRecipients(text: string): DsnRecipient[] {
         status: canonicalEnhancedStatus(statusToken),
         finalRecipient: typedAddress(group.get("final-recipient")),
         originalRecipient: typedAddress(group.get("original-recipient")),
+        hasFinalRecipient: group.has("final-recipient"),
       };
     });
 }
@@ -180,30 +183,57 @@ export async function parseBounceReport(raw: ArrayBuffer | Uint8Array | string):
   return { kind: "other", envelopeAddresses };
 }
 
+/** One failed recipient group of a DSN. */
+export type BounceFailure = {
+  kind: BounceKind;
+  status: string;
+  /**
+   * The mailbox this failure is about: the Final-Recipient, or the
+   * Original-Recipient only when the group has no Final-Recipient field.
+   * Null when neither is an email address. In an alias or forwarding
+   * expansion the Final-Recipient is the mailbox that failed and the
+   * Original-Recipient the address Yuyu sent to, so the failure is about the
+   * former, never the latter.
+   */
+  address: string | null;
+};
+
 export type ReportOutcome =
-  | { type: "bounce"; kind: BounceKind; status: string; recipients: string[] }
+  | { type: "bounce"; failures: BounceFailure[] }
   | { type: "complaint" }
   | null;
 
 /**
- * What a report means for the message it is about: a hard or soft bounce
- * (with the failed recipients' addresses, for the caller to match against
- * the message's recipient), a complaint, or nothing. A DSN with several
- * failed recipients takes the hardest verdict; Yuyu sends one recipient per
- * message, so more than one is a forwarding or alias expansion, and the
- * caller only acts when one of the addresses is the message's recipient.
+ * What a report means for the message it is about: the DSN's failed
+ * recipient groups (for the caller to match against the message's
+ * recipient, see `bounceVerdictFor`), a complaint, or nothing. Yuyu sends one
+ * recipient per message, so more than one group is a forwarding or alias
+ * expansion.
  */
 export function reportOutcome(report: BounceReport): ReportOutcome {
   if (report.kind === "arf") return report.feedbackType === "abuse" ? { type: "complaint" } : null;
   if (report.kind !== "dsn") return null;
-  let verdict: { kind: BounceKind; status: string } | null = null;
-  const recipients: string[] = [];
+  const failures: BounceFailure[] = [];
   for (const recipient of report.recipients) {
     if (recipient.action !== "failed" || !recipient.status) continue;
     const kind = classifyEnhancedStatus(recipient.status);
     if (!kind) continue;
-    if (!verdict || (verdict.kind === "soft" && kind === "hard")) verdict = { kind, status: recipient.status };
-    for (const address of [recipient.finalRecipient, recipient.originalRecipient]) if (address) recipients.push(address);
+    const address = recipient.hasFinalRecipient ? recipient.finalRecipient : recipient.originalRecipient;
+    failures.push({ kind, status: recipient.status, address });
   }
-  return verdict ? { type: "bounce", ...verdict, recipients } : null;
+  return failures.length > 0 ? { type: "bounce", failures } : null;
+}
+
+/**
+ * The verdict for the message's recipient: the hardest of the failures
+ * whose mailbox is the recipient (`isRecipient`), ignoring failures about
+ * any other mailbox. Null when no failure is about the recipient.
+ */
+export function bounceVerdictFor(failures: BounceFailure[], isRecipient: (address: string) => boolean): { kind: BounceKind; status: string } | null {
+  let verdict: { kind: BounceKind; status: string } | null = null;
+  for (const failure of failures) {
+    if (!failure.address || !isRecipient(failure.address)) continue;
+    if (!verdict || (verdict.kind === "soft" && failure.kind === "hard")) verdict = { kind: failure.kind, status: failure.status };
+  }
+  return verdict;
 }

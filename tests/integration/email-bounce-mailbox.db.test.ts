@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { EmailSuppressionReason, EventPrivacyType, EventStatus, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +39,7 @@ import { pollBounceMailbox, type BounceMailboxSession } from "@/lib/email/bounce
 import { getBounceEnvelopeAddress, getBounceMailboxStatus } from "@/lib/email/bounceMailboxSettings";
 import { bounceMailboxSettingsSchema, BOUNCE_PASSWORD_REENTRY_ERROR, saveBounceMailboxSettings } from "@/lib/core/bounceMailboxSettings";
 import { parseBounceAddress, verpAddress } from "@/lib/email/verp";
+import { parseBounceReport, reportOutcome } from "@/lib/email/bounceReports";
 import { purgeExpiredBounceRecords } from "@/lib/retention";
 import { clearOutboxQueue } from "../helpers/queues";
 import { sampleArf, sampleDsn } from "../helpers/bounceReportSamples";
@@ -201,7 +203,7 @@ describe("recording a report", () => {
     const id = await sentMessage(email, { broadcastId: broadcast.id });
     const before = (await today(orgA))?.hardBounces ?? 0;
 
-    const results = await Promise.all(Array.from({ length: 5 }, () => recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", kind: "hard", status: "5.1.1", recipients: [email.toUpperCase()] } })));
+    const results = await Promise.all(Array.from({ length: 5 }, () => recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: email.toUpperCase() }] } })));
     expect(results.filter((result) => result === "recorded")).toHaveLength(1);
     expect(results.filter((result) => result === "duplicate")).toHaveLength(4);
     const rows = await suppressions(email);
@@ -215,17 +217,33 @@ describe("recording a report", () => {
     const email = address("zero");
     const broadcast = await prisma.eventBroadcast.create({ data: { eventId: eventA, statuses: [RsvpStatus.CONFIRMED], subject: "Zero", body: "<p>Hi</p>", recipientCount: 1, deliveredCount: 0, failedCount: 0, skippedCount: 0 } });
     const id = await sentMessage(email, { broadcastId: broadcast.id });
-    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", kind: "hard", status: "5.1.1", recipients: [email] } })).resolves.toBe("recorded");
+    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: email }] } })).resolves.toBe("recorded");
     expect(await prisma.eventBroadcast.findUniqueOrThrow({ where: { id: broadcast.id }, select: { deliveredCount: true, bouncedCount: true } })).toEqual({ deliveredCount: 0, bouncedCount: 0 });
   });
 
   it("ignores a failure about another mailbox (a forwarding chain) and an unknown message", async () => {
     const email = address("forwarder");
     const id = await sentMessage(email);
-    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", kind: "hard", status: "5.1.1", recipients: [address("forwarded-to")] } })).resolves.toBe("recipient_mismatch");
-    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", kind: "hard", status: "5.1.1", recipients: [] } })).resolves.toBe("recipient_mismatch");
+    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: address("forwarded-to") }] } })).resolves.toBe("recipient_mismatch");
+    await expect(recordMailboxReport({ outboxMessageId: id, outcome: { type: "bounce", failures: [{ kind: "hard", status: "5.1.1", address: null }] } })).resolves.toBe("recipient_mismatch");
     await expect(recordMailboxReport({ outboxMessageId: "cnosuchmessage000000000000", outcome: { type: "complaint" } })).resolves.toBe("unknown_message");
     expect(await suppressions(email)).toEqual([]);
+  });
+
+  it("ignores an alias expansion's failure and takes the verdict from the recipient's own group", async () => {
+    const email = address("alias");
+    const id = await sentMessage(email);
+    // Final-Recipient is the mailbox the alias expanded to; Original-Recipient is the address Yuyu sent to.
+    const alias = reportOutcome(await parseBounceReport(sampleDsn({ to: BOUNCE_ADDRESS, recipient: address("expanded"), status: "5.1.1", originalRecipient: email })));
+    expect(alias?.type).toBe("bounce");
+    await expect(recordMailboxReport({ outboxMessageId: id, outcome: alias! })).resolves.toBe("recipient_mismatch");
+    expect(await suppressions(email)).toEqual([]);
+    // A soft failure for the recipient next to a hard failure for another mailbox is a soft bounce.
+    const mixed = reportOutcome(await parseBounceReport(sampleDsn({ to: BOUNCE_ADDRESS, recipient: email, status: "5.2.2", extraRecipients: [{ recipient: address("other-mailbox"), action: "failed", status: "5.1.1" }] })));
+    await expect(recordMailboxReport({ outboxMessageId: id, outcome: mixed! })).resolves.toBe("recorded");
+    expect((await prisma.emailSendRecord.findUniqueOrThrow({ where: { outboxMessageId: id } })).hardBouncedAt).toBeNull();
+    expect(await suppressions(email)).toEqual([]);
+    expect(await prisma.emailSoftBounce.count({ where: { outboxMessageId: id } })).toBe(1);
   });
 
   it("counts a soft bounce once per message, shared with the SMTP source, and suppresses on the third", async () => {
@@ -233,12 +251,12 @@ describe("recording a report", () => {
     const first = await sentMessage(email);
     // The mail server already refused this message as a soft bounce while sending.
     await recordSoftBounce({ emailKey: emailKey(email), source: "SMTP", organisationId: orgA, outboxMessageId: first });
-    await expect(recordMailboxReport({ outboxMessageId: first, outcome: { type: "bounce", kind: "soft", status: "4.2.2", recipients: [email] } })).resolves.toBe("duplicate");
+    await expect(recordMailboxReport({ outboxMessageId: first, outcome: { type: "bounce", failures: [{ kind: "soft", status: "4.2.2", address: email }] } })).resolves.toBe("duplicate");
     const second = await sentMessage(email);
     const third = await sentMessage(email);
-    await expect(recordMailboxReport({ outboxMessageId: second, outcome: { type: "bounce", kind: "soft", status: "5.2.2", recipients: [email] } })).resolves.toBe("recorded");
+    await expect(recordMailboxReport({ outboxMessageId: second, outcome: { type: "bounce", failures: [{ kind: "soft", status: "5.2.2", address: email }] } })).resolves.toBe("recorded");
     expect(await suppressions(email)).toEqual([]);
-    await expect(recordMailboxReport({ outboxMessageId: third, outcome: { type: "bounce", kind: "soft", status: "5.2.2", recipients: [email] } })).resolves.toBe("recorded");
+    await expect(recordMailboxReport({ outboxMessageId: third, outcome: { type: "bounce", failures: [{ kind: "soft", status: "5.2.2", address: email }] } })).resolves.toBe("recorded");
     const rows = await suppressions(email);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ reason: EmailSuppressionReason.SOFT_BOUNCE, source: "BOUNCE_MAILBOX" });
@@ -389,6 +407,28 @@ describe("the write-only settings", () => {
     await expect(prisma.instanceSetting.update({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceMailboxEnabled: true, bounceMailboxAddress: null } })).rejects.toThrow(/InstanceSetting_bounce_mailbox_complete|check constraint/i);
     await expect(prisma.instanceSetting.update({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceImapPort: 70000 } })).rejects.toThrow(/InstanceSetting_bounce_imap_port|check constraint/i);
     await expect(prisma.emailSendRecord.create({ data: { outboxMessageId: `c${suffix}shape`, emailKey: "not-a-key" } })).rejects.toThrow(/EmailSendRecord_email_key_shape|check constraint/i);
+  });
+});
+
+describe("the operator key check", () => {
+  /** Runs scripts/check-instance-secrets.mjs as an operator would. */
+  function keyCheckOutput() {
+    const run = spawnSync(process.execPath, ["scripts/check-instance-secrets.mjs"], { encoding: "utf8", env: process.env });
+    const output = `${run.stdout}${run.stderr}`;
+    if (!/Stored secrets decrypt|MFA_ENCRYPTION_KEY cannot decrypt/.test(output)) throw new Error(`check-instance-secrets did not finish (exit ${run.status}).`);
+    return output;
+  }
+
+  it("reports a bounce mailbox password this key cannot decrypt, and where to re-enter it", async () => {
+    await prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceMailboxEnabled: false, bounceImapPasswordEncrypted: encryptInstanceConfigSecret("imap-secret") } });
+    expect(keyCheckOutput()).not.toContain("Bounce mailbox IMAP password");
+    // A value encrypted under another key: right shape, wrong authentication tag.
+    const foreign = ["v1", randomBytes(12).toString("base64url"), randomBytes(16).toString("base64url"), randomBytes(11).toString("base64url")].join(".");
+    await prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceImapPasswordEncrypted: foreign } });
+    const output = keyCheckOutput();
+    expect(output).toContain("Bounce mailbox IMAP password (Super admin -> Email)");
+    expect(output).not.toContain(foreign);
+    await prisma.instanceSetting.updateMany({ where: { id: INSTANCE_SETTINGS_ID }, data: { bounceImapPasswordEncrypted: null } });
   });
 });
 

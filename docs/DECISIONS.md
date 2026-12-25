@@ -4,6 +4,52 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
+
+Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
+built as the roadmap describes it (the plan as accepted by the owner). Where
+the plan was silent or the code differs, the safest generic choice was taken:
+
+- **No new setting.** JSON-LD appears exactly where `shouldIndexPublicEvent`
+  (plus a released website, or a published group) already lets search engines
+  index the page, so the organiser's **Who can find it?** choice is the
+  opt-in. An organisation whose events are unlisted sees no change.
+- **Online events never expose their meeting link.** An online event's
+  `location` field holds the meeting URL, which the public page never shows,
+  so the `VirtualLocation` points at the event page instead.
+- **No currency.** Offers say `price: 0` and no `priceCurrency`: Yuyu events
+  are always free and the product has no currency to name.
+- **Cancelled stays private.** The builder maps a cancelled event to
+  `EventCancelled`, but cancelled events are not public pages today, so none
+  is emitted; making cancelled pages public would be a separate decision.
+- **Mixed attendance only for groups.** A Yuyu event is online or in person,
+  never hybrid; a group page is mixed when it has both kinds of part.
+- **Performers respect the page.** The event page lists published speakers
+  only while its **Speakers** section is on; a session page lists the
+  published speakers it shows.
+- **Group sub-events are indexable events only.** The group page also lists
+  hidden-link events, but their addresses never go into structured data;
+  sub-events are capped at 100.
+- **Series dates claim no location**, because a series has no venue or online
+  setting of its own.
+- **Offers match the page.** No offer is claimed when the page has no way to
+  register: sign-ups closed, the event or series date over, a walk-in-only
+  grouped event, a grouped event whose group page isn't published, or a group
+  page with no event that takes registration. The description uses the About
+  text only while the **About** section is on, else only the page's
+  160-character meta description.
+- **Group pages show "Online", not the meeting link.** The public group page
+  listed each event's raw location, which for an online event is its meeting
+  link; it now shows "Online" there, so the "never the meeting link" rule
+  holds on every public page.
+- **Bearer links are never included** (ticket, check-in, certificate, pass,
+  manage), the same rule the owner confirmed for the machine API (open
+  question 8, owner decision 2026-12-25).
+
+Revisit if organisers ask to opt a listed event out of rich results (that
+would be a per-event switch, not a change to these rules), or if Yuyu ever
+gains hybrid events, public cancelled pages or a currency.
+
 ## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
 
 Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on

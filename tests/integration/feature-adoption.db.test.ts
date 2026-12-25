@@ -166,6 +166,27 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "pageVisits").recent! - feature(before, "pageVisits").recent!).toBe(1);
   });
 
+  it("counts organisations with events listed for search engines (structured data)", async () => {
+    const before = await loadFeatureAdoption();
+
+    const listed = await organisation();
+    await event(listed);
+    await event(listed, { daysAgo: 400 });
+    // Hidden-link, invite-only, unlisted approval, offline (HIDDEN) and draft events are never indexed.
+    const unlisted = await organisation();
+    for (const privacyType of [EventPrivacyType.HIDDEN_LINK, EventPrivacyType.INVITE_ONLY, EventPrivacyType.APPROVAL_REQUIRED]) {
+      const row = await event(unlisted);
+      await prisma.event.update({ where: { id: row.id }, data: { privacyType } });
+    }
+    await event(unlisted, { status: EventStatus.HIDDEN });
+    await event(unlisted, { status: EventStatus.DRAFT });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "structuredData")).toMatchObject({ label: "Listed for search engines", group: "Organising" });
+    expect(feature(after, "structuredData").organisations - feature(before, "structuredData").organisations).toBe(1);
+    expect(feature(after, "structuredData").recent! - feature(before, "structuredData").recent!).toBe(1);
+  });
+
   it("counts now and next screen settings only while a notice or a display link is in use", async () => {
     const before = await loadFeatureAdoption();
 

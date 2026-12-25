@@ -249,6 +249,19 @@ describe.sequential("sponsor staff passes", () => {
       expect(await prisma.rSVP.count({ where: { sponsorId: sponsor.id } })).toBe(3);
     });
 
+    it("caps the passes sent in a day, removals included", async () => {
+      const event = await makeEvent();
+      const sponsor = await makeSponsor(event.id, 1);
+      const { token } = await portalToken(event, sponsor.id);
+      // Nineteen passes already sent (and removed) today, as the audit trail records them.
+      await prisma.auditEvent.createMany({ data: Array.from({ length: 19 }, () => ({ action: "SPONSOR_STAFF_ADDED", organisationId: orgAId, targetType: "EventSponsor", targetId: sponsor.id })) });
+      expect(await addSponsorStaff({ token, name: "Twentieth", email: staffEmail("t") })).toEqual({ ok: true });
+      const pass = await prisma.rSVP.findFirstOrThrow({ where: { sponsorId: sponsor.id } });
+      expect(await removeSponsorStaffFromPortal({ token, staffId: pass.id })).toEqual({ ok: true });
+      expect(await addSponsorStaff({ token, name: "One more", email: staffEmail("o") })).toEqual({ ok: false, error: "You have sent many staff passes today. Try again tomorrow, or ask the organisers." });
+      expect(await prisma.rSVP.count({ where: { sponsorId: sponsor.id } })).toBe(0);
+    });
+
     it("refuses a second pass for one address, and never touches or reveals someone's own registration", async () => {
       const event = await makeEvent();
       const sponsor = await makeSponsor(event.id, 5);

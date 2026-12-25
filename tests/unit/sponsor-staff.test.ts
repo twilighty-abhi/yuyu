@@ -4,6 +4,7 @@ import { isAttendanceCheckRecipient } from "@/lib/attendanceCheck";
 import {
   SPONSOR_STAFF_PASSES_MAX,
   addSponsorStaffSchema,
+  dailyStaffPassCap,
   isSponsorStaffAttendeeKey,
   maskStaffEmail,
   organiserRemoveSponsorStaffSchema,
@@ -54,6 +55,13 @@ describe("sponsor staff passes: rules", () => {
     expect(sponsorStaffOpen({ status: "DRAFT", endDateTime: "2031-03-15T00:00:00.000Z" }, now)).toBe(true);
     expect(sponsorStaffOpen({ status: "PUBLISHED", endDateTime: now }, now)).toBe(false);
     expect(sponsorStaffOpen({ status: "CANCELLED", endDateTime: new Date("2031-04-01T00:00:00.000Z") }, now)).toBe(false);
+  });
+
+  it("caps the passes sent per day at twice the limit, and at least 20", () => {
+    expect(dailyStaffPassCap(1)).toBe(20);
+    expect(dailyStaffPassCap(10)).toBe(20);
+    expect(dailyStaffPassCap(15)).toBe(30);
+    expect(dailyStaffPassCap(100)).toBe(200);
   });
 
   it("words the usage", () => {

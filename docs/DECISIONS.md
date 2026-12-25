@@ -36,6 +36,10 @@ questions take the recommended option). The work relies on these choices:
   cancel their own. Only the same sponsor naming an address twice is refused
   (its own list). The guest form still finds the staff pass by email and
   sends that ticket instead of making a second registration.
+- **A daily cap on sending.** Each pass emails a ticket to an address the
+  sponsor typed, and removing a pass frees it, so a sponsor may send at most
+  twice its limit (and at least 20) passes in 24 hours, counted from the
+  `SPONSOR_STAFF_ADDED` audit rows under the sponsor row lock (no new table).
 - **Masked addresses in the portal.** The portal link is a bearer capability
   (part 1 shows no contact addresses at all), so staff addresses show as the
   first character and the domain; organisers see them in full.

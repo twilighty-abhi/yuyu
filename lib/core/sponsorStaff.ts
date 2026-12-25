@@ -14,6 +14,7 @@ import { isSponsorPortalTokenShape } from "@/lib/sponsorPortal";
 import {
   addSponsorStaffSchema,
   organiserRemoveSponsorStaffSchema,
+  dailyStaffPassCap,
   removeSponsorStaffSchema,
   setSponsorStaffLimitSchema,
   sponsorStaffAttendeeKey,
@@ -46,6 +47,7 @@ const NOT_FOUND = "That sponsor is no longer on this event.";
 const CLOSED = "This sponsor portal link no longer works. Ask the organisers for a new one.";
 const STAFF_CLOSED = "This event has ended or was cancelled, so staff passes can no longer change.";
 const STAFF_GONE = "That person is no longer on your staff list.";
+const DAY_MS = 86_400_000;
 
 function fail<T = void>(error: string): ActionResult<T> {
   return { ok: false, error };
@@ -163,6 +165,10 @@ export async function addSponsorStaffWithToken(rawToken: unknown, input: unknown
       if (used >= current.staffPassLimit) {
         return { ok: false as const, error: `You have used all ${current.staffPassLimit} staff ${current.staffPassLimit === 1 ? "pass" : "passes"}. Remove someone first, or ask the organisers for more.` };
       }
+      // Each pass emails a ticket to an address the sponsor typed, so removing
+      // and naming again is capped per day (counted from the audit trail).
+      const sentToday = await tx.auditEvent.count({ where: { action: "SPONSOR_STAFF_ADDED", targetId: sponsor.id, createdAt: { gt: new Date(now.getTime() - DAY_MS) } } });
+      if (sentToday >= dailyStaffPassCap(current.staffPassLimit)) return { ok: false as const, error: "You have sent many staff passes today. Try again tomorrow, or ask the organisers." };
       await setRsvpChangeReason(tx, "register");
       const rsvp = await tx.rSVP.create({
         data: {

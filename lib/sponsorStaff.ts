@@ -51,6 +51,15 @@ export function sponsorStaffOpen(event: { status: string; endDateTime: Date | st
   return event.status !== "CANCELLED" && end.getTime() > now.getTime();
 }
 
+/**
+ * Staff passes a sponsor may send in 24 hours, removals included: twice its
+ * limit, and at least 20. Each pass emails a ticket to an address the sponsor
+ * typed, so removing and naming again must not become a way to send mail.
+ */
+export function dailyStaffPassCap(limit: number): number {
+  return Math.max(20, limit * 2);
+}
+
 /** "2 of 5 staff passes used". */
 export function staffPassUsage(used: number, limit: number): string {
   return `${used} of ${limit} staff ${limit === 1 ? "pass" : "passes"} used`;

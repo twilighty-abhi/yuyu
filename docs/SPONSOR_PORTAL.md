@@ -165,6 +165,11 @@ gets a confirmed ticket that never takes a guest place.
   `sponsor:<sponsorId>:<email>` (lower case), and the usual ticket email,
   worded for staff (template kind `sponsor-staff-pass`). The limit is counted
   under the `EventSponsor` row lock, so concurrent sends never go over it.
+  Because each pass emails an address the sponsor typed, a sponsor can send
+  at most twice its limit (and at least 20) passes in 24 hours, removals
+  included (`dailyStaffPassCap`, counted from the `SPONSOR_STAFF_ADDED`
+  audit rows under the same lock); the portal actions are also rate limited
+  per link.
   Audited without a user as `SPONSOR_STAFF_ADDED` (`used`, `limit`); webhooks
   get `registration.created`.
 - **Outside capacity.** `takesCapacity` (`lib/registrationKinds.ts`) is

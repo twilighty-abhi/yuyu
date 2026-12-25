@@ -1574,7 +1574,37 @@ if they really are invalid. A cleared image simply disappears from its page.
   non-essential mail to suppressed addresses and does not count sent mail;
   recorded suppressions are kept and apply again after the roll-forward.
 
-### `20270205030000_account_deletion`
+### `20270205153140_wallet_pass_updates`
+
+- **What it adds.** [Wallet pass live updates](WALLET_PASSES.md#live-updates):
+  `InstanceSetting.walletLiveUpdatesEnabled` (boolean, `NOT NULL DEFAULT
+  false`, catalogue-only, no rewrite); new tables `WalletPass`,
+  `WalletPassToken` and `WalletDeviceRegistration` (foreign keys to
+  `Organisation` cascade, to `RSVP` and `Pass` `ON DELETE SET NULL`); the
+  trigger function `wallet_pass_mark_changed()` with triggers on `RSVP`,
+  `Event`, `EventPage`, `EventInstance`, `EventSeries`, `EventGroup`,
+  `Organisation` and `Pass`, and `wallet_pass_source_removed()` on
+  `WalletPass`. No enum values, no backfill, no new outbox kind. Nothing
+  happens until a super admin turns live updates on; the triggers write only
+  the (empty) `WalletPass` table and catch their own errors.
+- **Locks.** One transaction. `ALTER TABLE "InstanceSetting"` (one row) takes
+  ACCESS EXCLUSIVE briefly; the new tables' foreign keys take SHARE ROW
+  EXCLUSIVE on `Organisation`, `RSVP` and `Pass`, and each `CREATE TRIGGER`
+  takes SHARE ROW EXCLUSIVE on its table until commit, so registrations,
+  check-ins and event edits wait. Nothing is scanned: sub-second, but run it
+  outside doors-open hours.
+- **Rolling deploy.** The previous release never reads the new tables; while
+  both run, its writes still fire the triggers (harmless marks on an empty or
+  unused table). A pass downloaded from the new release during the rollout
+  may call the web service on an old replica, which answers 404: Wallet
+  retries later.
+- **Rollback.** Image-only rollback is safe: the old release ignores the
+  column and tables, and live passes simply stop updating (their QR codes
+  keep working). To remove the schema: drop the eleven `wallet_pass_*`
+  triggers, the two functions, the three tables and the column (this forgets
+  which passes were live; they stay static on guests' phones).
+
+### `20270205160000_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change
   ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,

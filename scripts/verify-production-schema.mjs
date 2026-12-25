@@ -164,7 +164,7 @@ try {
     ...["certificateTemplate", "certificateRequiresCheckIn"].filter((column) => !certificateFormColumns.some((row) => row.column_name === column)).map((column) => `EventFeedbackForm.${column}`),
     ...["fileData", "key"].filter((column) => !columnNames.has(column)),
     ...["mfaSecretEncrypted", "mfaEnabledAt", "recoveryCodeHashes", "mfaFailedAttempts", "mfaLastFailedAt"].filter((column) => !userColumnNames.has(column)),
-    // Account deletion and email change (20270205030000_account_deletion).
+    // Account deletion and email change (20270205160000_account_deletion).
     ...["deleteRequestedAt", "deleteScheduledAt", "deleteAttemptedAt", "pendingEmail"].filter((column) => !userColumnNames.has(column)).map((column) => `User.${column}`),
     ...["rsvpId", "certificateToken", "certificateTemplate"].filter((column) => !nullableFeedbackColumns.has(column)),
     ...["fieldKey", "fieldLabel", "fieldType"].filter((column) => !feedbackAnswerColumnNames.has(column)),
@@ -356,6 +356,28 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventBadgeDesign_eventId_fkey:ON DELETE CASCADE"]),
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
+  );
+  // Wallet pass live updates (20270205153140_wallet_pass_updates): the switch,
+  // the three tables, the source foreign keys (cleared, never cascaded, so a
+  // cancellation is delivered) and the change triggers.
+  const walletTriggerNames = [
+    "wallet_pass_rsvp_changed", "wallet_pass_rsvp_added", "wallet_pass_rsvp_removed", "wallet_pass_event_changed",
+    "wallet_pass_event_page_changed", "wallet_pass_event_instance_changed", "wallet_pass_event_series_changed",
+    "wallet_pass_event_group_changed", "wallet_pass_organisation_changed", "wallet_pass_holder_changed", "wallet_pass_source_removed",
+  ];
+  const [walletTables, walletColumns, walletConstraints, walletTriggers] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('WalletPass', 'WalletPassToken', 'WalletDeviceRegistration')`,
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name = 'walletLiveUpdatesEnabled'`,
+    prisma.$queryRaw`SELECT conname, confdeltype FROM pg_constraint WHERE conname IN ('WalletPass_rsvpId_fkey', 'WalletPass_passId_fkey')`,
+    prisma.$queryRaw`SELECT DISTINCT trigger_name FROM information_schema.triggers WHERE trigger_schema = 'public' AND trigger_name LIKE 'wallet_pass_%'`,
+  ]);
+  const walletTableNames = new Set(walletTables.map((row) => row.table_name));
+  const walletTriggerSet = new Set(walletTriggers.map((row) => row.trigger_name));
+  missing.push(
+    ...["WalletPass", "WalletPassToken", "WalletDeviceRegistration"].filter((table) => !walletTableNames.has(table)),
+    ...(walletColumns.length > 0 ? [] : ["InstanceSetting.walletLiveUpdatesEnabled"]),
+    ...["WalletPass_rsvpId_fkey", "WalletPass_passId_fkey"].filter((name) => !walletConstraints.some((row) => row.conname === name && row.confdeltype === "n")).map((name) => `${name}:ON DELETE SET NULL`),
+    ...walletTriggerNames.filter((name) => !walletTriggerSet.has(name)),
   );
   // Sponsor portal (20270204130200_sponsor_portal).
   const sponsorPortalTables = ["EventSponsorContact", "EventSponsorRevision", "EventSponsorDeliverable", "EventSponsorDeliverableSubmission"];

@@ -13,6 +13,9 @@ import { Callout, Chip, EmptyState, OrgLogo } from "@/components/ui/display";
 import type { Metadata } from "next";
 import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 import { resolveShortLinkSegment } from "@/lib/shortLinkResolve";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { organisationJsonLd } from "@/lib/structuredData";
 
 type Props = { params: Promise<{ orgSlug: string }> };
 const PUBLIC_COLLECTION_LIMIT = 250;
@@ -141,8 +144,18 @@ export default async function OrganisationPage({ params }: Props) {
     : [];
   const goingCounts = Object.fromEntries(goingRows.flatMap((row) => (row.eventId ? [[row.eventId, row._count._all]] : [])));
 
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // the organisation's public name, page, logo and description only.
+  const structuredData = organisationJsonLd(await getRequestOrigin(), {
+    name: org.name,
+    slug: org.slug,
+    description: org.description,
+    logoUrl: org.logoUrl,
+  });
+
   return (
     <div className="flex flex-col gap-10">
+      <JsonLd data={structuredData} />
       <header className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-7">
         <OrgLogo name={org.name} src={org.logoUrl} size="xl" className="size-20 rounded-[22px] text-2xl sm:size-28 sm:rounded-[28px] sm:text-4xl" />
         <div className="flex min-w-0 flex-1 flex-col gap-3">

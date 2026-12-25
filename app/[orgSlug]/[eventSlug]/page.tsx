@@ -20,6 +20,10 @@ import { listPublicCrew } from "@/lib/core/crew";
 import { projectGalleryPath, resultsPath } from "@/lib/submissionToken";
 import { normalizeSections } from "@/components/event-dashboard/event-page/summary";
 import { groupPagePath } from "@/lib/passPaths";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { eventJsonLd, eventPageEmitsStructuredData } from "@/lib/structuredData";
+import { richTextSummarySource } from "@/lib/structuredDataPages";
 
 type Props = { params: Promise<{ orgSlug: string; eventSlug: string }> };
 
@@ -165,8 +169,35 @@ export default async function EventPage({ params }: Props) {
   ]);
   // Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview.
   const countVisit = !preview && event.status === "PUBLISHED" && release?.isPublished === true;
+  const sections = normalizeSections(page?.sections);
+  const registrationFull = event.capacity != null && confirmed >= event.capacity;
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // only where search engines may index the page, and only what it shows.
+  const structuredData = eventPageEmitsStructuredData({
+    indexable: shouldIndexPublicEvent(event.status, event.privacyType, event.listedPublicly),
+    websiteReleased: release?.isPublished === true,
+  })
+    ? eventJsonLd(await getRequestOrigin(), { name: org.name, slug: org.slug }, {
+        title: event.title,
+        slug: event.slug,
+        // The same text as the page's About section: the rich page text, else the event description.
+        description: page?.aboutHtml ? richTextSummarySource(page.aboutHtml) : event.description,
+        status: event.status,
+        start: event.startDateTime,
+        end: event.endDateTime,
+        timezone: event.timezone,
+        coverImageUrl: event.coverImageUrl,
+        place: { isOnline: event.isOnline, location: event.location, mapLinkUrl: event.mapLinkUrl },
+        full: registrationFull,
+        registrationPath: group ? groupPagePath(org.slug, group.slug) : null,
+        group,
+        // Speakers are listed only while the page's Speakers section is on.
+        performers: sections.some((section) => section.type === EventPageSectionType.SPEAKERS && section.isVisible) ? speakers : [],
+      })
+    : null;
   return (
     <>
+      <JsonLd data={structuredData} />
       {countVisit ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
       <EventWebsiteShell
         orgSlug={org.slug}
@@ -193,7 +224,7 @@ export default async function EventPage({ params }: Props) {
             : plainTextToSafeHtml(event.description),
           // The same rule as Event page → Sections in the dashboard: a section
           // with no saved row (a new event has none) is on, except Crew.
-          sections: normalizeSections(page?.sections),
+          sections,
         }}
         highlights={highlights}
         sessions={effectiveEventProgram(sessions).map((session) => ({
@@ -239,7 +270,7 @@ export default async function EventPage({ params }: Props) {
           !event.eventGroupId &&
           !isRegistrationClosed(event)
         }
-        registrationFull={event.capacity != null && confirmed >= event.capacity}
+        registrationFull={registrationFull}
         groupEntry={
           group
             ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }

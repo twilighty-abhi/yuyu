@@ -4,6 +4,7 @@ import { EventPrivacyType, EventStatus, RegistrationMode, type Prisma } from "@p
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
+import { listedEventAudienceWhere } from "@/lib/eventVisibility";
 
 /*
  * Super admin → Adoption: which Yuyu features organisations use. Read-only
@@ -38,6 +39,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
   // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
   { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
+  // Structured data (lib/structuredData.ts) is on every page search engines may
+  // index: live, released and listed (Everyone, or approval with listing on).
+  { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },

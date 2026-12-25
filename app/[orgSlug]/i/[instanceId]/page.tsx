@@ -14,6 +14,9 @@ import { formatDateBlock, formatDayLong, formatTimeRange, formatDayShort } from 
 import { recurrenceChip } from "@/lib/format/recurrence";
 import { Button } from "@/components/ui/button";
 import { Chip, DateBlock, ProgressBar } from "@/components/ui/display";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { getRequestOrigin } from "@/lib/publicUrl";
+import { seriesDateJsonLd } from "@/lib/structuredData";
 
 type Props = { params: Promise<{ orgSlug: string; instanceId: string }> };
 
@@ -87,9 +90,24 @@ export default async function InstanceEventPage({ params }: Props) {
   const full = spotsLeft !== null && spotsLeft <= 0;
   const timeZone = safeTimeZone(series.timezone);
   const dateBlock = formatDateBlock(instance.startDateTime, timeZone);
+  // Structured data (docs/FEATURES.md, "Structured data for search engines"):
+  // only where the date may be indexed (published, public series).
+  const structuredData = shouldIndexPublicEvent(series.status, series.privacyType)
+    ? seriesDateJsonLd(await getRequestOrigin(), { name: org.name, slug: org.slug }, {
+        instanceId: instance.id,
+        seriesTitle: series.title,
+        description: series.description,
+        status: series.status,
+        start: instance.startDateTime,
+        end: instance.endDateTime,
+        timezone: series.timezone,
+        full,
+      })
+    : null;
 
   return (
     <div style={accentStyle(INK_ACCENT)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_360px] md:gap-14">
+      <JsonLd data={structuredData} />
       <article className="flex min-w-0 flex-col gap-5">
         <Link href={`/${org.slug}`} className="text-overline text-ink-muted hover:text-ink">{org.name}</Link>
         <div className="flex flex-wrap gap-1.5">

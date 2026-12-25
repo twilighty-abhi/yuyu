@@ -57,6 +57,8 @@ Dynamic segments are shown as `:name` for readability.
 | `/reset-password` | Password-reset request and completion |
 | `/keep-account` | The emailed **Keep my account** link of a pending account deletion: shows a button that cancels the deletion ([Account deletion](ACCOUNT_DELETION.md)); opening the page changes nothing. `no-store`, `noindex`, `no-referrer` |
 | `/confirm-email` | The link sent to a new account address: a button that makes it the verified sign-in address and signs out everywhere; opening the page changes nothing. `no-store`, `noindex`, `no-referrer` |
+| `/my-data` | Guests' data requests ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account)): a form that emails a one-hour link to an address with registrations or event-group bookings made without an account. The same answer for every address; limited per client address and per mailbox |
+| `/my-data/:token` | The emailed link: lists that address's guest registrations and bookings, with confirmed **Cancel** (event not ended) and **Remove my details** (event ended) buttons; opening the page changes nothing, and an unknown or expired link gets one answer. `no-store`, `noindex`, `no-referrer`; actions limited per link and client address |
 | `/account` | Authenticated account profile settings |
 | `/account/security` | Authenticated password, MFA, recovery-code, and session controls, and the way into account deletion |
 | `/account/security/delete` | Delete your account ([Account deletion](ACCOUNT_DELETION.md)): sign in again, the blockers with links, what happens, organisations deleted with it (typed names), the second-factor code when MFA is on |

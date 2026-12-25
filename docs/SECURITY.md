@@ -128,6 +128,29 @@ webhook returns follower addresses. The announcement is owner/admin only
 (`followers.email`), at most once per event under the `Event` row lock, and
 only for live events with a listed audience.
 
+### Guests' data request links
+
+`/my-data` ([Account deletion](ACCOUNT_DELETION.md#guests-without-an-account))
+lets someone who registered without an account reach the registrations made
+with their address. Proving the mailbox is the only credential: the form
+answers every valid address the same way and emails a link only when the
+address has guest registrations or bookings made without an account, at most
+once per address every five minutes (per-address advisory lock), and the
+Server Action is rate limited per client address and per delivering mailbox
+before any database work. The link's token is 256 random bits, stored only as
+a SHA-256 digest (`VerificationToken`, `guest-data:<address>`), valid for one
+hour, shape-checked before lookup, and never logged, audited or shown in
+errors; asking again never revokes an earlier link. The page is `no-store`,
+`noindex` and `no-referrer`, changes nothing when opened, shows the address
+masked and never shows a ticket or other private link. Every action
+re-resolves the link and finds the row only among that address's own guest
+rows (`attendeeKey = guest:<address>` with no account, or a booking contact
+with no account), so a link never reaches another address's, an account's or
+an anonymised registration; actions are limited per link and per client
+address. Cancelling goes through the ordinary cancel path; removing details
+anonymises through the personal data registry under the group, event and
+series-date locks and is audited per organisation with counts only.
+
 ## Abuse protection
 
 - Password login is limited inside the credential verifier (web and mobile share it), in addition to proxy limits: per client address (`auth`, 10 a minute), per client address and account (`signInAccountClient`, 10 per 10 minutes; IPv6 grouped per /48) and per account across all addresses (`signInAccount`, 600 an hour). A request refused by an earlier limit is not counted against a later one, so a single address cannot close an account to its owner. A browser that has completed a sign-in to the account before carries a signed, HttpOnly known-device cookie (`lib/knownDevice.ts`: account fingerprint and user id, 180 days, `__Host-` on HTTPS) and skips only the account-wide key, so many addresses together cannot close the account to it either; the user id must still own the email. The mobile apps get the same proof as a token (mobile contract 1.6.0): every mobile `Session` carries a signed `deviceToken` (`ykd_…`, account fingerprint, user id and `sessionVersion`, 180 days, its own HMAC domain), and an app that sends it back in the `X-Yuyu-Device-Token` header on password sign-in skips only the account-wide key. The user id must still own the email and the `sessionVersion` must still be current, so a password change, password reset, turning two-step verification on or off, or "sign out everywhere" retires every device token issued before it; otherwise a token stays valid until it expires (180 days). Signing out one device or revoking one mobile session (for example after refresh-token reuse) does not retire that device's token; "sign out everywhere" does. Neither proof grants access on its own; both are never logged. App releases that do not send the token are limited by all three keys, as before; signed-in apps keep working through their refresh tokens either way. Reaching the account-wide limit is audited once per window as `SIGN_IN_ACCOUNT_LIMIT_REACHED` (account id only) and listed on the super-admin Security page. Missing and OAuth-only identities perform dummy bcrypt work; signup returns the same response for existing and newly created accounts. Auth.js errors are logged without exception payloads.

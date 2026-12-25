@@ -161,29 +161,6 @@ Every later item adds its models to `lib/personalData/registry.ts`; 2.2 and
 from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
 `eventGroup`.
 
-### 2.2 Self-service account deletion · L
-
-**Signed-in accounts shipped** (`feat/account-deletion`): see
-[Account deletion](ACCOUNT_DELETION.md) and [Features](FEATURES.md). Deletion,
-the Keep my account link, the super-admin pending deletions list and email
-change are built.
-
-Still to build:
-
-**Judge scores as "Removed account"** (open: needs the owner's sign-off).
-The plan below keeps a deleted judge's scores, shown as "Removed account".
-Today they are still deleted with the account (the existing cascade), so they
-stop counting in results once the account is deleted. Keeping them needs a
-nullable judge column and changes to the judging record and progress queries
-([Decisions](DECISIONS.md), 2026-12-25).
-
-**Guests without an account.** `/my-data` takes an email and mails a one-hour
-link (same answer whether or not the address is known) to a page that lists
-that address's registrations and lets the person cancel them or remove their
-details from past ones.
-
-**Branch** `feat/guest-data-requests`.
-
 ### 2.3 Retention policies · M
 
 **Shipped** (`feat/retention-policies`): see
@@ -693,3 +670,9 @@ Answer these before starting the phase named. Each answer goes into
 10. **Retention default (2.3)**: off until an owner turns it on (recommended),
     or 24 months by default for new organisations? *Answered: off
     (recommended option accepted by the owner, 2026-12-25).*
+11. **Judge scores after account deletion (2.2 follow-up)**: keep a deleted
+    judge's scores and reviews, shown as "Removed account" (needs a nullable
+    judge column and changes to the judging record and progress queries), or
+    keep deleting them with the account as today? Item 2.2 itself has shipped
+    ([Account deletion](ACCOUNT_DELETION.md)); this is the only part left, and
+    it waits for the owner's sign-off ([Decisions](DECISIONS.md), 2026-12-25).

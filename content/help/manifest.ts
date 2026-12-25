@@ -62,6 +62,7 @@ export const helpSections = [
       { slug: "attending/finding-events", title: "Finding events", summary: "Discover, search, organisation pages and short links." },
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
       { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar or phone wallet, or cancel." },
+      { slug: "attending/your-registrations-without-an-account", title: "Your registrations without an account", summary: "Get a link to the registrations made with your email address, cancel upcoming ones and remove your details from past ones." },
       { slug: "attending/your-agenda", title: "Your agenda: starring sessions", summary: "Star the sessions you want to catch, see them with live times and clashes, and keep them in your calendar." },
       { slug: "attending/calendar", title: "Adding events to your calendar", summary: "Add an event to Google, Apple or Outlook calendars, or subscribe to your registrations, an organisation or a programme." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },

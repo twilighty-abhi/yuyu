@@ -2,13 +2,15 @@
 
 [Documentation index](README.md) · [Personal data registry](PERSONAL_DATA.md) · [Security](SECURITY.md) · [Roadmap 2027](ROADMAP_2027.md)
 
-Design contract for self-service account deletion and changing the account
-email (roadmap item 2.2, signed-in accounts). Deleting the details of guests
-who never had an account (`/my-data`) is a separate pull request.
+Design contract for self-service account deletion, changing the account
+email, and guests' data requests for people who registered without an
+account (`/my-data`; roadmap item 2.2).
 
 Code: `lib/core/accountDeletion.ts`, `lib/core/accountEmail.ts`,
+`lib/core/guestData.ts` and `lib/guestData/rules.ts`,
 `lib/accountLifecycleMail.ts` (outbox kinds), `lib/email/accountLifecycle.ts`
-(wording), `app/actions/account-deletion.ts`, `app/actions/account-email.ts`.
+(wording), `app/actions/account-deletion.ts`, `app/actions/account-email.ts`,
+`app/actions/guest-data.ts`.
 
 ## Asking for deletion
 
@@ -127,8 +129,8 @@ Judge scores and reviews are still deleted with the account, as before this
 change: results count only reviews by someone who can still judge the event,
 so a deleted judge's scores stop counting once the account is deleted. The
 roadmap plans to keep them as "Removed account"; that is an open follow-up
-needing the owner's sign-off ([Roadmap 2027](ROADMAP_2027.md), 2.2;
-[Decisions](DECISIONS.md)).
+needing the owner's sign-off ([Roadmap 2027](ROADMAP_2027.md#open-questions-for-the-owner),
+question 11; [Decisions](DECISIONS.md)).
 
 ## Super admin
 
@@ -168,6 +170,74 @@ Both need the fresh super-admin step-up and are rate limited per admin.
 3. **Cancel change** clears the pending address and its link; a queued link
    email for a cancelled or replaced change is dropped at delivery.
 
+## Guests without an account
+
+People who registered without signing in have no account to delete. They can
+still see, cancel and remove the registrations made with their address.
+
+**Asking (`/my-data`).** Anyone types an email address. The answer is always
+the same ("If there are registrations made with that address, we've sent it a
+link…"), so the form never says whether an address registered anywhere.
+Behind it (`requestGuestDataLink`):
+
+- The address is trimmed and lower-cased, as guest registrations store it.
+  Nothing is sent for an anonymising placeholder, or when the address has no
+  **guest registration** (attendee key `guest:<address>`, no account, not a
+  child row) and no **event-group booking** whose contact is that address
+  and that was made without an account. Registrations tied to an account are
+  managed by signing in (Account → Registrations, or deleting the account).
+- Otherwise, under a per-address advisory lock (two requests at once send
+  one email), expired links for the address are purged and, unless a link
+  was sent in the last five minutes (`GUEST_DATA_RESEND_MS`), a new one is
+  made: 32 random bytes as base64url, stored only as its SHA-256 digest in
+  `VerificationToken` (`guest-data:<address>`, expiring after one hour) and
+  queued as `guest-data-link`. Earlier unexpired links keep working, so
+  someone asking for another person's address cannot stop that person's link.
+  The audit row `GUEST_DATA_LINK_SENT` has no address, link, organisation or
+  actor.
+- The Server Action limits requests per client address
+  (`guestDataRequestIp`, 20 an hour) and per delivering mailbox
+  (`guestDataRequestEmail`, 5 an hour, keyed by a hash of `mailboxKey`, so
+  `name+x@` and dotted Gmail spellings share one limit) before any database
+  work.
+
+**The linked page (`/my-data/:token`).** Opening it changes nothing (mail
+scanners follow links); it is `no-store`, `noindex` and `no-referrer`
+(proxy.ts, next.config.ts), and an unknown, malformed or expired link gets
+one answer with a link back to the form. It shows the address masked
+(`g•••@example.org`), when the link stops working, and the address's guest
+registrations and bookings (newest first, at most 200 of each), never a
+ticket or other private link:
+
+| Row | Event not ended | Event ended |
+| --- | --- | --- |
+| Registration | **Cancel registration** (through `cancelRsvpForUser`, like the ticket page's Cancel: the waitlist moves up, team and event-group rules apply, children registered with it go too). A crew place, a declined registration or a checked-in one cannot be cancelled here; the row says why. | **Remove my details** |
+| Event-group booking | **Cancel booking**: every registration in the booking not checked in, activities before main entries (the manage link's "Cancel everything", `cancelWholeBookingById`) | **Remove my details** |
+
+**Remove my details** (one row, or **Remove all my details** for every past
+row) anonymises through the personal data registry, as account deletion does:
+the row stays for the event's numbers, the name becomes "Deleted person", the
+address a placeholder that never receives mail, answers, agenda stars,
+attendance replies and wallet passes are deleted, and integration rows are
+marked for the next sync. Children registered with a registration and every
+pass of a booking are included. One transaction locks the event groups, then
+the events, then the series dates involved (id order each), re-reads which
+rows still belong to the address and have ended, and skips the rest; pressing
+twice at once removes once. Each organisation gets one `GUEST_DATA_REMOVED`
+audit row with counts only (`source: guest_link`, no actor, no names or
+addresses).
+
+Every action needs the link: it re-resolves the link, then finds the row only
+among the address's own (another address's, an account's or an anonymised
+row answers "no longer on your list"). Actions are limited per link
+(`guestDataAction`, 30 a minute) and per client address (`guestDataActionIp`,
+120 a minute).
+
+The `guest-data-link` email is essential, goes in the account-access tier
+(before other mail), retries within the hour, is removed once delivered, and
+is dropped at delivery when the link has expired or no longer exists. An
+account's deletion also deletes `guest-data:` links for its address.
+
 ## Email kinds
 
 All `essential` (`lib/email/categories.ts`) and in
@@ -179,6 +249,7 @@ All `essential` (`lib/email/categories.ts`) and in
 | `email-change-verification` | the new address | One-hour link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery |
 | `email-changed-notice` | the old address | No link |
 | `crew-removed-notice` | organisation owners and admins | Event and role only; sent only while the recipient is still an owner or admin |
+| `guest-data-link` | the address typed at `/my-data` | One-hour link; in `ACCOUNT_OUTBOX_KINDS`; removed after delivery; only for addresses with guest registrations or bookings |
 
 ## Tests
 
@@ -195,3 +266,14 @@ All `essential` (`lib/email/categories.ts`) and in
 - `tests/unit/account-lifecycle-mail.test.ts`: wording, escaping, masking,
   payload checks and categories.
 - `tests/e2e/account-deletion.spec.ts`: the browser flows.
+- `tests/integration/guest-data.db.test.ts`: guests' data requests: one
+  answer for every address, a digest-only link for addresses with guest
+  registrations only, one email under concurrent requests and per resend
+  window, earlier links kept, delivery re-checks, cross-address, account and
+  anonymised rows never reached, cancel with waitlist promotion and families,
+  refusals, anonymising with counts-only audit, a double press removing once,
+  and event-group bookings.
+- `tests/unit/guest-data.test.ts`: token shape and digest, row actions, the
+  email and its payload check, the route protections and the actions' rate
+  limits.
+- `tests/e2e/guest-data.spec.ts`: the `/my-data` form and the linked page.

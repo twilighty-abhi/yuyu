@@ -297,8 +297,9 @@ permission.
 
 **Custom roles** says whether a [custom role](#custom-roles) may include the
 permission. Owner-only permissions are never grantable, and neither is
-managing co-organisers, because its holder could give themselves any grant;
-so no custom role can reach more than an admin.
+managing co-organisers, because its holder could give themselves any grant,
+nor managing integrations, which copies guests' details outside Yuyu (owners
+and admins only, roadmap 7.2); so no custom role can reach more than an admin.
 **Checked by** names the server checks that enforce the permission.
 `tests/unit/permission-catalogue.test.ts` pins this table to the catalogue,
 and `tests/integration/permission-catalogue.db.test.ts` and
@@ -326,6 +327,7 @@ checks for every built-in role and for custom roles.
 | `webhooks.manage` | Manage webhooks | Yes | Yes | — | Grantable | `app/actions/webhooks.ts`: `canManageWebhooks`; webhook pages `requireOrgPermission(webhooks.manage)`, the list layout and `guardWebhookEndpoint` |
 | `api.manage` | Manage API access | Yes | — | — | Never | `app/actions/api-clients.ts`: `canManageApiAccess` and a fresh sign-in; API pages and layout `requireOrgPermission(api.manage)`; the API access card in Settings |
 | `emailTemplates.manage` | Design emails | Yes | Yes | — | Grantable | `app/actions/email-templates.ts`: `canManageEmailTemplates`; email template pages and the list layout `requireOrgPermission(emailTemplates.manage)` |
+| `integrations.manage` | Manage integrations | Yes | Yes | — | Never | `lib/core/integrations.ts` (`requireIntegrationAdmin`: `hasOrgPermission(…, "integrations.manage")` on a membership loaded with its custom role, behind `app/actions/integrations.ts`); the Integrations layout and page `requireOrgPermission(integrations.manage)`; the Integrations card in Settings. Starting a sync or adding columns also needs a fresh sign-in ([Integrations](INTEGRATIONS.md)). Not grantable: it copies guests' details outside Yuyu, so roadmap 7.2 keeps it to owners and admins |
 
 Target rules stay next to the check and are not permissions: nobody removes
 or changes the owner, an admin removes anyone with the Member role, a custom
@@ -344,8 +346,8 @@ grantable catalogue permissions.
   role (`Membership.customRoleId`, a CHECK enforces the pairing). Its holder
   has `org.view` plus the role's permissions. Owners and admins keep their
   fixed sets; making someone an admin clears their custom role.
-- **No escalation.** `grantable: false` permissions (owner-only ones and
-  `events.collaborators`) are refused when a role is saved and ignored if
+- **No escalation.** `grantable: false` permissions (owner-only ones,
+  `events.collaborators` and `integrations.manage`) are refused when a role is saved and ignored if
   they are ever stored, so a custom role never reaches more than an admin.
   `orgPermissionsFor` also ignores unknown ids, an archived role, and a role
   of another organisation.

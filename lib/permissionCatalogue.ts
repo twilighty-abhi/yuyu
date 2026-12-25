@@ -172,6 +172,13 @@ export const ORG_PERMISSION_CATALOGUE = {
     group: "integrations",
     grantable: true,
   },
+  "integrations.manage": {
+    label: "Manage integrations",
+    description: "Connect Google Sheets or Notion, choose what each event copies there, resync and disconnect. Copies guests' details outside Yuyu.",
+    group: "integrations",
+    grantable: false,
+    notGrantableReason: "Owners and admins only: it copies guests' details to a service outside Yuyu.",
+  },
 } as const satisfies Record<string, OrgPermissionDefinition>;
 
 export type OrgPermission = keyof typeof ORG_PERMISSION_CATALOGUE;
@@ -193,6 +200,7 @@ const ADMIN_PERMISSIONS: readonly OrgPermission[] = [
   "members.remove",
   "webhooks.manage",
   "emailTemplates.manage",
+  "integrations.manage",
 ];
 
 const OWNER_ONLY_PERMISSIONS: readonly OrgPermission[] = ["org.delete", "org.retention", "org.transferOwnership", "members.roles", "api.manage"];

@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { DecisionForm } from "@/components/proposal-review/DecisionForm";
 import { ReviewForm } from "@/components/proposal-review/ReviewForm";
 import { Button } from "@/components/ui/button";
 import { Callout, Card, Chip } from "@/components/ui/display";
 import { loadProposalForReview, resolveProposalReviewer } from "@/lib/core/proposalReviews";
 import { guardEventDashboard } from "@/lib/dashboardGuards";
 import { formatDayTime } from "@/lib/format/datetime";
+import { PENDING_DECISION_LABELS } from "@/lib/proposalDecisions";
 import { RECOMMENDATION_LABELS, formatAverage } from "@/lib/proposalReview";
 import { PROPOSAL_LEVEL_LABELS, PROPOSAL_STATUS_LABELS } from "@/lib/speakerCall";
 
@@ -60,6 +62,7 @@ export default async function ProposalReviewPage({ params }: Props) {
         <h1 className="text-h1 wrap-anywhere text-ink">{proposal.title}</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Chip size="sm">{PROPOSAL_STATUS_LABELS[proposal.status]}</Chip>
+          {proposal.decision?.pending ? <Chip size="sm" tone="warning">{`${PENDING_DECISION_LABELS[proposal.decision.pending]}, not sent yet`}</Chip> : null}
           {meta.length > 0 ? <span className="text-caption text-ink-muted">{meta.join(" · ")}</span> : null}
         </div>
       </header>
@@ -140,6 +143,26 @@ export default async function ProposalReviewPage({ params }: Props) {
         </div>
 
         <aside aria-labelledby="your-review" className="flex flex-col gap-3 lg:sticky lg:top-6 lg:self-start">
+          {proposal.decision ? (
+            <Card as="section" aria-labelledby="proposal-decision">
+              <h2 id="proposal-decision" className="text-h4 text-ink">Decision</h2>
+              <div className="mt-3">
+                {proposal.decision.canDecide ? (
+                  <DecisionForm organisationSlug={ctx.organisationSlug} eventId={ctx.event.id} proposalId={proposal.id} status={proposal.status} pending={proposal.decision.pending} />
+                ) : proposal.isOwn ? (
+                  <Callout tone="info">You&apos;re a speaker on this proposal, so another organiser decides on it.</Callout>
+                ) : (
+                  <p className="text-body-ui text-ink-secondary">
+                    {proposal.status === "WITHDRAWN"
+                      ? "The speaker withdrew this proposal."
+                      : `${PROPOSAL_STATUS_LABELS[proposal.status]}${proposal.decision.sentAt ? `: decision sent ${formatDayTime(proposal.decision.sentAt, ctx.event.timezone)}` : ""}.`}
+                    {proposal.decision.respondedAt ? ` The speaker answered ${formatDayTime(proposal.decision.respondedAt, ctx.event.timezone)}.` : ""}
+                    {proposal.status === "ACCEPTED" || proposal.status === "CONFIRMED" ? (proposal.decision.scheduled ? " It is in the schedule." : " It waits in the schedule's Unscheduled tray.") : ""}
+                  </p>
+                )}
+              </div>
+            </Card>
+          ) : null}
           <Card>
             <h2 id="your-review" className="text-h4 text-ink">Your review</h2>
             <div className="mt-3">

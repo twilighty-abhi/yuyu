@@ -42,6 +42,8 @@ import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNo
 import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
 import { calendarUid } from "@/lib/calendarInvite";
+import { deliverProposalDecision, isProposalDecisionKind, proposalDecisionHasCapability } from "@/lib/proposalDecisionMail";
+import { DECISION_OUTBOX_KIND_LIST } from "@/lib/proposalDecisions";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -511,6 +513,8 @@ function containsCapability(kind: string, payload: Prisma.JsonValue) {
   if (kind === "rsvp-status") return typeof fields.checkInToken === "string";
   // A receipt for a proposal sent by email carries the raw manage link.
   if (kind === "proposal-received") return typeof fields.manageToken === "string";
+  // An acceptance for a proposal sent by email carries its response link.
+  if (isProposalDecisionKind(kind)) return proposalDecisionHasCapability(kind, payload);
   return false;
 }
 
@@ -1053,7 +1057,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event"];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS, "proposal-received", "follower-confirm", "follower-new-event", ...DECISION_OUTBOX_KIND_LIST];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1797,6 +1801,13 @@ async function deliverBatch(limit: number, options: OutboxBatchOptions): Promise
         const payload = asEmailTemplateTestPayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
         await sendEmailTemplateTest({ ...payload, messageId: stableMessageId });
+      } else if (isProposalDecisionKind(message.kind)) {
+        const outcome = await deliverProposalDecision(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });
+        if (outcome === "invalid") throw new PermanentOutboxError();
+        if (outcome === "dropped") {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
       } else if (isSponsorPortalOutboxKind(message.kind)) {
         // Sponsor portal link and share kit (lib/sponsorPortalOutbox.ts).
         const delivery = await deliverSponsorPortalMessage(message.kind, message.payload, { messageId: stableMessageId, organisationId: message.organisationId });

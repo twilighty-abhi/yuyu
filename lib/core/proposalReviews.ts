@@ -1,11 +1,12 @@
 import "server-only";
 
-import { EventPermission, Prisma, type ProposalLevel, type ProposalRecommendation, type SpeakerProposalStatus } from "@prisma/client";
+import { EventPermission, Prisma, type ProposalDecision, type ProposalLevel, type ProposalRecommendation, type SpeakerProposalStatus } from "@prisma/client";
 import { z } from "@/lib/zod";
 import type { ActionResult } from "@/app/actions/org";
 import { recordAuditEvent } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
+import { DECIDABLE_STATUSES } from "@/lib/proposalDecisions";
 import {
   HIDDEN_FROM_REVIEWERS,
   ORGANISER_ONLY_ANSWER_TYPES,
@@ -178,6 +179,8 @@ export type ReviewListRow = {
   /** The viewer is a speaker on it (organisers only: reviewers never see their own). */
   isOwn: boolean;
   canReview: boolean;
+  /** The organisers' decision not emailed yet (part 3). Organisers only; null for reviewers. */
+  pendingDecision: ProposalDecision | null;
 };
 
 export type ReviewList = {
@@ -210,6 +213,7 @@ export async function listProposalsForReview(ctx: ReviewContext, filters: Review
         userId: true,
         submitterName: true,
         submitterEmail: true,
+        decision: true,
         format: { select: { name: true } },
         speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true } },
         reviews: { ...(ctx.organiser ? {} : { where: { reviewerUserId: ctx.userId } }), select: { score: true, recommendation: true, reviewerUserId: true, reviewer: { select: { email: true } } } },
@@ -236,6 +240,8 @@ export async function listProposalsForReview(ctx: ReviewContext, filters: Review
       summary,
       isOwn,
       canReview: !isOwn && REVIEWABLE_PROPOSAL_STATUSES.includes(row.status),
+      // Reviewers never learn of a decision before the speaker does.
+      pendingDecision: ctx.organiser ? row.decision : null,
     };
     // The score column: the average for organisers, your own score for reviewers.
     return { id: row.id, submittedAt: row.submittedAt, createdAt: row.createdAt, score: ctx.organiser ? (summary?.average ?? null) : (mine?.score ?? null), reviewCount: summary?.count ?? 0, view };
@@ -281,6 +287,16 @@ export type ReviewProposalDetail = {
   summary: ReviewSummary | null;
   /** The next proposal the viewer can still review, oldest first. */
   nextToReviewId: string | null;
+  /** Decisions (part 3), organisers only: null for reviewers. */
+  decision: {
+    pending: ProposalDecision | null;
+    /** The organiser may set or change the decision now. */
+    canDecide: boolean;
+    sentAt: Date | null;
+    respondedAt: Date | null;
+    /** Placed in the schedule (has a session). */
+    scheduled: boolean;
+  } | null;
 };
 
 export async function loadProposalForReview(ctx: ReviewContext, proposalId: string): Promise<ReviewProposalDetail | null> {
@@ -300,6 +316,10 @@ export async function loadProposalForReview(ctx: ReviewContext, proposalId: stri
       userId: true,
       submitterName: true,
       submitterEmail: true,
+      decision: true,
+      decisionSentAt: true,
+      respondedAt: true,
+      eventSessionId: true,
       format: { select: { name: true, durationMinutes: true } },
       speakers: { orderBy: { sortOrder: "asc" }, select: { name: true, email: true } },
       answers: { select: { fieldId: true, valueText: true, valueBool: true, valueNumber: true, valueDate: true } },
@@ -357,6 +377,15 @@ export async function loadProposalForReview(ctx: ReviewContext, proposalId: stri
       : null,
     summary: ctx.organiser ? summariseReviews(reviews) : null,
     nextToReviewId: next?.id ?? null,
+    decision: ctx.organiser
+      ? {
+          pending: row.decision,
+          canDecide: !isOwn && DECIDABLE_STATUSES.includes(row.status),
+          sentAt: row.decisionSentAt,
+          respondedAt: row.respondedAt,
+          scheduled: Boolean(row.eventSessionId),
+        }
+      : null,
   };
 }
 

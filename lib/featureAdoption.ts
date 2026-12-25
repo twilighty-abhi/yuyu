@@ -55,6 +55,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.
   { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
+  // Proposal decisions (docs/SPEAKER_CALL.md): an organiser sent at least one decision with Send decisions.
+  { key: "proposalDecisions", label: "Proposal decisions", group: "Organising", where: { speakerCall: { is: { proposals: { some: { decisionSentAt: { not: null } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },

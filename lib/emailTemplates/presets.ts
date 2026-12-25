@@ -691,6 +691,104 @@ export const CONTENT_PRESETS: KindPresets = {
       html: lines(p("{{greeting}} we received {{proposalTitle}} for {{event}}."), button("manageUrl", "View proposal")),
     },
   ],
+  "proposal-accepted": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's acceptance wording with the confirm link.",
+      subject: "Your proposal was accepted · {{event}}",
+      html: lines(
+        h2("Your proposal was accepted"),
+        p("{{greeting}}<br><br>Good news: the organisers of <strong>{{event}}</strong> accepted <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}}."),
+        p("Please let them know whether you can speak. {{#if privateLink}}Keep this link to yourself: anyone with it can answer for you.{{else}}Sign in with this email address to answer on the call page.{{/if}}"),
+        button("respondUrl", "Confirm or decline"),
+        small("{{respondUrl}}"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Celebrates the acceptance.",
+      subject: "🎉 You're speaking at {{event}}!",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("We loved <strong>{{proposalTitle}}</strong> and would be delighted to have you speak at <strong>{{event}}</strong>. Can you make it? Let us know with the button below."),
+        button("respondUrl", "Yes, I can (or no, sorry)"),
+        small("{{#if privateLink}}This link is just for you: anyone with it can answer for you.{{/if}}"),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line acceptance.",
+      subject: "Accepted: {{proposalTitle}}",
+      html: lines(p("{{greeting}} {{proposalTitle}} was accepted for {{event}}. Please confirm."), button("respondUrl", "Confirm or decline")),
+    },
+  ],
+  "proposal-waitlisted": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's waiting list wording.",
+      subject: "Your proposal is on the waiting list · {{event}}",
+      html: lines(
+        h2("You're on the waiting list"),
+        p("{{greeting}}<br><br>Thank you for proposing <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers have put it on their waiting list and will email you if a place opens up."),
+        button("eventUrl", "See the event"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Warm, with hope for a place.",
+      subject: "You're on our waiting list for {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for <strong>{{proposalTitle}}</strong>! We had more great proposals than slots, so it's on our waiting list for now. We'll be in touch straight away if a place opens up."),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line notice.",
+      subject: "Waiting list: {{proposalTitle}}",
+      html: p("{{greeting}} {{proposalTitle}} is on the waiting list for {{event}}. We'll email you if a place opens up."),
+    },
+  ],
+  "proposal-rejected": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's wording for a proposal that wasn't selected.",
+      subject: "About your proposal · {{event}}",
+      html: lines(
+        h2("Thank you for your proposal"),
+        p("{{greeting}}<br><br>Thank you for proposing <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers received more proposals than they have room for, and didn't select this one this time."),
+        button("eventUrl", "See the event"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Kind, with an invitation to come along.",
+      subject: "Thank you for proposing to {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for sending us <strong>{{proposalTitle}}</strong>. Choosing was hard, and we couldn't fit it into this programme. We hope you'll still join us at <strong>{{event}}</strong>, and propose again next time."),
+        button("eventUrl", "See the event"),
+        p("Thank you,<br>{{organisation}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line notice.",
+      subject: "Your proposal to {{event}}",
+      html: p("{{greeting}} thank you for proposing {{proposalTitle}} for {{event}}. It wasn't selected this time."),
+    },
+  ],
   "submission-link": [
     {
       id: STANDARD_PRESET_ID,

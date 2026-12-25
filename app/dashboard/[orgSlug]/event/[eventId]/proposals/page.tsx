@@ -7,8 +7,10 @@ import { GalleryPagination } from "@/components/event/GalleryPagination";
 import { HelpLink } from "@/components/help/HelpLink";
 import { ReviewFilters } from "@/components/proposal-review/ReviewFilters";
 import { ReviewListTable } from "@/components/proposal-review/ReviewListTable";
+import { SendDecisionsPanel } from "@/components/proposal-review/SendDecisionsPanel";
 import { Button } from "@/components/ui/button";
 import { Callout, EmptyState, SectionHeading } from "@/components/ui/display";
+import { loadDecisionSummary } from "@/lib/core/proposalDecisions";
 import { listProposalsForReview, resolveProposalReviewer } from "@/lib/core/proposalReviews";
 import { guardEventDashboard } from "@/lib/dashboardGuards";
 import { prisma } from "@/lib/db";
@@ -41,7 +43,11 @@ export default async function ProposalReviewListPage({ params, searchParams }: P
   });
   const filters = parseReviewListFilters(query);
   const list = await listProposalsForReview(ctx, filters);
-  const canDownload = ctx.organiser && hasOrgPermission(await getMembership(ctx.userId, ctx.organisationId), "exports.attendees");
+  const membership = ctx.organiser ? await getMembership(ctx.userId, ctx.organisationId) : null;
+  const canDownload = ctx.organiser && hasOrgPermission(membership, "exports.attendees");
+  // Decisions (part 3) are the call organisers' alone; reviewers never see them before the speaker does.
+  const decisions = ctx.organiser ? await loadDecisionSummary(ctx.event.id) : null;
+  const templatesHref = hasOrgPermission(membership, "emailTemplates.manage") ? `/dashboard/${ctx.organisationSlug}/settings/email-templates` : null;
   const basePath = `/dashboard/${ctx.organisationSlug}/event/${ctx.event.id}/proposals`;
   const back = ctx.organiser
     ? { href: `/dashboard/${ctx.organisationSlug}/event/${ctx.event.id}/speaker-call`, label: "Call for speakers" }
@@ -85,6 +91,9 @@ export default async function ProposalReviewListPage({ params, searchParams }: P
             <Callout tone="info" title="Anonymous review">
               The organisers have hidden speaker names, so you can judge each proposal on what it says.
             </Callout>
+          ) : null}
+          {decisions ? (
+            <SendDecisionsPanel organisationSlug={ctx.organisationSlug} eventId={ctx.event.id} summary={decisions} templatesHref={templatesHref} />
           ) : null}
           <p role="status" aria-live="polite" className="text-body-ui text-ink-secondary">
             {list.toReview === 0 ? "Nothing left for you to review." : list.toReview === 1 ? "1 proposal left for you to review." : `${list.toReview} proposals left for you to review.`}

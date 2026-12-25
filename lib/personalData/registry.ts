@@ -752,8 +752,8 @@ export const personalDataRegistry = {
   SpeakerProposal: {
     personal: true,
     about: "A talk proposal and the speaker who sent it (docs/SPEAKER_CALL.md).",
-    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash"],
-    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers and answers. Never the manage link digest or reviews." },
+    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash", "responseTokenHash", "decision"],
+    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers, answers, the status the speaker was told and when they answered. Never the link digests, an unsent decision (the organisers' working note, like reviews) or reviews." },
     deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in, and ones sent signed out to the account's verified address, are deleted (with co-speakers, answers and reviews), matching the export." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,

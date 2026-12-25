@@ -270,7 +270,7 @@ the Analytics card adds them up.
 `bounceAlertBasisPoints` and `complaintAlertBasisPoints` (1 = 0.01%, CHECK
 1..10000; null uses the defaults).
 
-The bounce mailbox (migration `20270204162000_email_bounce_mailbox`):
+The bounce mailbox (migration `20270205021500_email_bounce_mailbox`):
 `bounceMailboxEnabled` (default off), `bounceMailboxAddress` (lower case),
 `bounceImapHost`, `bounceImapPort` (null for 993 with implicit TLS or 143;
 CHECK 1..65535), `bounceImapSecure` (default on), `bounceImapUser`,
@@ -403,7 +403,7 @@ release's worker retries hard bounces up to eight times, does not enforce
 suppressions and does not count sent mail, so the day's rates read low until
 the new release has the worker to itself. No outbox kind was added.
 
-The bounce mailbox migration (`20270204162000_email_bounce_mailbox`) adds
+The bounce mailbox migration (`20270205021500_email_bounce_mailbox`) adds
 nullable or constant-default `InstanceSetting` columns with CHECKs added
 `NOT VALID` and validated separately, and two new tables without foreign
 keys; no enum value. The previous release ignores all of it: while it runs,

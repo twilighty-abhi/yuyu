@@ -158,6 +158,12 @@ const nextConfig: NextConfig = {
         source: "/api/display/:token",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      // Call-for-speakers manage links (docs/SPEAKER_CALL.md) carry their
+      // token in the path.
+      {
+        source: "/proposal/:token",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Event-group pass and manage links (docs/EVENT_GROUPS.md) carry their
       // view or manage token in the path.
       {

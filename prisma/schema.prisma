@@ -29,6 +29,11 @@ enum EventPermission {
   /// portal links, profile change approval, deliverables and share kit emails.
   /// One-off events only. Web only: the mobile API never lists it.
   MANAGE_SPONSORS
+  /// Call for speakers review only (docs/SPEAKER_CALL.md): proposals and
+  /// reviews, nothing else. Reserved: not assignable until the review
+  /// workspace ships (roadmap 4.4, part 2). Rollback note in
+  /// docs/PRODUCTION_RELEASE.md.
+  REVIEW_PROPOSALS
 }
 
 /// One crew member's place on a volunteer shift (docs/VOLUNTEER_SHIFTS.md).
@@ -303,6 +308,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  speakerProposals             SpeakerProposal[]
+  proposalReviews              ProposalReview[]
   sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
   sponsorSubmissionsReviewed   EventSponsorDeliverableSubmission[] @relation("SponsorSubmissionReviewedBy")
   badgePrints                  BadgePrint[]                @relation("BadgePrintPrintedBy")
@@ -729,6 +736,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  speakerCall         SpeakerCall?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
   /// Door registration link (docs/FEATURES.md, "On-the-spot registration"); null when off.
@@ -1209,6 +1217,7 @@ model EventSession {
   track     EventScheduleTrack    @relation(fields: [trackId], references: [id], onDelete: Restrict)
   speakers  EventSessionSpeaker[]
   resources EventResource[]
+  proposal  SpeakerProposal?
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1232,6 +1241,7 @@ model EventSpeaker {
 
   event    Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
   sessions EventSessionSpeaker[]
+  proposal SpeakerProposal?
 
   @@unique([eventId, slug])
   @@index([eventId, sortOrder])
@@ -2853,6 +2863,218 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// Call for speakers state (docs/SPEAKER_CALL.md). DRAFT calls are not
+/// public; OPEN calls take proposals inside their optional window; CLOSED
+/// calls show a closed page.
+enum SpeakerCallStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+/// A proposal's life. Part 1 uses SUBMITTED and WITHDRAWN; the decision
+/// values are set by organisers in later parts (roadmap 4.4).
+enum SpeakerProposalStatus {
+  DRAFT
+  SUBMITTED
+  WITHDRAWN
+  ACCEPTED
+  WAITLISTED
+  REJECTED
+  CONFIRMED
+  DECLINED
+}
+
+/// The audience level a speaker gives for a proposal.
+enum ProposalLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  ALL_LEVELS
+}
+
+/// A reviewer's recommendation on a proposal (roadmap 4.4, part 2).
+enum ProposalRecommendation {
+  ACCEPT
+  MAYBE
+  REJECT
+}
+
+/// One call for speakers per event (docs/SPEAKER_CALL.md). Owners and admins
+/// (`events.manage`) run it; the public page is
+/// `/{orgSlug}/{eventSlug}/call-for-speakers` and follows the event page's
+/// visibility.
+model SpeakerCall {
+  id                    String            @id @default(cuid())
+  eventId               String            @unique
+  status                SpeakerCallStatus @default(DRAFT)
+  /// Optional window; proposals are taken only while OPEN and inside it.
+  opensAt               DateTime?
+  closesAt              DateTime?
+  /// Plain text shown above the form, up to 4000 characters.
+  intro                 String            @default("")
+  /// Hides speaker names from reviewers (roadmap 4.4, part 2).
+  anonymousReview       Boolean           @default(false)
+  /// Proposals one person may have in this call (withdrawn ones don't count), 1 to 20.
+  maxProposalsPerPerson Int               @default(3)
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  event     Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  formats   SpeakerCallFormat[]
+  fields    SpeakerCallField[]
+  proposals SpeakerProposal[]
+}
+
+/// A session format speakers choose from (talk 30, workshop 90, lightning 5
+/// by default). A format a proposal uses is archived instead of deleted.
+model SpeakerCallFormat {
+  id              String    @id @default(cuid())
+  callId          String
+  /// 1 to 60 characters.
+  name            String
+  /// 1 to 1440 minutes.
+  durationMinutes Int
+  /// Up to 300 characters.
+  description     String    @default("")
+  sortOrder       Int       @default(0)
+  /// Hidden from the public form; kept for the proposals that chose it.
+  archivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  call      SpeakerCall       @relation(fields: [callId], references: [id], onDelete: Cascade)
+  proposals SpeakerProposal[]
+
+  @@index([callId, sortOrder])
+}
+
+/// A question the call asks, built with the registration question builder
+/// (same columns and settings shape as EventRegistrationField).
+model SpeakerCallField {
+  id          String                @id @default(cuid())
+  callId      String
+  key         String
+  label       String
+  type        RegistrationFieldType
+  required    Boolean               @default(false)
+  sortOrder   Int                   @default(0)
+  options     Json?
+  helpText    String                @default("")
+  placeholder String                @default("")
+  /// FieldSettings JSON (lib/registrationFields.ts).
+  settings    Json?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  call    SpeakerCall      @relation(fields: [callId], references: [id], onDelete: Cascade)
+  answers ProposalAnswer[]
+
+  @@unique([callId, key])
+  @@index([callId, sortOrder])
+}
+
+/// A talk proposal (docs/SPEAKER_CALL.md). Sent signed in (`userId`) or by
+/// email; an email proposal is edited through `/proposal/{token}`, whose
+/// token is stored only as a SHA-256 digest. Never log, audit or webhook the
+/// token, the email or the text.
+model SpeakerProposal {
+  id              String                @id @default(cuid())
+  callId          String
+  /// NoAction: formats in use are archived, never deleted (lib/core/speakerCalls.ts).
+  formatId        String?
+  /// 1 to 150 characters.
+  title           String
+  /// Public-facing summary, up to 1500 characters (plain text).
+  abstract        String                @default("")
+  /// Notes for reviewers only, up to 5000 characters (plain text).
+  details         String                @default("")
+  level           ProposalLevel?
+  status          SpeakerProposalStatus @default(SUBMITTED)
+  submitterName   String
+  /// Lower-cased. The receipt and, later, decisions go here.
+  submitterEmail  String
+  userId          String?
+  /// Hex SHA-256 of the `/proposal/{token}` link (email proposals only).
+  manageTokenHash String?               @unique
+  /// What the proposal became once accepted (roadmap 4.4, part 3).
+  eventSpeakerId  String?               @unique
+  eventSessionId  String?               @unique
+  submittedAt     DateTime?
+  withdrawnAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  call         SpeakerCall        @relation(fields: [callId], references: [id], onDelete: Cascade)
+  format       SpeakerCallFormat? @relation(fields: [formatId], references: [id], onDelete: NoAction)
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  eventSpeaker EventSpeaker?      @relation(fields: [eventSpeakerId], references: [id], onDelete: SetNull)
+  eventSession EventSession?      @relation(fields: [eventSessionId], references: [id], onDelete: SetNull)
+  speakers     ProposalSpeaker[]
+  answers      ProposalAnswer[]
+  reviews      ProposalReview[]
+
+  @@index([callId, status, createdAt])
+  @@index([callId, submitterEmail])
+  @@index([submitterEmail])
+  @@index([userId])
+  @@index([formatId])
+}
+
+/// A co-speaker the submitter names on a proposal (up to 4).
+model ProposalSpeaker {
+  id         String   @id @default(cuid())
+  proposalId String
+  /// 1 to 120 characters.
+  name       String
+  /// Optional, lower-cased; never emailed in part 1.
+  email      String?
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  proposal SpeakerProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId, sortOrder])
+}
+
+/// An answer to one of the call's questions.
+model ProposalAnswer {
+  id          String    @id @default(cuid())
+  proposalId  String
+  fieldId     String
+  valueText   String?
+  valueBool   Boolean?
+  valueNumber Float?
+  valueDate   DateTime?
+  createdAt   DateTime  @default(now())
+
+  proposal SpeakerProposal  @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  field    SpeakerCallField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+  @@index([fieldId])
+}
+
+/// A reviewer's score (1 to 5), private comment and recommendation on one
+/// proposal (roadmap 4.4, part 2). One per reviewer and proposal.
+model ProposalReview {
+  id             String                  @id @default(cuid())
+  proposalId     String
+  reviewerUserId String
+  score          Int
+  /// Organiser-only, up to 2000 characters.
+  comment        String                  @default("")
+  recommendation ProposalRecommendation?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  proposal SpeakerProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  reviewer User            @relation(fields: [reviewerUserId], references: [id], onDelete: Cascade)
+
+  @@unique([proposalId, reviewerUserId])
+  @@index([reviewerUserId])
 }
 
 /// Retention policies (docs/RETENTION.md): the progress of one event, event

@@ -8,7 +8,16 @@ import { EventPermission } from "@prisma/client";
  * else. No other permission check in the app ever treats JUDGE as one of its
  * grants, and a collaborator whose only grant is JUDGE is a "judge-only"
  * viewer who must see no guests, answers, emails, check-in, or editing.
+ *
+ * REVIEW_PROPOSALS (call for speakers review, docs/SPEAKER_CALL.md) is
+ * isolated in the same way: it never counts as an organiser grant. It is
+ * reserved and cannot be assigned yet (RESERVED_EVENT_GRANTS).
  */
+
+/** Grants that open one isolated workspace and satisfy no other check. */
+export const ISOLATED_EVENT_GRANTS: readonly EventPermission[] = [EventPermission.JUDGE, EventPermission.REVIEW_PROPOSALS];
+
+const isIsolated = (permission: EventPermission) => ISOLATED_EVENT_GRANTS.includes(permission);
 
 export type JudgingPermissions = {
   /** Org owner/admin, or an event collaborator with the JUDGE grant. */
@@ -29,11 +38,12 @@ export function judgingPermissionsFor(isAdmin: boolean, isMember: boolean, grant
   return {
     canJudge: isAdmin || hasJudge,
     canManageJudging: isAdmin,
-    isJudgeOnly: !isAdmin && !isMember && hasJudge && grant.every((permission) => permission === EventPermission.JUDGE),
+    // Another isolated grant beside JUDGE opens nothing more on the dashboard.
+    isJudgeOnly: !isAdmin && !isMember && hasJudge && grant.every(isIsolated),
   };
 }
 
-/** Whether a grant carries anything besides JUDGE (organiser surfaces outside the judging workspace). */
+/** Whether a grant carries anything besides the isolated grants (organiser surfaces outside the judging workspace). */
 export function hasNonJudgePermission(grant: readonly EventPermission[]): boolean {
-  return grant.some((permission) => permission !== EventPermission.JUDGE);
+  return grant.some((permission) => !isIsolated(permission));
 }

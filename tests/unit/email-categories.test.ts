@@ -15,6 +15,8 @@ import {
 import { ACCOUNT_OUTBOX_KINDS, BULK_OUTBOX_KINDS, OUTBOX_KINDS_ADDED_AFTER_1_0, OUTBOX_KINDS_ADDED_AFTER_1_1 } from "@/lib/outbox";
 import { FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
 import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, SPONSOR_SHARE_KIT_KIND } from "@/lib/sponsorPortalOutbox";
+import { RETENTION_NOTICE_OUTBOX_KIND } from "@/lib/email/retentionNotice";
+import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND } from "@/lib/crewShiftEmails";
 
 /*
  * Every email kind has a category (docs/EMAIL_PREFERENCES.md). The kinds are
@@ -32,7 +34,7 @@ function sources(directory: string): Array<{ file: string; text: string }> {
     .map((file) => ({ file: `${directory}/${file}`, text: readFileSync(join(root, directory, file), "utf8") }));
 }
 
-const CONSTANTS: Record<string, string> = { FEEDBACK_CERTIFICATE_OUTBOX_KIND, SPONSOR_PORTAL_INVITE_KIND, SPONSOR_SHARE_KIT_KIND };
+const CONSTANTS: Record<string, string> = { FEEDBACK_CERTIFICATE_OUTBOX_KIND, RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, SPONSOR_PORTAL_INVITE_KIND, SPONSOR_SHARE_KIT_KIND };
 
 /** Kind values written next to an outbox insert: string literals or a known constant. */
 function queuedKinds(): Set<string> {
@@ -56,6 +58,8 @@ function deliveredKinds(): Set<string> {
   const kinds = new Set([...text.matchAll(/message\.kind === "([a-z][a-z-]*)"/g)].map((match) => match[1]!));
   if (text.includes("message.kind === FEEDBACK_CERTIFICATE_OUTBOX_KIND")) kinds.add(FEEDBACK_CERTIFICATE_OUTBOX_KIND);
   if (text.includes("isSponsorPortalOutboxKind(message.kind)")) for (const kind of SPONSOR_PORTAL_OUTBOX_KINDS) kinds.add(kind);
+  if (text.includes("message.kind === RETENTION_NOTICE_OUTBOX_KIND")) kinds.add(RETENTION_NOTICE_OUTBOX_KIND);
+  if (text.includes("CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)")) for (const kind of CREW_SHIFT_OUTBOX_KINDS) kinds.add(kind);
   return kinds;
 }
 
@@ -105,6 +109,7 @@ describe("email categories", () => {
       "feedback-certificate",
       "event-broadcast-test",
       "email-template-test",
+      "retention-notice",
     ]) {
       expect(emailCategoryOf(kind), kind).toBe("essential");
     }

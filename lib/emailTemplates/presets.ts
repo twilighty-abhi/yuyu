@@ -754,6 +754,50 @@ export const CONTENT_PRESETS: KindPresets = {
       html: lines(p("{{greeting}} your certificate for {{event}} is ready."), button("certificateUrl", "Get certificate")),
     },
   ],
+  "crew-shift-schedule": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's shift schedule wording.",
+      subject: "Your shifts for {{event}}",
+      html: lines(
+        h2("Your shifts"),
+        p("{{greeting}}<br><br>Here are your volunteer shifts for <strong>{{event}}</strong>. Your crew ticket shows them too, and stays up to date if anything changes."),
+        "{{shifts}}",
+        button("ticketUrl", "Open my crew ticket"),
+        small("{{ticketUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The list and the link.",
+      subject: "Shifts: {{event}}",
+      html: lines(p("{{greeting}} your shifts for {{event}}:"), "{{shifts}}", button("ticketUrl", "My crew ticket")),
+    },
+  ],
+  "crew-shift-change": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's shift change wording.",
+      subject: "Shift changed: {{shiftTitle}} · {{event}}",
+      html: lines(
+        h2("Your shift has changed"),
+        p("{{greeting}}<br><br>The organisers of <strong>{{event}}</strong> changed the {{changes}} of a shift you are on. This is the shift as it is now:"),
+        "{{shift}}",
+        button("ticketUrl", "Open my crew ticket"),
+        small("{{ticketUrl}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "The new details.",
+      subject: "Shift update: {{shiftTitle}}",
+      html: lines(p("{{greeting}} a shift you are on for {{event}} has changed:"), "{{shift}}", button("ticketUrl", "My crew ticket")),
+    },
+  ],
   // Sponsor portal (docs/SPONSOR_PORTAL.md). The built-in senders are in lib/email/sponsorPortal.ts.
   "sponsor-portal-invite": [
     {

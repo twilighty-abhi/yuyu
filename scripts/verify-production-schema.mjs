@@ -347,7 +347,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // Sponsor portal (20270204120200_sponsor_portal).
+  // Sponsor portal (20270204130200_sponsor_portal).
   const sponsorPortalTables = ["EventSponsorContact", "EventSponsorRevision", "EventSponsorDeliverable", "EventSponsorDeliverableSubmission"];
   const sponsorPortalConstraintNames = ["EventSponsorContact_token_digest_shape", "EventSponsorContact_email_lower", "EventSponsorRevision_review_shape", "EventSponsorDeliverableSubmission_file_shape"];
   const sponsorPortalIndexNames = ["EventSponsorContact_portalTokenHash_key", "EventSponsorContact_sponsorId_email_key", "EventSponsorRevision_one_pending", "EventSponsorDeliverableSubmission_deliverableId_sponsorId_key"];
@@ -419,6 +419,39 @@ try {
     ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_token_hash_shape") ? [] : ["PersonalCalendarFeed_token_hash_shape"]),
     ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_userId_fkey" && row.confdeltype === "c") ? [] : ["PersonalCalendarFeed_userId_fkey:ON DELETE CASCADE"]),
     ...["PersonalCalendarFeed_userId_key", "PersonalCalendarFeed_tokenHash_key"].filter((name) => !calendarFeedIndexNames.has(name)),
+  );
+  // Retention policies (20270204130100_retention_policies).
+  const [retentionColumns, retentionTables, retentionConstraints, retentionIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'Organisation' AND column_name IN ('retentionGuestMonths', 'retentionAnswerMonths', 'retentionFeedbackTextMonths'))
+        OR (table_name = 'Event' AND column_name = 'retentionMonths')
+        OR (table_name = 'InstanceSetting' AND column_name IN ('retentionMaxGuestMonths', 'auditLogRetentionMonths'))
+        OR (table_name = 'RetentionState' AND column_name IN ('noticeAt', 'noticeBatch', 'noticeDeliveredAt'))
+        OR (table_name = 'OperationalHeartbeat' AND column_name = 'resumeAfter')
+      )
+    `,
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'RetentionState'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('Organisation_retention_months_offered', 'Event_retention_months_offered', 'InstanceSetting_retention_max_offered', 'InstanceSetting_audit_retention_offered',
+        'RetentionState_one_target', 'RetentionState_organisationId_fkey', 'RetentionState_eventId_fkey', 'RetentionState_eventGroupId_fkey', 'RetentionState_eventInstanceId_fkey')
+        AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('RetentionState_eventId_key', 'RetentionState_eventGroupId_key', 'RetentionState_eventInstanceId_key', 'RetentionState_organisationId_idx', 'RetentionState_noticeBatch_idx')`,
+  ]);
+  const retentionColumnNames = new Set(retentionColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const retentionConstraintNames = new Set(retentionConstraints.map((row) => row.conname));
+  const retentionIndexNames = new Set(retentionIndexes.map((row) => row.indexname));
+  missing.push(
+    ...["Organisation.retentionGuestMonths", "Organisation.retentionAnswerMonths", "Organisation.retentionFeedbackTextMonths", "Event.retentionMonths", "InstanceSetting.retentionMaxGuestMonths", "InstanceSetting.auditLogRetentionMonths", "RetentionState.noticeAt", "RetentionState.noticeBatch", "RetentionState.noticeDeliveredAt", "OperationalHeartbeat.resumeAfter"].filter((column) => !retentionColumnNames.has(column)),
+    ...(retentionTables.length > 0 ? [] : ["RetentionState"]),
+    ...["Organisation_retention_months_offered", "Event_retention_months_offered", "InstanceSetting_retention_max_offered", "InstanceSetting_audit_retention_offered", "RetentionState_one_target"].filter((name) => !retentionConstraintNames.has(name)),
+    ...["RetentionState_organisationId_fkey", "RetentionState_eventId_fkey", "RetentionState_eventGroupId_fkey", "RetentionState_eventInstanceId_fkey"]
+      .filter((name) => !retentionConstraints.some((row) => row.conname === name && row.confdeltype === "c"))
+      .map((name) => `${name}:ON DELETE CASCADE`),
+    ...["RetentionState_eventId_key", "RetentionState_eventGroupId_key", "RetentionState_eventInstanceId_key", "RetentionState_organisationId_idx", "RetentionState_noticeBatch_idx"].filter((name) => !retentionIndexNames.has(name)),
   );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);

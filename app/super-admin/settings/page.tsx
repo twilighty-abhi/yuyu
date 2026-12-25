@@ -10,6 +10,7 @@ import { getWalletSettingsStatus } from "@/lib/wallet/settings";
 import { HostingCreditSettingsForm } from "@/components/super-admin/HostingCreditSettingsForm";
 import { PrivacySettingsForm } from "@/components/super-admin/PrivacySettingsForm";
 import { PageAnalyticsControl } from "@/components/super-admin/PageAnalyticsControl";
+import { RetentionSettingsForm } from "@/components/super-admin/RetentionSettingsForm";
 import { InstanceBrandingSettingsForm } from "@/components/super-admin/InstanceBrandingSettingsForm";
 import { instanceLogoFromKey } from "@/lib/instanceBranding";
 import Link from "next/link";
@@ -89,7 +90,7 @@ export default async function SuperAdminSettingsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, wallet passes, operational alerts, the public hosting credit, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
+      <PageHeader title="Instance settings" description="Configure branding and the home page, email delivery, Google sign-in, backup status, wallet passes, operational alerts, the public hosting credit, retention, the privacy page and the legal pages for this instance. Secrets are encrypted and never displayed." actions={<HelpLink article="instance/settings" />} />
       {/* Saved values only; blank fields keep Yuyu's own branding (lib/instanceBranding.ts). */}
       <InstanceBrandingSettingsForm
         initial={{ name: settings?.instanceName ?? "", homePath: settings?.instanceHomePath ?? "" }}
@@ -128,6 +129,8 @@ export default async function SuperAdminSettingsPage() {
         }}
       />
       <PageAnalyticsControl initialEnabled={settings?.pageAnalyticsEnabled ?? true} />
+      {/* Both off by default (docs/RETENTION.md). */}
+      <RetentionSettingsForm initial={{ retentionMaxGuestMonths: settings?.retentionMaxGuestMonths ?? null, auditLogRetentionMonths: settings?.auditLogRetentionMonths ?? null }} />
       {/* Saved values only; blank fields keep the built-in policy (lib/privacyPolicy.ts). */}
       <PrivacySettingsForm
         initial={{

@@ -37,6 +37,7 @@ const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   canEmbedEvent: null,
   canDeleteEvent: null,
   canManageCollaborators: null,
+  canManageVolunteers: EventPermission.MANAGE_VOLUNTEERS,
   canJudge: EventPermission.JUDGE,
   canManageJudging: null,
   canManageSponsors: EventPermission.MANAGE_SPONSORS,

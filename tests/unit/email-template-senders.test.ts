@@ -48,7 +48,8 @@ import {
 } from "@/lib/email";
 import { sendRegistrationSignInEmail } from "@/lib/email/registrationSignIn";
 import { sendSponsorPortalInviteEmail, sendSponsorShareKitEmail } from "@/lib/email/sponsorPortal";
-import { emailTemplateKind, isEmailTemplateKind } from "@/lib/emailTemplates/catalog";
+import { sendCrewShiftChangeEmail, sendCrewShiftScheduleEmail } from "@/lib/email/crewShifts";
+import { emailTemplateKind, isEmailTemplateKind, variableTypes } from "@/lib/emailTemplates/catalog";
 
 const base = { to: "guest@example.test", eventTitle: "Launch <night>", messageId: "<stable@outbox.invalid>", organisationId: "org_1" };
 const calendarEvent = { startDateTime: new Date("2031-01-01T10:00:00.000Z"), endDateTime: new Date("2031-01-01T12:00:00.000Z"), timezone: "UTC", location: "Hall A" };
@@ -71,6 +72,8 @@ const cases: Array<[string, string, () => Promise<void>]> = [
   ["certificate", "feedback-certificate", () => sendFeedbackCertificateEmail({ ...base, claimPath: "/riverside/launch/certificate/c" })],
   ["sponsor portal", "sponsor-portal-invite", () => sendSponsorPortalInviteEmail({ ...base, sponsorName: "Acme <Robotics>", portalPath: `/sponsor/${"A".repeat(43)}`, portalClosesOn: "1 April 2031", recipientName: "Asha" })],
   ["sponsor share kit", "sponsor-share-kit", () => sendSponsorShareKitEmail({ ...base, sponsorName: "Acme", kitLink: "https://events.example.test/riverside/launch?utm_source=sponsor", postText: "We are proud partners", images: { square: "https://events.example.test/a", story: "https://events.example.test/b", landscape: "https://events.example.test/c" } })],
+  ["shift schedule", "crew-shift-schedule", () => sendCrewShiftScheduleEmail({ ...base, recipientName: "Asha", ticketPath: "/ticket/ticket-token", shifts: [{ title: "Desk <1>", when: "Sat 9:00 AM – 1:00 PM UTC", role: "Welcome", place: "Hall A" }] })],
+  ["shift change", "crew-shift-change", () => sendCrewShiftChangeEmail({ ...base, ticketPath: "/ticket/ticket-token", shift: { title: "Desk", when: "Sat 10:00 AM – 2:00 PM UTC", place: "Hall B" }, changes: ["time", "place"] })],
 ];
 
 describe("organisation email senders", () => {
@@ -80,7 +83,7 @@ describe("organisation email senders", () => {
   });
 
   it("covers every kind in the catalogue", () => {
-    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "sponsor-portal-invite", "sponsor-share-kit"]));
+    expect(new Set(cases.map(([, kind]) => kind))).toEqual(new Set(["registration-confirmed", "registration-waitlisted", "registration-pending", "registration-declined", "crew-ticket", "registration-sign-in", "event-invite", "attendance-check", "team-created", "team-member-added", "group-booking", "submission-received", "submission-link", "results-published", "feedback-certificate", "crew-shift-schedule", "crew-shift-change", "sponsor-portal-invite", "sponsor-share-kit"]));
   });
 
   it.each(cases)("%s asks for its kind with every required value and sends the design", async (_label, kind, send) => {
@@ -90,7 +93,12 @@ describe("organisation email senders", () => {
     expect(call.organisationId).toBe("org_1");
     expect(call.kind).toBe(kind);
     expect(isEmailTemplateKind(call.kind)).toBe(true);
-    for (const name of emailTemplateKind(kind as never).required) expect(String(call.values[name] ?? ""), name).toMatch(/^https?:\/\//);
+    const types = variableTypes(kind as never);
+    for (const name of emailTemplateKind(kind as never).required) {
+      // A required link must be absolute; a required block (the shift list) must be there.
+      if (types[name] === "url" || types[name] === "secretUrl") expect(String(call.values[name] ?? ""), name).toMatch(/^https?:\/\//);
+      else expect(String(call.values[name] ?? "").trim(), name).not.toBe("");
+    }
     const message = mocks.sendMail.mock.calls[0]?.[0] as { subject: string; html: string; text: string };
     expect(message.html).toContain('id="org-layout"');
     expect(message.html).not.toContain("Launch <night>");

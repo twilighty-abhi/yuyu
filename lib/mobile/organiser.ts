@@ -13,7 +13,7 @@ import { getMembership, orgPermissionsFor } from "@/lib/permissions";
 import type { OrgPermission } from "@/lib/permissionCatalogue";
 import { absoluteUrl, attendeeDisplayName, eventSummarySelect, guestRsvpSelect, toEventSummary, toGuest } from "@/lib/mobile/dto";
 import type { EventCountsDto, EventPermissionsDto } from "@/lib/mobile/schemas";
-import { canSeeGuests, eventPermissionsFor, hasMobileGrant } from "@/lib/mobile/permissions";
+import { canSeeGuests, eventPermissionsFor, hasMobileOrganiserPermission } from "@/lib/mobile/permissions";
 import { checkInDayToDbDate, eventDay, loadDailyEvent, withDayCheckIns } from "@/lib/mobile/dailyCheckIn";
 
 export { canSeeGuests, eventPermissionsFor };
@@ -63,8 +63,10 @@ export async function resolveEventContext(userId: string, orgSlug: string, event
   // A JUDGE-only grant opens the judging workspace and nothing else (and a
   // MANAGE_SPONSORS-only grant the web sponsor portal): the
   // organiser routes treat it as no access, and the judging routes resolve
-  // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md).
-  if (!access.membership && !(grant && hasMobileGrant(grant.permissions))) return null;
+  // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md). A grant of
+  // only web-only permissions (MANAGE_VOLUNTEERS, MANAGE_SPONSORS) is no
+  // access here either.
+  if (!access.membership && !(grant && hasMobileOrganiserPermission(grant.permissions))) return null;
   return {
     organisation: access.organisation,
     membership: access.membership,
@@ -116,9 +118,8 @@ export async function listOrgEvents(userId: string, orgSlug: string, filter: "up
         where: { userId, eventId: { not: null }, event: { organisationId: access.organisation.id } },
         select: { eventId: true, permissions: true },
       });
-  // A JUDGE-only grant does not list the event here (judges find it in GET /me
-  // `judging`), nor does a web-only MANAGE_SPONSORS-only grant.
-  const visibleGrantEventIds = allGrants.filter((row) => hasMobileGrant(row.permissions)).map((row) => row.eventId!);
+  // A JUDGE-only (or other web-only) grant does not list the event here (judges find it in GET /me `judging`).
+  const visibleGrantEventIds = allGrants.filter((row) => hasMobileOrganiserPermission(row.permissions)).map((row) => row.eventId!);
   if (!access.membership && visibleGrantEventIds.length === 0) return null;
   const grantByEvent = new Map(allGrants.map((grant) => [grant.eventId!, grant.permissions]));
 

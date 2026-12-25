@@ -29,7 +29,7 @@ import { asSponsorPortalInvitePayload, asSponsorShareKitPayload, isSponsorPortal
 import { OUTBOX_KINDS_ADDED_AFTER_1_0, OUTBOX_KINDS_ADDED_AFTER_1_1, BULK_OUTBOX_KINDS, ACCOUNT_OUTBOX_KINDS } from "@/lib/outbox";
 import { emailCategoryOf } from "@/lib/email/categories";
 import { EMAIL_TEMPLATE_KIND_IDS, emailTemplateKind } from "@/lib/emailTemplates/catalog";
-import { hasMobileGrant } from "@/lib/mobile/permissions";
+import { hasMobileOrganiserPermission } from "@/lib/mobile/permissions";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
 const text = (value: string) => new TextEncoder().encode(value);
@@ -219,8 +219,8 @@ describe("sponsor portal emails", () => {
 
 describe("the mobile API", () => {
   it("treats MANAGE_SPONSORS as web-only, like JUDGE", () => {
-    expect(hasMobileGrant(["MANAGE_SPONSORS"])).toBe(false);
-    expect(hasMobileGrant(["JUDGE", "MANAGE_SPONSORS"])).toBe(false);
-    expect(hasMobileGrant(["MANAGE_SPONSORS", "CHECK_IN"])).toBe(true);
+    expect(hasMobileOrganiserPermission(["MANAGE_SPONSORS"])).toBe(false);
+    expect(hasMobileOrganiserPermission(["JUDGE", "MANAGE_SPONSORS"])).toBe(false);
+    expect(hasMobileOrganiserPermission(["MANAGE_SPONSORS", "CHECK_IN"])).toBe(true);
   });
 });

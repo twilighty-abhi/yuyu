@@ -1,7 +1,7 @@
 import { EventPermission } from "@prisma/client";
 import { judgingPermissionsFor } from "@/lib/judgingPermissions";
 import { BUILT_IN_ROLE_PERMISSIONS, orgPermissionsCoverGrant, type OrgPermission } from "@/lib/permissionCatalogue";
-import type { EventPermissionsDto } from "@/lib/mobile/schemas";
+import { eventPermissionSchema, type EventPermissionsDto } from "@/lib/mobile/schemas";
 
 /*
  * Pure permission flags for the mobile organiser UI. The web derives its
@@ -10,14 +10,6 @@ import type { EventPermissionsDto } from "@/lib/mobile/schemas";
  * the shared RSVP cores also accept the MANAGE_REGISTRATIONS grant
  * (docs/PERMISSIONS.md#mobile-api).
  */
-
-/** Grants the mobile API never acts on: the judging workspace (JUDGE) and the sponsor portal (MANAGE_SPONSORS) are web-only. */
-export const WEB_ONLY_GRANTS: ReadonlySet<EventPermission> = new Set([EventPermission.JUDGE, EventPermission.MANAGE_SPONSORS]);
-
-/** Whether a co-organiser grant opens anything in the organiser app. */
-export function hasMobileGrant(grant: readonly EventPermission[]): boolean {
-  return grant.some((permission) => !WEB_ONLY_GRANTS.has(permission));
-}
 
 /**
  * `org` is the caller's organisation permission set (`orgPermissionsFor`,
@@ -47,4 +39,22 @@ export function eventPermissionsFor(org: boolean | ReadonlySet<OrgPermission>, g
 /** Guests and counts are visible to registration managers and to the check-in desk (which already sees the roster). */
 export function canSeeGuests(permissions: EventPermissionsDto) {
   return permissions.manageRegistrations || permissions.checkIn;
+}
+
+type MobileEventPermission = (typeof eventPermissionSchema.options)[number];
+const MOBILE_EVENT_PERMISSIONS: ReadonlySet<string> = new Set(eventPermissionSchema.options);
+
+/**
+ * Grants the mobile contract knows. JUDGE (docs/HACKATHON.md),
+ * MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md) and MANAGE_SPONSORS
+ * (docs/SPONSOR_PORTAL.md) are web-only: the DTOs leave them out, and a grant
+ * made only of them opens no organiser route.
+ */
+export function isMobileEventPermission(permission: EventPermission): permission is EventPermission & MobileEventPermission {
+  return MOBILE_EVENT_PERMISSIONS.has(permission);
+}
+
+/** Whether a grant carries anything the mobile organiser routes act on. */
+export function hasMobileOrganiserPermission(grant: readonly EventPermission[]): boolean {
+  return grant.some(isMobileEventPermission);
 }

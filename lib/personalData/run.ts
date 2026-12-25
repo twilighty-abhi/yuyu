@@ -3,6 +3,7 @@ import "server-only";
 import type { AccountExportSource } from "@/lib/accountDataExport";
 import { loadProfile } from "@/lib/personalData/exportLoaders";
 import { personalDataRegistry } from "@/lib/personalData/registry";
+import type { RetentionStage, RetentionTargetKind } from "@/lib/retention/policy";
 import type {
   AccountSubject,
   AnonymiseTarget,
@@ -10,6 +11,7 @@ import type {
   GroupRetentionCounter,
   ModelName,
   PersonalDataClient,
+  PolicyRetentionHandler,
   PersonalEntry,
   RegistryEntry,
   RetentionScope,
@@ -24,11 +26,16 @@ import type {
  * transaction, never audit, and never decide whose data may be touched.
  */
 
-const entries = Object.entries(personalDataRegistry) as Array<[ModelName, RegistryEntry]>;
+// Read lazily: the policy retention handlers (lib/personalData/policyRetention.ts)
+// call the runners below and are themselves listed in the registry, so this
+// module may load before the registry has finished evaluating.
+let cachedPersonal: Array<[ModelName, PersonalEntry]> | null = null;
 
 /** Every personal model with its entry, in registry (schema) order. */
 export function personalEntries(): Array<[ModelName, PersonalEntry]> {
-  return entries.filter((pair): pair is [ModelName, PersonalEntry] => pair[1].personal);
+  cachedPersonal ??= (Object.entries(personalDataRegistry) as Array<[ModelName, RegistryEntry]>)
+    .filter((pair): pair is [ModelName, PersonalEntry] => pair[1].personal);
+  return cachedPersonal;
 }
 
 /* ---------- Personal export ---------- */
@@ -76,6 +83,40 @@ export async function runRetention(client: PersonalDataClient, scope: RetentionS
   // One statement at a time: a transaction client runs queries sequentially anyway.
   for (const handler of retentionHandlers(scope)) counters[handler.counter] += await handler.run(client, scope);
   return counters;
+}
+
+/* ---------- Organisation retention policies ---------- */
+
+/** The `policy` handlers for one kind of target and stage, in registry order. */
+export function policyRetentionHandlers(target: RetentionTargetKind, stage: RetentionStage): Array<{ model: ModelName; handler: PolicyRetentionHandler }> {
+  return personalEntries().flatMap(([model, entry]) => {
+    const rule = entry.retention;
+    if (rule.action !== "remove" || !rule.policy) return [];
+    return rule.policy.filter((handler) => handler.target === target && handler.stage === stage).map((handler) => ({ model, handler }));
+  });
+}
+
+/**
+ * One batch of a retention policy step (docs/RETENTION.md): every matching
+ * `policy` handler in registry order, sharing `limit` rows. `done` is true
+ * once every handler found less than it was allowed, so nothing is left.
+ * Run inside the caller's transaction, under the target's row lock.
+ */
+export async function runPolicyRetention(
+  client: PersonalDataClient,
+  step: { target: RetentionTargetKind; targetId: string; stage: RetentionStage },
+  limit: number,
+  now: Date,
+): Promise<{ changed: number; done: boolean }> {
+  let changed = 0;
+  for (const { handler } of policyRetentionHandlers(step.target, step.stage)) {
+    const remaining = limit - changed;
+    if (remaining <= 0) return { changed, done: false };
+    const count = await handler.run(client, step.targetId, remaining, now);
+    changed += count;
+    if (count >= remaining) return { changed, done: false };
+  }
+  return { changed, done: true };
 }
 
 /* ---------- Anonymising ---------- */

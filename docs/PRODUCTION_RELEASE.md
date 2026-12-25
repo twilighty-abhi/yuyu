@@ -304,6 +304,14 @@ The machine API reads without personal data (`series:read`, `programme:read`,
 and hides it on **Settings → API access**; saving a client's scopes on the
 older image drops the hidden ones, so re-tick them after rolling forward.
 
+Retention policies (`20270204130100_retention_policies`) add nullable columns
+and the `RetentionState` table, but no enum values. An older image ignores
+them, so an image-only rollback past it is safe: no retention job runs while
+it is in place (nothing is removed, no notices are sent), and the saved
+policies apply again after the roll-forward. Personal details already
+removed stay removed. A `retention-notice` email queued just before the
+rollback fails once on the older worker and is requeued by this release.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1242,7 +1250,100 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working: the Print badges page and its runs are gone while
   it runs (badges still print one at a time at the desk), and the recorded
   runs are there again after the roll-forward. Nothing needs to be removed.
-### `20270204120200_sponsor_portal`
+
+### `20270204130000_volunteer_shifts`
+
+- **What it adds.** [Volunteer shifts](VOLUNTEER_SHIFTS.md): the enum
+  `CrewShiftAssignmentStatus` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), the
+  value `MANAGE_VOLUNTEERS` on `EventPermission`, the boolean
+  `Event.crewShiftSignupEnabled` (`NOT NULL DEFAULT false`, a catalogue-only
+  change with no rewrite), the tables `CrewShift` and `CrewShiftAssignment`
+  (CHECKs `CrewShift_times`, `CrewShift_people_needed`,
+  `CrewShiftAssignment_check_out`, `CrewShiftAssignment_hours_override`,
+  `CrewShiftAssignment_removed`; composite foreign keys that carry
+  `eventId`), and a unique index on
+  `EventCrewMember(id, eventId)`. No backfill. New outbox kinds
+  `crew-shift-schedule` and `crew-shift-change` (in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so this release requeues them once if an
+  older worker failed them; both are opt-out-able `event_messages`).
+- **Locks.** The enum value takes a brief lock on the type. `ALTER TABLE
+  "Event"` takes ACCESS EXCLUSIVE until commit (no scan or rewrite).
+  `CREATE UNIQUE INDEX` on `EventCrewMember` takes SHARE while it builds, so
+  crew edits wait for a moment. The new tables start empty. Run it outside
+  doors-open hours like any migration that touches `Event`.
+- **Rollback.** The previous release cannot read an `EventCollaborator` row
+  whose permissions include `MANAGE_VOLUNTEERS` (its Prisma client fails on
+  the unknown enum value, so that co-organiser's dashboards throw). Before an
+  image-only rollback, check:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  ```
+
+  When it is 0, an image-only rollback is safe: the older release ignores
+  the shift tables and the new column, and its outbox worker fails any
+  queued shift email (requeued once after the roll-forward). Otherwise
+  remove the grant first, accepting that those co-organisers lose shift
+  access:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_VOLUNTEERS']::"EventPermission"[];
+  UPDATE "EventCollaborator"
+  SET permissions = array_remove(permissions, 'MANAGE_VOLUNTEERS'::"EventPermission")
+  WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  To remove the schema entirely (this deletes every shift and assignment):
+  `DROP TABLE "CrewShiftAssignment"; DROP TABLE "CrewShift"; DROP TYPE
+  "CrewShiftAssignmentStatus"; DROP INDEX "EventCrewMember_id_eventId_key";
+  ALTER TABLE "Event" DROP COLUMN "crewShiftSignupEnabled";`. PostgreSQL
+  cannot drop an enum value, so `MANAGE_VOLUNTEERS` stays in the type
+  (unused once the grants are removed).
+
+### `20270204130100_retention_policies`
+
+- **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by
+  default): nullable `Organisation.retentionGuestMonths`,
+  `retentionAnswerMonths` and `retentionFeedbackTextMonths` (CHECK
+  `Organisation_retention_months_offered`), `Event.retentionMonths` (CHECK
+  `Event_retention_months_offered`), `InstanceSetting.retentionMaxGuestMonths`
+  and `auditLogRetentionMonths` (CHECKs `InstanceSetting_retention_max_offered`
+  and `InstanceSetting_audit_retention_offered`), and the table
+  `RetentionState` (CHECK `RetentionState_one_target`; unique `eventId`,
+  `eventGroupId` and `eventInstanceId`; index `RetentionState_noticeBatch_idx`;
+  every foreign key `ON DELETE CASCADE`), and the nullable
+  `OperationalHeartbeat.resumeAfter` (the retention job's hand-over cursor;
+  older releases never read it). No enum values, no backfill and no existing row changes. The
+  release also adds the outbox kind `retention-notice` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`) and the `OperationalHeartbeat` row
+  `retention-policies`, written on the first scheduler pass. `npm run
+  db:verify` checks the columns, the table, its CHECKs, indexes and keys.
+- **Locks.** Each `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on
+  `Event`, `Organisation` or the one-row `InstanceSetting` until commit; the
+  `Event` and `Organisation` CHECKs are added `NOT VALID` and validated in the
+  same transaction over all-NULL columns, so registration waits only for the
+  scan of `Event` (run it outside doors-open hours on a very large instance).
+  The new table's foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `Organisation`, `Event`, `EventGroup` and `EventInstance`. Adding
+  `OperationalHeartbeat.resumeAfter` is a catalogue change on a table of a
+  few rows.
+- **After the upgrade.** Nothing changes until an owner or the super-admin
+  chooses a period. The first daily run happens on the first scheduler pass;
+  Super admin → Operations shows when it last completed.
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback keeps working (no retention runs while it is in place).
+  Remove the schema only if you must, after rolling back the image:
+  `DROP TABLE "RetentionState"; ALTER TABLE "OperationalHeartbeat" DROP COLUMN "resumeAfter";
+  ALTER TABLE "Event" DROP COLUMN "retentionMonths";
+  ALTER TABLE "Organisation" DROP COLUMN "retentionGuestMonths", DROP COLUMN
+  "retentionAnswerMonths", DROP COLUMN "retentionFeedbackTextMonths"; ALTER
+  TABLE "InstanceSetting" DROP COLUMN "retentionMaxGuestMonths", DROP COLUMN
+  "auditLogRetentionMonths";` and delete the migration's row from
+  `_prisma_migrations`. Removed personal details cannot be restored except
+  from a backup.
+### `20270204130200_sponsor_portal`
 
 - **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md), part 1: the
   `EventPermission` value `MANAGE_SPONSORS`, the enum types

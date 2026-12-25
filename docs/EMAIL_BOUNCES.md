@@ -107,11 +107,11 @@ VERP senders shows up there at once.
   server. Its domain should be the From address's domain or a subdomain of
   it (`mail.example.org` for `events@example.org`): DMARC passes on SPF only
   when the envelope sender's domain aligns with the From domain. With
-  another domain, DMARC then rests on DKIM alone. With a hosted relay such as Gmail SMTP, try the signed-in
-  account's own address as the base, since providers usually accept that
-  account's plus-addresses as the envelope sender, and confirm it: email an
-  address that does not exist on a domain you control, then use **Check
-  now**. A provider that rewrites the envelope sender returns no tag, so its
+  another domain, DMARC then rests on DKIM alone. With a hosted relay such
+  as Gmail SMTP, try the signed-in account's own address as the base,
+  since providers usually accept that account's plus-addresses as the
+  envelope sender, and confirm it: email an address that does not exist on
+  a domain you control, then use **Check now**. A provider that rewrites the envelope sender returns no tag, so its
   reports are not matched (use its webhooks, part 3).
 - **A refused VERP sender never stops email.** Many authenticated relays
   refuse a `MAIL FROM` the account may not send as. When the mail server

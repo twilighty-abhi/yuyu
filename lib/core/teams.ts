@@ -45,6 +45,7 @@ import type { WebhookEmission } from "@/lib/webhooks/emit";
 import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import { decodeKeyCursor, decodeTimeCursor, encodeKeyCursor, encodeTimeCursor } from "@/lib/keysetCursor";
 import { ORGANISER_TEAM_FILTERS, type OrganiserTeamFilter } from "@/lib/organiserTeamFilters";
+import { markIntegrationRowsDirtyLater, markTeamIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 import {
   generateTeamManageToken,
   generateTeamToken,
@@ -449,7 +450,7 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
   const parsed = renameTeamSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Invalid input.", fieldErrors: flattenZodErrors(parsed.error) };
   try {
-    return await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
       const event = await lockEvent(tx, auth.eventId);
       if (!event) return fail(TEAM_NOT_FOUND);
       const team = await lockedLeaderTeam(tx, auth);
@@ -459,6 +460,9 @@ export async function renameTeam(auth: TeamLeaderAuth, input: unknown): Promise<
       if (await teamEntryLockedTx(tx, { eventId: event.id, teamId: team.id })) return fail(TEAM_ENTRY_LOCKED);
       return renameTeamTx(tx, team, parsed.data.name);
     });
+    // Integration syncs show the team name (docs/INTEGRATIONS.md).
+    if (result.ok) markTeamIntegrationRowsDirtyLater(auth.teamId);
+    return result;
   } catch (error) {
     if (isUniqueViolationOn(error, "nameKey")) return fail("That team name is already taken for this event.");
     throw error;
@@ -873,7 +877,7 @@ export async function organiserMoveMember(
 ): Promise<TeamResult<{ status: RsvpStatus }>> {
   const parsed = moveMemberSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.");
-  return teamTransaction(async (tx, webhooks): Promise<TeamResult<{ status: RsvpStatus }>> => {
+  const result = await teamTransaction(async (tx, webhooks): Promise<TeamResult<{ status: RsvpStatus }>> => {
     const event = await lockEvent(tx, ctx.eventId);
     if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
     if (event.registrationMode !== RegistrationMode.TEAM) return fail(NOT_A_TEAM_EVENT);
@@ -922,6 +926,9 @@ export async function organiserMoveMember(
     if (freedUnit) webhooks.push(...((await promoteOldestWaitlistedUnit(tx, event))?.webhooks ?? []));
     return { ok: true, data: { status: target.status } };
   });
+  // A move changes the Team column even when the status stays (docs/INTEGRATIONS.md).
+  if (result.ok) markIntegrationRowsDirtyLater([parsed.data.rsvpId]);
+  return result;
 }
 
 export async function organiserRenameTeam(ctx: OrganiserEventContext, teamId: string, name: unknown): Promise<TeamResult<{ name: string }>> {
@@ -929,13 +936,16 @@ export async function organiserRenameTeam(ctx: OrganiserEventContext, teamId: st
   if (!parsed.success) return { ok: false, error: "Enter a valid team name.", fieldErrors: { name: parsed.error.issues.map((i) => i.message) } };
   if (!teamId || teamId.length > 128) return fail(TEAM_NOT_FOUND);
   try {
-    return await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
+    const result = await prisma.$transaction(async (tx): Promise<TeamResult<{ name: string }>> => {
       const event = await lockEvent(tx, ctx.eventId);
       if (!event || event.organisationId !== ctx.organisationId) return fail("Event not found.");
       const team = await tx.team.findFirst({ where: { id: teamId, eventId: event.id }, select: { id: true, eventId: true } });
       if (!team) return fail(TEAM_NOT_FOUND);
       return renameTeamTx(tx, team, parsed.data);
     });
+    // Integration syncs show the team name (docs/INTEGRATIONS.md).
+    if (result.ok) markTeamIntegrationRowsDirtyLater(teamId);
+    return result;
   } catch (error) {
     if (isUniqueViolationOn(error, "nameKey")) return fail("That team name is already taken for this event.");
     throw error;

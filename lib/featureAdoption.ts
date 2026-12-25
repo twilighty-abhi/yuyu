@@ -143,7 +143,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, retentionOrgs, retentionRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -162,6 +162,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // Live wallet passes: passes handed out while live updates were on (still within 30 days of their event).
     prisma.walletPass.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.walletPass.count({ where: recentItem }),
+    // Integrations (docs/INTEGRATIONS.md): organisations with a connected account; "recent" counts new syncs.
+    prisma.integrationConnection.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: recentItem }),
     // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
     // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
     prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
@@ -182,6 +185,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
+    { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];

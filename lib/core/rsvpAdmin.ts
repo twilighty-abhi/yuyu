@@ -23,6 +23,7 @@ import { isTeamDeletionSnapshot, restoreTeamDeletionSnapshot, soleMemberTeamSnap
 import { invalidateJudgingAggregates } from "@/lib/judgingCache";
 import { captureSubmissionSnapshotTx, restoreSubmissionSnapshotTx, submissionSnapshotSchema, type SubmissionSnapshot } from "@/lib/core/submissionLifecycle";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
+import { markIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
 import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 
 const UNDO_TTL_MS = 5 * 60_000;
@@ -168,6 +169,9 @@ export async function updateRsvpRegistrationForUser(actorUserId: string | null, 
 
   // A guest's name is a solo entrant's name in the organiser judging tables (lib/judgingCache.ts).
   if (rsvp.eventId && "guestName" in guestUpdate && guestUpdate.guestName !== rsvp.guestName) await invalidateJudgingAggregates(rsvp.eventId);
+  // Integration syncs (docs/INTEGRATIONS.md): the edited name, email and answers;
+  // children follow a parent's new email.
+  markIntegrationRowsDirtyLater([rsvp.id], { withChildren: true });
   await recordAuditEvent({ action: "RSVP_REGISTRATION_UPDATED", actorUserId: session.user.id, organisationId: org.id, targetType: "RSVP", targetId: rsvp.id });
   revalidateRsvpPaths(org.slug, { eventId: rsvp.eventId, eventInstanceId: rsvp.eventInstanceId, eventSlug: rsvp.event?.slug });
   return { ok: true };

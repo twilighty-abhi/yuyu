@@ -153,6 +153,7 @@ next pass with its progress kept. A provider's HTTP 429
 | `transient` (network, 5xx, timeouts, anything unexpected) | `consecutiveFailures` + 1, retry after 1, 2, 5, 10, 30 minutes, then hourly; after 10 in a row the sync turns `ERROR` (audited `INTEGRATION_SYNC_STOPPED`) |
 | `target_missing` | The sync turns `ERROR` at once ("The spreadsheet was deleted…"), audited |
 | `auth` | The connection turns `NEEDS_RECONNECT` (audited `INTEGRATION_CONNECTION_NEEDS_RECONNECT`); none of its syncs runs until **Connect again** |
+| `token_rejected` | The access token was refused before its stated expiry: the stored token is marked expired and the next pass renews it from the refresh token, no failure counted. Refused again right after a renewal (or with no way to renew), it is `auth` |
 | `rate_limited` | Connection back-off, no failure counted |
 
 Messages are the adapter's short, UI-safe text or a generic sentence; an
@@ -214,6 +215,10 @@ is added to `BUILT_IN_ADAPTERS` in `lib/integrations/adapters.ts`:
   `upsertRows` (returns the provider id for each `rowKey`, which is the
   `IntegrationSyncRow` id, never a registration id), `deleteRows` (ids already
   gone are fine) and `revoke`.
+- `externalIdIsRowKey`: set when the provider's row id is the `rowKey`
+  itself. The worker then sends every deleted registration's key to
+  `deleteRows`, even when no id was stored because a write failed part-way
+  after some rows had landed, so no guest's row is left behind.
 - Every request honours the `AbortSignal`, pins its own provider host, writes
   values literally, and throws `IntegrationProviderError` with a kind and a
   short, safe message.
@@ -247,7 +252,10 @@ The operator also enables the **Google Sheets API** on that client's Google
 Cloud project, optionally the **Google Drive API** (only to show connected
 accounts by address), and adds the authorised redirect URI
 `<public address>/api/integrations/google-sheets/callback`, which the
-settings card shows. Turning the switch off hides **Connect** and leaves
+settings card shows. The project's OAuth consent screen must be published
+(publishing status **In production**): while it is in **Testing**, Google
+expires refresh tokens after 7 days, so every connection would need
+**Connect again** each week. Turning the switch off hides **Connect** and leaves
 existing syncs waiting; nothing is deleted.
 
 ### Connecting
@@ -290,10 +298,17 @@ Google account.
   holds each row's key: the `IntegrationSyncRow` id (random; never a
   registration or user id), which is also the stored `externalId`.
 - Every write reads column A, updates the rows where their keys are now and
-  appends the rest, so sorting, filtering or inserting rows by hand never
-  makes Yuyu overwrite the wrong guest. Deleting removes every row holding
-  the key (bottom-up, merged into ranges, keeping one blank row when the last
-  guest goes, which Google requires below a frozen row).
+  appends the rest, so sorting, filtering or inserting rows by hand between
+  passes does not make Yuyu overwrite the wrong guest. The read and the write
+  are two requests, though: a row moved by hand in the moment between them
+  can be written over or removed, so avoid reordering rows while a sync is
+  writing, and use **Resync** to rewrite the tab if that happens. Deleting
+  removes every row holding the key (bottom-up, merged into ranges, keeping
+  one blank row when the last guest goes, which Google requires below a
+  frozen row).
+- Because the key is known before the write, a deleted registration's row
+  is removed even when the pass that wrote it failed part-way and stored no
+  row id (`externalIdIsRowKey`).
 - Values are written as `stringValue` cells through
   `spreadsheets.batchUpdate`: literal text, never a formula. The grid is
   widened when a sync gains columns.
@@ -314,9 +329,11 @@ Google's 60 per account and 300 per project a minute.
 
 | Google answers | Kind |
 | --- | --- |
-| 401, or 403 for a missing scope | `auth`: connect again |
+| 401 | `token_rejected`: renewed on the next pass; `auth` only if renewing fails |
+| 403 for a missing scope | `auth`: connect again |
 | 429, or 403 with a rate-limit reason | `rate_limited`, honouring `Retry-After` |
-| 403 otherwise, 404, a deleted tab | `target_missing` |
+| 403 otherwise, 404, a deleted tab (on an existing spreadsheet) | `target_missing` |
+| 403 or 404 when creating a spreadsheet (a full Drive, a Workspace policy) | `transient`, "Google refused to create a spreadsheet…" |
 | 403 "API not enabled" | `transient`, "ask the server's administrator" |
 | 5xx, 408, 413, other 400s, network failures | `transient` |
 

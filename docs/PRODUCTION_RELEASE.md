@@ -1232,8 +1232,10 @@ if they really are invalid. A cleared image simply disappears from its page.
 - **Operator steps (only to turn it on).** Enable the Google Sheets API (and
   optionally the Google Drive API) on the Google client's project, add
   `<NEXT_PUBLIC_BASE_URL>/api/integrations/google-sheets/callback` as an
-  authorised redirect URI, then turn on **Super admin → Settings → Google
-  Sheets sync**.
+  authorised redirect URI, publish the project's OAuth consent screen
+  (**In production**; in **Testing** Google expires refresh tokens after
+  7 days, so connections would need connecting again weekly), then turn on
+  **Super admin → Settings → Google Sheets sync**.
 - **Rollback.** An image-only rollback ignores the column: Google Sheets
   connections and syncs stay in the integrations tables and simply wait (the
   previous image ships no Google adapter), resuming after the roll-forward.

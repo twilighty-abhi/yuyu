@@ -72,7 +72,8 @@ Under **Google SSO**, enter the **OAuth client ID** and **OAuth client secret** 
 1. Save a Google OAuth client under **Google SSO** (or set `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`), and make sure the server's public address (`NEXT_PUBLIC_BASE_URL`) is set.
 2. In that client's Google Cloud project, enable the **Google Sheets API**. Enable the **Google Drive API** too if you want connected accounts shown by their email address.
 3. Add the redirect URI shown on the card (`https://YOUR-YUYU-ADDRESS/api/integrations/google-sheets/callback`) to the client's authorised redirect URIs.
-4. Turn on **Google Sheets sync**.
+4. Make sure the project's OAuth consent screen is published (its publishing status is **In production**). While it's in **Testing**, Google ends each connection after 7 days and organisers would have to connect again every week.
+5. Turn on **Google Sheets sync**.
 
 </Steps>
 

@@ -33,9 +33,23 @@ question 8. Choices made here:
 - **Rows are found by a hidden key column, not by row number.** Column A holds
   the row map's own id (`IntegrationSyncRow.id`, random, never a registration
   or user id). Each write reads that column and updates rows where they are
-  now, so sorting, filtering or inserting rows by hand never makes Yuyu write
-  over the wrong guest; deletes remove every row holding the key. Developer
-  metadata was rejected because of its per-spreadsheet size limit.
+  now, so sorting, filtering or inserting rows by hand between passes does
+  not make Yuyu write over the wrong guest; deletes remove every row holding
+  the key. The read and the write are separate requests, so a row moved by
+  hand in the moment between them can still be hit; Resync repairs the tab.
+  Developer metadata was rejected because of its per-spreadsheet size limit.
+  Because the key is known before the write, the adapter sets
+  `externalIdIsRowKey`: a deleted registration's row is removed even when
+  the pass that wrote it failed part-way and stored no row id.
+- **An early 401 is renewed, not a reconnect.** Google can reject an access
+  token before the expiry it stated while the refresh token still works, so
+  a Sheets 401 is `token_rejected`: the worker marks the token expired and
+  renews it on the next pass, and asks to connect again only when renewing
+  fails (`invalid_grant`) or the renewed token is refused too.
+- **Publishing the consent screen is an operator step.** While a Google
+  client's consent screen is in **Testing**, Google expires refresh tokens
+  after 7 days; the super-admin help, the integrations guide and the release
+  notes tell operators to publish it.
 - **Literal values through `batchUpdate`** (`stringValue` cells), never
   formulas, so a guest's answer starting with `=` stays text. Resync clears
   the whole Registrations tab; other tabs are never touched.

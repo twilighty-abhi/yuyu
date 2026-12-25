@@ -1450,6 +1450,13 @@ model EventSponsor {
   /// "Staff passes"). 0 (the default) means none: the portal shows no staff
   /// section. 0..100 (CHECK EventSponsor_staff_pass_limit_range).
   staffPassLimit Int               @default(0)
+  /// Booth QR code for attendee-initiated lead capture (docs/SPONSOR_PORTAL.md,
+  /// "Leads"): 128 random bits in base64url (22 characters, CHECK
+  /// EventSponsor_booth_code_shape). Null, the default, means lead capture is
+  /// off. Kept as is because it is printed on the sponsor's booth sign and
+  /// shown again for reprinting; it only lets a registered guest offer their
+  /// own details to this sponsor. Never logged, audited or put in a webhook.
+  boothCode      String?           @unique
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
@@ -1457,6 +1464,8 @@ model EventSponsor {
   submissions EventSponsorDeliverableSubmission[]
   /// Staff passes: confirmed registrations outside capacity, deleted with the sponsor.
   staffPasses RSVP[]
+  /// Guests who chose to share their details with this sponsor.
+  leads       SponsorLead[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1482,6 +1491,32 @@ model EventSponsorContact {
   submissions EventSponsorDeliverableSubmission[]
 
   @@unique([sponsorId, email])
+}
+
+/// A guest's choice to share their details with one sponsor (docs/SPONSOR_PORTAL.md,
+/// "Leads"; roadmap 6.2, part 3). Always started by the guest: from the sponsor's
+/// booth QR or their own ticket page, never by scanning the ticket. Holds which
+/// fields were shared, not their values: the sponsor sees the registration's
+/// current name and email for those fields. Withdrawing deletes the row; it goes
+/// with the registration (cancelled or anonymised) and with the sponsor.
+model SponsorLead {
+  id             String   @id @default(cuid())
+  sponsorId      String
+  rsvpId         String
+  /// What the guest chose to share (CHECK SponsorLead_shares_something: at least one).
+  sharesName     Boolean
+  sharesEmail    Boolean
+  /// When the guest agreed, and the wording version they saw (SPONSOR_LEAD_CONSENT_VERSION).
+  consentAt      DateTime
+  consentVersion String
+
+  sponsor EventSponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  rsvp    RSVP         @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+
+  @@unique([sponsorId, rsvpId])
+  @@index([rsvpId])
+  /// The portal's list, newest first.
+  @@index([sponsorId, consentAt])
 }
 
 /// A profile change a sponsor sent through the portal. Nothing on the public
@@ -1700,6 +1735,7 @@ model RSVP {
   walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
   agendaItems        AgendaItem[]
+  sponsorLeads       SponsorLead[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)

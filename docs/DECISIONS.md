@@ -45,6 +45,21 @@ Choices made here:
   one archive request per page; stored page ids stay valid instead, and a
   page deleted or trashed in Notion is written anew. Pages added by hand in
   Notion are not removed.
+- **Only Yuyu's own properties are ever removed or retyped.** Organisers add
+  their own properties (a status, a checkbox, notes) next to the synced
+  ones, and every column change rewrites the schema, so removing whatever is
+  not a chosen column would delete their work. The sync stores the ids of
+  the properties Yuyu created (`IntegrationSync.targetState`, a generic,
+  opaque per-target field any adapter may use); anything else is left
+  alone, and an organiser's property in a column's way is renamed aside
+  rather than converted.
+- **Every Notion request counts against the budget**, including retries
+  and schema reads, and a part-way failure keeps the pages already written
+  and is still handled by its kind (back-off, reconnect, quota stop), so a
+  busy Notion slows a large sync down instead of stopping it.
+- **Connect again revokes the OAuth grant it replaces**, best effort, once
+  the new sign-in is saved: after that Yuyu has forgotten the old token and
+  Disconnect could never revoke it.
 - **Internal tokens cannot be revoked through the API**, so disconnecting
   one reports that revocation was not confirmed and the screen asks the
   organiser to remove the integration in Notion.

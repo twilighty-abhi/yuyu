@@ -1735,6 +1735,38 @@ if they really are invalid. A cleared image simply disappears from its page.
   COMMIT;
   ```
 
+### `20270208060000_sponsor_leads`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#leads), part 3:
+  nullable `EventSponsor.boothCode` (unique index `EventSponsor_boothCode_key`;
+  CHECK `EventSponsor_booth_code_shape`, 22 base64url characters) and the table
+  `SponsorLead` (unique `(sponsorId, rsvpId)`, indexes on `rsvpId` and
+  `(sponsorId, consentAt)`; CHECKs `SponsorLead_shares_something` and
+  `SponsorLead_consent_version_shape`; foreign keys to `EventSponsor` and
+  `RSVP`, both `ON DELETE CASCADE`). No enum values, no backfill, no new
+  outbox kind; every existing sponsor keeps lead capture off.
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` (nullable, no
+  default) is stored without a rewrite but takes ACCESS EXCLUSIVE on
+  `EventSponsor` until commit; the unique index and the CHECK validation each
+  scan that small table once under it. The new table's foreign keys take SHARE
+  ROW EXCLUSIVE on `EventSponsor` and `RSVP` until commit: reads continue,
+  registration and check-in writes wait for the (short) commit, and nothing is
+  validated because `SponsorLead` is empty.
+- **Rollback.** The previous release ignores the column and the table, so an
+  image-only rollback runs: while it runs, the booth page is a 404, tickets
+  show no **Share with sponsors**, the portal shows no **Leads** card and no
+  one can withdraw (withdrawals wait for the roll forward); leads stay and
+  reappear when rolling forward. To remove the schema (deletes every lead):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "SponsorLead";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_booth_code_shape";
+  DROP INDEX "EventSponsor_boothCode_key";
+  ALTER TABLE "EventSponsor" DROP COLUMN "boothCode";
+  COMMIT;
+  ```
+
 ### `20270204150100_email_bounces`
 
 - **What it adds.** Bounce and complaint handling, part 1

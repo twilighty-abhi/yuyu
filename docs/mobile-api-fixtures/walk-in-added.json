@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "data": {
+    "result": {
+      "rsvpId": "cm1walkin00000000000",
+      "displayName": "Sam Rivera",
+      "email": "sam@example.com",
+      "status": "CONFIRMED",
+      "alreadyCheckedIn": false,
+      "checkedInAt": "2027-03-01T10:12:00.000Z",
+      "checkInDetails": [],
+      "registrationDetails": [
+        {
+          "label": "T-shirt size",
+          "value": "M"
+        }
+      ]
+    },
+    "placesTaken": 119,
+    "capacity": 120,
+    "emailed": true
+  }
+}

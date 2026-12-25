@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("NEXT_PUBLIC_BASE_URL", BASE);
   mocks.rateLimit.mockResolvedValue(true);
-  mocks.unsubscribe.mockResolvedValue({ ok: true });
+  mocks.unsubscribe.mockResolvedValue({ ok: true, endedFollow: false });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -56,6 +56,13 @@ describe("POST /api/email/unsubscribe", () => {
     const first = await POST(post(`/api/email/unsubscribe?token=${TOKEN}`));
     const second = await POST(post(`/api/email/unsubscribe?token=${OTHER_TOKEN}`));
     expect(await first.text()).toBe(await second.text());
+  });
+
+  it("says an organisation-announcements unsubscribe also ends the follow", async () => {
+    mocks.unsubscribe.mockResolvedValue({ ok: true, endedFollow: true });
+    const body = await (await POST(post(`/api/email/unsubscribe?token=${TOKEN}`))).json();
+    expect(body).toEqual({ ok: true, message: expect.stringContaining("no longer follow") });
+    expect(body.message).not.toContain("from the link in the email");
   });
 
   it("refuses a missing, malformed or unknown token with one answer, before or after decrypting", async () => {

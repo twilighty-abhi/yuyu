@@ -40,6 +40,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
+  // Follow an organisation (docs/FOLLOWERS.md): the organiser emailed followers about this event.
+  { key: "followersTold", label: "Followers told about the event", group: "Organising", where: { followersNotifiedAt: { not: null } } },
   // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
   { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
   // Structured data (lib/structuredData.ts) is on every page search engines may
@@ -143,7 +145,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent, followerOrgs, followerRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -169,6 +171,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
     prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
     prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
+    // Followers (docs/FOLLOWERS.md): organisations with a confirmed follower, and follows confirmed lately. Counts only.
+    prisma.organisationFollower.groupBy({ by: ["organisationId"], where: { confirmedAt: { not: null } } }).then((rows) => rows.length),
+    prisma.organisationFollower.count({ where: { confirmedAt: { gte: recentSince } } }),
   ]);
   // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
   // email hard-bounced in the period, and how many bounces. Daily counts only.
@@ -188,6 +193,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
+    { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([

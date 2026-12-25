@@ -3,6 +3,7 @@ import "server-only";
 import {
   deleteCollaboratorInvitesToEmail,
   deleteEventInvitesToEmail,
+  deleteOrganisationFollowsForAccount,
   deleteOutboxMessagesToEmail,
   deleteSeriesInvitesToEmail,
   deleteSpeakerProposalsOfAccount,
@@ -28,6 +29,7 @@ import {
   loadEmailSuppressions,
   loadFeedback,
   loadMemberships,
+  loadOrganisationFollows,
   loadPassBookings,
   loadRegistrations,
   loadSignInProviders,
@@ -744,6 +746,15 @@ export const personalDataRegistry = {
     deleteForUser: { action: "cascade", from: "User", note: "Deleted with the reviewer's account (as JudgeReview)." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
+  },
+  OrganisationFollower: {
+    personal: true,
+    about: "Someone who follows an organisation to hear about its new events: their address, account and when they confirmed (docs/FOLLOWERS.md).",
+    fields: ["userId", "email", "emailKey", "confirmTokenHash"],
+    exportForUser: { section: "organisationFollows", load: loadOrganisationFollows, note: "Follows tied to the account or made with its verified address; never the token digest or email key." },
+    deleteForUser: { action: "delete", run: deleteOrganisationFollowsForAccount, note: "Rows tied to the account also cascade; this removes follows made with the account's address before signing in." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Unconfirmed requests are deleted when their link expires (7 days, lib/retention.ts); a confirmed follow lasts until the person unfollows or unsubscribes, or its organisation is deleted." },
   },
   RetentionState: { personal: false, reason: "Retention policy progress of an event, group or series date: ids and times only." },
 } satisfies PersonalDataRegistry;

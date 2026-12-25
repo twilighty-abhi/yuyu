@@ -291,7 +291,7 @@ describe("production migration safety contracts", () => {
   });
 
   it("adds bulk badge print runs as two new tables that cascade with their event and registrations", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270203120000_badge_print_runs/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120100_badge_print_runs/migration.sql"), "utf8");
     expect(sql).not.toMatch(/\bDROP\b/i);
     expect(sql).not.toMatch(/ALTER TABLE "(?!BadgePrint"|BadgePrintItem")/);
     expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);

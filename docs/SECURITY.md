@@ -33,6 +33,7 @@ This page documents implemented controls and security boundaries. It is not a su
 
 - Organisation membership is the tenant boundary.
 - Owner/admin/member permissions are checked inside Server Actions and server-rendered pages.
+- Organisation-level permissions are named in one catalogue (`lib/permissionCatalogue.ts`, [Permissions](PERMISSIONS.md#organisation-permission-catalogue)); `hasOrgPermission` reads the membership from the database on each request, a non-member or an unknown role holds no permission, and owner-only permissions plus managing co-organisers are marked never grantable so a future custom role cannot reach more than an admin.
 - Hiding a control in the UI is never treated as authorization.
 - Super-admin access is checked server-side against `SUPER_ADMIN_EMAIL` and fails as not found. Each super-admin page calls `requireSuperAdminMfa()` itself, because a layout check does not re-run on client navigation; a unit test fails if any page omits it.
 - Leaving an organisation from `/account/organisations` removes only the caller's own membership. It locks the organisation row and refuses to remove the last owner, and is audited as `ORGANISATION_MEMBER_LEFT`.

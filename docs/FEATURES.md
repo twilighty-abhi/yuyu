@@ -86,6 +86,12 @@ Roadmap 4.1. Off by default (roadmap rule 1): an organiser with **Publish and sc
 - Super admin → Adoption shows **Personal agendas** (events with agendas turned on).
 - Push notifications for changes to starred sessions come with roadmap 5.4.
 
+### Call for speakers
+
+- Owners and admins (`events.manage`) can run a **call for speakers** for an event from **Event page → Page & programme → Call for speakers** (`/dashboard/:orgSlug/event/:eventId/speaker-call`). A call starts as a draft with three formats (Talk 30 min, Workshop 90 min, Lightning talk 5 min) that organisers rename, reorder, add to or remove; a format a proposal uses is archived instead of deleted. Settings: an introduction (plain text), an optional opening and closing time in the event's time zone, proposals per person (1 to 20, default 3; withdrawn ones don't count) and **Anonymous review** (used when review ships). Questions use the registration question builder, with the same types, limits and "show only if" rules. The call is opened, closed and reopened by hand; opening needs a format. No co-organiser grant reaches it. Design contract: [Call for speakers](SPEAKER_CALL.md).
+- The public page `/:orgSlug/:eventSlug/call-for-speakers` follows the event page's visibility (draft calls show only to organisers who can preview the page) and shows the introduction, the formats, the window and the form: title, format, level (optional), abstract, notes for the reviewers (optional), up to four co-speakers and the call's questions. Speakers send it signed in (tied to the account and its email) or with a name and email address. Proposals are taken only while the call is open; the per-person limit is held under a row lock, so simultaneous proposals can't pass it together.
+- Every proposal gets a **Proposal received** email (`proposal-received`, essential mail, sent because the person just submitted). A proposal sent by email carries a private link (`/proposal/:token`; 256 random bits stored only as a SHA-256 digest) to edit it while the call is open or withdraw it until a decision; signed-in speakers see **Your proposals** on the call page instead, including proposals sent to their verified address. Organisers see the number of proposals; reviewing them, decisions and confirmations follow in later parts of roadmap item 4.4.
+
 ## Recurring series
 
 - RRULE-based event series.

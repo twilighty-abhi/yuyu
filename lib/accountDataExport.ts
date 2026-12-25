@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { AttendanceResponse, EventPermission, MembershipRole, RsvpStatus, SubmissionStatus } from "@prisma/client";
+import type { AttendanceResponse, EventPermission, MembershipRole, ProposalLevel, RsvpStatus, SpeakerProposalStatus, SubmissionStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ACCOUNT_EXPORT_LIMIT } from "@/lib/personalData/exportLoaders";
 import { loadPersonalExport } from "@/lib/personalData/run";
@@ -103,6 +103,28 @@ export type AccountExportSource = {
     optedOutAt: Date;
     organisation: { name: string };
     event: { title: string } | null;
+  }>;
+  /**
+   * Call-for-speakers proposals (docs/SPEAKER_CALL.md) sent while signed in,
+   * or to the account's verified email. Optional so older callers keep
+   * working. The manage token hash and reviewers' scores and comments are
+   * never read.
+   */
+  speakerProposals?: Array<{
+    title: string;
+    abstract: string;
+    details: string;
+    level: ProposalLevel | null;
+    status: SpeakerProposalStatus;
+    submitterName: string;
+    submitterEmail: string;
+    submittedAt: Date | null;
+    withdrawnAt: Date | null;
+    createdAt: Date;
+    format: { name: string } | null;
+    call: { event: { title: string; organisation: { name: string } } };
+    speakers: Array<{ name: string; email: string | null }>;
+    answers: Array<AnswerValue & { field: { label: string } }>;
   }>;
   /**
    * Suppressions of the account's verified address (docs/EMAIL_BOUNCES.md):
@@ -268,6 +290,23 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       category: preference.category,
       optedOutAt: preference.optedOutAt.toISOString(),
     })),
+    speakerProposals: cap(source.speakerProposals ?? []).map((proposal) => ({
+      event: proposal.call.event.title,
+      organisation: proposal.call.event.organisation.name,
+      title: proposal.title,
+      format: proposal.format?.name ?? null,
+      level: proposal.level,
+      abstract: proposal.abstract,
+      notesForReviewers: proposal.details,
+      status: proposal.status,
+      name: proposal.submitterName,
+      email: proposal.submitterEmail,
+      coSpeakers: proposal.speakers.map((speaker) => ({ name: speaker.name, email: speaker.email })),
+      answers: proposal.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
+      submittedAt: iso(proposal.submittedAt),
+      withdrawnAt: iso(proposal.withdrawnAt),
+      createdAt: proposal.createdAt.toISOString(),
+    })),
     // Why Yuyu stopped non-essential email to this address: HARD_BOUNCE,
     // SOFT_BOUNCE (until `until`), COMPLAINT (about `organisation`) or MANUAL.
     emailSuppressions: cap(source.emailSuppressions ?? []).map((suppression) => ({
@@ -283,6 +322,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
       eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      speakerProposals: (source.speakerProposals?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailSuppressions: (source.emailSuppressions?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };

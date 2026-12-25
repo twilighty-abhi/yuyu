@@ -375,4 +375,22 @@ describe("production migration safety contracts", () => {
     for (const name of ["EventDoorRegistration", "RSVP.registeredAtDoor", "EventDoorRegistration_key_hash_shape", "EventDoorRegistration_opens_range", "EventDoorRegistration_keyHash_key", "RSVP_walk_in_shape", "RSVP_door_registration_shape"]) expect(script).toContain(name);
     expect(script).not.toContain("RSVP_walk_in_needs_pass");
   });
+
+  it("adds the call for speakers as new tables and one unused enum value, touching no existing row", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270205020000_speaker_call/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\bDROP\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    // Only new tables are altered (constraints and keys), never an existing one.
+    const altered = [...code.matchAll(/ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1]);
+    expect(new Set(altered)).toEqual(new Set(["SpeakerCall", "SpeakerCallFormat", "SpeakerCallField", "SpeakerProposal", "ProposalSpeaker", "ProposalAnswer", "ProposalReview"]));
+    // The new grant is added but never used in the same transaction.
+    expect(code).toContain(`ALTER TYPE "EventPermission" ADD VALUE 'REVIEW_PROPOSALS';`);
+    expect(code.match(/REVIEW_PROPOSALS/g)).toHaveLength(1);
+    expect(code).toContain(`"SpeakerProposal_manage_token_hash_shape" CHECK ("manageTokenHash" IS NULL OR "manageTokenHash" ~ '^[0-9a-f]{64}$')`);
+    expect(code).toContain('FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL');
+    expect(code).toContain('FOREIGN KEY ("formatId") REFERENCES "SpeakerCallFormat"("id") ON DELETE NO ACTION');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["SpeakerCall", "SpeakerProposal", "ProposalReview", "SpeakerProposal_manage_token_hash_shape", "SpeakerProposal_manageTokenHash_key"]) expect(script).toContain(`'${name}'`);
+  });
 });

@@ -657,6 +657,40 @@ export const CONTENT_PRESETS: KindPresets = {
       html: p("{{greeting}} we received <strong>{{projectTitle}}</strong> for {{event}}. You can edit it until submissions close."),
     },
   ],
+  "proposal-received": [
+    {
+      id: STANDARD_PRESET_ID,
+      name: "Standard",
+      description: "Yuyu's receipt wording with the proposal link.",
+      subject: "Proposal received · {{event}}",
+      html: lines(
+        h2("Your proposal is in"),
+        p("{{greeting}}<br><br>We received <strong>{{proposalTitle}}</strong>{{#if formatName}} ({{formatName}}){{/if}} for <strong>{{event}}</strong>. The organisers will let you know their decision."),
+        p("{{#if privateLink}}You can edit or withdraw it while the call is open. Keep this link to yourself: anyone with it can change your proposal.{{else}}You can edit or withdraw it on the call page while the call is open.{{/if}}"),
+        button("manageUrl", "View your proposal"),
+        small("{{manageUrl}}"),
+      ),
+    },
+    {
+      id: "friendly",
+      name: "Friendly",
+      description: "Thanks the speaker for proposing.",
+      subject: "Thanks for your proposal to {{event}}",
+      html: lines(
+        p(`{{#if name}}Hi {{name}},{{else}}Hi there,{{/if}}`),
+        p("Thank you for proposing <strong>{{proposalTitle}}</strong> for <strong>{{event}}</strong>! We'll read every proposal and get back to you once we've decided."),
+        button("manageUrl", "See or edit my proposal"),
+        small("{{#if privateLink}}This link is just for you: anyone with it can change your proposal.{{/if}}"),
+      ),
+    },
+    {
+      id: "short",
+      name: "Short",
+      description: "A one-line receipt.",
+      subject: "Proposal received: {{event}}",
+      html: lines(p("{{greeting}} we received {{proposalTitle}} for {{event}}."), button("manageUrl", "View proposal")),
+    },
+  ],
   "submission-link": [
     {
       id: STANDARD_PRESET_ID,

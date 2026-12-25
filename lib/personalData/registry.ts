@@ -24,6 +24,7 @@ import {
 import {
   loadCollaborations,
   loadEmailPreferences,
+  loadEmailSuppressions,
   loadFeedback,
   loadMemberships,
   loadPassBookings,
@@ -589,6 +590,25 @@ export const personalDataRegistry = {
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Kept until the person resubscribes, or deleted with its organisation or event." },
   },
+  EmailSuppression: {
+    personal: true,
+    about: "Why Yuyu stopped non-essential email to an address (a bounce, a complaint or a super-admin's suppression), keyed by an HMAC of the address (docs/EMAIL_BOUNCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { section: "emailSuppressions", load: loadEmailSuppressions, note: "Suppressions of the account's verified address, found through its email key; the key itself is never exported." },
+    deleteForUser: { action: "none", reason: "A suppression is about the mailbox, not the account: it is keyed by an HMAC of the address, so a dead address or a complaint keeps protecting the instance's sender reputation after the account goes." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Soft-bounce suppressions are deleted once they end (lib/retention.ts); hard-bounce, complaint and manual ones stay until a super-admin removes them, and complaints go with their organisation." },
+  },
+  EmailSoftBounce: {
+    personal: true,
+    about: "One soft bounce of one message, keyed by an HMAC of the address, counted for seven days (docs/EMAIL_BOUNCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { excluded: "A seven-day counter with no content; the suppression it may lead to is in emailSuppressions." },
+    deleteForUser: { action: "none", reason: "Keyed by an HMAC of the address, not the account, and deleted after seven days anyway." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "expires", note: "Deleted seven days after the bounce (lib/retention.ts)." },
+  },
+  EmailDeliveryDay: { personal: false, reason: "Daily counts of email sent, bounced and complained about, per organisation; nothing about a recipient is stored." },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],

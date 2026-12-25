@@ -190,6 +190,23 @@ export async function loadSpeakerProposals(client: PersonalDataClient, { userId,
   });
 }
 
+/**
+ * Suppressions of the account's verified address (docs/EMAIL_BOUNCES.md):
+ * why Yuyu stopped sending it non-essential email, found through its email
+ * key like the opt-outs above. Never the key or a bounce message (none is
+ * stored).
+ */
+export async function loadEmailSuppressions(client: PersonalDataClient, { user }: ExportContext): Promise<NonNullable<AccountExportSource["emailSuppressions"]>> {
+  const verified = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+  if (!verified || !emailKeysConfigured()) return [];
+  return client.emailSuppression.findMany({
+    where: { emailKey: emailKey(verified) },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { reason: true, createdAt: true, expiresAt: true, organisation: { select: { name: true } } },
+  });
+}
+
 /** Every section of the personal export source; `satisfies` keeps it equal to the type's keys. */
 export const ACCOUNT_EXPORT_SECTIONS = {
   user: true,
@@ -201,4 +218,5 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   collaborations: true,
   emailPreferences: true,
   speakerProposals: true,
+  emailSuppressions: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

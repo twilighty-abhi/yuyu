@@ -1,0 +1,50 @@
+When an email to a guest can't be delivered because their address doesn't exist or no longer takes mail, the address "bounces". Yuyu notices, stops sending that address the emails you send to your audience, and marks the guest so you can fix a typo.
+
+<Callout kind="permission">
+
+Anyone who can see the guest list sees the marker: owners and admins, members whose [custom role](/help/organisations/custom-roles) lets them manage guests, and co-organisers with the **Registrations** permission. Bounced counts on sent emails are on the **Emails** tab, for people who can email guests.
+
+</Callout>
+
+## Find guests whose email bounces
+
+<Steps>
+
+1. Open the event and choose **Guests** → **People**.
+2. Look for **Email bouncing** next to a guest's status. Point at it for a short explanation.
+3. Check the address on that row. A typo, such as `ada@exmaple.org`, is the usual cause.
+
+</Steps>
+
+## Fix the address
+
+<Steps>
+
+1. Open the guest's menu and choose **Edit registration or transfer ticket**.
+2. Correct the email address and choose **Save transfer**.
+3. The **Email bouncing** marker goes away, because the corrected address hasn't bounced.
+4. Editing doesn't send anything. Use **Copy ticket link** from the menu and send it to the guest yourself, or include them in your next email.
+
+</Steps>
+
+If the address is right, the guest's mailbox may have been closed, or it may have been full several times in a row. Ask them for another address.
+
+## Bounced emails in the Emails tab
+
+Each email in **Sent before** shows **N bounced** when some addresses bounced. Those messages weren't delivered and won't be retried. They're counted separately from **Failed**, which means the mail server refused the message for another reason after every retry. See [How far an email reached](/help/guests/emailing-guests#how-far-an-email-reached).
+
+## What stops and what still arrives
+
+When an address bounces:
+
+- Emails you send to an audience stop for that address: your emails from the **Emails** tab, invitations to private events, **Are you still coming?** questions and results announcements. A guest who would have received one is counted as **Skipped** under the email.
+- Emails the guest needs still go: their ticket, changes to their registration, sign-in and password reset emails, and any email you mark as an [essential notice](/help/guests/emailing-guests). They might have fixed their mailbox.
+
+A full mailbox only bounces for a while. After three in a week, Yuyu stops your audience emails to that address for seven days, then tries again.
+
+## Good to know
+
+- The marker only says that the address bounces. You won't see the mail server's reply or any other detail, and Yuyu doesn't keep them.
+- An address that bounces does so for every organisation on this Yuyu site, so the marker can appear for a guest you haven't emailed yet.
+- If someone reports your emails as spam, Yuyu stops your organisation's audience emails to them, just as if they had unsubscribed. That isn't shown as **Email bouncing**.
+- Only the person who runs this Yuyu site can clear a bounce, for example after a guest says their mailbox works again.

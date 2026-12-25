@@ -183,7 +183,11 @@ field, constraint, or cascade from a component alone.
   once. Every kind also needs a category in `lib/email/categories.ts`
   (`docs/EMAIL_PREFERENCES.md`): non-essential kinds are checked against the
   recipient's opt-outs at delivery and carry unsubscribe headers and a footer
-  link; `email-categories` fails on an uncategorised kind.
+  link; `email-categories` fails on an uncategorised kind. Suppressions
+  (`docs/EMAIL_BOUNCES.md`: hard and soft bounces, complaints, manual) are
+  checked in the same delivery call and keyed by the same email HMAC; record
+  bounces only through `lib/core/emailSuppressions.ts`, never store a bounce
+  message or server reply, and keep essential mail unsuppressed.
 - Hackathon emails (results published, submission receipts) are off by
   default per event, and attendance confirmation is sent (or one guest's
   link shared by hand) only by an owner/admin; never add an automatic send

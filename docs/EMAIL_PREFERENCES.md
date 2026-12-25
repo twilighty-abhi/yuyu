@@ -140,6 +140,11 @@ out without them rather than with a localhost link. Production has both.
 
 ## Enforcement
 
+Bounce and complaint suppressions ([Bounce handling](EMAIL_BOUNCES.md)) are
+checked first, in the same call: a suppressed address is dropped like an
+opt-out (a broadcast recipient counts as skipped), and essential mail is
+never checked.
+
 At delivery, not at enqueue (`deliveryPreference` in `lib/email/preferences.ts`,
 called by `deliverOutboxBatchWithCount` in `lib/outbox.ts`), so an opt-out made
 while a large broadcast drains stops the rest of it:

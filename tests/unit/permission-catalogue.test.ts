@@ -21,16 +21,18 @@ import {
   type OrgPermission,
 } from "@/lib/permissionCatalogue";
 import {
-  canCreateEvent,
+  canCreateEvents,
   canDeleteOrg,
   canManageApiAccess,
   canManageEmailTemplates,
   canManageEvents,
   canManageMembers,
+  canManageRetention,
   canManageWebhooks,
   canPublishEvents,
-  isOrgAdmin,
 } from "@/lib/permissions";
+
+const isOrgAdmin = (role: MembershipRole) => role === "OWNER" || role === "ADMIN";
 
 /*
  * The organisation permission matrix, written out by hand so a change to
@@ -43,6 +45,7 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
   "org.view": { roles: "OAM", grantable: true },
   "org.settings": { roles: "OA", grantable: true },
   "org.delete": { roles: "O", grantable: false },
+  "org.retention": { roles: "O", grantable: false },
   "org.transferOwnership": { roles: "O", grantable: false },
   "events.create": { roles: "OA", grantable: true },
   "events.manage": { roles: "OA", grantable: true },
@@ -63,8 +66,8 @@ const MATRIX: Record<OrgPermission, { roles: string; grantable: boolean }> = {
 const ROLE_LETTER: Record<MembershipRole, string> = { OWNER: "O", ADMIN: "A", MEMBER: "M" };
 const ROLES = Object.keys(ROLE_LETTER) as MembershipRole[];
 
-function membership(role: MembershipRole): Membership {
-  return { id: `m_${role}`, userId: "user_1", organisationId: "org_1", role, createdAt: new Date(0) } as Membership;
+function membership(role: MembershipRole): Membership & { customRole: null } {
+  return { id: `m_${role}`, userId: "user_1", organisationId: "org_1", role, customRoleId: null, customRole: null, createdAt: new Date(0) };
 }
 
 describe("organisation permission catalogue", () => {
@@ -89,7 +92,7 @@ describe("organisation permission catalogue", () => {
   });
 
   it("returns a plain boolean, so a refusal does not narrow the membership away", () => {
-    const load = (role: MembershipRole | null): Membership | null => (role ? membership(role) : null);
+    const load = (role: MembershipRole | null) => (role ? membership(role) : null);
     const member = load("MEMBER");
     // With a type predicate, `member` would be `null` here and `.role` a compile error.
     if (!hasOrgPermission(member, "org.settings")) expect(member?.role).toBe("MEMBER");
@@ -97,7 +100,7 @@ describe("organisation permission catalogue", () => {
   });
 
   it("fails closed for a role this release does not know", () => {
-    const unknown = { role: "AUDITOR" as unknown as MembershipRole };
+    const unknown = { role: "AUDITOR" as unknown as MembershipRole, organisationId: "org_1", customRole: null };
     expect(orgPermissionsForRole(unknown.role).size).toBe(0);
     for (const permission of ORG_PERMISSIONS) expect(hasOrgPermission(unknown, permission)).toBe(false);
   });
@@ -118,7 +121,7 @@ describe("organisation permission catalogue", () => {
       // Anything an admin cannot do is owner-only, and owner-only is never grantable.
       if (!BUILT_IN_ROLE_PERMISSIONS.ADMIN.has(permission)) expect(definition.grantable, permission).toBe(false);
     }
-    for (const permission of ["org.delete", "org.transferOwnership", "api.manage", "members.roles"] as const) {
+    for (const permission of ["org.delete", "org.retention", "org.transferOwnership", "api.manage", "members.roles"] as const) {
       expect(isGrantableOrgPermission(permission)).toBe(false);
     }
   });
@@ -147,15 +150,17 @@ describe("organisation permission catalogue", () => {
 
 describe("legacy permission helpers are catalogue wrappers with unchanged answers", () => {
   // What each helper answered before the catalogue existed.
-  const LEGACY: Array<[string, (m: Membership | null) => boolean, (role: MembershipRole) => boolean]> = [
+  const LEGACY: Array<[string, (m: ReturnType<typeof membership> | null) => boolean, (role: MembershipRole) => boolean]> = [
     ["canManageEvents", canManageEvents, isOrgAdmin],
-    ["canCreateEvent", canCreateEvent, isOrgAdmin],
+    ["canCreateEvents", canCreateEvents, isOrgAdmin],
     ["canPublishEvents", canPublishEvents, isOrgAdmin],
     ["canManageWebhooks", canManageWebhooks, isOrgAdmin],
     ["canManageEmailTemplates", canManageEmailTemplates, isOrgAdmin],
     ["canManageMembers", canManageMembers, (role) => role === "OWNER"],
     ["canManageApiAccess", canManageApiAccess, (role) => role === "OWNER"],
     ["canDeleteOrg", canDeleteOrg, (role) => role === "OWNER"],
+    // New with retention policies (roadmap 2.3): owner only from the start.
+    ["canManageRetention", canManageRetention, (role) => role === "OWNER"],
   ];
 
   it.each(LEGACY)("%s", (_name, helper, before) => {
@@ -176,7 +181,7 @@ describe("docs/PERMISSIONS.md", () => {
 
   it("has the catalogue section", () => {
     expect(start).toBeGreaterThan(-1);
-    expect(section).toContain("| Permission | Label | Owner | Admin | Member | Custom roles | Checked today by |");
+    expect(section).toContain("| Permission | Label | Owner | Admin | Member | Custom roles | Checked by |");
   });
 
   it("lists every permission once, in catalogue order", () => {
@@ -250,6 +255,13 @@ describe("direct organisation role checks are all listed (docs/PERMISSIONS.md)",
 
   it("lists no file that has stopped checking the role directly", () => {
     expect([...listed.keys()].filter((file) => !found.includes(file))).toEqual([]);
+  });
+
+  // Custom roles (6.3): a grantable permission enforced by a direct role
+  // check would silently ignore custom roles, so every listed file is a
+  // display label, a target rule or a helper.
+  it("leaves only checks that need no permission (custom roles reach every grantable one)", () => {
+    expect([...listed].filter(([, { permissions }]) => permissions !== "none").map(([file]) => file)).toEqual([]);
   });
 
   it("names a catalogue permission (or none) and a reason for every file", () => {

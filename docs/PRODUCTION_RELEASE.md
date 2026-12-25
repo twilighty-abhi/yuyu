@@ -304,6 +304,14 @@ The machine API reads without personal data (`series:read`, `programme:read`,
 and hides it on **Settings → API access**; saving a client's scopes on the
 older image drops the hidden ones, so re-tick them after rolling forward.
 
+Retention policies (`20270204130100_retention_policies`) add nullable columns
+and the `RetentionState` table, but no enum values. An older image ignores
+them, so an image-only rollback past it is safe: no retention job runs while
+it is in place (nothing is removed, no notices are sent), and the saved
+policies apply again after the roll-forward. Personal details already
+removed stay removed. A `retention-notice` email queued just before the
+rollback fails once on the older worker and is requeued by this release.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1104,6 +1112,35 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270204120000_calendar_feeds`
+
+- **What it adds.** Calendar feeds ([Features](FEATURES.md#calendar-feeds)):
+  `Event.calendarSequence INTEGER NOT NULL DEFAULT 0`, the
+  `PersonalCalendarFeed` table (one row per account that made a personal
+  feed link: user id, token SHA-256 digest with a 64-hex CHECK, creation and
+  last-read times; unique on `userId` and `tokenHash`; `ON DELETE CASCADE`
+  to `User`), and the `BEFORE UPDATE` trigger `Event_calendar_sequence`
+  (function `bump_event_calendar_sequence`), which adds 1 to
+  `calendarSequence` when an event's start, end, location, online flag or
+  status changes. No enum values, no backfill, no existing value changes.
+- **Locks.** `ADD COLUMN` with a constant default changes the catalogue only
+  (no table rewrite) but takes ACCESS EXCLUSIVE on `Event` until the file
+  commits; `CREATE TRIGGER` takes SHARE ROW EXCLUSIVE on `Event`, already
+  covered by that lock. The foreign key takes SHARE ROW EXCLUSIVE on `User`
+  while it validates the new, empty table. All of it is sub-second; run it
+  outside doors-open hours like every migration that touches `Event`.
+- **Mixed releases.** The previous release never reads the column or the
+  table. The trigger keeps working under it (it only touches
+  `calendarSequence` on that release's own event updates), so an image-only
+  rollback is safe; the feed addresses simply 404 there.
+- **Rollback.** To remove it: `DROP TRIGGER "Event_calendar_sequence" ON
+  "Event"; DROP FUNCTION "bump_event_calendar_sequence"(); DROP TABLE
+  "PersonalCalendarFeed"; ALTER TABLE "Event" DROP COLUMN
+  "calendarSequence";` (people's feed links stop working; subscribed
+  calendars keep their last copy).
+- **Check.** `npm run db:verify` reports the column, the trigger, the table,
+  its CHECK, both unique indexes and the cascading foreign key.
+
 ### `20270201141300_event_now_screen`
 
 - **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
@@ -1166,7 +1203,148 @@ if they really are invalid. A cleared image simply disappears from its page.
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
 
-### `20270202060000_account_deletion`
+### `20270204100000_custom_roles`
+
+- **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
+  `OrganisationRole` (CHECKs `OrganisationRole_name_length`,
+  `_description_length`, `_permissions_count`; partial unique index
+  `OrganisationRole_organisationId_active_name_key` on
+  `(organisationId, lower(name))` for active roles) and `CollaboratorPreset`
+  (unique `(organisationId, name)`, CHECKs `CollaboratorPreset_name_length`
+  and `_permissions_count`), both `ON DELETE CASCADE` from `Organisation`;
+  nullable `Membership.customRoleId` and `OrganisationInvite.customRoleId`
+  (`ON DELETE SET NULL`) with the CHECKs `Membership_custom_role_member_only`
+  and `OrganisationInvite_custom_role_member_only`, and the index
+  `Membership_customRoleId_idx`. No enum values and no backfill: every
+  existing membership keeps `customRoleId` NULL and exactly its access.
+- **Locks.** `ALTER TABLE` on `Membership` and `OrganisationInvite` takes a
+  brief ACCESS EXCLUSIVE lock each (no default, no rewrite); the two CHECKs
+  are added `NOT VALID` and validated in the same transaction, a scan of
+  those small tables under that lock. The foreign keys take a SHARE ROW
+  EXCLUSIVE lock on `Organisation`, `OrganisationRole`, `Membership` and
+  `OrganisationInvite` until commit. No registration or check-in table is
+  touched.
+- **Rollback.** The previous release ignores the tables and columns, so an
+  image-only rollback keeps working, but **members with a custom role fall
+  back to the plain Member role** while it runs (the old checks look at the
+  role only), and the old checks still treat owners and admins as before.
+  Nothing is lost: the roles and assignments apply again after the
+  roll-forward. Roles archived or changed meanwhile cannot be changed from
+  the old release, which has no screen for them.
+
+### `20270204120100_badge_print_runs`
+
+- **What it adds.** Bulk badge printing ([Features](FEATURES.md), "Bulk badge
+  printing"; roadmap 5.2, steps 2 to 4): the tables `BadgePrint` (CHECKs
+  `BadgePrint_badge_count_range`, `_known_layout` and `_known_sort`; index on
+  `eventId, createdAt`) and `BadgePrintItem` (primary key on run and place,
+  unique run and registration, index on `rsvpId`, CHECK
+  `BadgePrintItem_position_range`), with `ON DELETE CASCADE` keys to `Event`,
+  `RSVP` and the run and an `ON DELETE SET NULL` key to `User`. No enum
+  values, no existing row changes and no tokens. `npm run db:verify` checks
+  the tables, CHECKs, indexes and keys.
+- **Locks.** Both tables are new and empty; adding the four foreign keys takes
+  a brief SHARE ROW EXCLUSIVE lock on `Event`, `User` and `RSVP` for the
+  catalogue change only, which does not block reads or writes of those rows.
+- **Rollback.** The previous release ignores both tables, so an image-only
+  rollback keeps working: the Print badges page and its runs are gone while
+  it runs (badges still print one at a time at the desk), and the recorded
+  runs are there again after the roll-forward. Nothing needs to be removed.
+
+### `20270204130000_volunteer_shifts`
+
+- **What it adds.** [Volunteer shifts](VOLUNTEER_SHIFTS.md): the enum
+  `CrewShiftAssignmentStatus` (`ASSIGNED`, `SIGNED_UP`, `CANCELLED`), the
+  value `MANAGE_VOLUNTEERS` on `EventPermission`, the boolean
+  `Event.crewShiftSignupEnabled` (`NOT NULL DEFAULT false`, a catalogue-only
+  change with no rewrite), the tables `CrewShift` and `CrewShiftAssignment`
+  (CHECKs `CrewShift_times`, `CrewShift_people_needed`,
+  `CrewShiftAssignment_check_out`, `CrewShiftAssignment_hours_override`,
+  `CrewShiftAssignment_removed`; composite foreign keys that carry
+  `eventId`), and a unique index on
+  `EventCrewMember(id, eventId)`. No backfill. New outbox kinds
+  `crew-shift-schedule` and `crew-shift-change` (in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`, so this release requeues them once if an
+  older worker failed them; both are opt-out-able `event_messages`).
+- **Locks.** The enum value takes a brief lock on the type. `ALTER TABLE
+  "Event"` takes ACCESS EXCLUSIVE until commit (no scan or rewrite).
+  `CREATE UNIQUE INDEX` on `EventCrewMember` takes SHARE while it builds, so
+  crew edits wait for a moment. The new tables start empty. Run it outside
+  doors-open hours like any migration that touches `Event`.
+- **Rollback.** The previous release cannot read an `EventCollaborator` row
+  whose permissions include `MANAGE_VOLUNTEERS` (its Prisma client fails on
+  the unknown enum value, so that co-organiser's dashboards throw). Before an
+  image-only rollback, check:
+
+  ```sql
+  SELECT count(*) FROM "EventCollaborator" WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  ```
+
+  When it is 0, an image-only rollback is safe: the older release ignores
+  the shift tables and the new column, and its outbox worker fails any
+  queued shift email (requeued once after the roll-forward). Otherwise
+  remove the grant first, accepting that those co-organisers lose shift
+  access:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "EventCollaborator" WHERE permissions = ARRAY['MANAGE_VOLUNTEERS']::"EventPermission"[];
+  UPDATE "EventCollaborator"
+  SET permissions = array_remove(permissions, 'MANAGE_VOLUNTEERS'::"EventPermission")
+  WHERE 'MANAGE_VOLUNTEERS' = ANY(permissions);
+  COMMIT;
+  ```
+
+  To remove the schema entirely (this deletes every shift and assignment):
+  `DROP TABLE "CrewShiftAssignment"; DROP TABLE "CrewShift"; DROP TYPE
+  "CrewShiftAssignmentStatus"; DROP INDEX "EventCrewMember_id_eventId_key";
+  ALTER TABLE "Event" DROP COLUMN "crewShiftSignupEnabled";`. PostgreSQL
+  cannot drop an enum value, so `MANAGE_VOLUNTEERS` stays in the type
+  (unused once the grants are removed).
+
+### `20270204130100_retention_policies`
+
+- **What it adds.** [Retention policies](RETENTION.md) (roadmap 2.3, off by
+  default): nullable `Organisation.retentionGuestMonths`,
+  `retentionAnswerMonths` and `retentionFeedbackTextMonths` (CHECK
+  `Organisation_retention_months_offered`), `Event.retentionMonths` (CHECK
+  `Event_retention_months_offered`), `InstanceSetting.retentionMaxGuestMonths`
+  and `auditLogRetentionMonths` (CHECKs `InstanceSetting_retention_max_offered`
+  and `InstanceSetting_audit_retention_offered`), and the table
+  `RetentionState` (CHECK `RetentionState_one_target`; unique `eventId`,
+  `eventGroupId` and `eventInstanceId`; index `RetentionState_noticeBatch_idx`;
+  every foreign key `ON DELETE CASCADE`), and the nullable
+  `OperationalHeartbeat.resumeAfter` (the retention job's hand-over cursor;
+  older releases never read it). No enum values, no backfill and no existing row changes. The
+  release also adds the outbox kind `retention-notice` (listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`) and the `OperationalHeartbeat` row
+  `retention-policies`, written on the first scheduler pass. `npm run
+  db:verify` checks the columns, the table, its CHECKs, indexes and keys.
+- **Locks.** Each `ALTER TABLE` takes a brief ACCESS EXCLUSIVE lock on
+  `Event`, `Organisation` or the one-row `InstanceSetting` until commit; the
+  `Event` and `Organisation` CHECKs are added `NOT VALID` and validated in the
+  same transaction over all-NULL columns, so registration waits only for the
+  scan of `Event` (run it outside doors-open hours on a very large instance).
+  The new table's foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `Organisation`, `Event`, `EventGroup` and `EventInstance`. Adding
+  `OperationalHeartbeat.resumeAfter` is a catalogue change on a table of a
+  few rows.
+- **After the upgrade.** Nothing changes until an owner or the super-admin
+  chooses a period. The first daily run happens on the first scheduler pass;
+  Super admin → Operations shows when it last completed.
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback keeps working (no retention runs while it is in place).
+  Remove the schema only if you must, after rolling back the image:
+  `DROP TABLE "RetentionState"; ALTER TABLE "OperationalHeartbeat" DROP COLUMN "resumeAfter";
+  ALTER TABLE "Event" DROP COLUMN "retentionMonths";
+  ALTER TABLE "Organisation" DROP COLUMN "retentionGuestMonths", DROP COLUMN
+  "retentionAnswerMonths", DROP COLUMN "retentionFeedbackTextMonths"; ALTER
+  TABLE "InstanceSetting" DROP COLUMN "retentionMaxGuestMonths", DROP COLUMN
+  "auditLogRetentionMonths";` and delete the migration's row from
+  `_prisma_migrations`. Removed personal details cannot be restored except
+  from a backup.
+
+### `20270204140000_account_deletion`
 
 - **What it adds.** Self-service account deletion and email change
   ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,

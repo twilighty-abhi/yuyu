@@ -14,6 +14,8 @@ import { Dialog, DialogBody, DialogContent, DialogHeader } from "@/components/ui
 import { accentStyle } from "@/lib/theme/accent";
 import { registrationActionLabel } from "@/lib/registrationLabel";
 import { useRegistrationDialog } from "@/components/event/useRegistrationDialog";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
+import type { AddToCalendarLinks } from "@/lib/calendarLinks";
 
 type RegistrationState = {
   cancelled: boolean;
@@ -88,6 +90,8 @@ export function RegistrationCard(props: {
   maxChildren?: number | null;
   /** The event id where the page counts visits, so the form counts its use too (docs/FEATURES.md, "Registration form"); null otherwise. */
   funnelEventId?: string | null;
+  /** "Add to calendar" choices (docs/FEATURES.md, "Calendar feeds"); null hides the button (past, cancelled or preview). */
+  calendarLinks?: AddToCalendarLinks | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
   const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
@@ -170,6 +174,7 @@ export function RegistrationCard(props: {
           <Share2 aria-hidden className="size-[18px]" />
           {shared ? "Link copied" : "Share"}
         </Button>
+        {props.calendarLinks && !state.cancelled ? <AddToCalendarMenu links={props.calendarLinks} eventTitle={eventTitle} fullWidth /> : null}
       </section>
 
       <Link href={`/${organisation.slug}`} className="mt-3 flex items-center gap-3 rounded-lg border border-line bg-canvas p-4 transition-colors hover:bg-subtle">
@@ -211,6 +216,8 @@ export function RegistrationCard(props: {
               team={team}
               maxChildren={props.maxChildren ?? null}
               funnelEventId={props.funnelEventId ?? null}
+              calendarLinks={props.calendarLinks ?? null}
+              calendarTitle={eventTitle}
               onRsvpSaved={({ ticketToken, status, teamMode }) => {
                 if (ticketToken) setSaved({ token: ticketToken, status });
                 // A new team leader needs the form's done message (the team page

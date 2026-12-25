@@ -31,11 +31,13 @@ const EVENT_MATRIX: Record<EventMatrixKey, EventPermission | null> = {
   canManageFeedback: null,
   canViewFeedbackResponses: null,
   canDownloadReports: null,
+  canCompareEvents: null,
   canChangeEventAddress: null,
   canCloneEvent: null,
   canEmbedEvent: null,
   canDeleteEvent: null,
   canManageCollaborators: null,
+  canManageVolunteers: EventPermission.MANAGE_VOLUNTEERS,
   canJudge: EventPermission.JUDGE,
   canManageJudging: null,
 };

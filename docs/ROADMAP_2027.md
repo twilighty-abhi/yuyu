@@ -7,7 +7,7 @@ owner and for the coding agents who will pick up each item. `AGENTS.md` and
 `CLAUDE.md` win over this page on process and security. When an item ships,
 move its description to [Features](FEATURES.md) and delete it here.
 
-The 22 features the owner chose, grouped into seven phases:
+The 22 features the owner chose, grouped into seven phases, and Phase 8, added on 2026-12-25:
 
 | Phase | Theme | Items | Needs |
 | --- | --- | --- | --- |
@@ -15,9 +15,10 @@ The 22 features the owner chose, grouped into seven phases:
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
 | 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.4 Call for speakers · 4.5 Speaker portal | 1.1, 2.1, 3.2 |
-| 5 | Venue day | 5.1 On-the-spot registration · 5.2 Bulk badge pre-printing · 5.3 Apple and Google Wallet passes · 5.4 Push notifications | 1.2, 4.1 |
+| 5 | Venue day | 5.1 On-the-spot registration · 5.3 Apple and Google Wallet passes · 5.4 Push notifications | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
 | 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |
+| 8 | AI assistants | 8.1 Agent reference for email templates · 8.2 MCP server for organisations | 1.2, 7.1 |
 
 Phases 1 and 2 come first because every later feature sends email, holds
 personal data or adds a permission, and they make those three things uniform.
@@ -212,21 +213,14 @@ details from past ones.
 
 ### 2.3 Retention policies · M
 
-- **Instance** (super-admin): the longest any organisation may keep guests'
-  personal details after an event ends, and the audit-log retention (at least
-  one year).
-- **Organisation** (owner): "Remove guests' personal details *N* months after
-  an event ends": off (default), 3, 6, 12, 24 or 36 months. Separate settings
-  for registration answers and feedback free text, which may go sooner.
-  An event may set a shorter period, never longer.
-- A daily scheduler job anonymises through the registry in batches, with an
-  operational heartbeat. Aggregates (daily stats, status history, analytics)
-  stay.
-- The event dashboard says "Personal details will be removed on 3 June 2027".
-  Owners get one email 14 days before an event's first removal.
-- Certificates stop working once the name is gone; the setting says so.
-
-**Branch** `feat/retention-policies`.
+**Shipped** (`feat/retention-policies`): see
+[Retention policies](RETENTION.md) and [Features](FEATURES.md). Off by
+default (open question 10, recommended option accepted). Owners choose a
+period for guests' personal details, with registration answers and feedback
+free text optionally sooner; one event can go sooner; the super-admin can cap
+every organisation and limit the audit log. A daily job emails owners 14 days
+before any removal and anonymises through the registry's `policy` handlers in
+batches, including event groups and series dates.
 
 ---
 
@@ -239,6 +233,8 @@ details from past ones.
 [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 3.2 Calendar feeds and "Add to calendar" · M
+
+**Built** in `feat/calendar-feeds` (see [Features](FEATURES.md#calendar-feeds) and [Decisions](DECISIONS.md)). The personal feed lists confirmed registrations; 4.1 adds starred sessions (hook: `loadPersonalFeed` in `lib/calendarFeeds.ts`, reusing `calendarUid("session", id)`).
 
 - **Add to calendar** on the event page, ticket and confirmation: Google and
   Outlook links and an `.ics` download (reusing `lib/calendarInvite.ts`).
@@ -425,24 +421,6 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 **Branch** `feat/standalone-walk-ins`.
 
-### 5.2 Bulk badge pre-printing · L
-
-1. **Badge designs on the server.** Built (`feat/badge-designs-server`): see
-   "Shared badge designs" in [Features](FEATURES.md).
-2. **Print badges** page (owners, admins, `CHECK_IN`): filter (status, crew,
-   checked in or not, team, list, "new since the last print run"), sort (first
-   name, last name, team, registration number), sheet layouts (one per page,
-   or several per A4 or Letter sheet with crop marks).
-3. **Output.** Browser printing in chunks of 200, or a server PDF built with
-   `pdf-lib` in a background job, stored privately and deleted after 24 hours.
-4. `BadgePrint` records who printed which badges and when, for reprints and
-   "new since last run".
-
-Badges carry the check-in QR, so a PDF is a list of bearer secrets: audited,
-short-lived download, never emailed.
-
-**Branch** `feat/badge-designs-server`, `feat/bulk-badge-print`.
-
 ### 5.3 Apple and Google Wallet passes · L
 
 **Version 1 built** on `feat/wallet-passes` (instance settings, static passes,
@@ -497,6 +475,11 @@ Version 2 (live updates) below is still to do.
 
 ### 6.1 Volunteer shifts · L
 
+**Built** on `feat/volunteer-shifts`: see [Volunteer shifts](VOLUNTEER_SHIFTS.md)
+and [Features](FEATURES.md#volunteer-shifts); choices in
+[Decisions](DECISIONS.md) (2026-12-25). Volunteer certificates with an
+`{{hours}}` merge tag remain for later. The original plan:
+
 Builds on crew (`docs/CREW.md`).
 - **Data.** `CrewShift`: title, role, place, start, end, people needed,
   description. `CrewShiftAssignment`: shift, crew member, status (assigned,
@@ -542,19 +525,11 @@ Builds on crew (`docs/CREW.md`).
 
 ### 6.3 Custom roles and per-action permissions (part B) · L
 
-Needs 1.1.
-- `OrganisationRole`: name, description, permissions (validated against the
-  catalogue), archived. `Membership.customRoleId` (nullable, `SET NULL`).
-- Custom roles apply to **members only**; owners and admins keep their fixed
-  sets, and owner-only permissions can't be granted, so no role escalates.
-- Settings → **Roles**: create, edit (with a diff of who gains or loses what),
-  archive; assign on the Members page and in invitations.
-- **Co-organiser presets**: saved sets of event grants to pick when inviting a
-  co-organiser.
-- Permissions are read per request, so changes apply at once; the mobile API
-  uses the same catalogue. Every change is audited.
-
-**Branch** `feat/custom-roles`.
+**Built** on `feat/custom-roles`: `OrganisationRole`, `CollaboratorPreset`,
+`lib/core/organisationRoles.ts` and **Settings → Roles**, described in
+[Permissions](PERMISSIONS.md#custom-roles) and
+[Features](FEATURES.md#organisations-and-permissions); choices in
+[Decisions](DECISIONS.md).
 
 ---
 
@@ -621,6 +596,100 @@ Ticket links are not returned (open question 8).
 
 ---
 
+## Phase 8: AI assistants
+
+Added by the owner on 2026-12-25.
+
+### 8.1 Agent reference for building email templates · S
+
+**Problem.** `docs/EMAIL_TEMPLATES.md` explains the organisation email
+templates to people. AI agents (coding agents working on Yuyu, and assistants
+connected through MCP in 8.2) need a precise, self-contained reference so the
+templates they draft pass `checkEmailTemplate` and render well in mail clients.
+
+**Scope.**
+- `docs/agents/email-templates.md`, written for agents: the template syntax and
+  blocks (`lib/emailTemplates/blocks.ts`, `engine.ts`), every kind with its
+  values, samples and required value (from `catalog.ts`), what the sanitiser
+  keeps and strips (`sanitize.ts`), `secretUrl` values and why they must stay
+  links, `{{unsubscribeUrl}}` and the footer fallback (1.2), the layout and
+  content split, mail-client rules (table layout, inline styles, 600 px width,
+  images with `alt`, dark mode, plain-text part), one worked example per kind
+  family, a pre-flight checklist, and how to validate a draft.
+- Tables of kinds and values are generated from the catalogue by a script, and a
+  unit test fails when the guide and `catalog.ts` disagree, so it cannot drift.
+- `docs/agents/README.md` as the index for future agent references, linked from
+  `AGENTS.md` and `docs/README.md`. 8.2 serves the guide as an MCP resource.
+
+**Branch** `feat/agent-email-template-guide`.
+
+### 8.2 MCP server for organisations · L
+
+**Goal.** An organisation can connect AI assistants (Claude, ChatGPT, IDE
+agents) to Yuyu through the Model Context Protocol, scoped to that one
+organisation and to explicit capabilities, using the same core as the machine
+API (7.1) so every rule still holds.
+
+**Endpoint.** `POST /api/mcp` (Streamable HTTP transport, stateless, JSON
+responses; no server-sent sessions needed in v1) built with the official
+`@modelcontextprotocol/sdk`. The organisation always comes from the
+credential, never from a tool argument.
+
+**Per organisation.** Settings → **AI assistants (MCP)**, owners only: off by
+default; when on, the owner picks which tool groups are allowed. Disabling it
+refuses every MCP call at once. The page shows the server URL, setup steps for
+common clients and recent use (counts only).
+
+**Authentication, part A.** A machine API credential (7.1) whose client has the
+new `mcp:use` scope plus the scopes of the tools it calls. Tools are listed
+only when the credential has their scope and the organisation allows their
+group, so an assistant never sees tools it cannot call.
+
+**Tools, part A (read).** `list_events`, `get_event`, `list_series_dates`,
+`get_programme`, `list_teams`, `get_feedback_summary`, `list_registrations`,
+`get_registration_counts`, `list_check_ins`, each a thin wrapper over the
+`lib/api/v1` read functions with the same DTOs (never tokens or ticket links),
+annotated `readOnlyHint`. Pagination uses the API cursors. **Resources**: the
+8.1 email template guide and the organisation's event list. Errors use MCP
+tool errors with the API's codes, never stack traces.
+
+**Tools, part B (write).** Over the 7.1 write core: `create_registration`,
+`cancel_registration`, `approve_registration`, `reject_registration`,
+`promote_from_waitlist`, `check_in`, `undo_check_in`, `create_draft_event`,
+`update_draft_event`, `publish_event`, plus email templates:
+`list_email_template_kinds`, `get_email_template`, `validate_email_template`
+(runs `checkEmailTemplate`, no side effects) and `save_email_template_draft`
+(saves, never activates; an owner or admin activates it in the app). Write
+tools are annotated `destructiveHint` where they change state, take an
+idempotency key, are audited with the API client as actor and are rate limited
+like API writes.
+
+**Authentication, part C (OAuth for connectors).** Hosted assistants connect
+with OAuth 2.1 instead of a pasted credential: protected resource metadata
+(RFC 9728), authorization server metadata (RFC 8414), dynamic client
+registration (RFC 7591) with redirect URI validation, authorization code with
+PKCE (S256 only), short-lived access tokens and rotating refresh tokens stored
+as digests. The consent screen makes the member pick **one** organisation where
+MCP is on and shows the scopes; MFA is required when the account has it. The
+assistant then acts as that member: every call is checked against the member's
+current permissions (catalogue, custom roles) intersected with the granted
+scopes, so removing a member or a role takes effect at once. Account →
+**Connected apps** lists and revokes grants; the organisation's MCP page lists
+connected members and lets the owner revoke them. Registered clients are
+cleaned up when unused.
+
+**Security.** Tool descriptions and results are data, never instructions to
+the server; inputs are Zod-validated; no tool returns bearer values; personal
+data tools need the same scopes as the API (`participants:contact:read`, …);
+the personal data registry covers grants and registered clients; cross-tenant
+and wrong-scope tests for every tool; the MCP endpoint has the API's
+rate limits and fail-closed Redis behaviour.
+
+**PRs.** `feat/mcp-server` (endpoint, settings, part A),
+`feat/mcp-write-tools` (part B), `feat/mcp-oauth` (part C).
+
+---
+
 ## Open questions for the owner
 
 Answer these before starting the phase named. Each answer goes into
@@ -646,4 +715,5 @@ Answer these before starting the phase named. Each answer goes into
    catch-all or plus-addressed mailbox available, or will production move to a
    provider with webhooks?
 10. **Retention default (2.3)**: off until an owner turns it on (recommended),
-    or 24 months by default for new organisations?
+    or 24 months by default for new organisations? *Answered: off
+    (recommended option accepted by the owner, 2026-12-25).*

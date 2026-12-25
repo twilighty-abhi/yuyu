@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { createOrgInviteSchema, revokeOrgInviteSchema } from "@/lib/validators";
 import type { ActionResult } from "./org";
 import { flattenZodErrors } from "./utils";
@@ -32,14 +32,23 @@ export async function createOrgInvite(input: unknown): Promise<
   }
 
   const { organisationSlug } = parsed.data;
+  const customRoleId = parsed.data.customRoleId ?? null;
   const org = await prisma.organisation.findUnique({
     where: { slug: organisationSlug },
   });
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!membership || !isOrgAdmin(membership.role)) {
+  if (!hasOrgPermission(membership, "members.invite")) {
     return { ok: false, error: "You do not have permission to invite members." };
+  }
+  // Choosing a custom role for the newcomer is assigning it: owner only (members.roles).
+  if (customRoleId) {
+    if (!hasOrgPermission(membership, "members.roles")) {
+      return { ok: false, error: "Only the organisation owner can invite someone with a custom role." };
+    }
+    const role = await prisma.organisationRole.findFirst({ where: { id: customRoleId, organisationId: org.id, archivedAt: null }, select: { id: true } });
+    if (!role) return { ok: false, error: "That role is no longer available." };
   }
 
   // Single-use link. Default expiry: 7 days.
@@ -56,12 +65,13 @@ export async function createOrgInvite(input: unknown): Promise<
           tokenHash: hashOrganisationInviteToken(token),
           token: organisationInviteTokenPlaceholder(),
           role: "MEMBER",
+          customRoleId,
           createdByUserId: session.user.id,
           expiresAt,
         },
         select: { id: true },
       });
-      await recordAuditEvent({ action: "ORGANISATION_INVITE_CREATED", actorUserId: session.user.id, organisationId: org.id, targetType: "OrganisationInvite", targetId: invite.id });
+      await recordAuditEvent({ action: "ORGANISATION_INVITE_CREATED", actorUserId: session.user.id, organisationId: org.id, targetType: "OrganisationInvite", targetId: invite.id, ...(customRoleId ? { metadata: { customRoleId } } : {}) });
       revalidatePath(`/dashboard/${org.slug}/members`);
       return { ok: true, data: { token, inviteId: invite.id } };
     } catch (e: unknown) {
@@ -106,7 +116,7 @@ export async function revokeOrgInvite(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!membership || !isOrgAdmin(membership.role)) {
+  if (!hasOrgPermission(membership, "members.invite")) {
     return { ok: false, error: "You do not have permission." };
   }
 

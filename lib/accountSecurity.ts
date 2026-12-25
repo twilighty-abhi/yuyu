@@ -19,6 +19,10 @@ export const SECURITY_ACTIVITY_LABELS = {
   ACCOUNT_EMAIL_CHANGE_REQUESTED: "Email change requested",
   ACCOUNT_EMAIL_CHANGED: "Email address changed",
   ACCOUNT_DELETION_CANCELLED: "Account deletion cancelled",
+  // Personal calendar feed links (lib/core/calendarFeeds.ts): a link anyone holding it can read.
+  CALENDAR_FEED_CREATED: "Calendar feed link made",
+  CALENDAR_FEED_REPLACED: "Calendar feed link replaced",
+  CALENDAR_FEED_TURNED_OFF: "Calendar feed link turned off",
 } as const satisfies Record<string, string>;
 
 export type SecurityActivityAction = keyof typeof SECURITY_ACTIVITY_LABELS;

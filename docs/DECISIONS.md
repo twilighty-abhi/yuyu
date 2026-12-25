@@ -66,6 +66,158 @@ choice was taken:
 - Guests without an account (`/my-data`) are the next pull request
   (`feat/guest-data-requests`).
 
+## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
+
+Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this
+change relies on:
+
+- **Off until an owner turns it on** (open question 10, **recommended option
+  accepted by the owner**, 2026-12-25). New and existing organisations keep
+  every guest's details until their owner chooses a period; nothing is
+  backfilled. The instance limit and the audit log retention are off too.
+- **Past registrations are anonymised, not deleted** (open question 3,
+  **recommended option accepted by the owner**, 2026-12-25). Retention uses the
+  registry's anonymise handlers, so counts, check-ins, status history and
+  analytics stay correct.
+- **Nothing is removed sooner than 14 days after the owners were told.** The
+  roadmap asked for "one email 14 days before an event's first removal"; we
+  made it a guarantee rather than a best effort: a part is removed only when
+  it is due *and* its notice is 14 days old, and the date shown is the later
+  of the two. "Told" means the email was delivered: the 14 days run from
+  when the outbox handed the first owner's notice to the mail server, not
+  from when it was queued, so an SMTP outage or a refused address delays
+  removal instead of letting it happen unannounced. A notice still
+  undelivered 14 days after it was queued is sent again. The one exception
+  is an organisation with no owner who can receive email (every owner
+  account deleted): nobody can be told, so the notice counts as delivered
+  when it is recorded rather than the policy never applying. Turning a
+  policy on for events that ended years ago therefore
+  gives two weeks to download what is needed instead of an immediate,
+  irreversible removal. The notice is one email per owner per organisation
+  per day listing every newly affected event, group and series date, not one
+  email per event, so an owner turning on a policy for hundreds of past
+  events gets one message.
+- **A policy change withdraws pending notices.** Any change to the
+  organisation's policy, an event's period or the instance limit withdraws
+  every notice that still has a part left to remove, including where an
+  earlier part (answers, feedback text) was already removed, so the owners
+  are told again under the new policy and the 14 days start again. Saving the
+  same values again is not a change. Simpler and safer than tracking which
+  notice announced which date; the cost is that repeated changes postpone
+  removal, which errs towards keeping data a little longer rather than
+  removing it without notice.
+- **The instance limit is a maximum for every organisation.** The roadmap's
+  "the longest any organisation may keep guests' personal details" is read
+  literally: an organisation whose own policy is off is still capped. Owners
+  see the limit in their settings, and the change follows the same 14-day
+  notice.
+- **Who may change what.** The organisation's policy is owner only (new
+  catalogue permission `org.retention`, never grantable to a future custom
+  role, because it removes data from every event). One event's shorter period
+  is for owners and admins (`events.manage`), not co-organisers: shortening
+  removes data sooner, and the owners are still told 14 days ahead. Grouped
+  events follow their group's end and cannot set their own period, because
+  bookings span the group's events.
+- **Scope beyond one-off events.** Event groups (bookings, passes, group
+  answers) and recurring-series dates (their registrations) are covered too,
+  so a policy means what it says for every guest of the organisation. A
+  series' invite list stays while the series exists.
+- **Feedback free text is removed only on its own setting.** Anonymised
+  feedback no longer names anyone, so its free text stays unless the owner
+  chooses a period; email and phone answers to feedback go with the guests
+  either way, because they would still identify someone.
+- **Daily, in batches, one replica at a time.** The job rides the existing
+  one-minute scheduler pass (no new process or cron), claims the day's run on
+  its `OperationalHeartbeat` row, works 15 seconds per pass in 200-row
+  transactions under the target's row lock, and hands over to the next pass
+  until done. When nothing is configured a pass costs one read.
+- **New outbox kind `retention-notice`** in the new
+  `OUTBOX_KINDS_ADDED_AFTER_1_1` list (the same list roadmap item 1.2 adds; the
+  two merge as one). Its category under 1.2 is `essential`: an owner notice
+  about their own organisation's data, not organiser mail to an audience. It
+  is an automatic send allowed by roadmap rule 6, because it goes to the
+  organisation's owners only, never to an audience.
+
+To revisit: a default period for new organisations needs a new owner
+decision (open question 10's second option); per-event notices or a
+different notice length would change `RETENTION_NOTICE_DAYS` and the
+schedule rule in `lib/retention/policy.ts`.
+
+## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
+
+Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules
+and its recommended answers were accepted by the owner on 2026-12-25
+("recommended option accepted by the owner"); this item needed no open
+question. Choices made here:
+
+- **`MANAGE_VOLUNTEERS` is exact and covers shifts only.** It manages the
+  shift board, assignments, shift check-in from the board, hours, the
+  sign-up switch, shift emails and the hours CSV. It does not add, edit or
+  remove crew members: that issues tickets, emails them, and can turn a
+  guest's registration into a crew ticket (freeing a place), which are
+  guest-list decisions, so Guests → Crew keeps `MANAGE_REGISTRATIONS`. Like
+  every grant, `MANAGE_REGISTRATIONS` does not imply it either. Volunteer
+  coordinators see crew names, emails and crew roles (to tell people apart
+  and contact them) and food preferences only as grouped meal counts.
+- **The desk's Crew shifts mode follows `CHECK_IN`**, the desk's own rule,
+  so door staff can check crew in to shifts without being able to change the
+  rota; the board's own check-in buttons follow `MANAGE_VOLUNTEERS`.
+- **Shift emails may be sent by `MANAGE_VOLUNTEERS`** although emailing
+  guests stays owner/admin only: both go only to the event's crew, carry no
+  free text, are sent only when someone presses **Send shift schedule** or
+  ticks **Email the crew on this shift** (rule 6: no automatic bulk sends),
+  and share a 20-an-hour limit (`crewShiftEmail`). A change to the people
+  needed, or to a shift that has ended, sends nothing.
+- **Organisers may over-assign and double-book; crew may not.** The board
+  warns (coverage "7 of 6", "Clash"), because organisers know when a short
+  overlap is fine. Crew signing themselves up are refused when a shift is
+  full or overlaps one of their shifts, under row locks, so concurrent
+  sign-ups cannot exceed the places. Crew can withdraw only from shifts they
+  signed up for, before they start; organiser assignments stay put.
+- **Shift sign-up is off by default per event**
+  (`Event.crewShiftSignupEnabled`), per rule 1.
+- **Cancelled assignments are kept** (status `CANCELLED`) so the board shows
+  who was taken off or withdrew; they never count. Reassigning revives the
+  row with its times cleared. An organiser's removal is recorded
+  (`removedByOrganiserAt`) and blocks signing back up from the crew ticket,
+  so a self-service sign-up never undoes the organiser's decision.
+- **Withdrawing does not need the sign-up switch.** Turning sign-up off
+  stops new sign-ups only; crew can still drop a shift they chose, before it
+  starts, as the help centre says.
+- **Send shift schedule is deduplicated.** Crew whose schedule from an
+  earlier press is still waiting in the outbox are skipped, and an event may
+  send it 3 times an hour whoever presses, so several coordinators or a
+  double click never email the crew twice.
+- **Hours.** Recorded hours are the organiser's override, else check-in to
+  check-out; a check-in without a check-out counts until the shift's
+  scheduled end. Scheduled hours are shown beside them. Volunteer
+  certificates with `{{hours}}` are left for later, as the roadmap says.
+- **Cross-event safety in the database.** `CrewShiftAssignment` carries
+  `eventId` in both composite foreign keys, so a shift and a crew member of
+  different events can never be paired, beyond the application's scoping.
+- **Web-only for now.** The mobile API leaves `MANAGE_VOLUNTEERS` out of
+  `GET /me` and treats a grant made only of it as no organiser access, like
+  `JUDGE`; shifts in the apps are a later mobile contract change.
+- **Outbox kinds.** `crew-shift-schedule` (in `BULK_OUTBOX_KINDS`) and
+  `crew-shift-change` fill `OUTBOX_KINDS_ADDED_AFTER_1_1` (rule 5; created
+  empty by email preferences, item 1.2). Both are `event_messages`: an
+  organiser sends them to the event's crew, so crew can unsubscribe like any
+  event audience, and an opted-out crew member is dropped at delivery. Payloads hold ids and the address; the crew ticket link
+  is read at delivery and never stored.
+
+## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
+
+Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:
+
+- **The ticket links decision stands** (owner decision, roadmap open question 8): no feed, `.ics` file or Add-to-calendar link carries a ticket, check-in, certificate or other bearer link. Personal entries link to the public event page, and only while it is live; the ticket page's `.ics` is reached with the token the page already holds and links back to the event page, not the ticket. The confirmation email keeps its existing Google link and attached invite; the invite now uses the same stable UID (and, for an event, `SEQUENCE`) as the feeds, so a guest who also subscribes, or gets the confirmation again, sees one entry. Queued messages without an event keep the message-ID UID.
+- **No switch; the feeds mirror what is already public** (assumption: the author's reading of roadmap rule 1; the owner has not yet confirmed this point). The organisation feed is exactly the organisation page's listing filter and the programme feed exactly what a signed-out visitor sees on the programme page, so publishing a feed shows nobody anything new and an organisation that never links to it sees no change. Invite-only events never have a programme feed, even for an invited guest, because a feed URL is shared and fetched anonymously. Online events say "Online" in public entries: the stored location can be a join link that the event page itself never shows.
+- **The public addresses are rewritten by the proxy instead of being folders under `app/`.** `/cal/{token}.ics` as an `app/cal` folder would shadow the event pages of any organisation that already holds the slug `cal` (static routes win over `[orgSlug]/[eventSlug]`), and the `.ics` addresses under an organisation would otherwise get the page CSP, the page cache header (which replaces a route's own) and the page render bucket. The proxy matches the five patterns in `lib/calendarPaths.ts`, limits them with their own `calendarFeed` bucket (calendar services fetch many people's feeds from a few addresses) and rewrites them to `/api/calendar/*`. `cal` is now reserved for new organisations. Revisit only if Next gains per-route header control that wins over the proxy.
+- **One personal feed link per account, stored as a SHA-256 digest and shown once** (roadmap rule 7). A lost link is replaced, never recovered; replacing or turning it off makes the old link 404 at once. Changing or resetting the password and **Sign out everywhere** also delete it in the same transaction as the account's other user-bound credentials, so a link made by someone who briefly had the account stops working after recovery. It is user-bound, so it needs no permission from the catalogue (1.1) and lists only `RSVP.userId` rows, never registrations matched by email. A feed shows confirmed registrations ending at most a month ago or later; cancelled events stay, marked cancelled, so subscribed calendars show the cancellation instead of silently dropping the entry; drafts and offline events drop out.
+- **Personal data** (registry, 2.1): `PersonalCalendarFeed` is personal (user id, token digest, last read). Not exported (a credential digest; the feed only repeats registrations the export already holds), deleted with the account, not reached by anonymising, kept until turned off or replaced. `lastUsedAt` is written at most once an hour per feed so a calendar app polling every few minutes adds no write load.
+- **A database trigger owns `Event.calendarSequence`**, like the registration status history trigger: events change through the dashboard form, publishing, the mobile and machine APIs and event groups, and a column every path has to remember would drift. The trigger adds 1 only when the start, end, location, online flag or status really changes (`IS DISTINCT FROM`, so a form saved unchanged keeps the number), overrides any direct write to the column, and reads no other row. Sessions and series dates have no sequence column: their UID is stable and subscribed calendars re-read the whole feed, so a delay still reaches them.
+- **UIDs are built from the row id alone** (`yuyu-event-<id>`, `yuyu-instance-<id>`, `yuyu-session-<id>`), without the host name, so moving the instance to a new address does not duplicate every subscribed entry. Roadmap 4.1 reuses the session UID for starred sessions.
+- **Responses are deterministic.** `DTSTAMP` is the row's creation time rather than the time of the request, so the same data always gives the same bytes and the strong `ETag` only changes when an entry does.
+
 ## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
 
 Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),
@@ -111,6 +263,78 @@ the plan was silent or the code differs, the safest generic choice was taken:
 Revisit if organisers ask to opt a listed event out of rich results (that
 would be a per-event switch, not a change to these rules), or if Yuyu ever
 gains hybrid events, public cancelled pages or a currency.
+
+## 2026-12-25: Custom roles are owner-managed permission sets for members; presets only fill in invites
+
+Roadmap item 6.3 (scope accepted by the owner with the roadmap). It relies on
+no open question; the recommended options the owner accepted for the other
+items (questions 1 to 10) do not touch it. Choices made while building it,
+where the plan left room:
+
+- **Who manages roles.** Creating, editing, archiving, restoring and
+  assigning custom roles, and picking one for an invite link, need
+  `members.roles`, which only the owner holds, plus a sign-in within 10
+  minutes. Assigning a role changes someone's access like changing their
+  role does, and that has always been owner-only. Admins can still invite
+  plain members and remove members. Revisit only together with
+  `members.roles` itself.
+- **Members only, never above an admin.** A custom role applies to the
+  Member role (a CHECK in the database as well as the core). Its holder has
+  `org.view` plus the role's grantable permissions; `grantable: false` ids
+  are refused on save and ignored if stored, and so are unknown ids, an
+  archived role and a role of another organisation (`orgPermissionsFor`).
+- **Every check moved to the catalogue.** All direct role checks became
+  `hasOrgPermission`; `isOrgAdmin`, `hasRoleAtLeast`, `requireOrgRole` and
+  `canCreateEvent` are gone, and the unit scan now fails if a direct role
+  check enforces a permission. `customRole` is a required key of
+  `OrgPermissionSubject`, so a membership loaded without its role is a type
+  error, not a silent refusal. Where one check had guarded several things,
+  each now asks for its own permission: creating events and series
+  `events.create` (cloning also `events.manage`), a status change
+  `events.publish`, broadcasts and attendance checks `guests.email`, CSV
+  downloads `exports.attendees` (or the real grant), comparisons and report
+  PDFs `analytics.view`. The built-in roles get the same answers as before;
+  `tests/integration/permission-catalogue.db.test.ts` runs every probe for
+  each grantable permission alone.
+- **Organisation permissions over event grants.** `events.manage` stands in
+  for every co-organiser grant on every event, as its catalogue description
+  says; `guests.manage` for the guest grants (`MANAGE_REGISTRATIONS`,
+  `MANAGE_INVITATIONS`, `CHECK_IN`). CSV downloads are not covered: they
+  need `exports.attendees` or the real grant, so a guest manager doesn't
+  silently gain bulk exports.
+- **Publishing is a change of status.** `updateEvent` and series edits ask
+  for `events.publish` only when the status changes, so a role that manages
+  events but cannot publish can still edit a live event. Built-in roles are
+  unaffected (admins hold both).
+- **Archiving ends the role everywhere.** Holders go back to the plain
+  Member role and pending invite links drop it, in one transaction; a
+  restored role comes back with no holders. That keeps "who has what"
+  visible on the Members page instead of hiding inactive assignments.
+- **Stale edits are refused.** The editor sends the role's `updatedAt`; a
+  newer save wins and the older one is refused, so the gain/lose diff the
+  owner confirmed is the change that happens.
+- **Invites follow the permission that made them.** Losing `members.invite`
+  or `events.collaborators` (role edit, archive, reassignment) deletes the
+  unused invites of that kind the person created; demoting an admin to a
+  custom role that still invites keeps their member links.
+- **A custom role removes only plain members**, so it never removes a peer
+  who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
+- **Presets are templates.** `CollaboratorPreset` only fills in the
+  co-organiser invite form; grants never link back to it, so editing or
+  deleting a preset changes nobody's access. Presets are managed by
+  `events.collaborators` holders (owners and admins).
+- **Mobile.** No contract change: `eventPermissionsFor` takes the caller's
+  permission set, so custom roles reach the same flags as the web.
+- Personal data: `OrganisationRole` and `CollaboratorPreset` hold
+  organiser-written labels, not data about a person. `Membership.customRoleId`
+  is part of the membership: the personal export now lists the active custom
+  role name per organisation, and it goes when the membership goes.
 
 ## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
 
@@ -369,6 +593,56 @@ The registry records today's behaviour for judge scores (deleted with the
 account by cascade); keeping them as "Removed account", as 2.2 plans, needs a
 schema change in that item. Revisit the classification whenever a table's
 contents change, not only when one is added.
+
+## 2026-12-25: Bulk badge printing prints in the browser, in batches, and keeps no file
+
+Roadmap item 5.2, steps 2 to 4 (recommended option accepted by the owner;
+check-in staff print badges, as the plan says). Choices this relies on:
+
+- **Browser printing, not a server PDF.** The plan offered browser printing in
+  chunks of 200 *or* a `pdf-lib` PDF built in a background job, stored
+  privately and deleted after 24 hours. We built the first option, browser
+  printing, only (the owner accepted the first, recommended option for open
+  choices on 2026-12-25). A
+  badge carries the guest's check-in QR (their ticket), so a server PDF would
+  be a stored file of bearer values that needs private storage, a deletion
+  job and a download link; printing in the browser keeps none of that, uses
+  the exact renderer the desk already prints with (so a bulk badge and a desk
+  badge always match), and still gives organisers a PDF through the browser's
+  own **Save as PDF**. Revisit if organisers need unattended PDFs for a print
+  shop that browsers cannot produce; the run record and batch endpoint would
+  stay as they are.
+- **Batches of 200, runs of at most 5,000.** One print window per 200 badges
+  keeps the window responsive; one run takes at most 5,000 (25 batches) and
+  the rest are next under **Not printed yet**, which continues the same sort.
+- **QR values only per batch, only for the run's starter, only for 24
+  hours.** The page lists names and states, never a QR value. Each batch fetches its
+  badges with their QR values at the moment it prints; another person, even
+  an owner, starts their own audited run (**Print again**) instead of reusing
+  someone else's. Losing check-in access closes the run at once.
+- **The run is the record.** `BadgePrint` (who, when, layout, sort, count) and
+  `BadgePrintItem` (whose badge, at which place) are written when a run
+  starts, which is the step that hands out QR values; the browser cannot tell
+  whether the printer actually printed. One audit row per run
+  (`BADGES_PRINTED`) with counts and filter names; batch fetches are rate
+  limited rather than audited one by one. No ticket token is stored with a
+  run.
+- **"New since the last print run" is "not printed yet".** A registration in
+  no run yet, rather than one created after the latest run's time, so a run
+  that was capped or filtered never hides people who were left out of it.
+  Badges printed one at a time at the desk are not recorded as runs.
+- **Reprint keeps the people and order, not the paper.** **Print again** uses
+  the earlier run's people in its order (and its sort), with the current
+  design and the paper chosen now, leaving out anyone rejected since.
+- **Permissions.** `canAccessEvent` with `CHECK_IN` (owners and admins, or the
+  event grant), the same people who can already print one badge at a time;
+  event grants sit outside the organisation catalogue (roadmap 1.1), so no new
+  catalogue entry or `EventPermission` value is added.
+- **Personal data.** `BadgePrint` is an actor link (the printer is cleared when
+  their account is deleted); `BadgePrintItem` points at a registration and is
+  kept with it when it is anonymised. Neither is in the personal export (an
+  organiser's print record holding no name, answer or QR value); both live and
+  go with their event ([Personal data](PERSONAL_DATA.md)).
 
 ## 2026-12-25: Shared badge designs are saved explicitly by check-in staff, with a version check
 

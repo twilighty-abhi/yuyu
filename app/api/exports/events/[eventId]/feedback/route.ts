@@ -2,7 +2,7 @@ import { auth } from "@/lib/auth";
 import { recordAuditEvent } from "@/lib/audit";
 import { csvByteStream } from "@/lib/csvExport";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -58,7 +58,7 @@ export async function GET(_request: Request, context: RouteContext) {
   if (!event || !feedbackForm) return missing();
 
   const membership = await getMembership(session.user.id, event.organisationId);
-  if (!membership || !isOrgAdmin(membership.role)) return missing();
+  if (!hasOrgPermission(membership, "exports.attendees")) return missing();
 
   const historicalFields = await prisma.eventFeedbackAnswer.findMany({
     where: { response: { formId: feedbackForm.id } },

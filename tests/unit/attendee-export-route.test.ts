@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   rsvps: vi.fn(),
   collaborator: vi.fn(),
   membership: vi.fn(),
-  isAdmin: vi.fn(),
   origin: vi.fn(),
   attendanceAsked: vi.fn(),
 }));
@@ -21,7 +20,10 @@ vi.mock("@/lib/db", () => ({ prisma: {
   attendanceCheck: { findFirst: mocks.attendanceAsked },
   eventCollaborator: { findFirst: mocks.collaborator },
 } }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: mocks.isAdmin }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant };
+});
 vi.mock("@/lib/publicUrl", () => ({ getRequestOrigin: mocks.origin }));
 
 import { GET } from "@/app/api/exports/events/[eventId]/attendees/route";
@@ -40,7 +42,7 @@ describe("full attendee CSV export route", () => {
       checkInLists: [],
     });
     mocks.membership.mockResolvedValue({ role: "ADMIN" });
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     mocks.origin.mockResolvedValue("https://events.example.test");
     mocks.attendanceAsked.mockResolvedValue({ id: "check_1" });
     mocks.rsvps
@@ -61,7 +63,6 @@ describe("full attendee CSV export route", () => {
 
   it("does not disclose an attendee list to an unauthorized user", async () => {
     mocks.membership.mockResolvedValue({ role: "MEMBER" });
-    mocks.isAdmin.mockReturnValue(false);
     mocks.collaborator.mockResolvedValue(null);
 
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);
@@ -73,7 +74,6 @@ describe("full attendee CSV export route", () => {
 
   it("lets an organisation member who holds the MANAGE_REGISTRATIONS grant export", async () => {
     mocks.membership.mockResolvedValue({ role: "MEMBER" });
-    mocks.isAdmin.mockReturnValue(false);
     mocks.collaborator.mockResolvedValue({ id: "grant_1" });
 
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/attendees"), routeContext);

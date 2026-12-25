@@ -437,7 +437,7 @@ describe("offline roster and settings", () => {
     // A co-organiser, even with the edit grant, can change neither: the entry
     // mode and held places decide who can register and how many.
     await prisma.eventCollaborator.create({ data: { eventId: event.id, userId: staffId, permissions: ["CHECK_IN", "EDIT_DETAILS"] } });
-    expect(await setEntryModeForUser(staffId, { ...input, entryMode: "BOTH", walkInPlaces: 2 })).toMatchObject({ ok: false, error: "Only organisation owners and admins can change walk-in entry for this event." });
+    expect(await setEntryModeForUser(staffId, { ...input, entryMode: "BOTH", walkInPlaces: 2 })).toMatchObject({ ok: false, error: "Only people who manage every event can change walk-in entry for this event." });
     expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id }, select: { entryMode: true, walkInPlaces: true } })).toEqual({ entryMode: "WALK_IN", walkInPlaces: null });
     await prisma.membership.update({ where: { userId_organisationId: { userId: staffId, organisationId } }, data: { role: MembershipRole.ADMIN } });
     expect(await setEntryModeForUser(staffId, { ...input, entryMode: "WALK_IN" })).toMatchObject({ ok: true });

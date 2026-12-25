@@ -12,6 +12,12 @@ export type EventClientDto = Omit<Event,
   | "attendanceCheckReleaseOnDecline"
   // Walk-in entry settings live on the Check-in tab (components/event-dashboard/check-in/WalkInSettings.tsx).
   | "entryMode" | "walkInPlaces" | "stationCanAdmitWalkIns" | "stationCanOverrideCapacity"
+  // The retention period has its own card on the Settings tab (docs/RETENTION.md).
+  | "retentionMonths"
+  // Volunteer shift settings live on Guests → Shifts (lib/core/crewShifts.ts).
+  | "crewShiftSignupEnabled"
+  // Written by a database trigger for calendar feeds only (lib/calendarFeeds.ts).
+  | "calendarSequence"
 >;
 
 export function toEventClientDto(event: Event): EventClientDto {

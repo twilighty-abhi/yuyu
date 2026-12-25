@@ -18,6 +18,16 @@ import {
   type JudgingDashboardSubmissionsPage,
 } from "@/lib/eventDashboard/judging";
 import type { ActionResult } from "./org";
+import { prisma } from "@/lib/db";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
+import { shouldEmailOnPublish } from "@/lib/hackathonEmails";
+
+const NO_EMAIL_PERMISSION = "Emailing entrants needs the Email guests permission.";
+
+/** Results emails go to entrants, so sending them also needs `guests.email`. */
+async function mayEmailEntrants(ctx: JudgingOrganiserContext) {
+  return hasOrgPermission(await getMembership(ctx.userId, ctx.organisationId), "guests.email");
+}
 
 /*
  * Organiser actions for the event dashboard's Judging tab (docs/HACKATHON.md).
@@ -276,6 +286,8 @@ export async function publishJudgingResults(input: unknown): Promise<ActionResul
   return run(
     input,
     async (ctx) => {
+      const event = await prisma.event.findUnique({ where: { id: ctx.eventId }, select: { emailEntrantsOnResults: true } });
+      if (event && shouldEmailOnPublish(event) && !(await mayEmailEntrants(ctx))) return { ok: false, error: NO_EMAIL_PERMISSION };
       const result = await judging.publishResults(ctx);
       return result.ok ? { ok: true, data: { queued: result.data.queued, alreadyPublished: result.data.alreadyPublished, emailed: result.data.emailed } } : result;
     },
@@ -293,6 +305,7 @@ export async function sendResultsAnnouncement(input: unknown): Promise<ActionRes
   return run(
     input,
     async (ctx) => {
+      if (!(await mayEmailEntrants(ctx))) return { ok: false, error: NO_EMAIL_PERMISSION };
       const result = await judging.sendResultsAnnouncement(ctx);
       return result.ok ? { ok: true, data: { queued: result.data.queued, alreadyAnnounced: result.data.alreadyAnnounced } } : result;
     },

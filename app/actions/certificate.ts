@@ -2,7 +2,7 @@
 
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { CERTIFICATE_ASSET_DERIVATIVE, CERTIFICATE_BACKGROUND_DERIVATIVE, createSafeWebpDerivative } from "@/lib/imageValidation";
 import { uploadFile } from "@/lib/storage";
@@ -14,7 +14,7 @@ import type { ActionResult } from "./org";
 
 const scope = z.object({ organisationSlug: z.string().trim().min(1).max(120), eventId: z.string().min(1).max(128) });
 async function access(input: z.infer<typeof scope>) {
-  const context = await requireOrgRole(input.organisationSlug, "ADMIN");
+  const context = await requireOrgPermission(input.organisationSlug, "events.manage");
   if (await isActionRateLimited("upload", context.userId)) return null;
   const event = await prisma.event.findFirst({ where: { id: input.eventId, organisationId: context.organisation.id }, select: { id: true, title: true, startDateTime: true, timezone: true } });
   return event ? { ...context, event } : null;

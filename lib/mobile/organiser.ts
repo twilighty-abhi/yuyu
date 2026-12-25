@@ -9,11 +9,11 @@ import { escapeLikePattern } from "@/lib/core/teams";
 import { prisma } from "@/lib/db";
 import { effectiveEventProgram } from "@/lib/eventProgram";
 import { BROADCAST_DESIGNS, DEFAULT_BROADCAST_DESIGN, isBroadcastDesign } from "@/lib/email/broadcastDesigns";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, orgPermissionsFor } from "@/lib/permissions";
+import type { OrgPermission } from "@/lib/permissionCatalogue";
 import { absoluteUrl, attendeeDisplayName, eventSummarySelect, guestRsvpSelect, toEventSummary, toGuest } from "@/lib/mobile/dto";
 import type { EventCountsDto, EventPermissionsDto } from "@/lib/mobile/schemas";
-import { canSeeGuests, eventPermissionsFor } from "@/lib/mobile/permissions";
-import { hasNonJudgePermission } from "@/lib/judgingPermissions";
+import { canSeeGuests, eventPermissionsFor, hasMobileOrganiserPermission } from "@/lib/mobile/permissions";
 import { checkInDayToDbDate, eventDay, loadDailyEvent, withDayCheckIns } from "@/lib/mobile/dailyCheckIn";
 
 export { canSeeGuests, eventPermissionsFor };
@@ -56,19 +56,20 @@ export async function resolveEventContext(userId: string, orgSlug: string, event
   if (!access) return null;
   const event = await prisma.event.findFirst({ where: { id: eventId, organisationId: access.organisation.id }, select: { id: true, slug: true, submissionsEnabled: true } });
   if (!event) return null;
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  const grant = isAdmin
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : new Set<OrgPermission>();
+  const grant = orgPermissions.has("events.manage")
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId }, select: { permissions: true } });
   // A JUDGE-only grant opens the judging workspace and nothing else: the
   // organiser routes treat it as no access, and the judging routes resolve
-  // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md).
-  if (!access.membership && !(grant && hasNonJudgePermission(grant.permissions))) return null;
+  // judges separately (lib/mobile/judging.ts, docs/HACKATHON.md). A grant of
+  // only web-only permissions (MANAGE_VOLUNTEERS) is no access here either.
+  if (!access.membership && !(grant && hasMobileOrganiserPermission(grant.permissions))) return null;
   return {
     organisation: access.organisation,
     membership: access.membership,
     event: { id: event.id, slug: event.slug },
-    permissions: eventPermissionsFor(isAdmin, grant?.permissions ?? [], { submissionsEnabled: event.submissionsEnabled }),
+    permissions: eventPermissionsFor(orgPermissions, grant?.permissions ?? [], { submissionsEnabled: event.submissionsEnabled }),
   };
 }
 
@@ -108,15 +109,15 @@ const ORG_EVENTS_LIMIT = 200;
 export async function listOrgEvents(userId: string, orgSlug: string, filter: "upcoming" | "past" | "all", baseUrl: string, now = new Date()) {
   const access = await resolveOrgAccess(userId, orgSlug);
   if (!access) return null;
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  const allGrants = isAdmin
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : new Set<OrgPermission>();
+  const allGrants = orgPermissions.has("events.manage")
     ? []
     : await prisma.eventCollaborator.findMany({
         where: { userId, eventId: { not: null }, event: { organisationId: access.organisation.id } },
         select: { eventId: true, permissions: true },
       });
-  // A JUDGE-only grant does not list the event here (judges find it in GET /me `judging`).
-  const visibleGrantEventIds = allGrants.filter((row) => hasNonJudgePermission(row.permissions)).map((row) => row.eventId!);
+  // A JUDGE-only (or other web-only) grant does not list the event here (judges find it in GET /me `judging`).
+  const visibleGrantEventIds = allGrants.filter((row) => hasMobileOrganiserPermission(row.permissions)).map((row) => row.eventId!);
   if (!access.membership && visibleGrantEventIds.length === 0) return null;
   const grantByEvent = new Map(allGrants.map((grant) => [grant.eventId!, grant.permissions]));
 
@@ -132,7 +133,7 @@ export async function listOrgEvents(userId: string, orgSlug: string, filter: "up
     orderBy: filter === "upcoming" ? [{ startDateTime: "asc" }, { id: "asc" }] : [{ startDateTime: "desc" }, { id: "desc" }],
     take: ORG_EVENTS_LIMIT,
   });
-  const permissionsByEvent = new Map(events.map((event) => [event.id, eventPermissionsFor(isAdmin, grantByEvent.get(event.id) ?? [], { submissionsEnabled: event.submissionsEnabled })]));
+  const permissionsByEvent = new Map(events.map((event) => [event.id, eventPermissionsFor(orgPermissions, grantByEvent.get(event.id) ?? [], { submissionsEnabled: event.submissionsEnabled })]));
   const counts = await loadCounts(events.filter((event) => canSeeGuests(permissionsByEvent.get(event.id)!)).map((event) => event.id));
   return orgEventsDtoSchema.parse({
     events: events.map((event) => {

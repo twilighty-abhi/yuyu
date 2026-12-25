@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { DotFace } from "@/components/brand/DotFace";
-import { ArrowLeft, ArrowUpRight, CalendarPlus, Check, MessageSquare, Users } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, MessageSquare, Users } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { TicketQrPanel } from "@/components/ticket/TicketQrPanel";
 import { CancelRsvpButton } from "@/components/ticket/CancelRsvpButton";
@@ -15,7 +15,10 @@ import { HideAfterLiveCheckIn, LiveCheckedInChip, LiveTicketCard, LiveTicketProv
 import { findTicketCheckIn, ticketCheckedInAt } from "@/lib/ticketCheckInState";
 import { safeTimeZone } from "@/lib/timeZone";
 import { safeHttpUrl } from "@/lib/safeHttpUrl";
-import { googleCalendarEventUrl, type CalendarEvent } from "@/lib/calendarInvite";
+import type { CalendarEvent } from "@/lib/calendarInvite";
+import { addToCalendarLinks } from "@/lib/calendarLinks";
+import { ticketCalendarPath } from "@/lib/calendarPaths";
+import { AddToCalendarMenu } from "@/components/calendar/AddToCalendarMenu";
 import { accentStyle, INK_ACCENT } from "@/lib/theme/accent";
 import { formatDayShort, formatTime, formatTimeZoneName } from "@/lib/format/datetime";
 import { Button } from "@/components/ui/button";
@@ -40,6 +43,8 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { shareDateLine } from "@/lib/shareKitData";
 import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { loadTicketShifts } from "@/lib/core/crewShifts";
+import { TicketCrewShifts } from "@/components/ticket/TicketCrewShifts";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -233,7 +238,9 @@ export default async function TicketPage({ params }: Props) {
     !isCrew && rsvp.event?.submissionsEnabled && rsvp.event.status === "PUBLISHED" && rsvp.event.page?.isPublished && rsvp.eventId
       ? rsvp.event
       : null;
-  const session = teamEvent || submissionsEvent ? await auth() : null;
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): a confirmed crew ticket shows My shifts.
+  const crewShifts = isCrew && confirmed && rsvp.eventId ? await loadTicketShifts(rsvp.id) : null;
+  const session = teamEvent || submissionsEvent || crewShifts ? await auth() : null;
   const viewerId = session?.user?.id ?? null;
   let teamSection: ReactNode = null;
   if (teamEvent && rsvp.eventId) {
@@ -434,12 +441,8 @@ export default async function TicketPage({ params }: Props) {
         {confirmed ? (
           // Stacked: side by side, the large labels don't fit the 400px ticket column on a phone.
           <div className="grid grid-cols-1 gap-3">
-            <Button asChild variant="primary" size="lg" fullWidth>
-              <a href={googleCalendarEventUrl(calendarEvent)} target="_blank" rel="noreferrer" aria-label={`Add ${title} to Google Calendar`}>
-                <CalendarPlus aria-hidden className="size-[18px]" />
-                Add to calendar
-              </a>
-            </Button>
+            {/* Google, Outlook or an .ics file. The Google and Outlook links and the downloaded file never carry this ticket's link (lib/calendarLinks.ts); the .ics download address itself is the ticket-token route, private like the ticket. */}
+            <AddToCalendarMenu links={addToCalendarLinks(calendarEvent, ticketCalendarPath(rsvp.checkInToken))} eventTitle={title} variant="primary" size="lg" fullWidth />
             <TicketDownloadButton downloadUrl={`/api/ticket/${rsvp.checkInToken}/download`} />
           </div>
         ) : null}
@@ -455,6 +458,10 @@ export default async function TicketPage({ params }: Props) {
         ) : null}
 
         {shareKit}
+
+        {crewShifts ? (
+          <TicketCrewShifts ticketToken={rsvp.checkInToken} shifts={crewShifts} canAct={!rsvp.userId || rsvp.userId === viewerId} now={new Date().toISOString()} />
+        ) : null}
 
         {teamSection}
 

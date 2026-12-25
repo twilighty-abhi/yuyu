@@ -15,7 +15,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
 | 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.4 Call for speakers · 4.5 Speaker portal | 1.1, 2.1, 3.2 |
-| 5 | Venue day | 5.1 On-the-spot registration · 5.3 Apple and Google Wallet passes · 5.4 Push notifications | 1.2, 4.1 |
+| 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
 | 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |
 | 8 | AI assistants | 8.1 Agent reference for email templates · 8.2 MCP server for organisations | 1.2, 7.1 |
@@ -448,31 +448,6 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
   walk-in endpoint.
 
 **Branch** `feat/standalone-walk-ins`.
-
-### 5.3 Apple and Google Wallet passes · L
-
-**Version 1 built** on `feat/wallet-passes` (instance settings, static passes,
-buttons, confirmation email, per-child passes, venue coordinates): see
-[Features](FEATURES.md#wallet-passes) and [Wallet passes](WALLET_PASSES.md).
-Version 2 (live updates) below is still to do.
-
-- **Instance settings** (super-admin, write-only, encrypted): Apple pass type
-  ID, team ID, signing certificate and key, WWDR certificate; Google Wallet
-  issuer ID and service account. Without them the buttons don't show.
-- **Add to Apple Wallet** and **Save to Google Wallet** on the ticket page, the
-  group pass and the confirmation email, for confirmed tickets only.
-- The pass holds the same QR value as the ticket, the event, date, place,
-  the organisation, the event colour and cover; children's tickets each get
-  their own pass.
-- **v1**: static passes, re-download for changes.
-- **v2**: live updates. Apple: the PassKit web service (device registration,
-  latest pass) with a per-pass authentication token (digest) and APNs pushes
-  when the time or place changes, the ticket is cancelled (voided) or checked
-  in. Google: patch the pass object.
-- Optional venue coordinates on the event (`latitude`, `longitude`) so the pass
-  appears on the lock screen near the venue.
-
-**Branch** `feat/wallet-passes`, `feat/wallet-pass-updates`.
 
 ### 5.4 Push notifications · L
 

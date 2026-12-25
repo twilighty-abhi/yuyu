@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildRecurrenceIcs, materializeInstances } from "@/lib/recurrence";
-import { canCreateEvent, canManageEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
+import { canCreateEvents, canManageEvents, canPublishEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import {
   createSeriesSchema,
@@ -60,11 +60,15 @@ export async function createEventSeries(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canCreateEvents(membership)) {
     return {
       ok: false,
-      error: "Only owners and admins can create event series.",
+      error: "You do not have permission to create event series.",
     };
+  }
+  // A series created Live or Offline is published: that needs events.publish too.
+  if ((data.status ?? EventStatus.DRAFT) !== EventStatus.DRAFT && !canPublishEvents(membership)) {
+    return { ok: false, error: "You do not have permission to publish events. Create the series as a draft." };
   }
 
   const baseSlug = slugifyTitle(data.title);
@@ -180,6 +184,10 @@ export async function updateEventSeriesMeta(
     where: { id: data.eventSeriesId, organisationId: org.id },
   });
   if (!series) return { ok: false, error: "Series not found." };
+  // Changing whether the series is Live or Offline is publishing (events.publish).
+  if (data.status !== series.status && !canPublishEvents(membership)) {
+    return { ok: false, error: "You do not have permission to publish events." };
+  }
 
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EventSeries" WHERE "id" = ${series.id} FOR UPDATE`;

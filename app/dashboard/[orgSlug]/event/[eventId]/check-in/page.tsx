@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { EventPermission } from "@prisma/client";
-import { isOrgAdmin, requireOrgDashboardAccess } from "@/lib/permissions";
+import { orgPermissionsFor, requireOrgDashboardAccess } from "@/lib/permissions";
 import { canAccessEvent } from "@/lib/eventAccess";
 import { eventCapabilities } from "@/lib/eventDashboard/capabilities";
 import { EventCheckInClient } from "@/components/checkin/EventCheckInClient";
@@ -41,13 +41,14 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
     }),
   ]);
   if (!event) notFound();
-  const isAdmin = Boolean(access.membership && isOrgAdmin(access.membership.role));
-  if (!isAdmin && !(await canAccessEvent({ userId: access.userId, organisationId: organisation.id, eventId: event.id, permission: EventPermission.CHECK_IN }))) notFound();
+  // canAccessEvent: an organisation permission covering CHECK_IN (events.manage, guests.manage) or the grant.
+  if (!(await canAccessEvent({ userId: access.userId, organisationId: organisation.id, eventId: event.id, permission: EventPermission.CHECK_IN }))) notFound();
 
-  const grant = isAdmin
+  const orgPermissions = access.membership ? orgPermissionsFor(access.membership) : null;
+  const grant = orgPermissions?.has("events.manage")
     ? null
     : await prisma.eventCollaborator.findFirst({ where: { eventId: event.id, userId: access.userId }, select: { permissions: true } });
-  const capabilities = eventCapabilities(access.membership?.role ?? null, grant?.permissions ?? []);
+  const capabilities = eventCapabilities(orgPermissions, grant?.permissions ?? []);
   const header = (
     <EventManageHeader
       back={{ href: `/dashboard/${organisation.slug}/event/${event.id}`, label: "Back to event" }}

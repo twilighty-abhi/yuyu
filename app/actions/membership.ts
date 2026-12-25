@@ -7,8 +7,9 @@ import {
   canDeleteOrg,
   canManageMembers,
   getMembership,
-  isOrgAdmin,
+  hasOrgPermission,
 } from "@/lib/permissions";
+import { setMemberRole } from "@/lib/core/organisationRoles";
 import {
   deleteOrganisationSchema,
   removeMemberSchema,
@@ -20,6 +21,13 @@ import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { memberRemovalRefusal } from "@/lib/memberRemoval";
+
+/**
+ * Change a member's role: Admin, or Member with an optional custom role
+ * (docs/PERMISSIONS.md#custom-roles). Owner only, after a recent sign-in;
+ * lib/core/organisationRoles.ts `setMemberRole` re-checks and does the work.
+ */
 
 export async function updateMemberRole(
   input: unknown,
@@ -38,7 +46,7 @@ export async function updateMemberRole(
     };
   }
 
-  const { organisationSlug, targetUserId, role } = parsed.data;
+  const { organisationSlug, targetUserId, role, customRoleId } = parsed.data;
   const org = await prisma.organisation.findUnique({
     where: { slug: organisationSlug },
   });
@@ -52,29 +60,12 @@ export async function updateMemberRole(
     return { ok: false, error: "For security, sign in again before changing member roles." };
   }
 
-  const target = await getMembership(targetUserId, org.id);
-  if (!target) return { ok: false, error: "Member not found." };
-  if (target.role === "OWNER") {
-    return { ok: false, error: "The owner role cannot be changed here." };
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.membership.update({
-      where: { id: target.id },
-      data: { role },
-    });
-    // A demoted admin can no longer invite, so the invites they created stop working too.
-    const revoked = role === "MEMBER" ? await revokeInvitesCreatedBy(tx, org.id, target.userId) : null;
-    await recordAuditEvent({
-      action: "MEMBERSHIP_ROLE_CHANGED",
-      actorUserId: session.user.id,
-      organisationId: org.id,
-      targetType: "membership",
-      targetId: target.id,
-      metadata: { role, ...(revoked ? { invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites } : {}) },
-      client: tx,
-    });
-  });
+  // Invites the person can no longer create stop working (revokeInvitesForLostPermissions).
+  const result = await setMemberRole(
+    { organisationId: org.id, actorUserId: session.user.id },
+    { targetUserId, role, customRoleId: role === "MEMBER" ? (customRoleId ?? null) : null },
+  );
+  if (!result.ok) return { ok: false, error: result.error };
 
   revalidatePath(`/dashboard/${org.slug}/members`);
   revalidatePath(`/dashboard/${org.slug}`);
@@ -107,18 +98,14 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const actor = await getMembership(session.user.id, org.id);
-  if (!actor || !isOrgAdmin(actor.role)) {
+  if (!actor || !hasOrgPermission(actor, "members.remove")) {
     return { ok: false, error: "You do not have permission to remove members." };
   }
 
   const target = await getMembership(targetUserId, org.id);
   if (!target) return { ok: false, error: "Member not found." };
-  if (target.role === "OWNER") {
-    return { ok: false, error: "Cannot remove the organisation owner." };
-  }
-  if (actor.role === "ADMIN" && target.role !== "MEMBER") {
-    return { ok: false, error: "Admins can only remove members." };
-  }
+  const refusal = memberRemovalRefusal(actor, target);
+  if (refusal) return { ok: false, error: refusal };
 
   await prisma.$transaction(async (tx) => {
     await lockUserRow(tx, target.userId);

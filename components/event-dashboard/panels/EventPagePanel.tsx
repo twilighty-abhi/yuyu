@@ -89,7 +89,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
           ) : permissions.canEditRegistrationForm ? (
             <EventRegistrationFormEditor organisationSlug={organisation.slug} eventId={event.id} fields={fields} />
           ) : (
-            <NoPermission>Only organisation owners and admins can change the registration form.</NoPermission>
+            <NoPermission>Only owners, admins and roles that manage every event can change the registration form.</NoPermission>
           ),
         },
       ]}

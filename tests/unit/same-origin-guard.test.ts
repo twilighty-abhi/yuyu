@@ -192,7 +192,7 @@ describe("other guarded route handlers", () => {
  * or with the reason it does not need the guard.
  */
 describe("inventory of state-changing route handlers", () => {
-  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret"> = {
+  const DECISIONS: Record<string, "guarded" | "same-origin" | "authjs" | "bearer-secret" | "wallet-service"> = {
     // Optional Auth.js session cookie; public form, mobile apps use /api/mobile/v1/rsvp.
     "app/api/rsvp/route.ts": "guarded",
     // Station proof cookie; also called by the mobile apps, which send no Origin.
@@ -210,6 +210,11 @@ describe("inventory of state-changing route handlers", () => {
     "app/api/auth/[...nextauth]/route.ts": "authjs",
     // Scheduler endpoint: CRON_SECRET bearer, no cookie.
     "app/api/internal/outbox/route.ts": "bearer-secret",
+    // PassKit web service (docs/WALLET_PASSES.md): Apple Wallet sends the
+    // pass's own "ApplePass" token, never a cookie, and no Origin; the log
+    // endpoint takes no credential and changes nothing.
+    "app/api/wallet/apple/v1/devices/[deviceId]/registrations/[passTypeId]/[serial]/route.ts": "wallet-service",
+    "app/api/wallet/apple/v1/log/route.ts": "wallet-service",
   };
   const MUTATION_EXPORT = /export\s+(?:const|async\s+function|function)\s+(?:POST|PUT|PATCH|DELETE)\b|export\s+const\s+\{[^}]*\b(?:POST|PUT|PATCH|DELETE)\b[^}]*\}/;
   const root = process.cwd();
@@ -240,7 +245,17 @@ describe("inventory of state-changing route handlers", () => {
         expect(source, file).toContain("bearerSecretMatches(request.headers.get(\"authorization\")");
         expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
       }
+      if (decision === "wallet-service") {
+        expect(source, file).toContain('from "@/lib/wallet/webService"');
+        expect(source, file).not.toMatch(/@\/lib\/auth"|next\/headers/);
+      }
     }
+  });
+
+  it("keeps the PassKit web service free of cookie authentication", () => {
+    const service = readFileSync(join(root, "lib/wallet/webService.ts"), "utf8");
+    expect(service).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+    expect(service).toContain('applePassAuthorization(request.headers.get("authorization"))');
   });
 
   it("keeps the mobile API free of cookie authentication", () => {

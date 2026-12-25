@@ -69,7 +69,7 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates"]));
   });
 
   it("counts organisations and recent events per feature from counted events only", async () => {

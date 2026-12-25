@@ -592,6 +592,8 @@ model Event {
   emailPreferences    EmailPreference[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
+  /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
+  nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
   /// NoAction: deleting a group detaches its events first (lib/core/eventGroups.ts).
@@ -1144,6 +1146,24 @@ model EventCrewJoinLink {
   eventId   String   @id
   token     String   @unique
   createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+/// "Now and next" venue screen settings for one event (docs/FEATURES.md,
+/// "Now and next screen"). The row exists only once an organiser sets a
+/// notice or creates a display link; the screen itself needs no row.
+model EventNowScreen {
+  eventId               String    @id
+  /// One-line notice shown on every screen; "" means none. A CHECK keeps it
+  /// within 200 characters.
+  notice                String    @default("")
+  /// SHA-256 (hex) of the display link token (/display/{token}); null when
+  /// there is no link. The raw token is shown once and never stored.
+  displayTokenHash      String?   @unique
+  displayTokenCreatedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 }

@@ -4,6 +4,7 @@ import { EventPrivacyType, EventStatus, RegistrationMode, type Prisma } from "@p
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
+import type { ApiScope } from "@/lib/api/v1/scopes";
 
 /*
  * Super admin → Adoption: which Yuyu features organisations use. Read-only
@@ -43,6 +44,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
+  // doesn't count; opening /now records nothing.
+  { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },
   // Wallet passes (docs/WALLET_PASSES.md): venue coordinates put the pass on the lock screen.
   { key: "venueCoordinates", label: "Venue coordinates for wallet passes", group: "On the day", where: { latitude: { not: null } } },
   { key: "badgeDesign", label: "Shared badge design", group: "On the day", where: { badgeDesign: { isNot: null } } },
@@ -50,6 +54,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },
 ];
+
+/** Machine API scopes that read beyond events and participants (docs/API.md). */
+export const API_WIDER_READ_SCOPES: ApiScope[] = ["series:read", "programme:read", "teams:read", "feedback:read"];
 
 export type FeatureRow = {
   key: string;
@@ -109,7 +116,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   );
 
   const recentItem = { createdAt: { gte: recentSince } };
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
+  const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -118,6 +126,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.webhookEndpoint.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.apiClient.count({ where: recentItem }),
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: widerReads }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: { ...recentItem, ...widerReads } }),
     // Guests who unsubscribed (docs/EMAIL_PREFERENCES.md): counts only, never the email keys.
     prisma.emailPreference.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
@@ -129,6 +139,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+    { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
   ];

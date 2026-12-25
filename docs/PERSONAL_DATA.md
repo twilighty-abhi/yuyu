@@ -163,7 +163,7 @@ follow-up that needs no registry change beyond moving the rule to
 Organisation and event configuration and content (`Organisation`, `Event`,
 `EventGroup`, `EventSeries`, `EventInstance`, the event website models, the
 registration, feedback and group question definitions, `CheckInList`,
-judging criteria and awards), machine identities (`ApiClient`,
+judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the

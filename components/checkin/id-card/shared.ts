@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   applyIdCardMergeFields,
   defaultIdCardPrintSettings,
@@ -9,6 +9,17 @@ import {
   type IdCardLayoutElement,
   type IdCardPrintSettings,
 } from "@/lib/idCardPrint";
+import {
+  deskDesignStatus,
+  metaAfterEdit,
+  newestSharedDesign,
+  parseSyncMeta,
+  resolveDeskDesign,
+  shouldOfferSharedSave,
+  type BadgeDesignSyncMeta,
+  type DeskDesignStatus,
+  type SharedBadgeDesign,
+} from "@/lib/badgeDesign";
 
 export type IdCardAttendee = {
   displayName: string;
@@ -39,38 +50,129 @@ export const ELEMENT_LABELS: Record<IdCardLayoutElement, string> = {
 export const registrationFieldKey = (key: string) => `registration:${key}`;
 
 const storageKey = (eventId: string) => `yuyu:checkin:id-card:${eventId}`;
+const syncKey = (eventId: string) => `yuyu:checkin:id-card-sync:${eventId}`;
+const offerKey = (eventId: string) => `yuyu:checkin:id-card-offer:${eventId}`;
 const settingsChangedEvent = "yuyu:id-card-print-settings-changed";
-const sessionSettings = new Map<string, IdCardPrintSettings>();
 
-function readSettings(eventId: string, eventTitle: string, organisationName: string) {
-  const cached = sessionSettings.get(eventId);
-  if (cached) return cached;
-  const fallback = defaultIdCardPrintSettings(eventTitle, organisationName);
+/* ---------- Browser storage, with an in-memory stand-in ---------- */
+
+// A private or locked-down station may refuse localStorage; the design then
+// lasts for this page session only.
+const memoryStorage = new Map<string, string>();
+
+function storageGet(key: string): string | null {
   try {
-    const saved = window.localStorage.getItem(storageKey(eventId));
-    if (saved) {
-      const settings = normalizeIdCardPrintSettings(JSON.parse(saved), eventTitle, organisationName);
-      sessionSettings.set(eventId, settings);
-      return settings;
-    }
+    const value = window.localStorage.getItem(key);
+    if (value !== null) return value;
   } catch {
-    // A private or locked-down station uses the in-memory settings below.
+    // Fall through to the in-memory copy.
   }
-  sessionSettings.set(eventId, fallback);
-  return fallback;
+  return memoryStorage.get(key) ?? null;
+}
+
+function storageSet(key: string, value: string) {
+  memoryStorage.set(key, value);
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Kept in memory only.
+  }
+}
+
+/* ---------- The desk's design ---------- */
+
+/**
+ * What a desk prints with, worked out from its browser copy and the event's
+ * shared design (lib/badgeDesign.ts). Cached per event, so every designer and
+ * print sheet on the page reads one object until something changes.
+ */
+export type DeskDesign = {
+  settings: IdCardPrintSettings;
+  /** The shared design this desk knows about: the page's copy, or a newer one it saved. */
+  shared: SharedBadgeDesign | null;
+  status: DeskDesignStatus;
+  /** This browser holds its own design and nothing is shared yet: offer to share it. */
+  offerSave: boolean;
+  /** Opening adopted a newer shared design over unsaved changes on this device. */
+  replacedLocal: boolean;
+  /** Internal: the browser copy should be overwritten with the shared design. */
+  persist: { settings: IdCardPrintSettings; meta: BadgeDesignSyncMeta } | null;
+};
+
+type CacheEntry = { key: string; value: DeskDesign };
+const deskCache = new Map<string, CacheEntry>();
+/** Shared designs this page learned after it loaded (its own saves, conflicts), newer than the page's props. */
+const learnedShared = new Map<string, SharedBadgeDesign>();
+/** Events whose "replaced your changes" notice was dismissed in this page session. */
+const replacedNoticeSeen = new Set<string>();
+
+function readLocal(eventId: string, eventTitle: string, organisationName: string) {
+  const saved = storageGet(storageKey(eventId));
+  if (!saved) return null;
+  try {
+    return normalizeIdCardPrintSettings(JSON.parse(saved), eventTitle, organisationName);
+  } catch {
+    return null;
+  }
+}
+
+function readDesk(eventId: string, eventTitle: string, organisationName: string, pageShared: SharedBadgeDesign | null, canSave: boolean): DeskDesign {
+  const shared = newestSharedDesign(pageShared, learnedShared.get(eventId));
+  const key = [shared?.version ?? 0, shared?.updatedAt ?? "", eventTitle, organisationName, canSave ? 1 : 0].join("|");
+  const cached = deskCache.get(eventId);
+  if (cached && cached.key === key) return cached.value;
+  const defaults = defaultIdCardPrintSettings(eventTitle, organisationName);
+  const local = readLocal(eventId, eventTitle, organisationName);
+  const decision = resolveDeskDesign({ local, meta: parseSyncMeta(storageGet(syncKey(eventId))), shared });
+  const settings = decision.settings ?? defaults;
+  const value: DeskDesign = {
+    settings,
+    shared,
+    status: deskDesignStatus(settings, shared),
+    offerSave: shouldOfferSharedSave({ canSave, shared, local, defaults, dismissed: storageGet(offerKey(eventId)) === "dismissed" }),
+    replacedLocal: decision.replacedLocal && !replacedNoticeSeen.has(eventId),
+    persist: decision.persist && decision.meta ? { settings, meta: decision.meta } : null,
+  };
+  deskCache.set(eventId, { key, value });
+  return value;
+}
+
+function invalidate(eventId: string) {
+  deskCache.delete(eventId);
+  window.dispatchEvent(new Event(settingsChangedEvent));
 }
 
 /**
- * The card design for this event, kept in this browser (per event) and shared
- * by every open designer or print sheet. `update` records undo history unless
- * told not to (e.g. the moves in the middle of a drag).
+ * The card design for this event and every way to change it, shared by every
+ * open designer or print sheet. Edits are kept in this browser (per event) as
+ * you go; `adoptShared` takes a shared design (after saving, or "Use theirs").
+ * `update` records undo history unless told not to (e.g. the moves in the
+ * middle of a drag).
  */
-export function useIdCardSettings(eventId: string, eventTitle: string, organisationName: string) {
-  const defaults = useMemo(() => defaultIdCardPrintSettings(eventTitle, organisationName), [eventTitle, organisationName]);
+export function useIdCardSettings({
+  eventId,
+  eventTitle,
+  organisationName,
+  sharedDesign = null,
+  canSaveSharedDesign = false,
+}: {
+  eventId: string;
+  eventTitle: string;
+  organisationName: string;
+  /** The event's shared design from the page, or null when none is saved. */
+  sharedDesign?: SharedBadgeDesign | null;
+  /** The person may save the shared design (the signed-in desk, not the PIN station). */
+  canSaveSharedDesign?: boolean;
+}) {
+  const serverDesk = useMemo<DeskDesign>(() => {
+    const settings = sharedDesign?.settings ?? defaultIdCardPrintSettings(eventTitle, organisationName);
+    return { settings, shared: sharedDesign, status: sharedDesign ? "shared" : "local", offerSave: false, replacedLocal: false, persist: null };
+  }, [eventTitle, organisationName, sharedDesign]);
   const subscribe = useCallback((onStoreChange: () => void) => {
+    const keys = new Set([storageKey(eventId), syncKey(eventId), offerKey(eventId)]);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === storageKey(eventId)) {
-        sessionSettings.delete(eventId);
+      if (event.key === null || keys.has(event.key)) {
+        deskCache.delete(eventId);
         onStoreChange();
       }
     };
@@ -81,36 +183,44 @@ export function useIdCardSettings(eventId: string, eventTitle: string, organisat
       window.removeEventListener(settingsChangedEvent, onStoreChange);
     };
   }, [eventId]);
-  const settings = useSyncExternalStore(
+  const desk = useSyncExternalStore(
     subscribe,
-    useCallback(() => readSettings(eventId, eventTitle, organisationName), [eventId, eventTitle, organisationName]),
-    useCallback(() => defaults, [defaults]),
+    useCallback(() => readDesk(eventId, eventTitle, organisationName, sharedDesign, canSaveSharedDesign), [eventId, eventTitle, organisationName, sharedDesign, canSaveSharedDesign]),
+    useCallback(() => serverDesk, [serverDesk]),
   );
+  const { settings } = desk;
+
+  // Adopting a newer shared design is written back to this browser once it
+  // has been read; writing is idempotent, so a repeated effect is harmless.
+  useEffect(() => {
+    if (!desk.persist) return;
+    storageSet(storageKey(eventId), JSON.stringify(desk.persist.settings));
+    storageSet(syncKey(eventId), JSON.stringify(desk.persist.meta));
+  }, [desk.persist, eventId]);
+
   const [undoStack, setUndoStack] = useState<IdCardPrintSettings[]>([]);
   const [redoStack, setRedoStack] = useState<IdCardPrintSettings[]>([]);
   // Handlers read the newest settings even mid-drag, between renders.
-  const latest = useRef(settings);
+  const latest = useRef(desk);
   useLayoutEffect(() => {
-    latest.current = settings;
-  }, [settings]);
+    latest.current = desk;
+  }, [desk]);
 
   const write = useCallback((next: IdCardPrintSettings) => {
-    sessionSettings.set(eventId, next);
-    try {
-      window.localStorage.setItem(storageKey(eventId), JSON.stringify(next));
-    } catch {
-      // Keep the settings for this browser session only when storage is unavailable.
-    }
-    window.dispatchEvent(new Event(settingsChangedEvent));
+    storageSet(storageKey(eventId), JSON.stringify(next));
+    storageSet(syncKey(eventId), JSON.stringify(metaAfterEdit(next, latest.current.shared)));
+    // Show the new settings at once, even before React re-reads the store.
+    latest.current = { ...latest.current, settings: next };
+    invalidate(eventId);
   }, [eventId]);
 
   const checkpoint = useCallback(() => {
-    setUndoStack((stack) => [...stack.slice(-49), latest.current]);
+    setUndoStack((stack) => [...stack.slice(-49), latest.current.settings]);
     setRedoStack([]);
   }, []);
 
   const update = useCallback((patch: Partial<IdCardPrintSettings>, record = true) => {
-    const current = latest.current;
+    const current = latest.current.settings;
     if (record) checkpoint();
     const next = normalizeIdCardPrintSettings({ ...current, ...patch }, eventTitle, organisationName);
     // Text is kept exactly as typed (including empty) while editing.
@@ -124,7 +234,7 @@ export function useIdCardSettings(eventId: string, eventTitle: string, organisat
     const previous = undoStack[undoStack.length - 1];
     if (!previous) return;
     setUndoStack((stack) => stack.slice(0, -1));
-    setRedoStack((stack) => [...stack, latest.current]);
+    setRedoStack((stack) => [...stack, latest.current.settings]);
     write(previous);
   }, [undoStack, write]);
 
@@ -132,12 +242,58 @@ export function useIdCardSettings(eventId: string, eventTitle: string, organisat
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
     setRedoStack((stack) => stack.slice(0, -1));
-    setUndoStack((stack) => [...stack, latest.current]);
+    setUndoStack((stack) => [...stack, latest.current.settings]);
     write(next);
   }, [redoStack, write]);
 
-  return { settings, update, checkpoint, undo, redo, canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 };
+  /** Print with a shared design from now on: after saving it, or choosing someone else's. */
+  const adoptShared = useCallback((next: SharedBadgeDesign) => {
+    const known = newestSharedDesign(learnedShared.get(eventId), next);
+    if (known) learnedShared.set(eventId, known);
+    storageSet(storageKey(eventId), JSON.stringify(next.settings));
+    storageSet(syncKey(eventId), JSON.stringify({ version: next.version, dirty: false } satisfies BadgeDesignSyncMeta));
+    latest.current = { ...latest.current, settings: next.settings, shared: known };
+    invalidate(eventId);
+  }, [eventId]);
+
+  /** Drop this device's changes and print the shared design again. */
+  const revertToShared = useCallback(() => {
+    const shared = latest.current.shared;
+    if (!shared) return;
+    checkpoint();
+    adoptShared(shared);
+  }, [adoptShared, checkpoint]);
+
+  const dismissOffer = useCallback(() => {
+    storageSet(offerKey(eventId), "dismissed");
+    invalidate(eventId);
+  }, [eventId]);
+
+  const dismissReplacedNotice = useCallback(() => {
+    replacedNoticeSeen.add(eventId);
+    invalidate(eventId);
+  }, [eventId]);
+
+  return {
+    settings,
+    shared: desk.shared,
+    status: desk.status,
+    offerSave: desk.offerSave,
+    replacedLocal: desk.replacedLocal,
+    update,
+    checkpoint,
+    undo,
+    redo,
+    adoptShared,
+    revertToShared,
+    dismissOffer,
+    dismissReplacedNotice,
+    canUndo: undoStack.length > 0,
+    canRedo: redoStack.length > 0,
+  };
 }
+
+export type IdCardSettingsStore = ReturnType<typeof useIdCardSettings>;
 
 export function safeLogoUrl(value: string | null) {
   if (!value) return null;

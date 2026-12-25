@@ -364,7 +364,10 @@ describe("account data export route", () => {
     // An unverified address may be someone else's: proposals by account only, never the link digest or reviews.
     expect(mocks.speakerProposals.mock.calls[0][0].where).toEqual({ userId: "user_1" });
     const proposalSelect = JSON.stringify(mocks.speakerProposals.mock.calls[0][0].select);
-    for (const key of ["manageTokenHash", "reviews"]) expect(proposalSelect).not.toContain(key);
+    for (const key of ["manageTokenHash", "responseTokenHash", "reviews", '"decision":']) expect(proposalSelect).not.toContain(key);
+    // The decision times are the speaker's own; the unsent decision is not.
+    expect(proposalSelect).toContain('"decisionSentAt":true');
+    expect(proposalSelect).toContain('"respondedAt":true');
 
     // Explicit selects never request secret columns.
     expect(mocks.user.mock.calls[0][0].select).not.toHaveProperty("passwordHash");

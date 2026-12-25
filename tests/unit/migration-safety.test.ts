@@ -393,4 +393,23 @@ describe("production migration safety contracts", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["SpeakerCall", "SpeakerProposal", "ProposalReview", "SpeakerProposal_manage_token_hash_shape", "SpeakerProposal_manageTokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
+  it("adds proposal decisions as one enum and four nullable SpeakerProposal columns, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270209060000_proposal_decisions/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\bDROP\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(code).not.toMatch(/NOT NULL/);
+    expect(code).not.toMatch(/ALTER TYPE/);
+    const altered = [...code.matchAll(/ALTER TABLE "([A-Za-z]+)"/g)].map((match) => match[1]);
+    expect(new Set(altered)).toEqual(new Set(["SpeakerProposal"]));
+    expect(code).toContain(`CREATE TYPE "ProposalDecision" AS ENUM ('ACCEPTED', 'WAITLISTED', 'REJECTED');`);
+    // CHECKs on the existing table are added NOT VALID, then validated (no long ACCESS EXCLUSIVE scan).
+    for (const name of ["SpeakerProposal_response_token_hash_shape", "SpeakerProposal_decision_pending_only"]) {
+      expect(code).toMatch(new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.+\\) NOT VALID;`));
+      expect(code).toContain(`VALIDATE CONSTRAINT "${name}";`);
+    }
+    expect(code).toContain(`"responseTokenHash" ~ '^[0-9a-f]{64}$'`);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["SpeakerProposal_response_token_hash_shape", "SpeakerProposal_decision_pending_only", "SpeakerProposal_responseTokenHash_key"]) expect(script).toContain(`'${name}'`);
+  });
 });

@@ -255,6 +255,21 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "proposalReview").organisations - feature(before, "proposalReview").organisations).toBe(1);
   });
 
+  it("counts proposal decisions once one is sent, not while it is only set", async () => {
+    const before = await loadFeatureAdoption();
+    const proposal = (call: { id: string }, title: string) => ({ callId: call.id, title, submitterName: "Sam Example", submitterEmail: `sam-${randomUUID()}@example.test`, submittedAt: new Date() });
+    const sent = await organisation();
+    const sentCall = await prisma.speakerCall.create({ data: { eventId: (await event(sent)).id, status: "CLOSED" } });
+    await prisma.speakerProposal.create({ data: { ...proposal(sentCall, "Accepted talk"), status: "ACCEPTED", decisionSentAt: new Date() } });
+    const pending = await organisation();
+    const pendingCall = await prisma.speakerCall.create({ data: { eventId: (await event(pending)).id, status: "CLOSED" } });
+    await prisma.speakerProposal.create({ data: { ...proposal(pendingCall, "Pending talk"), decision: "ACCEPTED" } });
+
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "proposalDecisions")).toMatchObject({ label: "Proposal decisions", group: "Organising" });
+    expect(feature(after, "proposalDecisions").organisations - feature(before, "proposalDecisions").organisations).toBe(1);
+  });
+
   it("says whether page visit counting is on, read fresh from the instance settings", async () => {
     const saved = await prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } });
     try {

@@ -28,6 +28,8 @@ import {
 } from "@/lib/core/sessionCheckIn";
 import { checkInToListForUser, createCheckInListForUser, reorderCheckInListsForUser, updateCheckInListForUser } from "@/lib/core/checkinLists";
 import { checkInByRsvpIdForUser } from "@/lib/core/checkin";
+import { deleteRsvpForUser, restoreRsvpForUser } from "@/lib/core/rsvpAdmin";
+import { MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import { saveSession } from "@/app/actions/event-website";
 import { loadSessionAttendance } from "@/lib/eventDashboard/sessionAttendance";
 import { loadFeatureAdoption } from "@/lib/featureAdoption";
@@ -243,6 +245,34 @@ describe.sequential("tracking attendance at sessions", () => {
     await prisma.event.update({ where: { id: event.id }, data: { sessionCheckIn: true } });
     await Promise.all(Array.from({ length: 4 }, () => prisma.$transaction((tx) => syncSessionCheckInLists(tx, event.id))));
     expect(await prisma.checkInList.count({ where: { eventId: event.id } })).toBe(5);
+  });
+
+  it("restores a removed guest checked in to more lists than the organiser's own cap", async () => {
+    const event = await makeEvent(ids.orgA, "undo-many");
+    const ref = { organisationSlug: orgASlug, eventId: event.id };
+    const hall = await makeTrack(event.id, "Hall");
+    const sessionCount = MAX_CHECK_IN_LISTS + 2;
+    for (let index = 0; index < sessionCount; index += 1) await makeSession(event.id, hall.id, `Talk ${index}`, 10 * index);
+    expect(await setSessionCheckInForUser(ids.owner, { ...ref, enabled: true })).toMatchObject({ ok: true, data: { sync: { created: sessionCount } } });
+    const own = await createCheckInListForUser(ids.owner, { ...ref, name: "Tote bag" });
+    if (!own.ok || !own.data) throw new Error("list create failed");
+    const lists = await prisma.checkInList.findMany({ where: { eventId: event.id }, select: { id: true } });
+    expect(lists.length).toBeGreaterThan(MAX_CHECK_IN_LISTS);
+
+    const guest = await makeRsvp(event.id);
+    const at = new Date("2035-01-01T11:00:00.000Z");
+    await prisma.checkInListRecord.createMany({
+      data: lists.map((list, index) => ({ listId: list.id, rsvpId: guest.id, source: index === 0 ? "venue-station" : "online", checkedInAt: at })),
+    });
+
+    const removed = await deleteRsvpForUser(ids.owner, { ...ref, rsvpId: guest.id });
+    if (!removed.ok || !removed.data) throw new Error("remove failed");
+    expect(await prisma.checkInListRecord.count({ where: { rsvpId: guest.id } })).toBe(0);
+    expect(await restoreRsvpForUser(ids.owner, { organisationSlug: orgASlug, undoId: removed.data.undoId })).toMatchObject({ ok: true });
+    // The restored registration is a new row; its records come back on every list.
+    const restored = await prisma.checkInListRecord.findMany({ where: { list: { eventId: event.id } }, select: { listId: true, source: true } });
+    expect(restored).toHaveLength(lists.length);
+    expect(restored.filter((record) => record.source === "venue-station")).toHaveLength(1);
   });
 });
 

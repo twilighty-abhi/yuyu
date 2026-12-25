@@ -1142,14 +1142,23 @@ if they really are invalid. A cleared image simply disappears from its page.
   never writes `venue-station`. While both run, the old release would show
   session lists as ordinary lists on its desk (named after their sessions,
   allowing rename and archive there), and its station has no list access.
-  Turn session check-in on only once the old release is gone.
+  Its list cap counts every list of the event, session lists included, so it
+  refuses new organiser lists on an event with 30 or more lists in all. Its
+  undo of a removed registration fails ("Could not restore this RSVP
+  safely.") when the guest has a `venue-station` list check-in or more than
+  30 list check-ins. Keep session check-in and station list access off until
+  the old release is gone.
 - **Rollback.** An image-only rollback is safe while no event has turned
   session check-in on: `SELECT count(*) FROM "Event" WHERE "sessionCheckIn";`
   and `SELECT count(*) FROM "CheckInList" WHERE "sessionId" IS NOT NULL;`. With
   session lists in place the old release still works but shows them among
   the organiser's lists; turn tracking off first (which archives them) to
-  hide them from its desk. The previous release reads `venue-station` rows as
-  plain text and never validates them. To remove the change: drop the
+  hide them from its desk. Archived session lists still count towards its
+  30-list cap, so it may refuse new organiser lists on those events. Its undo
+  snapshots accept only the old sources and at most 30 list check-ins, so
+  Undo fails for a removed registration with a `venue-station` list check-in
+  or more than 30 list check-ins (the snapshot holds the source as it was);
+  restore such registrations before rolling back. To remove the change: drop the
   foreign key, the `sessionId` unique index and the four columns, restore the
   two source CHECKs without `venue-station` (after deleting or relabelling
   those rows), and re-create the active-name index without the `sessionId`

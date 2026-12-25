@@ -24,7 +24,7 @@ import { invalidateJudgingAggregates } from "@/lib/judgingCache";
 import { captureSubmissionSnapshotTx, restoreSubmissionSnapshotTx, submissionSnapshotSchema, type SubmissionSnapshot } from "@/lib/core/submissionLifecycle";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { markIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
-import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
+import { CHECK_IN_LIST_SOURCES, MAX_EVENT_CHECK_IN_LISTS } from "@/lib/checkInLists";
 
 const UNDO_TTL_MS = 5 * 60_000;
 
@@ -194,7 +194,7 @@ const childSnapshotSchema = z.object({
     listId: z.string().min(1).max(128),
     checkedInAt: z.string().datetime(),
     source: z.enum(CHECK_IN_LIST_SOURCES),
-  })).max(MAX_CHECK_IN_LISTS).optional(),
+  })).max(MAX_EVENT_CHECK_IN_LISTS).optional(),
 });
 
 const snapshotSchema = z.object({
@@ -232,7 +232,7 @@ const snapshotSchema = z.object({
     listId: z.string().min(1).max(128),
     checkedInAt: z.string().datetime(),
     source: z.enum(CHECK_IN_LIST_SOURCES),
-  })).max(MAX_CHECK_IN_LISTS).optional(),
+  })).max(MAX_EVENT_CHECK_IN_LISTS).optional(),
   /** A child's parent and consent record (docs/FEATURES.md, "Registering children"). */
   guardianName: z.string().max(200).nullable().optional(),
   guardianEmail: z.string().email().nullable().optional(),

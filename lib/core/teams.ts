@@ -41,7 +41,7 @@ import {
   settleTeamAfterMemberLeft,
 } from "@/lib/teamUnits";
 import type { WebhookEmission } from "@/lib/webhooks/emit";
-import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
+import { CHECK_IN_LIST_SOURCES, MAX_EVENT_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import { decodeKeyCursor, decodeTimeCursor, encodeKeyCursor, encodeTimeCursor } from "@/lib/keysetCursor";
 import { ORGANISER_TEAM_FILTERS, type OrganiserTeamFilter } from "@/lib/organiserTeamFilters";
 import { markIntegrationRowsDirtyLater, markTeamIntegrationRowsDirtyLater } from "@/lib/integrations/dirty";
@@ -976,7 +976,7 @@ const teamSnapshotRsvpSchema = z.object({
     listId: z.string().min(1).max(128),
     checkedInAt: z.string().datetime(),
     source: z.enum(CHECK_IN_LIST_SOURCES),
-  })).max(MAX_CHECK_IN_LISTS).optional(),
+  })).max(MAX_EVENT_CHECK_IN_LISTS).optional(),
 });
 
 const teamDeletionSnapshotSchema = z.object({

@@ -1,6 +1,6 @@
 import { z } from "@/lib/zod";
 import { effectiveEventProgram } from "@/lib/eventProgram";
-import { CHECK_IN_LIST_NAME_MAX } from "@/lib/checkInLists";
+import { CHECK_IN_LIST_NAME_MAX, MAX_SESSION_CHECK_IN_LISTS } from "@/lib/checkInLists";
 
 /*
  * Session check-in (docs/SESSION_CHECK_IN.md; roadmap 4.2): pure helpers
@@ -17,7 +17,7 @@ import { CHECK_IN_LIST_NAME_MAX } from "@/lib/checkInLists";
 export const ROOM_LEAD_MINUTES = 15;
 
 /** Session lists per event, at most (organisers' own lists have their own cap of 30). */
-export const MAX_SESSION_CHECK_IN_LISTS = 500;
+export { MAX_SESSION_CHECK_IN_LISTS };
 
 /** How often an open room-mode screen asks for fresh programme times (delays), in milliseconds. */
 export const ROOM_REFRESH_MS = 60_000;

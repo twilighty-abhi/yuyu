@@ -13,6 +13,14 @@ import { formatTime } from "@/lib/format/datetime";
 
 /** Lists per event, archived ones included (they can be restored). */
 export const MAX_CHECK_IN_LISTS = 30;
+/** Session lists per event, at most (docs/SESSION_CHECK_IN.md); apart from the organiser's own cap above. */
+export const MAX_SESSION_CHECK_IN_LISTS = 500;
+/**
+ * Every list an event can hold: the organiser's own plus session lists. Bounds
+ * per-registration list data such as the undo snapshots, since a guest can be
+ * checked in to every list of the event.
+ */
+export const MAX_EVENT_CHECK_IN_LISTS = MAX_CHECK_IN_LISTS + MAX_SESSION_CHECK_IN_LISTS;
 export const CHECK_IN_LIST_NAME_MAX = 60;
 
 /**

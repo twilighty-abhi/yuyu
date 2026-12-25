@@ -2450,6 +2450,14 @@ model InstanceSetting {
   /// Audit log entries older than this many months are deleted daily. Null
   /// keeps them (the default). CHECK: at least 12, in the offered periods.
   auditLogRetentionMonths     Int?
+  /// The instance's Notion app for organisations' Notion sync
+  /// (docs/INTEGRATIONS.md, "Notion"). The client ID is not a secret; the
+  /// client secret is write-only AES-GCM ciphertext
+  /// (lib/instanceConfigSecrets.ts). Without both, organisations can still
+  /// connect with an internal integration token; "Connect with Notion" is
+  /// hidden.
+  notionClientId              String?
+  notionClientSecretEncrypted String?
   updatedAt                   DateTime  @updatedAt
 }
 
@@ -2976,6 +2984,10 @@ model IntegrationSync {
   targetId            String?
   targetLabel         String                @default("")
   targetUrl           String?
+  /// What the provider adapter keeps about the target between passes (for
+  /// Notion, the ids of the database properties Yuyu created). Opaque, never
+  /// a token or a guest's value. CHECK: at most 8000 characters.
+  targetState         String?
   columns             String[]
   status              IntegrationSyncStatus @default(ACTIVE)
   /// Set on creation, by Resync and by a column change: the next pass rewrites every row.

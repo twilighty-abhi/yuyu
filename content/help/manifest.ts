@@ -207,7 +207,7 @@ export const helpSections = [
     articles: [
       { slug: "developers/api", title: "The machine API", summary: "Read events, participant rosters, registrations, answers, check-ins, series, the published programme, teams and feedback totals from your own systems." },
       { slug: "developers/webhooks", title: "Webhooks", summary: "Get notified in other tools when guests register, check in and more." },
-      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date." },
+      { slug: "developers/integrations", title: "Google Sheets and Notion sync", summary: "Keep a spreadsheet or Notion database of an event's registrations up to date, and connect Notion with sign-in or a token." },
     ],
   },
   {
@@ -218,7 +218,7 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, alerts, backup posture and the hosting credit." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, the Notion app, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/email-provider-webhooks", title: "Bounce reports from email providers", summary: "Let SES, Postmark, SendGrid, Mailgun or Brevo report bounces and spam complaints as they happen." },
       { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet, and keep those passes up to date." },

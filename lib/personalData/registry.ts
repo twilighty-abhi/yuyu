@@ -5,6 +5,7 @@ import {
   deleteEventInvitesToEmail,
   deleteOutboxMessagesToEmail,
   deleteSeriesInvitesToEmail,
+  deleteSpeakerProposalsOfAccount,
   deleteVerificationTokens,
 } from "@/lib/personalData/accountDeletion";
 import {
@@ -29,6 +30,7 @@ import {
   loadPassBookings,
   loadRegistrations,
   loadSignInProviders,
+  loadSpeakerProposals,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
 import { markIntegrationRowsDirty } from "@/lib/integrations/dirty";
@@ -676,5 +678,44 @@ export const personalDataRegistry = {
     },
   },
   IntegrationQuotaWindow: { personal: false, reason: "Request counts per provider or connection in the current minute." },
+  SpeakerCall: { personal: false, reason: "An event's call for speakers: the organiser's settings and introduction." },
+  SpeakerCallFormat: { personal: false, reason: "A session format a call offers (name and length)." },
+  SpeakerCallField: { personal: false, reason: "A question a call for speakers asks; the answers are ProposalAnswer." },
+  SpeakerProposal: {
+    personal: true,
+    about: "A talk proposal and the speaker who sent it (docs/SPEAKER_CALL.md).",
+    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash"],
+    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers and answers. Never the manage link digest or reviews." },
+    deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in, and ones sent signed out to the account's verified address, are deleted (with co-speakers, answers and reviews), matching the export." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalSpeaker: {
+    personal: true,
+    about: "A co-speaker the submitter named on a proposal.",
+    fields: ["name", "email"],
+    exportForUser: { includedIn: "speakerProposals", note: "The submitter's proposals list the co-speakers they named." },
+    deleteForUser: { action: "cascade", from: "SpeakerProposal", note: "Deleted with its proposal." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalAnswer: {
+    personal: true,
+    about: "Answers to a call for speakers' questions.",
+    fields: ["valueText", "valueBool", "valueNumber", "valueDate"],
+    exportForUser: { includedIn: "speakerProposals", note: "Each proposal's answers with the question." },
+    deleteForUser: { action: "cascade", from: "SpeakerProposal", note: "Deleted with its proposal." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  ProposalReview: {
+    personal: true,
+    about: "A reviewer's score, private comment and recommendation on a proposal.",
+    fields: ["reviewerUserId", "score", "comment"],
+    exportForUser: { excluded: "The organisation's review records." },
+    deleteForUser: { action: "cascade", from: "User", note: "Deleted with the reviewer's account (as JudgeReview)." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
   RetentionState: { personal: false, reason: "Retention policy progress of an event, group or series date: ids and times only." },
 } satisfies PersonalDataRegistry;

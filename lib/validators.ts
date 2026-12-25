@@ -911,6 +911,12 @@ export const sendEventBroadcastSchema = orgScoped.extend({
   body: broadcastBodySchema,
   design: broadcastDesignSchema,
   idempotencyKey: broadcastIdempotencyKeySchema.optional(),
+  /**
+   * An essential notice (the event is cancelled, or its date, time or venue
+   * changed) reaches recipients who opted out of event messages
+   * (docs/EMAIL_PREFERENCES.md). Only the dashboard's confirmation step sets it.
+   */
+  essentialNotice: z.boolean().optional().default(false),
 });
 
 export const sendEventBroadcastTestSchema = orgScoped.extend({

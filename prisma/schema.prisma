@@ -357,6 +357,7 @@ model Organisation {
   savedViews        SavedView[]
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
+  emailPreferences  EmailPreference[]
 }
 
 /// A tenant-bound machine identity. It never authenticates through Auth.js.
@@ -589,6 +590,7 @@ model Event {
   trafficSources      EventTrafficSource[]
   formDailyStats      EventFormDailyStat[]
   formFieldStats      EventFormFieldDailyStat[]
+  emailPreferences    EmailPreference[]
   crewMembers         EventCrewMember[]
   crewJoinLink        EventCrewJoinLink?
   /// "Now and next" venue screen settings (docs/FEATURES.md); null until used.
@@ -794,6 +796,11 @@ model EventBroadcast {
   deliveredCount  Int?
   failedCount     Int?
   skippedCount    Int?
+  /// The organiser marked this broadcast as an essential notice (the event is
+  /// cancelled, or its date, time or venue changed): it reaches recipients who
+  /// opted out of event messages and carries no unsubscribe link
+  /// (docs/EMAIL_PREFERENCES.md). Audited when queued.
+  essentialNotice Boolean                   @default(false)
   createdAt       DateTime                  @default(now())
   /// Client-chosen key for one press of Send (the composer, or the mobile
   /// `Idempotency-Key` header): a repeated submission returns this broadcast
@@ -2271,6 +2278,36 @@ model OrganisationEmailTemplate {
   updatedBy    User?        @relation("OrganisationEmailTemplateUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@unique([organisationId, kind])
+}
+
+/// One opt-out from non-essential email (docs/EMAIL_PREFERENCES.md). Keyed by
+/// `emailKey`, an HMAC-SHA256 of the normalised address under a
+/// domain-separated subkey of MFA_ENCRYPTION_KEY (lib/email/emailKey.ts),
+/// never the address itself: the table is not a mailing list, and an opt-out
+/// outlives account deletion. `eventId` null means the whole organisation.
+/// `category` is a string from lib/email/categories.ts (not an enum, so a
+/// release can add one without a type the previous release cannot read); a
+/// CHECK allows only the categories people can opt out of, and an
+/// organisation-wide scope for `org_announcements`. One row per scope through
+/// two partial unique indexes declared in the migration, because Prisma cannot
+/// model them: `EmailPreference_organisation_scope_key` (eventId IS NULL) and
+/// `EmailPreference_event_scope_key`. No row means subscribed. The outbox worker
+/// checks it at delivery (lib/email/preferences.ts). Deleting the organisation
+/// or event removes its rows.
+model EmailPreference {
+  id             String   @id @default(cuid())
+  emailKey       String
+  organisationId String
+  eventId        String?
+  category       String
+  optedOutAt     DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  event        Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, optedOutAt])
+  @@index([eventId])
+  @@index([emailKey])
 }
 
 /// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one

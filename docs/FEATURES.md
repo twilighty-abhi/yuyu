@@ -96,6 +96,18 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - The Analytics tab's **Emails** card adds every broadcast of the event up: emails sent, delivered of the tracked recipients, failed and skipped, and visits and sign-ups from emails. Owners and admins (who can open the Emails tab) also see the latest three emails by subject; collaborators with the registrations permission see the totals only.
 - Custom emails in the **Emails** tab are kept as a draft on the server, one per organiser and event, so they survive a reload, another device, or a closed tab. The draft (subject, sanitised message, design, audience, and the template it started from) autosaves about 1.5 seconds after typing stops, with a **Save draft** button for unsaved changes and a quiet status line ("Unsaved changes", "Saving…", "Draft saved · 2:41 PM", or "Couldn't save · Retry"). Opening the tab restores it. Loading a template or reusing a sent email asks before replacing a draft, **Discard draft…** asks before removing it, and the browser warns before closing the page with unsaved changes. Drafts are private to their author (teammates never see them), need the same owner/admin access as sending, and are removed when that organiser sends the email from the dashboard, after the five-second undo window; test sends keep the draft. Drafts are deleted with their event or their author's account. The mobile API does not use drafts yet.
 
+### Unsubscribe and email preferences
+
+[Unsubscribe and email preferences](EMAIL_PREFERENCES.md) (roadmap 1.2, part 1):
+
+- Every outbox kind has a category (`lib/email/categories.ts`): **essential** (tickets, registration status, links people asked for, account mail, organisers' own tests) is always sent; **event messages** (organiser broadcasts, invitations, "Are you still coming?", results announcements) can be stopped per event or for the whole organisation; **organisation announcements** (for following an organisation, later) per organisation.
+- Every event message carries `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers (RFC 8058) and a footer link ("Unsubscribe or change your email preferences"). One-click unsubscribe (`POST /api/email/unsubscribe`, no login, rate limited, idempotent, the same answer for every valid token) stops that event's messages for that address.
+- Opt-outs are stored as `EmailPreference` rows keyed by an HMAC of the address (never the address), and enforced by the outbox worker at delivery: an opted-out broadcast recipient is skipped and counted in the broadcast's skipped count, other event messages are dropped. Unsubscribe links carry a signed, encrypted token that never expires and reveals nothing.
+- An organiser can mark a broadcast as an **essential notice** on the confirmation step (only for a cancellation or a change of date, time or venue). It reaches guests who unsubscribed, without unsubscribe links, is audited, and is labelled in the "Sent before" list. "Are you still coming?" questions and reminders leave unsubscribed guests out and say how many on the confirmation step.
+- Organisation email templates offer `{{unsubscribeUrl}}` in the layout and the three opt-out-able emails; a design without it gets Yuyu's own footer line, and the check warns about it.
+- Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
+- Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
+
 ### Registering children
 
 Everyone registers themselves, one person per form; the only way to register someone else is a parent registering their own children in the same form. Event groups follow the same rule with passes ([Event groups](EVENT_GROUPS.md#registering-children)). A parent and the children registered with them are a **family**, and a family moves as one unit (`lib/familyUnits.ts`).
@@ -306,6 +318,22 @@ Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Supe
 - Public sitemap and crawler controls; ticket and administrative paths are not intended for indexing.
 - Installable web app named "Yuyu" (`app/manifest.ts`, start URL `/dashboard`).
 - Missing pages return a real HTTP 404 with the "lost ticket" not-found page.
+
+### Structured data for search engines
+
+Public pages that search engines may index carry [schema.org](https://schema.org) JSON-LD in a `<script type="application/ld+json">` block (`lib/structuredData.ts`, rendered by `components/seo/JsonLd.tsx` with the request's CSP nonce and `<`, `>`, `&`, U+2028 and U+2029 written as JSON escapes). There is no setting: it follows the event's existing **Who can find it?** choice, so an organisation that keeps events unlisted sees no change.
+
+| Page | JSON-LD |
+| --- | --- |
+| Event page `/:orgSlug/:eventSlug` | `Event`: `name`, `url`, `startDate`/`endDate` with the event time zone's offset, `eventStatus` (`EventScheduled`, or `EventCancelled` for a cancelled event if one is ever public), `eventAttendanceMode` and `location` (`Place` with the venue text and a safe map link, or `VirtualLocation` pointing at the event page), `image` (the uploaded cover only), plain-text `description` (up to 1,000 characters; the About text while the **About** section is on, else only the page's 160-character meta description), `organizer` (`Organization` with its page), `isAccessibleForFree: true`, `offers` (price 0, `InStock` or `SoldOut` when every place is taken, linking to the group page for a grouped event; left out when the page offers no way to register: sign-ups closed, the event ended, a walk-in-only grouped event, or a group page that isn't published), `performer` (published speakers, while the page's **Speakers** section is on) and, for an event in a published group, `superEvent` |
+| Session page `/:orgSlug/:eventSlug/sessions/:sessionSlug` | `Event` with the effective (delayed) times, the session's published speakers as `performer` and the event as `superEvent` |
+| Event group page `/:orgSlug/g/:groupSlug` | `Event` with the listed events that may be indexed on their own as `subEvent` (at most 100); attendance mode is mixed only when the group has both online and in-person parts; no offer when no listed event takes registration |
+| Series date `/:orgSlug/i/:instanceId` | `Event` with an `EventSeries` as `superEvent`; no location is claimed because a series has none, and a past date has no offer |
+| Organisation page `/:orgSlug` | `Organization`: name, page, uploaded logo, description |
+
+- **Only where indexing is allowed.** Event and session pages use `shouldIndexPublicEvent` (live and listed: **Everyone**, or **Approval required** with public listing) and need a released website; series dates need a live public series; group pages need the group to be published. Hidden-link, unlisted approval, invite-only, draft, offline and cancelled pages, and an organiser's preview of an unpublished group, emit nothing.
+- **Only what the page shows.** Never ticket, check-in, certificate, pass or other bearer links, emails, registration counts, or an online event's meeting link (its location field, which the page itself never shows; the public group page shows "Online" for such an event).
+- The super-admin **Adoption** page counts organisations with events **Listed for search engines**.
 
 ## Administration and operations
 

@@ -151,6 +151,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
+| `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 
 "Not yet" marks personal data the export leaves out today; adding it is a

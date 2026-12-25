@@ -1,0 +1,10 @@
+{
+  "data": [
+    { "key": "tshirt_size", "label": "T-shirt size", "type": "SELECT", "required": true, "options": ["S", "M", "L", "XL"], "allowOther": false, "helpText": "" },
+    { "key": "dietary_needs", "label": "Dietary needs", "type": "MULTI_SELECT", "required": false, "options": ["Vegetarian", "Vegan", "Gluten-free", "No nuts"], "allowOther": true, "helpText": "Pick as many as apply." },
+    { "key": "phone", "label": "Phone number", "type": "PHONE", "required": false, "options": null, "allowOther": false, "helpText": "" },
+    { "key": "first_time", "label": "Is this your first event with us?", "type": "CHECKBOX", "required": false, "options": null, "allowOther": false, "helpText": "" },
+    { "key": "years_making", "label": "Years of making", "type": "NUMBER", "required": false, "options": null, "allowOther": false, "helpText": "" },
+    { "key": "arrival_date", "label": "Arrival date", "type": "DATE", "required": false, "options": null, "allowOther": false, "helpText": "" }
+  ]
+}

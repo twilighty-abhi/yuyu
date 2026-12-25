@@ -54,6 +54,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
+  { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },
+  { key: "doorRegistration", label: "Door registration QR", group: "On the day", where: { doorRegistration: { isNot: null } } },
   // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
   // doesn't count; opening /now records nothing.
   { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },

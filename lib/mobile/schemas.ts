@@ -371,6 +371,27 @@ export const checkInResultSchema = z.object({
   notAtMainEntryToday: z.literal(true).optional(),
 }).strict();
 
+/*
+ * Contract 1.7.0 (docs/FEATURES.md, "On-the-spot registration"): Add walk-in
+ * for individual events outside an event group. `available` is false where
+ * the event (or this person) can't add walk-ins; then the rest is empty.
+ */
+export const walkInFormSchema = z.object({
+  available: z.boolean(),
+  questions: z.array(registrationFieldSchema),
+  placesTaken: z.number().int().nullable(),
+  capacity: z.number().int().nullable(),
+  full: z.boolean(),
+  canOverride: z.boolean(),
+}).strict();
+
+export const walkInAddedSchema = z.object({
+  result: checkInResultSchema,
+  placesTaken: z.number().int(),
+  capacity: z.number().int().nullable(),
+  emailed: z.boolean(),
+}).strict();
+
 export const checkInPreviewSchema = checkInResultSchema.extend({
   gate: z.union([
     z.object({ ok: z.literal(true) }).strict(),

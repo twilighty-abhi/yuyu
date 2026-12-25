@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "data": {
+    "available": true,
+    "questions": [
+      {
+        "id": "cm1fieldtshirt000000",
+        "key": "tshirt_size",
+        "label": "T-shirt size",
+        "type": "RADIO",
+        "required": true,
+        "helpText": null,
+        "placeholder": null,
+        "options": [
+          "S",
+          "M",
+          "L",
+          "XL"
+        ],
+        "settings": {},
+        "showIf": null
+      }
+    ],
+    "placesTaken": 118,
+    "capacity": 120,
+    "full": false,
+    "canOverride": false
+  }
+}

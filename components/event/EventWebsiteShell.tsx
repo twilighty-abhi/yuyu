@@ -64,6 +64,8 @@ type Props = {
   registrationFull: boolean;
   /** Grouped events (docs/EVENT_GROUPS.md): the published group page that takes registrations. */
   groupEntry?: GroupEntry | null;
+  /** A walk-in only event outside a group: the card says to register at the door. */
+  walkInOnly?: boolean;
   approvalRequired: boolean;
   /** Team event settings (docs/TEAMS.md); null for individual registration. */
   team?: TeamRegistrationConfig | null;
@@ -225,6 +227,7 @@ export function EventWebsiteShell(p: Props) {
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
               follow={p.follow ?? null}
+              walkInOnly={p.walkInOnly ?? false}
               calendarLinks={p.calendarLinks ?? null}
             />
           </div>

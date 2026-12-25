@@ -87,6 +87,8 @@ export function RegistrationCard(props: {
   team?: TeamRegistrationConfig | null;
   /** Set only for an event in a published group: points there instead of "Registration closed". */
   groupEntry?: GroupEntry | null;
+  /** A walk-in only event outside a group (docs/FEATURES.md, "On-the-spot registration"): people register at the door. */
+  walkInOnly?: boolean;
   /** Parents may also register their own children, up to this many; null when off (docs/FEATURES.md). */
   maxChildren?: number | null;
   /** The event id where the page counts visits, so the form counts its use too (docs/FEATURES.md, "Registration form"); null otherwise. */
@@ -98,6 +100,7 @@ export function RegistrationCard(props: {
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
   const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
+  const atTheDoor = !state.cancelled && !state.open && !groupEntry && props.walkInOnly === true;
   const storageKey = eventInstanceId ? `yuyu:rsvp:${orgSlug}:i:${eventInstanceId}` : `yuyu:rsvp:${orgSlug}:e:${eventSlug ?? ""}`;
   const router = useRouter();
   const [saved, setSaved] = useSavedRsvp(storageKey);
@@ -142,7 +145,7 @@ export function RegistrationCard(props: {
     <Button asChild variant={groupEntry.walkInOnly ? "secondary" : "accent"} size="lg" fullWidth>
       <Link href={groupEntry.href}>{groupEntry.walkInOnly ? `Go to the ${groupEntry.title} page` : `Register on the ${groupEntry.title} page`}</Link>
     </Button>
-  ) : (
+  ) : atTheDoor ? null : (
     <Button variant="accent" size="lg" fullWidth disabled>
       Registration closed
     </Button>
@@ -167,10 +170,11 @@ export function RegistrationCard(props: {
         ) : null}
         {state.cancelled ? <Callout tone="danger" title="Event cancelled" /> : null}
         {groupEntry && groupEntry.walkInOnly && !saved ? <p className="text-sm text-ink">No registration needed – show your pass at the door.</p> : null}
+        {atTheDoor && !saved ? <p className="text-sm text-ink">No online registration – register at the door when you arrive.</p> : null}
         {primaryAction}
         {groupEntry && !groupEntry.walkInOnly && !saved ? (
           <p className="-mt-2 text-caption text-ink-muted">This event is part of {groupEntry.title}. Registration for it happens on the group page.</p>
-        ) : !state.cancelled && !state.open && !saved && !groupEntry ? (
+        ) : !state.cancelled && !state.open && !saved && !groupEntry && !atTheDoor ? (
           <p className="-mt-2 text-caption text-ink-muted">Registration is closed.</p>
         ) : null}
         <Button variant="secondary" fullWidth onClick={share}>

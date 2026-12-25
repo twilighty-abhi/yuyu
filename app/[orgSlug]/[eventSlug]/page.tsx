@@ -10,6 +10,7 @@ import {
 } from "@/lib/eventVisibility";
 import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
 import { countConfirmedForEvent } from "@/lib/rsvpCapacity";
+import { publicRegistrationFull } from "@/lib/eventPlaces";
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
 import { PageVisitBeacon } from "@/components/analytics/PageVisitBeacon";
 import { effectiveEventProgram } from "@/lib/eventProgram";
@@ -199,7 +200,9 @@ export default async function EventPage({ params }: Props) {
       ? `${origin}${programmeFeedPath(org.slug, event.slug)}`
       : null;
   const sections = normalizeSections(page?.sections);
-  const registrationFull = event.capacity != null && confirmed >= event.capacity;
+  // "Registration and walk-in" events stop online registration at their online share (docs/FEATURES.md, "On-the-spot registration").
+  const registrationFull = event.registrationMode === RegistrationMode.TEAM ? event.capacity != null && confirmed >= event.capacity : await publicRegistrationFull(event, confirmed);
+  const walkInOnly = !event.eventGroupId && event.entryMode === "WALK_IN";
   const ended = event.endDateTime <= new Date();
   const signUpsClosed = isRegistrationClosed(event);
   const registrationOpen =
@@ -207,6 +210,8 @@ export default async function EventPage({ params }: Props) {
     !ended &&
     // Events in an event group register only through the group (docs/EVENT_GROUPS.md).
     !event.eventGroupId &&
+    // A walk-in only event takes people at the door, never online.
+    !walkInOnly &&
     !signUpsClosed;
   // Structured data (docs/FEATURES.md, "Structured data for search engines"):
   // only where search engines may index the page, and only what it shows.
@@ -316,6 +321,7 @@ export default async function EventPage({ params }: Props) {
         crewCount={crewCount}
         registrationOpen={registrationOpen}
         registrationFull={registrationFull}
+        walkInOnly={walkInOnly}
         groupEntry={
           group
             ? { title: group.title, href: groupPagePath(org.slug, group.slug), walkInOnly: event.entryMode === "WALK_IN" }

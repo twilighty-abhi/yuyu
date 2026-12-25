@@ -2360,6 +2360,23 @@ model InstanceSetting {
   /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.
   bounceAlertBasisPoints      Int?
   complaintAlertBasisPoints   Int?
+  /// The bounce mailbox (docs/EMAIL_BOUNCES.md, source 2), off by default.
+  /// While on, each outbox message's envelope sender is a VERP address built
+  /// from `bounceMailboxAddress` (<local>+<outboxId>.<mac>@<domain>) and the
+  /// scheduler polls the IMAP mailbox for delivery status notifications and
+  /// complaint reports. The password is write-only and kept only as AES-GCM
+  /// ciphertext (lib/instanceConfigSecrets.ts). CHECK keeps the port 1..65535.
+  bounceMailboxEnabled        Boolean   @default(false)
+  bounceMailboxAddress        String?
+  bounceImapHost              String?
+  bounceImapPort              Int?
+  bounceImapSecure            Boolean   @default(true)
+  bounceImapUser              String?
+  bounceImapPasswordEncrypted String?
+  /// Null reads INBOX.
+  bounceImapFolder            String?
+  /// Delete a report from the mailbox once it was recorded.
+  bounceMailboxDeleteReports  Boolean   @default(true)
   /// Retention (docs/RETENTION.md): the longest any organisation may keep
   /// guests' personal details after an event ends, in months. Null sets no
   /// limit (the default). CHECK keeps it in the offered periods.
@@ -2695,6 +2712,46 @@ model EmailDeliveryDay {
   organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, day])
+}
+
+/// One outbox message sent with a VERP envelope sender while the bounce
+/// mailbox was on (docs/EMAIL_BOUNCES.md, source 2). A bounce or complaint
+/// report can arrive days later, after the outbox row was deleted; this row
+/// still says whose address it was (the HMAC email key, never the address),
+/// which organisation sent it and which broadcast it belonged to. The two
+/// timestamps make each message's hard bounce and complaint count once.
+/// Deleted 30 days after sending. No foreign keys: queue rows are transient.
+model EmailSendRecord {
+  outboxMessageId String    @id
+  emailKey        String
+  organisationId  String?
+  broadcastId     String?
+  createdAt       DateTime  @default(now())
+  hardBouncedAt   DateTime?
+  complainedAt    DateTime?
+
+  @@index([createdAt])
+}
+
+/// Where the bounce mailbox poll got to (one row, id "global";
+/// lib/email/bounceMailbox.ts). `mailboxKey` is a SHA-256 of the host, port,
+/// user and folder, so pointing Yuyu at another mailbox starts over;
+/// `uidValidity` and `lastUid` are the IMAP position. `leaseUntil` lets one
+/// replica poll at a time. `lastError` is a fixed category, never the
+/// server's text. Not personal data.
+model EmailBounceMailboxState {
+  id            String    @id
+  mailboxKey    String?
+  uidValidity   BigInt?
+  lastUid       BigInt?
+  leaseUntil    DateTime?
+  lastPolledAt  DateTime?
+  lastSuccessAt DateTime?
+  lastErrorAt   DateTime?
+  lastError     String?
+  lastRead      Int       @default(0)
+  lastRecorded  Int       @default(0)
+  updatedAt     DateTime  @updatedAt
 }
 
 /// The event's shared badge design (docs/FEATURES.md, "Badge printing"): one

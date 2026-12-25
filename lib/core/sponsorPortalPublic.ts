@@ -283,6 +283,10 @@ export async function submitSponsorDeliverableWithToken(rawToken: unknown, input
   let previousFile: string | null = null;
   try {
     previousFile = await prisma.$transaction(async (tx) => {
+      // Two sends of the same item at once queue on the sponsor row, so the
+      // second sees the first's file (and releases it) instead of racing the
+      // create on the unique (deliverable, sponsor) pair.
+      await tx.$queryRaw`SELECT "id" FROM "EventSponsor" WHERE "id" = ${sponsor.id} FOR UPDATE`;
       const before = await tx.eventSponsorDeliverableSubmission.findUnique({ where: key, select: { fileKey: true } });
       const submitted = {
         status: SponsorDeliverableStatus.SUBMITTED,

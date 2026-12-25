@@ -424,6 +424,23 @@ describe.sequential("sponsor portal", () => {
       expect(await prisma.eventSponsorDeliverableSubmission.count({ where: { deliverableId: everyone.id } })).toBe(0);
     });
 
+    it("keeps one submission and one stored file when a contact sends the same item twice at once", async () => {
+      const event = await makeEvent();
+      const sponsor = await makeSponsor(event.id);
+      const deliverable = await prisma.eventSponsorDeliverable.create({ data: { eventId: event.id, title: "Logo", requiresFile: true } });
+      const { token } = await invitedContact(event, sponsor.id);
+      const pdf = (name: string) => new File([new TextEncoder().encode(`%PDF-1.7\n% ${name}\n`)], `${name}.pdf`);
+      const sponsorFiles = { key: { startsWith: `organisations/${orgAId}/sponsor-files/` } };
+      const filesBefore = await prisma.asset.count({ where: sponsorFiles });
+      const results = await Promise.all(["first", "second", "third"].map((name) => submitSponsorDeliverable(form({ token, deliverableId: deliverable.id, file: pdf(name) }))));
+      expect(results).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+      const submissions = await prisma.eventSponsorDeliverableSubmission.findMany({ where: { deliverableId: deliverable.id } });
+      expect(submissions).toHaveLength(1);
+      expect(await prisma.asset.findUnique({ where: { key: submissions[0]!.fileKey! } })).not.toBeNull();
+      // Each replaced file was released, so only the kept one is new.
+      expect(await prisma.asset.count({ where: sponsorFiles })).toBe(filesBefore + 1);
+    });
+
     it("holds the per-event limit and refuses another organisation's checklist", async () => {
       const event = await makeEvent();
       as(ownerId);

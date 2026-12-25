@@ -17,9 +17,11 @@ import { deleteProposalReview, saveProposalReview } from "@/lib/core/proposalRev
 const TOO_MANY = "Too many changes. Please try again in a minute.";
 
 function refresh(input: unknown) {
-  const target = input as { organisationSlug?: unknown; eventId?: unknown } | null;
+  const target = input as { organisationSlug?: unknown; eventId?: unknown; proposalId?: unknown } | null;
   if (target && typeof target.organisationSlug === "string" && typeof target.eventId === "string") {
-    revalidatePath(`/dashboard/${target.organisationSlug}/event/${target.eventId}/proposals`, "layout");
+    const list = `/dashboard/${target.organisationSlug}/event/${target.eventId}/proposals`;
+    revalidatePath(list);
+    if (typeof target.proposalId === "string") revalidatePath(`${list}/${target.proposalId}`);
   }
 }
 

@@ -19,9 +19,11 @@ const mocks = vi.hoisted(() => ({
   emailFeedbackReceipt: vi.fn(),
   follower: vi.fn(),
   sweep: vi.fn(),
+  pushPurge: vi.fn(),
 }));
 
 vi.mock("@/lib/uploadCleanup", () => ({ sweepOrphanUploads: mocks.sweep }));
+vi.mock("@/lib/push/worker", () => ({ purgePushData: mocks.pushPurge }));
 
 vi.mock("@/lib/db", () => ({ prisma: {
   $transaction: mocks.transaction,
@@ -55,6 +57,7 @@ describe("operational retention", () => {
     }
     mocks.transaction.mockImplementation((operations: Array<Promise<unknown>>) => Promise.all(operations));
     mocks.sweep.mockResolvedValue(2);
+    mocks.pushPurge.mockResolvedValue({ pushMessages: 3, ticketPushDevices: 1 });
   });
 
   afterEach(() => {
@@ -78,8 +81,12 @@ describe("operational retention", () => {
       walletPasses: 1,
       bounceRecords: 4,
       unconfirmedFollows: 1,
+      pushMessages: 3,
+      ticketPushDevices: 1,
       orphanUploads: 2,
     });
+    // Push notifications (docs/PUSH_NOTIFICATIONS.md) are purged in the same pass.
+    expect(mocks.pushPurge).toHaveBeenCalledWith(now);
     // Bounce records (docs/EMAIL_BOUNCES.md): soft bounces after seven days, ended soft-bounce suppressions, daily counts after 90 days.
     expect(mocks.emailSoftBounce).toHaveBeenCalledWith({ where: { occurredAt: { lt: new Date("2030-02-22T00:00:00.000Z") } } });
     expect(mocks.emailSuppression).toHaveBeenCalledWith({ where: { reason: "SOFT_BOUNCE", expiresAt: { lte: now } } });
@@ -102,6 +109,11 @@ describe("operational retention", () => {
     expect(mocks.walletPass).toHaveBeenCalledWith({ where: { endsAt: { lt: new Date("2030-01-30T00:00:00.000Z") } } });
     // Follow requests nobody confirmed go once their link expires; confirmed follows are never touched.
     expect(mocks.follower).toHaveBeenCalledWith({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } });
+  });
+
+  it("never fails the retention pass when the push clean-up fails", async () => {
+    mocks.pushPurge.mockRejectedValue(new Error("database busy"));
+    await expect(purgeExpiredOperationalData(new Date("2030-03-01T00:00:00.000Z"))).resolves.toMatchObject({ pushMessages: 0, ticketPushDevices: 0 });
   });
 
   it("never fails the retention pass when the upload sweep fails", async () => {

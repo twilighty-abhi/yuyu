@@ -19,10 +19,10 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /(instance-branding|wallet-passes)\.spec\.ts/ },
-    // Instance-wide settings (the home page redirect, wallet credentials)
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /(instance-branding|wallet-passes|push-notifications)\.spec\.ts/ },
+    // Instance-wide settings (the home page redirect, wallet credentials, push notifications)
     // change what every spec sees, so they run alone, after everything else.
-    { name: "instance-settings", use: { ...devices["Desktop Chrome"] }, testMatch: /(instance-branding|wallet-passes)\.spec\.ts/, dependencies: ["chromium"] },
+    { name: "instance-settings", use: { ...devices["Desktop Chrome"] }, testMatch: /(instance-branding|wallet-passes|push-notifications)\.spec\.ts/, dependencies: ["chromium"] },
   ],
   webServer: {
     command: process.env.PLAYWRIGHT_SERVER_COMMAND || defaultServerCommand,

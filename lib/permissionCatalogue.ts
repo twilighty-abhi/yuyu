@@ -114,6 +114,12 @@ export const ORG_PERMISSION_CATALOGUE = {
     group: "guests",
     grantable: true,
   },
+  "followers.email": {
+    label: "Email followers",
+    description: "Email the organisation's followers about a new live event that is listed publicly, at most once per event. Never shows who follows.",
+    group: "guests",
+    grantable: true,
+  },
   "exports.attendees": {
     label: "Export guest data",
     description: "Download the attendee, email, team, feedback and judging CSV files of every event.",
@@ -179,6 +185,7 @@ const ADMIN_PERMISSIONS: readonly OrgPermission[] = [
   "events.collaborators",
   "guests.manage",
   "guests.email",
+  "followers.email",
   "exports.attendees",
   "analytics.view",
   "members.invite",

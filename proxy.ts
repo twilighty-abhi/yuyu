@@ -123,6 +123,8 @@ function isNoStorePage(pathname: string): boolean {
     || /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname)
     // "Now and next" display links carry their token in the path.
     || /^\/display\/[^/]+\/?$/.test(pathname)
+    // Follow confirmation links (docs/FOLLOWERS.md) carry their token in the path.
+    || /^\/follow\/confirm\/[^/]+\/?$/.test(pathname)
     // Personal feedback links (?t=<ticket token>) and e-mailed certificate
     // links (?c=<signed claim>) carry a capability that the page renders.
     || /^\/[^/]+\/[^/]+\/feedback(?:\/certificate)?\/?$/.test(pathname)

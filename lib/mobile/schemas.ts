@@ -152,6 +152,21 @@ export const registrationDtoSchema = z.object({
   team: myTeamSchema.optional(),
 }).strict();
 
+/** Organisations the caller follows (docs/FOLLOWERS.md). */
+export const followingDtoSchema = z.object({
+  organisations: z.array(z.object({
+    slug: z.string(),
+    name: z.string(),
+    logoUrl: url.nullable(),
+    followingSince: iso,
+  }).strict()),
+}).strict();
+
+/** The result of a follow: at once for a verified address, else a confirmation email was sent. */
+export const followResultDtoSchema = z.object({
+  status: z.enum(["following", "confirmation_sent"]),
+}).strict();
+
 export const registrationsDtoSchema = z.object({
   upcoming: z.array(registrationDtoSchema),
   past: z.array(registrationDtoSchema),

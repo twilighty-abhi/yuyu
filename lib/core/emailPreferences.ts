@@ -38,6 +38,11 @@ export async function optOutOfEmail(scope: UnsubscribeScope, client: Client = pr
     const event = await client.event.findFirst({ where: { id: scope.eventId, organisationId: scope.organisationId }, select: { id: true } });
     if (!event) return;
   }
+  // Unsubscribing from an organisation's announcements ends following it
+  // (docs/FOLLOWERS.md): the follow exists only to send those emails.
+  if (scope.category === "org_announcements") {
+    await client.organisationFollower.deleteMany({ where: { organisationId: scope.organisationId, emailKey: scope.emailKey } });
+  }
   try {
     // ON CONFLICT DO NOTHING without a target covers both partial unique indexes.
     await client.emailPreference.createMany({

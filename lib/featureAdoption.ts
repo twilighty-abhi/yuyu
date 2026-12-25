@@ -38,6 +38,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
+  // Follow an organisation (docs/FOLLOWERS.md): the organiser emailed followers about this event.
+  { key: "followersTold", label: "Followers told about the event", group: "Organising", where: { followersNotifiedAt: { not: null } } },
   // Daily totals only (lib/pageAnalytics): a row means the event's page had counted visits.
   { key: "pageVisits", label: "Page visits counted", group: "Organising", where: { pageDailyStats: { some: {} } } },
   // Structured data (lib/structuredData.ts) is on every page search engines may
@@ -121,7 +123,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, followerOrgs, followerRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -137,6 +139,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
+    // Followers (docs/FOLLOWERS.md): organisations with a confirmed follower, and follows confirmed lately. Counts only.
+    prisma.organisationFollower.groupBy({ by: ["organisationId"], where: { confirmedAt: { not: null } } }).then((rows) => rows.length),
+    prisma.organisationFollower.count({ where: { confirmedAt: { gte: recentSince } } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -146,6 +151,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "followers", label: "Followers", group: "Organisation", organisations: followerOrgs, recent: followerRecent },
   ];
 
   return {

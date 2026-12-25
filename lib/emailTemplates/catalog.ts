@@ -27,6 +27,8 @@ export const EMAIL_TEMPLATE_KIND_IDS = [
   "submission-link",
   "results-published",
   "feedback-certificate",
+  "follower-confirm",
+  "follower-new-event",
 ] as const;
 
 export type EmailTemplateKindId = (typeof EMAIL_TEMPLATE_KIND_IDS)[number];
@@ -51,9 +53,9 @@ export type TemplateVariableDef = {
   sample: TemplateValue;
 };
 
-export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates";
+export type EmailTemplateGroup = "Registration" | "Invitations and attendance" | "Teams" | "Event groups" | "Hackathons and certificates" | "Followers";
 
-export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates"];
+export const EMAIL_TEMPLATE_GROUPS: readonly EmailTemplateGroup[] = ["Registration", "Invitations and attendance", "Teams", "Event groups", "Hackathons and certificates", "Followers"];
 
 export type EmailTemplateKindDef = {
   id: EmailTemplateKindId;
@@ -337,6 +339,25 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     required: ["certificateUrl"],
     defaultSubject: "Your certificate · {{event}}",
     variables: [event, { name: "certificateUrl", label: "Certificate link", description: "The private link to get the certificate", type: "secretUrl", sample: `${SAMPLE_BASE}/certificates/claim/sample` }],
+  },
+  {
+    id: "follower-confirm",
+    label: "Confirm following",
+    group: "Followers",
+    description: "Sent when someone who isn't signed in (or hasn't verified their address) asks to follow your organisation, with the link that confirms it.",
+    required: ["confirmUrl"],
+    defaultSubject: "Confirm you want news from {{organisation}}",
+    variables: [{ name: "confirmUrl", label: "Confirmation link", description: "The private link that confirms the follow; it works for 7 days", type: "secretUrl", sample: `${SAMPLE_BASE}/follow/confirm/sample` }],
+  },
+  {
+    id: "follower-new-event",
+    label: "New event for followers",
+    group: "Followers",
+    description: "Sent to your followers when you choose to tell them about a new live event that is listed publicly.",
+    required: ["eventUrl"],
+    defaultSubject: "New event from {{organisation}}: {{event}}",
+    optOut: true,
+    variables: [event, eventUrl, startsAt, endsAt, location, eventDetails, UNSUBSCRIBE_URL_VARIABLE],
   },
 ];
 

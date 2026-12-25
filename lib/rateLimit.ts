@@ -76,7 +76,12 @@ export type Bucket =
   | "walletImage"
   | "ogImage"
   | "certificateMail"
-  | "emailUnsubscribe";
+  | "emailUnsubscribe"
+  | "followRequestIp"
+  | "followRequestEmail"
+  | "follow"
+  | "followConfirm"
+  | "followerAnnouncement";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -244,6 +249,17 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.
   emailUnsubscribe: { max: 120, windowMs: 60_000 },
+  // Follow an organisation (docs/FOLLOWERS.md). A guest's request sends a
+  // confirmation email, so it is limited per client address and per mailbox
+  // (and a repeat within ten minutes sends nothing new).
+  followRequestIp: { max: 30, windowMs: 60 * 60_000 },
+  followRequestEmail: { max: 5, windowMs: 60 * 60_000 },
+  // Signed-in follow and unfollow (web and mobile), per user.
+  follow: { max: 60, windowMs: 60 * 60_000 },
+  // Confirmation links opened, per client address.
+  followConfirm: { max: 30, windowMs: 60_000 },
+  // "Email N followers": at most once per event anyway; per organiser.
+  followerAnnouncement: { max: 10, windowMs: 60 * 60_000 },
 };
 
 // Local fallback store

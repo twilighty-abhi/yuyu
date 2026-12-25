@@ -4,6 +4,49 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Email preferences, part 2: "all emails" means every category, account changes need a registration
+
+Roadmap item 1.2, part 2 ([Email preferences](EMAIL_PREFERENCES.md)). It relies
+on the owner's 2026-12-25 answers only where noted (recommended options
+accepted by the owner); the rest are choices made while building it, where
+the roadmap left them open:
+
+- **"Stop all emails from the organisation" writes an organisation-wide row
+  for every opt-out category** (`event_messages` and `org_announcements`), in
+  one transaction, and "Subscribe again" removes those rows only. Event rows
+  stay, so restarting an organisation does not silently restart an event the
+  person stopped on its own. A partial state (for example only
+  announcements, after a later one-click unsubscribe from a follower email)
+  is shown as "Partly unsubscribed" with both buttons. Revisit when 3.3 adds
+  follower emails if people want per-category switches.
+- **The preferences page changes nothing when opened.** Mail scanners open
+  links; only a button press records a choice, as for one-click `GET`.
+- **Account → Email preferences needs a link to stop.** A signed-in person may
+  stop an organisation or event only if they registered there (by
+  `RSVP.userId`) or already opted out there; otherwise a stranger's account
+  could probe organisation and event ids. Starting again only ever removes
+  the address's own rows. Unverified addresses see nothing (as in the
+  personal export).
+- **No audit rows for preference changes**, from the page or the account:
+  the page's actor is anonymous (as for one-click), and an account row would
+  tie a named person to an organisation's opt-out in a log organisation
+  admins can read, telling them no more than the guest-row marker does.
+- **Rate limits count in memory when Redis is down** (`emailPreferences`, 30 a
+  minute per client address and per link or account), as one-click does: an
+  unsubscribe must not be lost to an outage.
+- **The CSV column is last** ("Unsubscribed from event emails", "Yes" or
+  empty) so existing columns keep their positions, as earlier columns were
+  added. It appears in every attendee export, filtered or not.
+- **The mobile API's broadcast count is unchanged** (`{ count }` only, strict
+  DTO). Adding `unsubscribed` there means an OpenAPI and app change, left for
+  the mobile app's next release.
+- **`email` becomes a reserved organisation slug**, because the page lives at
+  `/email/preferences/:token`. An existing organisation with that slug keeps
+  its pages (as for every reserved slug).
+- **The attendance card's "not asked" count leaves unsubscribed guests out**
+  (the part 1 contract), and says how many there are. The lookup runs only when
+  the organisation has an opt-out that could apply.
+
 ## 2026-12-25: Event structured data follows the indexing rule and shows only what the page shows
 
 Roadmap item 3.1 ([Features](FEATURES.md#structured-data-for-search-engines)),

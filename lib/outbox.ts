@@ -2,7 +2,7 @@ import "server-only";
 
 import { EventStatus, OutboxStatus, Prisma, RsvpStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
+import { sendApprovalNotification, sendAttendanceCheckEmail, sendEmailTemplateTest, sendCollaboratorInvitation, sendEventBroadcast, sendEventInvitation, sendGroupBookingEmail, sendProposalReceivedEmail, sendResultsPublishedEmail, sendRSVPConfirmation, sendSubmissionLinkEmail, sendSubmissionReceivedEmail, sendTeamCreatedEmail, sendTeamMemberAddedEmail } from "@/lib/email";
 import { hashSubmissionLinkToken, isSubmissionTokenShape, resultsPath, submissionLinkPath } from "@/lib/submissionToken";
 import { deliverFeedbackCertificateMail, FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail";
 import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, deliverSponsorPortalMessage, isSponsorPortalOutboxKind } from "@/lib/sponsorPortalOutbox";
@@ -27,6 +27,8 @@ import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND } from "@/lib/accountLifecycleMail";
+import { hashProposalManageToken, isProposalTokenShape, proposalManagePath } from "@/lib/speakerCallTokens";
+import { speakerCallPath } from "@/lib/speakerCall";
 import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
 import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
@@ -125,6 +127,15 @@ export type TeamMemberAddedPayload = {
  * submission is gone or no longer SUBMITTED.
  */
 export type SubmissionReceivedPayload = { to: string; submissionId: string; recipientName?: string };
+
+/**
+ * The receipt for a call-for-speakers proposal (docs/SPEAKER_CALL.md), sent
+ * to the address on the proposal. A proposal sent by email carries its raw
+ * manage token (a capability that exists nowhere else); the message is
+ * dropped when the proposal is gone, withdrawn, or its link was replaced.
+ * A signed-in speaker's receipt links to the call page instead.
+ */
+export type ProposalReceivedPayload = { to: string; proposalId: string; manageToken?: string };
 
 /**
  * A solo registrant's `/submit/{token}` link, sent only to the RSVP's own
@@ -344,6 +355,11 @@ export async function enqueueSubmissionReceived(client: OutboxClient, payload: S
   return client.outboxMessage.create({ data: { kind: "submission-received", payload: payload as Prisma.InputJsonValue, organisationId: submission?.event.organisationId ?? null } });
 }
 
+export async function enqueueProposalReceived(client: OutboxClient, payload: ProposalReceivedPayload) {
+  const proposal = await client.speakerProposal.findUnique({ where: { id: payload.proposalId }, select: { call: { select: { event: { select: { organisationId: true } } } } } });
+  return client.outboxMessage.create({ data: { kind: "proposal-received", payload: payload as Prisma.InputJsonValue, organisationId: proposal?.call.event.organisationId ?? null } });
+}
+
 export async function enqueueSubmissionLink(client: OutboxClient, payload: SubmissionLinkPayload) {
   return client.outboxMessage.create({ data: { kind: "submission-link", payload: payload as Prisma.InputJsonValue, organisationId: await organisationForRsvp(client, payload.rsvpId) } });
 }
@@ -446,7 +462,12 @@ function isExpired(expiresAt: string | undefined, now = new Date()) {
 function containsCapability(kind: string, payload: Prisma.JsonValue) {
   if (ACCOUNT_LIFECYCLE_CAPABILITY_KINDS.includes(kind)) return true;
   if (["rsvp-confirmation", "password-reset", "email-verification", "collaborator-invite", "team-created", "team-member-added", "submission-link", "attendance-check", "group-booking", SPONSOR_PORTAL_INVITE_KIND].includes(kind)) return true;
-  return kind === "rsvp-status" && Boolean(payload && typeof payload === "object" && !Array.isArray(payload) && typeof (payload as Record<string, unknown>).checkInToken === "string");
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const fields = payload as Record<string, unknown>;
+  if (kind === "rsvp-status") return typeof fields.checkInToken === "string";
+  // A receipt for a proposal sent by email carries the raw manage link.
+  if (kind === "proposal-received") return typeof fields.manageToken === "string";
+  return false;
 }
 
 function messageId(id: string) {
@@ -537,6 +558,17 @@ export function asSubmissionReceivedPayload(value: Prisma.JsonValue): Submission
     (payload.recipientName !== undefined && !isBoundedString(payload.recipientName, 200))
   ) return null;
   return payload as SubmissionReceivedPayload;
+}
+
+export function asProposalReceivedPayload(value: Prisma.JsonValue): ProposalReceivedPayload | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (
+    !isEmail(payload.to) ||
+    !isBoundedString(payload.proposalId, 64) ||
+    (payload.manageToken !== undefined && !isProposalTokenShape(payload.manageToken))
+  ) return null;
+  return payload as ProposalReceivedPayload;
 }
 
 export function asSubmissionLinkPayload(value: Prisma.JsonValue): SubmissionLinkPayload | null {
@@ -976,7 +1008,7 @@ export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", 
  * here, with its category in lib/email/categories.ts. Never list a kind
  * that already existed in 1.1.
  */
-export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS];
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [RETENTION_NOTICE_OUTBOX_KIND, CREW_SHIFT_SCHEDULE_KIND, CREW_SHIFT_CHANGE_KIND, ...SPONSOR_PORTAL_OUTBOX_KINDS, ...ACCOUNT_LIFECYCLE_OUTBOX_KINDS, "proposal-received"];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
@@ -1289,6 +1321,40 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           teamName: submission.team?.name,
           eventPath: `/${encodeURIComponent(submission.event.organisation.slug)}/${encodeURIComponent(submission.event.slug)}`,
           recipientName: payload.recipientName,
+          messageId: stableMessageId,
+          organisationId: message.organisationId,
+        });
+      } else if (message.kind === "proposal-received") {
+        const payload = asProposalReceivedPayload(message.payload);
+        if (!payload) throw new PermanentOutboxError();
+        const proposal = await prisma.speakerProposal.findUnique({
+          where: { id: payload.proposalId },
+          select: {
+            status: true,
+            title: true,
+            submitterName: true,
+            manageTokenHash: true,
+            format: { select: { name: true } },
+            call: { select: { event: { select: { title: true, slug: true, organisation: { select: { slug: true } } } } } },
+          },
+        });
+        // Gone, withdrawn before the receipt went, or the manage link was
+        // replaced since: never send a receipt or a link that no longer works.
+        const linkStale = payload.manageToken !== undefined && proposal?.manageTokenHash !== hashProposalManageToken(payload.manageToken);
+        if (!proposal || proposal.status === "WITHDRAWN" || linkStale) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        const event = proposal.call.event;
+        await sendProposalReceivedEmail({
+          to: payload.to,
+          eventTitle: event.title,
+          proposalTitle: proposal.title,
+          formatName: proposal.format?.name ?? "",
+          recipientName: proposal.submitterName,
+          // A proposal sent by email is edited through its private link; a signed-in speaker's on the call page.
+          managePath: payload.manageToken ? proposalManagePath(payload.manageToken) : speakerCallPath(event.organisation.slug, event.slug),
+          privateLink: Boolean(payload.manageToken),
           messageId: stableMessageId,
           organisationId: message.organisationId,
         });

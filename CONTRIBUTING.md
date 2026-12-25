@@ -34,6 +34,13 @@ steps to reproduce it and the impact, and never include real secrets, tokens or
 personal data. The security model is described in
 [docs/SECURITY.md](docs/SECURITY.md).
 
+## Developer docs
+
+The developer docs at [https://yuyu-wiki.hi-480.workers.dev/](https://yuyu-wiki.hi-480.workers.dev/) explain how Yuyu is built: architecture, each
+feature module, the APIs and webhooks, the design system, deployment and
+testing. Start there before reading the code. The documents in `docs/` remain
+the source of truth.
+
 ## Local setup
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). In short:

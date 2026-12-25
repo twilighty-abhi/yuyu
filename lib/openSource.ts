@@ -10,6 +10,13 @@ export const DISCUSSIONS_URL = `${GITHUB_URL}/discussions`;
 export const CONTRIBUTING_URL = `${GITHUB_URL}/blob/main/CONTRIBUTING.md`;
 export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`;
 
+/**
+ * Yuyu's developer documentation (the public developer wiki, built from
+ * Kunj-Company/yuyu-dev-wiki). It is the same for every instance, whoever
+ * hosts it, so it is a fixed address rather than a setting.
+ */
+export const DEVELOPER_DOCS_URL = "https://yuyu-wiki.hi-480.workers.dev/";
+
 /** Who built Yuyu, credited in the site and event footers. */
 export const AUTHOR_NAME = "Abhiram";
 export const AUTHOR_URL = "https://abhiramnj.com";

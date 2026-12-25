@@ -2,6 +2,8 @@
 
 This directory is the source of truth for the current product, its operation, and future plans. The code and Prisma migrations take precedence if a document becomes stale.
 
+For a guided tour of the code, read the **developer docs** at [https://yuyu-wiki.hi-480.workers.dev/](https://yuyu-wiki.hi-480.workers.dev/) (built from the public `Kunj-Company/yuyu-dev-wiki` repository): architecture, one page per feature module, the machine and mobile APIs and webhooks, the design system, deployment and testing. They summarise these documents and link back here; where they disagree, this directory wins.
+
 ## Product and engineering
 
 | Document | Purpose |

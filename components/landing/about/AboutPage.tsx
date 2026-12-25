@@ -4,7 +4,7 @@ import { DotFace } from "@/components/brand/DotFace";
 import { DotMark } from "@/components/brand/DotMark";
 import type { DotFaceMood } from "@/components/brand/patterns";
 import { GitHubMark } from "@/components/ui/github-mark";
-import { CONTRIBUTING_URL, DISCUSSIONS_URL, GITHUB_REPO, GITHUB_URL, LICENSE_URL, NEW_ISSUE_URL, SETUP_GUIDE_URL } from "@/lib/openSource";
+import { CONTRIBUTING_URL, DEVELOPER_DOCS_URL, DISCUSSIONS_URL, GITHUB_REPO, GITHUB_URL, LICENSE_URL, NEW_ISSUE_URL, SETUP_GUIDE_URL } from "@/lib/openSource";
 import { Container, DotIcon, SectionHeading } from "../primitives";
 import { BuildingNote } from "./BuildingNote";
 import { MakerSection } from "./MakerSection";
@@ -110,8 +110,10 @@ export function AboutPage({ getStartedHref, hostingCredit }: { getStartedHref: s
               <a href={NEW_ISSUE_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">report a bug</a>
               ,{" "}
               <a href={DISCUSSIONS_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">start a discussion</a>
-              {" "}or read{" "}
+              , read{" "}
               <a href={CONTRIBUTING_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">how to contribute</a>
+              {" "}or explore the{" "}
+              <a href={DEVELOPER_DOCS_URL} target="_blank" rel="noopener noreferrer" className="text-ink underline underline-offset-4">developer docs</a>
               .
             </p>
           </div>

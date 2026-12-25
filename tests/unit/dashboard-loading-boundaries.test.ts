@@ -39,7 +39,7 @@ const boundaries: Record<string, Boundary> = {
   "app/dashboard/[orgSlug]/settings/webhooks/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/(list)/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "webhooks\.manage"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/[endpointId]/layout.tsx", guard: /await guardWebhookEndpoint\(orgSlug, endpointId\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/event/[eventId]/(overview)": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/layout.tsx", guard: /await guardEventDashboard\(orgSlug, eventId\)/, wraps: ["page.tsx"] },
-  "app/dashboard/[orgSlug]/event/[eventId]/check-in": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/check-in/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.CHECK_IN\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/event/[eventId]/check-in": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/check-in/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.CHECK_IN\)/, wraps: ["badges/page.tsx", "page.tsx"] },
   "app/dashboard/[orgSlug]/event/[eventId]/schedule": { guardLayout: "app/dashboard/[orgSlug]/event/[eventId]/schedule/layout.tsx", guard: /await guardEventPermission\(orgSlug, eventId, EventPermission\.PUBLISH_AND_SCHEDULE\)/, wraps: ["page.tsx"] },
 };
 

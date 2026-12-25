@@ -1,5 +1,6 @@
 "use server";
 
+import { eventChangeFor, queueEventChangedPush } from "@/lib/push/notify";
 import { EventEntryMode, EventPrivacyType, EventStatus, RegistrationMode } from "@prisma/client";
 import { effectiveEntryMode } from "@/lib/walkInRules";
 import { isGroupCompatible } from "@/lib/eventGroupRules";
@@ -338,7 +339,7 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
       // and per-day mode under FOR KEY SHARE (lib/checkInMutations.ts), which a
       // plain UPDATE doesn't block.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, location: true, isOnline: true } });
       if (!locked) return "missing" as const;
       // Re-checked against the locked status: a publish that landed after the
       // read above must not be undone by someone without events.publish.
@@ -448,6 +449,10 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
             : {}),
         },
       });
+      // Guests' push devices hear about a cancellation or a new date, time or
+      // place of a live event (docs/PUSH_NOTIFICATIONS.md), in this transaction.
+      const change = eventChangeFor(locked, { status: data.status, startDateTime, endDateTime, location: data.location ?? "", isOnline: data.isOnline ?? false });
+      if (change) await queueEventChangedPush(tx, event.id, change);
       return { previousStatus: locked.status };
     });
     if (saved === "missing") return { ok: false, error: "Event not found." };

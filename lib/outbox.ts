@@ -24,6 +24,7 @@ import { logOpsError, reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { queueRegistrationApprovedPush } from "@/lib/push/notify";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
 import { ACCOUNT_DELETION_SCHEDULED_KIND, ACCOUNT_LIFECYCLE_CAPABILITY_KINDS, ACCOUNT_LIFECYCLE_OUTBOX_KINDS, deliverAccountLifecycleMessage, EMAIL_CHANGE_VERIFICATION_KIND } from "@/lib/accountLifecycleMail";
@@ -329,13 +330,18 @@ export async function enqueueRsvpStatusNotification(
   client: OutboxClient,
   payload: RsvpStatusPayload,
 ) {
-  return client.outboxMessage.create({
+  const message = await client.outboxMessage.create({
     data: {
       kind: "rsvp-status",
       payload: payload as Prisma.InputJsonValue,
       organisationId: await organisationForTicket(client, payload.checkInToken),
     },
   });
+  // "You're in" on the guest's push devices too (docs/PUSH_NOTIFICATIONS.md),
+  // in the same transaction, wherever a registration is approved or comes off
+  // the waitlist. Nothing is queued while web push is off.
+  if (payload.approved && payload.checkInToken) await queueRegistrationApprovedPush(client, payload.checkInToken);
+  return message;
 }
 
 export async function enqueueGroupBooking(client: OutboxClient, payload: GroupBookingPayload) {

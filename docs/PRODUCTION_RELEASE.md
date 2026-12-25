@@ -1451,3 +1451,41 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270206040000_sponsor_staff_passes`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#staff-passes), part
+  2: `EventSponsor.staffPassLimit INTEGER NOT NULL DEFAULT 0` (CHECK
+  `EventSponsor_staff_pass_limit_range`, 0..100) and nullable
+  `RSVP.sponsorId` (index `RSVP_sponsorId_idx`; foreign key
+  `RSVP_sponsorId_fkey` to `EventSponsor`, `ON DELETE CASCADE`), with the
+  CHECKs `RSVP_sponsor_staff_shape` (a staff pass is a confirmed one-off
+  registration, not crew, a team member, a pass, a walk-in or a child, keyed
+  `sponsor:…` or `removed:…`) and `RSVP_sponsor_key` (only staff passes use a
+  `sponsor:` key). No enum values, no backfill, no new outbox kind (a staff
+  pass's ticket is an `rsvp-confirmation`).
+- **Locks.** One transaction. `ADD COLUMN` on `EventSponsor` and `RSVP` is
+  stored without a rewrite but takes ACCESS EXCLUSIVE on each until commit.
+  The foreign key is added `NOT VALID` and validated separately (SHARE UPDATE
+  EXCLUSIVE on `RSVP`); the CHECK validations scan `EventSponsor` and `RSVP`
+  once each, and the index is built with one scan of `RSVP`. Registration and
+  check-in wait for the migration: run it in a quiet window on large
+  instances.
+- **Rollback.** The previous release ignores both columns, so an image-only
+  rollback runs, with these effects while it runs: staff passes count against
+  capacity again (an event can show as full or over its limit; nobody is
+  moved or waitlisted), their guests can cancel them and organisers can edit
+  or remove them in Guests · People (an edit that changes the status fails on
+  the CHECK), they are worded as ordinary confirmations, and the portal shows
+  no staff section. Rolling forward restores everything. To remove the
+  schema:
+
+  ```sql
+  BEGIN;
+  DELETE FROM "RSVP" WHERE "sponsorId" IS NOT NULL; -- cancels every staff pass
+  ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_sponsor_key", DROP CONSTRAINT "RSVP_sponsor_staff_shape", DROP CONSTRAINT "RSVP_sponsorId_fkey";
+  DROP INDEX "RSVP_sponsorId_idx";
+  ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
+  ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
+  ```
+

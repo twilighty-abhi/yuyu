@@ -530,8 +530,11 @@ Builds on crew (`docs/CREW.md`).
 **Part 1 built** in `feat/sponsor-portal`: contacts with a portal link,
 profile revisions with approval, deliverables, the `MANAGE_SPONSORS` grant
 and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
-[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)). Staff
-passes, lead capture and the sponsor report remain.
+[Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
+**Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
+outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
+[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). Lead capture and the
+sponsor report remain.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.

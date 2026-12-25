@@ -4,6 +4,62 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Sponsor staff passes are registrations of their own, outside capacity, named without revealing anyone's registration
+
+Roadmap item 6.2, part 2 ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)),
+built as the roadmap describes it (the plan as accepted by the owner; open
+questions take the recommended option). The work relies on these choices:
+
+- **Off by default, set per sponsor** (rule 1 of the roadmap; recommended
+  option accepted by the owner). `EventSponsor.staffPassLimit` starts at 0,
+  which shows no staff section in the portal and names nobody. Organisers set
+  0 to 100; the limit can't drop below the passes already named, so nobody
+  loses a ticket because a number changed.
+- **A staff pass is an ordinary registration with `RSVP.sponsorId`**, as the
+  roadmap names it, and like crew it never counts against capacity:
+  `takesCapacity` is now `{ isCrew: false, sponsorId: null }`, moved to
+  `lib/registrationKinds.ts` with `guestRegistration`, which the guest flows
+  (teams, judging, attendance questions, waitlists, event-group checks) use
+  where they used `isCrew: false`. A CHECK keeps a pass `CONFIRMED`, on a
+  one-off event, and out of teams, passes, walk-ins and children. No separate
+  staff table: the registration already holds the name and email, follows the
+  personal data registry, and checks in like any ticket.
+- **Its own key, so the portal never enumerates registrations.** The roadmap
+  did not say what happens when a sponsor names an address that is already
+  registered. Converting that registration (as organisers can for crew) would
+  let a sponsor change a guest's registration and learn that the address is
+  registered; refusing would tell them too. The safest generic design: the
+  key is `sponsor:<sponsorId>:<email>`, which never equals a guest or account
+  key, so the existing registration is untouched and the sponsor gets the same
+  answer as for anyone. The trade-off is that one person can hold their own
+  registration and a staff pass; organisers see both, and the person can
+  cancel their own. Only the same sponsor naming an address twice is refused
+  (its own list). The guest form still finds the staff pass by email and
+  sends that ticket instead of making a second registration.
+- **Masked addresses in the portal.** The portal link is a bearer capability
+  (part 1 shows no contact addresses at all), so staff addresses show as the
+  first character and the domain; organisers see them in full.
+- **Who removes a pass.** Contacts remove their own sponsor's passes until
+  the event ends and only before check-in, so attendance stays on record;
+  organisers with `MANAGE_SPONSORS` remove any pass at any time.
+  `MANAGE_REGISTRATIONS` does not cover staff passes (Guests · People refuses
+  to edit or remove them, as for crew), and Page & programme (`EDIT_DETAILS`)
+  refuses to delete a sponsor that still has passes, so tickets are never
+  cancelled as a side effect of editing page content.
+- **No new email kind or status-history reason.** The pass is an
+  `rsvp-confirmation` (it answers what the sponsor just did, like a crew
+  ticket; rule 6) worded by the worker from the row, with the new template
+  kind `sponsor-staff-pass` and a Standard preset (rule 5). The status history
+  records `register` and `organiser-remove`: adding a reason would mean
+  replacing the trigger function and its CHECK for no behaviour change.
+- **Analytics unchanged.** Staff passes count as confirmed registrations in
+  the analytics, as walk-ins do; excluding them everywhere (including the
+  trigger-written status history) is a separate change if organisers ask.
+- **Migration name.** The orchestration reserved `20270204040000`, which sorts
+  before migrations already on `feat/roadmap-2027` and fails
+  `scripts/check-migration-order.mjs`; the migration is
+  `20270206040000_sponsor_staff_passes` instead.
+
 ## 2026-12-25: The agent email template reference is generated where it lists code values and tested where it teaches
 
 Roadmap item 8.1 ([agent reference](agents/email-templates.md)), built as the

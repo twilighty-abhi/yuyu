@@ -1,4 +1,4 @@
-The machine API lets your own systems read your organisation's events, confirmed participant lists, recurring series, published programme, teams and feedback totals, for example to fill a membership database, print a roster, show your programme on a lobby screen, or put attendance and ratings on a club website. It is read-only, and a credential only ever sees the organisation it was created in.
+The machine API lets your own systems read your organisation's events, participant and registration lists, registration answers, check-ins, recurring series, published programme, teams and feedback totals, for example to fill a membership database, print badges from your own system, follow the door from a dashboard, show your programme on a lobby screen, or put attendance and ratings on a club website. It is read-only, and a credential only ever sees the organisation it was created in.
 
 <Callout kind="permission">
 
@@ -17,8 +17,14 @@ Organisation owners only. Admins, members and co-organisers can't see **API acce
 | `programme:read` | List an event's sessions and speakers that you set to **Published**, with what the event website shows about them. |
 | `teams:read` | List the teams of a team event: name, status, how many members and whether they are looking for members. |
 | `feedback:read` | Read the totals of an event's feedback form: how many answered each question, counts per option and averages. |
+| `registrations:read` | List an event's registrations in **every** status (confirmed, waitlisted, pending, declined), or read one: an id, the status, the display name, when they registered, their team, and whether they are crew, a walk-in or a child a parent registered. |
+| `participants:contact:read` | Used with `registrations:read`: add each registration's email address, and for a child the parent's name and email. |
+| `participants:answers:read` | List the event's registration questions, and with `registrations:read` add each person's answers. |
+| `checkins:read` | Follow check-ins as they happen: each check-in, undo and removed registration, since the last time you asked. |
 
-The API never returns email addresses, user ids, registration answers, invitations, written feedback, who gave feedback, team members, draft or hidden sessions and speakers, or ticket, check-in or certificate links. Waitlisted, pending and declined registrations aren't included in the participant list, and the API can't change anything.
+The last four scopes send people's personal details to the other system, and so does `participants:read` with names. Tick them only for an application that really needs them, and tell the people who register how you use their details, for example in your event description or privacy notice.
+
+The API never returns user ids, invitations, written feedback, who gave feedback, who scanned a ticket, draft or hidden sessions and speakers, or ticket, check-in or certificate links, and it can't change anything. Email addresses and answers are returned only to a client with the scope for them.
 
 <Callout kind="note">
 
@@ -69,6 +75,10 @@ curl -H "Authorization: Bearer YOUR_CLIENT_SECRET" \
 | `GET /api/v1/events/{eventId}/speakers` lists published speakers in your order | `programme:read` |
 | `GET /api/v1/events/{eventId}/teams` lists teams, newest first; add `status=CONFIRMED` to filter | `teams:read` |
 | `GET /api/v1/events/{eventId}/feedback` reads feedback totals | `feedback:read` |
+| `GET /api/v1/events/{eventId}/registrations` lists registrations, newest first; add `status=WAITLISTED` to filter | `registrations:read` |
+| `GET /api/v1/events/{eventId}/registrations/{registrationId}` reads one registration | `registrations:read` |
+| `GET /api/v1/events/{eventId}/registration-fields` lists the registration questions | `participants:answers:read` |
+| `GET /api/v1/events/{eventId}/check-ins` lists check-in changes since your last call | `checkins:read` |
 | `GET /api/v1/series` lists series, newest first | `series:read` |
 | `GET /api/v1/series/{seriesId}` reads one series | `series:read` |
 | `GET /api/v1/series/{seriesId}/dates` lists a series' dates, earliest first; add `from` and `to` (ISO times) to pick a range | `series:read` |
@@ -84,6 +94,24 @@ On the participants list, add `attendance=checked_in` or `attendance=not_checked
 }
 ```
 
+On the registrations list, add `include=contact`, `include=answers` or `include=attendance` (or several, separated by commas, like `include=contact,answers`) to add email addresses, answers or check-in times. Each needs its own scope: `participants:contact:read`, `participants:answers:read` or `participants:attendance:read`. Answers are filed under each question's key, which the registration questions list gives with the question's wording:
+
+```json
+{
+  "id": "example-registration-id",
+  "status": "WAITLISTED",
+  "displayName": "Alex Example",
+  "registeredAt": "2030-02-02T12:00:00.000Z",
+  "teamId": null,
+  "isCrew": false,
+  "isWalkIn": false,
+  "isChild": false,
+  "guardianRegistrationId": null,
+  "contact": { "email": "alex@example.test", "guardianName": null, "guardianEmail": null },
+  "answers": { "tshirt_size": "L", "dietary_needs": ["Vegetarian", "No nuts"] }
+}
+```
+
 Sessions come with the times your public programme shows, including any running-late delay. In feedback totals, an answer typed into a choice question that matches no option is counted as "Other"; written answers are only counted, never shown.
 
 The full contract, with every field, is the OpenAPI file `docs/api-v1.openapi.yaml` in the Yuyu source.
@@ -91,6 +119,12 @@ The full contract, with every field, is the OpenAPI file `docs/api-v1.openapi.ya
 ### Paging through results
 
 Lists return 50 items by default; set `limit` from 1 to 100. Each response ends with `pagination.nextCursor`. Send it back unchanged as `cursor` to the same list to get the next page. When it is `null`, you have everything.
+
+### Following check-ins
+
+The check-in list works differently from the other lists. It gives changes in the order Yuyu recorded them, about a minute after they happen, so a check-in an offline device syncs late is never missed. Every answer has a `pagination.nextCursor`: store it, and send it back as `cursor` next time, even when there were no changes. Keep asking while `hasMore` is `true`. The first time, leave out the cursor to start from the beginning, or send `since` with a time to start there.
+
+Each change says whether someone was `CHECKED_IN`, their check-in was undone (`CHECK_IN_UNDONE`), or their registration was removed (`REGISTRATION_REMOVED`), with the registration's id. Look up names with `registrations:read`.
 
 ### Errors and limits
 

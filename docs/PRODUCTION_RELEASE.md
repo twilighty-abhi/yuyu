@@ -304,6 +304,12 @@ The machine API reads without personal data (`series:read`, `programme:read`,
 and hides it on **Settings → API access**; saving a client's scopes on the
 older image drops the hidden ones, so re-tick them after rolling forward.
 
+The machine API reads with personal data (`registrations:read`,
+`participants:contact:read`, `participants:answers:read`, `checkins:read`)
+behave the same way: an older image grants nothing for them and drops them
+when a client's scopes are saved there. Their one schema change,
+`20270204120000_check_in_recorded_at`, is below.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1102,3 +1108,21 @@ if they really are invalid. A cleared image simply disappears from its page.
   COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
+
+### `20270204120000_check_in_recorded_at`
+
+- **What it adds.** The machine API check-in feed ([API](API.md),
+  `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
+  without a default, then given the default `timezone('UTC'::text, now())`
+  (the UTC start time of the writing transaction). Existing rows keep NULL,
+  and the feed falls back to their `occurredAt`. No enum values, no backfill,
+  no new outbox kind. `npm run db:verify` checks the column and its default.
+- **Locks.** Both statements change the catalogue only (no table rewrite, no
+  row updated), but `ALTER TABLE "CheckInEvent"` takes ACCESS EXCLUSIVE until
+  the migration commits, so check-in writes wait for that moment. It is
+  quick; run it outside doors-open hours anyway.
+- **Rollback.** The previous release never names the column, so its inserts
+  get the database default and an image-only rollback keeps working; the
+  `/api/v1/events/:eventId/check-ins` route does not exist there. To remove
+  the column for good (only together with the release that added it):
+  `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.

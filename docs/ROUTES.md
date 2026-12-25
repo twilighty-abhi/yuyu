@@ -124,6 +124,10 @@ Every super-admin page additionally requires a current TOTP verification, and ea
 | `GET /api/v1/events/:eventId/speakers` | Machine bearer credential + `programme:read` | Paginated published speakers with public fields and published session ids |
 | `GET /api/v1/events/:eventId/teams` | Machine bearer credential + `teams:read` | Paginated teams (name, status, size, looking-for-members flag); no member details or links |
 | `GET /api/v1/events/:eventId/feedback` | Machine bearer credential + `feedback:read` | Feedback totals per question (counts, averages); never written answers or who responded |
+| `GET /api/v1/events/:eventId/registrations` | Machine bearer credential + `registrations:read` | Paginated registrations in every status (`status` filters); `include=attendance`, `contact` and `answers` each also require `participants:attendance:read`, `participants:contact:read` or `participants:answers:read`. Never tokens, user ids or guardian consent |
+| `GET /api/v1/events/:eventId/registrations/:registrationId` | Machine bearer credential + `registrations:read` | One registration of the event, with the same `include` rules; other events' and organisations' ids answer the same `404` |
+| `GET /api/v1/events/:eventId/registration-fields` | Machine bearer credential + `participants:answers:read` | The event's registration questions in form order (key, label, type, options) |
+| `GET /api/v1/events/:eventId/check-ins` | Machine bearer credential + `checkins:read` | Check-ins, undos and removed registrations since a cursor, in recorded order and about a minute after they happen; `nextCursor` is always set. Never who scanned or tokens |
 | `GET /api/v1/series` | Machine bearer credential + `series:read` | Paginated tenant recurring series |
 | `GET /api/v1/series/:seriesId` | Machine bearer credential + `series:read` | Tenant-scoped series |
 | `GET /api/v1/series/:seriesId/dates` | Machine bearer credential + `series:read` | Paginated series dates, earliest first, with `from`/`to` filters |

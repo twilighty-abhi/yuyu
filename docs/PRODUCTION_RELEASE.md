@@ -1072,7 +1072,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
   DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).
 
-### `20270201121300_event_now_screen`
+### `20270201140000_wallet_passes`
+
+- **What it adds.** [Wallet passes](WALLET_PASSES.md), version 1: nullable
+  `InstanceSetting` columns `appleWalletPassTypeId`, `appleWalletTeamId`,
+  `appleWalletKeysEncrypted`, `appleWalletCertExpiresAt`,
+  `googleWalletIssuerId`, `googleWalletAccountEmail` and
+  `googleWalletKeyEncrypted`; `Organisation.walletPassesEnabled` (boolean,
+  `NOT NULL DEFAULT false`, a catalogue-only change with no table rewrite);
+  and nullable `Event.latitude` and `Event.longitude` (double precision) with
+  the CHECK `Event_venue_coordinates` (both or neither, within range). No
+  enum values, no backfill, no new outbox kind.
+- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting`, on
+  `Organisation` and on `Event` takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
+  and validated in the same transaction, one scan of `Event` with every new
+  value NULL. Event reads and writes, including registration, wait for it:
+  quick, but run it outside doors-open hours.
+- **Rollback.** The previous release ignores the columns, so an image-only
+  rollback keeps working; wallet buttons disappear while it runs and come back
+  after the roll-forward with the saved settings. To remove the schema:
+  `ALTER TABLE "Event" DROP CONSTRAINT "Event_venue_coordinates", DROP COLUMN
+  "latitude", DROP COLUMN "longitude";`, `ALTER TABLE "Organisation" DROP
+  COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
+  columns (this deletes saved wallet credentials, organisations' choices and
+  venue coordinates).
+
+### `20270201141300_event_now_screen`
 
 - **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
   the table `EventNowScreen` (primary key `eventId`, unique

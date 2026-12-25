@@ -55,6 +55,9 @@ export const EVENT_FEATURES: EventFeature[] = [
 /** Machine API scopes that read beyond events and participants (docs/API.md). */
 export const API_WIDER_READ_SCOPES: ApiScope[] = ["series:read", "programme:read", "teams:read", "feedback:read"];
 
+/** Machine API scopes that read registrations, contact details, answers or check-in changes (docs/API.md). */
+export const API_PEOPLE_READ_SCOPES: ApiScope[] = ["registrations:read", "participants:contact:read", "participants:answers:read", "checkins:read"];
+
 export type FeatureRow = {
   key: string;
   label: string;
@@ -114,7 +117,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, walletOrgs] = await Promise.all([
+  const peopleReads = { scopes: { some: { scope: { in: API_PEOPLE_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, walletOrgs, apiPeopleOrgs, apiPeopleRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -127,6 +131,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.apiClient.count({ where: { ...recentItem, ...widerReads } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: peopleReads }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: { ...recentItem, ...peopleReads } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -135,6 +141,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
   ];
 
   return {

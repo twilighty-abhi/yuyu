@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { EmailSuppressionReason, EventPrivacyType, EventStatus, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,7 +29,7 @@ import { prisma } from "@/lib/db";
 import { emailKey } from "@/lib/email/emailKey";
 import { referenceHeadersFor, signMessageReference } from "@/lib/email/messageReference";
 import { deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients } from "@/lib/outbox";
-import { recordDeliveryFeedback, recordReportedFeedback } from "@/lib/core/emailProviderEvents";
+import { claimProviderToken, recordDeliveryFeedback, recordReportedFeedback } from "@/lib/core/emailProviderEvents";
 import { recordSoftBounce } from "@/lib/core/emailSuppressions";
 import { removeProviderWebhook, saveProviderWebhook } from "@/lib/core/emailProviderWebhooks";
 import { loadProviderWebhook, providerWebhookStatuses } from "@/lib/email/providerWebhookSettings";
@@ -126,6 +126,7 @@ afterAll(async () => {
   await prisma.emailSuppression.deleteMany({ where: { emailKey: { in: keys } } });
   await prisma.emailSoftBounce.deleteMany({ where: { emailKey: { in: keys } } });
   await prisma.emailProviderWebhook.deleteMany({});
+  await prisma.verificationToken.deleteMany({ where: { token: { startsWith: "email-provider-token:" } } });
   await prisma.outboxMessage.deleteMany({ where: { organisationId: { in: [orgA, orgB] } } });
   await prisma.emailDeliveryDay.deleteMany({ where: { organisationId: { in: [orgA, orgB] } } });
   await prisma.organisation.deleteMany({ where: { id: { in: [orgA, orgB] } } });
@@ -309,5 +310,62 @@ describe("settings and the route", () => {
     await purgeExpiredBounceRecords(now);
     expect(await prisma.emailFeedbackReceipt.findMany({ where: { outboxMessageId: { in: [`old${suffix}`, `new${suffix}`] } }, select: { outboxMessageId: true } })).toEqual([{ outboxMessageId: `new${suffix}` }]);
     await prisma.emailFeedbackReceipt.deleteMany({ where: { outboxMessageId: `new${suffix}` } });
+  });
+});
+
+describe("Mailgun's one-time tokens", () => {
+  const MAILGUN_KEY = `mailgun-key-${suffix}`;
+
+  function mailgun(eventData: Record<string, unknown>, token: string, timestamp = Math.floor(Date.now() / 1000)) {
+    const signature = { timestamp: String(timestamp), token, signature: crypto.createHmac("sha256", MAILGUN_KEY).update(`${timestamp}${token}`).digest("hex") };
+    return { signature, "event-data": eventData };
+  }
+
+  function post(body: unknown) {
+    const request = new Request("https://events.example.test/api/email-events/mailgun", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return POST(request, { params: Promise.resolve({ provider: "mailgun" }) } as never);
+  }
+
+  it("refuses a seen signature carrying another event, also from another worker at the same moment, and lets a retry through", async () => {
+    expect(await saveProviderWebhook("MAILGUN", MAILGUN_KEY)).toEqual({ ok: true });
+    try {
+      const token = `token-${suffix}-${"a".repeat(20)}`;
+      const genuine = mailgun({ event: "failed", severity: "permanent", reason: "bounce", recipient: address("mg-real"), "delivery-status": { "enhanced-code": "5.1.1" } }, token);
+      expect((await post(genuine)).status).toBe(200);
+      expect(await prisma.emailSuppression.count({ where: { emailKey: keyOf(address("mg-real")), reason: EmailSuppressionReason.HARD_BOUNCE } })).toBe(1);
+      expect((await post(genuine)).status).toBe(200);
+
+      const forged = { signature: genuine.signature, "event-data": { event: "failed", severity: "permanent", reason: "bounce", recipient: address("mg-forged") } };
+      expect((await post(forged)).status).toBe(401);
+      expect(await prisma.emailSuppression.count({ where: { emailKey: keyOf(address("mg-forged")) } })).toBe(0);
+
+      // Two different events racing with one fresh token: exactly one is accepted.
+      const raced = `token-${suffix}-${"b".repeat(20)}`;
+      const first = mailgun({ event: "complained", recipient: address("mg-one") }, raced);
+      const second = { signature: first.signature, "event-data": { event: "complained", recipient: address("mg-two") } };
+      const statuses = (await Promise.all([post(first), post(second)])).map((response) => response.status).sort();
+      expect(statuses).toEqual([200, 401]);
+
+      // Only keyed digests are stored, never the token or the event.
+      const rows = await prisma.verificationToken.findMany({ where: { token: { startsWith: "email-provider-token:" } } });
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(rows)).not.toContain(token);
+      expect(JSON.stringify(rows)).not.toContain(suffix);
+    } finally {
+      await removeProviderWebhook("MAILGUN");
+    }
+  });
+
+  it("keeps a claim until the signature would be refused, then retention removes it", async () => {
+    const now = new Date();
+    const claim = { provider: "MAILGUN" as const, token: `token-${suffix}-${"c".repeat(20)}`, payloadDigest: "d".repeat(64), expires: new Date(now.getTime() + 60_000) };
+    expect(await claimProviderToken(claim)).toBe(true);
+    expect(await claimProviderToken(claim)).toBe(true);
+    expect(await claimProviderToken({ ...claim, payloadDigest: "e".repeat(64) })).toBe(false);
+    // Another provider's token of the same value is a different claim.
+    expect(await claimProviderToken({ ...claim, provider: "SENDGRID", payloadDigest: "e".repeat(64) })).toBe(true);
+    const { purgeExpiredOperationalData } = await import("@/lib/retention");
+    await purgeExpiredOperationalData(new Date(now.getTime() + 120_000));
+    expect(await claimProviderToken({ ...claim, payloadDigest: "e".repeat(64), expires: new Date(now.getTime() + 180_000) })).toBe(true);
   });
 });

@@ -11,14 +11,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
  * tests/integration/email-provider-events.db.test.ts.
  */
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), record: vi.fn() }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), record: vi.fn(), claim: vi.fn() }));
 
 vi.mock("@/lib/email/providerWebhookSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/email/providerWebhookSettings")>()),
   loadProviderWebhook: mocks.load,
 }));
-vi.mock("@/lib/core/emailProviderEvents", () => ({ recordReportedFeedback: mocks.record }));
+vi.mock("@/lib/core/emailProviderEvents", () => ({ recordReportedFeedback: mocks.record, claimProviderToken: mocks.claim }));
 
+import crypto from "node:crypto";
 import { POST } from "@/app/api/email-events/[provider]/route";
 
 const SECRET = "a-long-random-webhook-secret-0123456789";
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.load.mockImplementation(async (provider: string) => (provider === "POSTMARK" ? { provider: "POSTMARK", secret: SECRET } : null));
   mocks.record.mockResolvedValue({ recorded: 1, duplicate: 0, ignored: 0 });
+  mocks.claim.mockResolvedValue(true);
 });
 
 describe("POST /api/email-events/:provider", () => {
@@ -115,5 +117,23 @@ describe("POST /api/email-events/:provider", () => {
       vi.stubEnv("MFA_ENCRYPTION_KEY", Buffer.alloc(32, 5).toString("base64"));
     }
     expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("claims a Mailgun token once per event: a reused signature with another event is 401, a failing store 503", async () => {
+    const key = "mailgun-signing-key-0123456789";
+    mocks.load.mockImplementation(async (provider: string) => (provider === "MAILGUN" ? { provider: "MAILGUN", secret: key } : null));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const token = "0123456789abcdef0123456789abcdef0123456789abcdef00";
+    const body = JSON.stringify({ signature: { timestamp, token, signature: crypto.createHmac("sha256", key).update(timestamp + token).digest("hex") }, "event-data": { event: "complained", recipient: ADDRESS } });
+
+    expect((await call("mailgun", { body })).status).toBe(200);
+    expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({ provider: "MAILGUN", token, payloadDigest: expect.stringMatching(/^[0-9a-f]{64}$/) }));
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+
+    mocks.claim.mockResolvedValueOnce(false);
+    expect((await call("mailgun", { body })).status).toBe(401);
+    mocks.claim.mockRejectedValueOnce(new Error("db down"));
+    expect((await call("mailgun", { body })).status).toBe(503);
+    expect(mocks.record).toHaveBeenCalledTimes(1);
   });
 });

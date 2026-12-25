@@ -1,6 +1,6 @@
 import { EmailSuppressionSource } from "@prisma/client";
 import { readBoundedText } from "@/lib/boundedBody";
-import { recordReportedFeedback } from "@/lib/core/emailProviderEvents";
+import { claimProviderToken, recordReportedFeedback } from "@/lib/core/emailProviderEvents";
 import { emailKeysConfigured } from "@/lib/email/emailKey";
 import { defaultFetcher, handleProviderRequest } from "@/lib/email/providerEvents";
 import { loadProviderWebhook, providerFromPath } from "@/lib/email/providerWebhookSettings";
@@ -56,8 +56,9 @@ export async function POST(request: Request, context: RouteContext<"/api/email-e
   if ("tooLarge" in read) return json({ error: "Request too large." }, 413);
   if (!("text" in read)) return json({ error: "Invalid request." }, 400);
 
-  const result = await handleProviderRequest(config, { headers: request.headers, rawBody: read.text });
+  const result = await handleProviderRequest(config, { headers: request.headers, rawBody: read.text, claimToken: claimProviderToken });
   if (result.outcome === "unauthorised") return json({ error: "Unauthorized." }, 401);
+  if (result.outcome === "unavailable") return json({ error: "Temporarily unavailable." }, 503);
   if (result.outcome === "invalid") return json({ error: "Invalid request." }, 400);
   if (result.outcome === "confirm") {
     // A verified SNS subscription confirmation for the saved topic.

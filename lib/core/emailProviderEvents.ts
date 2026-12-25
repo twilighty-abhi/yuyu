@@ -1,8 +1,9 @@
 import "server-only";
 
-import { EmailSuppressionSource, Prisma } from "@prisma/client";
+import crypto from "node:crypto";
+import { EmailSuppressionSource, Prisma, type EmailEventProvider } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { emailKey, isEmailKeyShape } from "@/lib/email/emailKey";
+import { emailKey, emailSubkey, isEmailKeyShape } from "@/lib/email/emailKey";
 import { addDeliveryCounts } from "@/lib/email/deliveryStats";
 import { verifyMessageReference, type MessageReference } from "@/lib/email/messageReference";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
@@ -139,4 +140,30 @@ export async function recordReportedFeedback(reports: readonly ReportedFeedback[
     summary[outcome] += 1;
   }
   return summary;
+}
+
+const PROVIDER_TOKEN_LABEL = "yuyu-email-provider-token-v1";
+const PROVIDER_TOKEN_PREFIX = "email-provider-token:";
+
+/**
+ * Claims a provider's one-time signature token (Mailgun's HMAC covers only
+ * its timestamp and token, not the event; lib/email/providerEvents/index.ts).
+ * True when the token is new, or was claimed before by the same payload (a
+ * provider retry, which is idempotent); false when another payload already
+ * used it. The claim is a `VerificationToken` row, so its uniqueness holds
+ * across workers and replicas (like the MFA replay markers) and retention
+ * deletes it once `expires` passes, when the signature is refused anyway.
+ * Only keyed digests are stored, never the token or the payload.
+ */
+export async function claimProviderToken(
+  claim: { provider: EmailEventProvider; token: string; payloadDigest: string; expires: Date },
+  client: typeof prisma = prisma,
+): Promise<boolean> {
+  const digest = (value: string) => crypto.createHmac("sha256", emailSubkey(PROVIDER_TOKEN_LABEL)).update(value, "utf8").digest("hex");
+  const token = `${PROVIDER_TOKEN_PREFIX}${digest(`token\n${claim.provider}\n${claim.token}`)}`;
+  const identifier = `${PROVIDER_TOKEN_PREFIX}${digest(`payload\n${claim.provider}\n${claim.payloadDigest}`)}`;
+  const created = await client.verificationToken.createMany({ data: { identifier, token, expires: claim.expires }, skipDuplicates: true });
+  if (created.count === 1) return true;
+  const existing = await client.verificationToken.findUnique({ where: { token }, select: { identifier: true } });
+  return existing?.identifier === identifier;
 }

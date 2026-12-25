@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { handleProviderRequest, type Fetcher } from "@/lib/email/providerEvents";
+import { beforeEach, describe, expect, it } from "vitest";
+import { handleProviderRequest, resetSnsCertificateCaches, type ClaimToken, type Fetcher } from "@/lib/email/providerEvents";
 import { parseBrevo, verifyBrevo } from "@/lib/email/providerEvents/brevo";
-import { parseMailgun, verifyMailgun } from "@/lib/email/providerEvents/mailgun";
+import { mailgunReplayKey, parseMailgun, verifyMailgun } from "@/lib/email/providerEvents/mailgun";
 import { parsePostmark, verifyPostmark } from "@/lib/email/providerEvents/postmark";
 import { parseSendgrid, sendgridPublicKey, verifySendgrid } from "@/lib/email/providerEvents/sendgrid";
-import { isSnsTopicArn, parseSesNotification, parseSnsMessage, signingCertUrl, snsStringToSign, subscribeUrl, type SnsMessage } from "@/lib/email/providerEvents/ses";
+import { isSnsTopicArn, parseSesNotification, parseSnsMessage, sesTagReference, signingCertUrl, snsStringToSign, subscribeUrl, type SnsMessage } from "@/lib/email/providerEvents/ses";
 import { bounceKind, MAX_REPORTS_PER_REQUEST, recipientOf } from "@/lib/email/providerEvents/shared";
 import { classifyEnhancedStatusCode } from "@/lib/email/bounceClassification";
 import { makeWalletTestCertificates } from "../helpers/walletTestCertificates";
@@ -121,6 +121,58 @@ describe("Mailgun", () => {
     expect(parseMailgun(signed({ event: "complained", recipient: ADDRESS }))[0]!.kind).toBe("complaint");
     expect(parseMailgun(signed({ event: "delivered", recipient: ADDRESS }))).toEqual([]);
   });
+
+  /** The database claim (lib/core/emailProviderEvents.ts), in memory: one payload per token. */
+  function memoryClaims(): ClaimToken & { claims: Map<string, string> } {
+    const claims = new Map<string, string>();
+    return Object.assign(async ({ token, payloadDigest }: { token: string; payloadDigest: string }) => {
+      const existing = claims.get(token);
+      if (existing === undefined) {
+        claims.set(token, payloadDigest);
+        return true;
+      }
+      return existing === payloadDigest;
+    }, { claims });
+  }
+
+  it("refuses a seen signature carrying another event, but lets the same event be retried", async () => {
+    const claimToken = memoryClaims();
+    const config = { provider: "MAILGUN" as const, secret: KEY };
+    const genuine = signed({ event: "failed", severity: "temporary", reason: "generic", recipient: ADDRESS, "delivery-status": { "enhanced-code": "4.2.2" } });
+    const call = (body: unknown) => handleProviderRequest(config, { headers: new Headers(), rawBody: JSON.stringify(body), now: NOW, claimToken });
+    expect(await call(genuine)).toEqual({ outcome: "reports", reports: [{ kind: "soft", recipient: ADDRESS, reference: null }] });
+    // The same event again (a provider retry, even reformatted) is fine; it records nothing new.
+    expect((await handleProviderRequest(config, { headers: new Headers(), rawBody: JSON.stringify(genuine, null, 2), now: NOW, claimToken })).outcome).toBe("reports");
+    // The same signature with a different event is refused.
+    const forged = { signature: genuine.signature, "event-data": { event: "failed", severity: "permanent", reason: "bounce", recipient: "someone-else@example.test" } };
+    expect(await call(forged)).toEqual({ outcome: "unauthorised" });
+    expect(claimToken.claims.size).toBe(1);
+  });
+
+  it("refuses Mailgun without a replay store, and asks for a retry when the store fails", async () => {
+    const config = { provider: "MAILGUN" as const, secret: KEY };
+    const rawBody = JSON.stringify(signed({ event: "complained", recipient: ADDRESS }));
+    expect(await handleProviderRequest(config, { headers: new Headers(), rawBody, now: NOW })).toEqual({ outcome: "unauthorised" });
+    const failing: ClaimToken = async () => {
+      throw new Error("database unavailable");
+    };
+    expect(await handleProviderRequest(config, { headers: new Headers(), rawBody, now: NOW, claimToken: failing })).toEqual({ outcome: "unavailable" });
+    // A wrongly signed body never reaches the store.
+    let called = false;
+    const spy: ClaimToken = async () => (called = true);
+    const wrong = signed({ event: "complained", recipient: ADDRESS }, String(NOW_SECONDS), "another-key-0123456789");
+    expect(await handleProviderRequest(config, { headers: new Headers(), rawBody: JSON.stringify(wrong), now: NOW, claimToken: spy })).toEqual({ outcome: "unauthorised" });
+    expect(called).toBe(false);
+  });
+
+  it("claims a token until its signature would be refused anyway", () => {
+    const key = mailgunReplayKey(signed({ event: "complained" }))!;
+    expect(key.token).toBe("0123456789abcdef0123456789abcdef0123456789abcdef00");
+    expect(key.payloadDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(key.expires.getTime()).toBe(NOW.getTime() + 24 * 60 * 60 * 1000);
+    expect(mailgunReplayKey(signed({ event: "delivered" }))!.payloadDigest).not.toBe(key.payloadDigest);
+    expect(mailgunReplayKey({})).toBeNull();
+  });
 });
 
 describe("SendGrid", () => {
@@ -209,6 +261,8 @@ describe("Amazon SES through SNS", () => {
   };
   const request = (body: unknown, fetch: Fetcher) => handleProviderRequest({ provider: "SES", topicArn: TOPIC }, { headers: new Headers({ "content-type": "text/plain" }), rawBody: JSON.stringify(body), now: SNS_NOW, fetcher: fetch });
 
+  beforeEach(() => resetSnsCertificateCaches());
+
   it("knows a topic ARN's shape", () => {
     expect(isSnsTopicArn(TOPIC)).toBe(true);
     expect(isSnsTopicArn("arn:aws-cn:sns:cn-north-1:123456789012:t")).toBe(true);
@@ -265,6 +319,45 @@ describe("Amazon SES through SNS", () => {
     expect(await request(snsMessage(expired, { SigningCertURL: url }), fetcher(expired.certificatePem)).then((r) => r.outcome)).toBe("unauthorised");
   });
 
+  it("caches only a certificate that verified a signature, so unknown certificate URLs cannot push it out or force refetches", async () => {
+    const fetch = fetcher();
+    expect((await request(snsMessage(certs), fetch)).outcome).toBe("reports");
+    expect(fetch.urls).toEqual([CERT_URL]);
+    // Many requests naming other certificate paths, none of which verifies.
+    const other = makeWalletTestCertificates();
+    const failing: Fetcher & { urls: string[] } = Object.assign(async (url: string) => {
+      failing.urls.push(url);
+      return url.endsWith("0.pem") ? { ok: false, text: "" } : { ok: true, text: other.certificatePem };
+    }, { urls: [] as string[] });
+    for (let index = 0; index < 40; index += 1) {
+      const url = `https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-${index.toString(16).padStart(4, "a")}.pem`;
+      expect((await request(snsMessage(certs, { SigningCertURL: url }), failing)).outcome).toBe("unauthorised");
+    }
+    expect(failing.urls).toHaveLength(40);
+    // Repeating them inside the short cache fetches nothing again, failed fetches included.
+    for (let index = 0; index < 40; index += 1) {
+      const url = `https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-${index.toString(16).padStart(4, "a")}.pem`;
+      expect((await request(snsMessage(certs, { SigningCertURL: url }), failing)).outcome).toBe("unauthorised");
+    }
+    expect(failing.urls).toHaveLength(40);
+    // The genuine certificate is still cached.
+    const again = fetcher();
+    expect((await request(snsMessage(certs), again)).outcome).toBe("reports");
+    expect(again.urls).toEqual([]);
+  });
+
+  it("shares one fetch between concurrent requests for the same certificate", async () => {
+    let fetches = 0;
+    const slow: Fetcher = async () => {
+      fetches += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { ok: true, text: certs.certificatePem };
+    };
+    const results = await Promise.all(Array.from({ length: 5 }, () => request(snsMessage(certs), slow)));
+    expect(results.map((result) => result.outcome)).toEqual(Array(5).fill("reports"));
+    expect(fetches).toBe(1);
+  });
+
   it("confirms a verified subscription only through the same SNS host", async () => {
     const subscribe = `https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=${encodeURIComponent(TOPIC)}&Token=abc`;
     const confirmation = snsMessage(certs, { Type: "SubscriptionConfirmation", Message: "You have chosen to subscribe", SubscribeURL: subscribe, Token: "abc" });
@@ -276,7 +369,9 @@ describe("Amazon SES through SNS", () => {
   });
 
   it("maps SES bounces and complaints, by code first", () => {
-    const bounce = (bounceType: string, bounceSubType: string, recipient: Record<string, unknown>) => parseSesNotification({ notificationType: "Bounce", bounce: { bounceType, bounceSubType, bouncedRecipients: [{ emailAddress: ADDRESS, ...recipient }] }, mail: { tags: { yuyu_ref: [REF] } } });
+    const [m, o, b, mac] = REF.split(".");
+    const tags = { yuyu_ref_m: [m], yuyu_ref_o: [o], yuyu_ref_b: [b], yuyu_ref_s: [mac] };
+    const bounce = (bounceType: string, bounceSubType: string, recipient: Record<string, unknown>) => parseSesNotification({ notificationType: "Bounce", bounce: { bounceType, bounceSubType, bouncedRecipients: [{ emailAddress: ADDRESS, ...recipient }] }, mail: { tags } });
     expect(bounce("Permanent", "General", { status: "5.1.1" })).toEqual([{ kind: "hard", recipient: ADDRESS, reference: REF }]);
     expect(bounce("Permanent", "NoEmail", {})[0]!.kind).toBe("hard");
     expect(bounce("Permanent", "General", { status: "5.7.1" })).toEqual([]);
@@ -288,6 +383,15 @@ describe("Amazon SES through SNS", () => {
     expect(parseSesNotification({ eventType: "Complaint", complaint: { complainedRecipients: [{ emailAddress: ADDRESS }] }, mail: { headers: [{ name: "x-yuyu-ref", value: REF }] } })).toEqual([{ kind: "complaint", recipient: ADDRESS, reference: REF }]);
     expect(parseSesNotification({ notificationType: "Complaint", complaint: { complaintFeedbackType: "not-spam", complainedRecipients: [{ emailAddress: ADDRESS }] } })).toEqual([]);
     expect(parseSesNotification({ notificationType: "Delivery", delivery: {} })).toEqual([]);
+  });
+
+  it("joins the reference from its SES tags, with `-` for an empty part", () => {
+    expect(sesTagReference({ yuyu_ref_m: ["cmsg1"], yuyu_ref_o: ["-"], yuyu_ref_b: ["-"], yuyu_ref_s: ["AAAAAAAAAAAAAAAAAAAAAA"] })).toBe("cmsg1...AAAAAAAAAAAAAAAAAAAAAA");
+    expect(sesTagReference({ yuyu_ref_m: ["cmsg1"], yuyu_ref_o: ["corg1"], yuyu_ref_b: ["-"] })).toBeUndefined();
+    expect(sesTagReference({ yuyu_ref_m: [7], yuyu_ref_o: ["-"], yuyu_ref_b: ["-"], yuyu_ref_s: ["x"] })).toBeUndefined();
+    expect(sesTagReference(null)).toBeUndefined();
+    // The old single dotted tag is not read: SES never accepted it.
+    expect(parseSesNotification({ eventType: "Complaint", complaint: { complainedRecipients: [{ emailAddress: ADDRESS }] }, mail: { tags: { yuyu_ref: [REF] } } })).toEqual([{ kind: "complaint", recipient: ADDRESS, reference: null }]);
   });
 });
 

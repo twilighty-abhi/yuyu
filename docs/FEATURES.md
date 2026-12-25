@@ -27,6 +27,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 - Multiple organisations per user.
 - `OWNER`, `ADMIN`, and `MEMBER` roles.
+- An organisation permission catalogue (`lib/permissionCatalogue.ts`): every organisation-level rule is a named permission with a label and description, and the three roles are fixed sets of them, ready for custom roles. It changes nothing people can do today. See [Permissions](PERMISSIONS.md#organisation-permission-catalogue).
 - Organisation profile, slug, description, and logo management.
 - Member role changes and removals with owner-protection rules.
 - Expiring, revocable organisation invitation links.

@@ -60,7 +60,7 @@ export const helpSections = [
     articles: [
       { slug: "attending/finding-events", title: "Finding events", summary: "Discover, search, organisation pages and short links." },
       { slug: "attending/registering", title: "Registering for an event", summary: "Sign up as a guest or with an account, and what happens with approvals and waitlists." },
-      { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar, or cancel." },
+      { slug: "attending/your-ticket", title: "Your ticket", summary: "Open, download and use your QR ticket, add it to your calendar or phone wallet, or cancel." },
       { slug: "attending/still-coming", title: "Answering \"Are you still coming?\"", summary: "Confirm or give up your place when an organiser asks." },
       { slug: "attending/joining-the-crew", title: "Joining an event's crew", summary: "Sign up with a crew link, get your crew ticket and check in on the day." },
       { slug: "attending/event-groups", title: "Registering through an event group", summary: "Register once for several events, use one pass and QR code for all of them, and manage your booking." },
@@ -199,8 +199,9 @@ export const helpSections = [
     articles: [
       { slug: "instance/super-admin-access", title: "The super-admin area", summary: "Who can open it and the extra verification step." },
       { slug: "instance/insights", title: "Overview and insights", summary: "Growth, activity, storage and support views across the instance." },
-      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, alerts, backup posture and the hosting credit." },
+      { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, wallet passes, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
+      { slug: "instance/wallet-passes", title: "Wallet passes", summary: "Let guests add confirmed tickets to Apple Wallet and Google Wallet." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
     ],
   },

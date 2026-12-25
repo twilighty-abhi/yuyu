@@ -97,6 +97,8 @@ export type AdoptionData = {
   calendarFeeds: { links: number; used: number };
   /** Super admin → Settings → "Page visits": whether visits are counted on this instance now. */
   pageAnalyticsEnabled: boolean;
+  /** Super admin → Email → Bounce mailbox (docs/EMAIL_BOUNCES.md, source 2): on or off, and bounces and complaints it first recorded in the last RECENT_DAYS days. */
+  bounceMailbox: { enabled: boolean; recorded: number };
   features: FeatureRow[];
 };
 
@@ -121,7 +123,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.auditEvent.groupBy({ by: ["actorUserId"], where: { actorUserId: { not: null }, organisationId: { not: null }, createdAt: { gte: new Date(now.getTime() - 28 * DAY_MS) } } }),
     prisma.mobileSession.groupBy({ by: ["userId"], where: { lastUsedAt: { gte: activeSince } } }),
     // Read fresh, like the Settings page, rather than through the request path's short cache.
-    prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true } }),
+    prisma.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { pageAnalyticsEnabled: true, bounceMailboxEnabled: true } }),
   ]);
 
   const eventRows = await Promise.all(
@@ -166,6 +168,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
     prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
   ]);
+  // Suppressions the bounce mailbox recorded first (counts only, never the keys).
+  const bounceMailboxRecorded = await prisma.emailSuppression.count({ where: { source: "BOUNCE_MAILBOX", createdAt: { gte: recentSince } } });
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -197,6 +201,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     appUsers: appUsers.length,
     calendarFeeds: { links: calendarFeedLinks, used: calendarFeedsUsed },
     pageAnalyticsEnabled: settings?.pageAnalyticsEnabled ?? true,
+    bounceMailbox: { enabled: settings?.bounceMailboxEnabled ?? false, recorded: bounceMailboxRecorded },
     features: [...eventRows, ...organisationRows],
   };
 }

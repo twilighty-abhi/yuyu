@@ -42,6 +42,15 @@ export default async function SuperAdminAdoptionPage() {
         .
       </p>
 
+      <p className="text-body-ui text-ink-muted">
+        The bounce mailbox is <strong className="font-semibold text-ink">{data.bounceMailbox.enabled ? "on" : "off"}</strong>
+        {data.bounceMailbox.enabled || data.bounceMailbox.recorded > 0 ? `; it recorded ${data.bounceMailbox.recorded.toLocaleString("en-GB")} new suppression${data.bounceMailbox.recorded === 1 ? "" : "s"} in the last ${RECENT_DAYS} days` : ""}. Set it up under{" "}
+        <Link href="/super-admin/email" className="font-semibold text-ink underline underline-offset-2 hover:no-underline">
+          Email → Bounce mailbox
+        </Link>
+        .
+      </p>
+
       <AdminPanel title="Features" description={`Organisations that have ever used each feature, as a share of the ${base.toLocaleString("en-GB")} with events, and how often it was used lately: events in the last ${RECENT_DAYS} days, or new ones for organisation-wide features.`}>
         <Table label="Feature adoption">
           <THead>

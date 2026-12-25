@@ -30,7 +30,9 @@
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "production:check": "node scripts/check-production-env.mjs",
-    "brand:generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-brand-assets.ts"
+    "brand:generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-brand-assets.ts",
+    "docs:agents": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-agent-email-guide.mjs",
+    "email-template:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-email-template.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "~2.11.3",

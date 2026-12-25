@@ -611,6 +611,10 @@ Added by the owner on 2026-12-25.
 
 ### 8.1 Agent reference for building email templates · S
 
+**Status: built** (`feat/agent-email-template-guide`): [Agent references](agents/README.md),
+[email templates](agents/email-templates.md), `npm run docs:agents` and
+`npm run email-template:check`.
+
 **Problem.** `docs/EMAIL_TEMPLATES.md` explains the organisation email
 templates to people. AI agents (coding agents working on Yuyu, and assistants
 connected through MCP in 8.2) need a precise, self-contained reference so the

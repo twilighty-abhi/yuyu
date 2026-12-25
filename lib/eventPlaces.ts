@@ -1,6 +1,7 @@
 import "server-only";
 
 import { EventPrivacyType, Prisma, RsvpStatus } from "@prisma/client";
+import { prisma } from "@/lib/db";
 import { enqueueRsvpStatusNotification } from "@/lib/outbox";
 import { takesCapacity } from "@/lib/teamUnits";
 import { effectiveEntryMode, onlinePlacesLeft, onlineRegistrationFull, type PlacesEvent } from "@/lib/walkInRules";
@@ -139,4 +140,19 @@ export async function notifyFamilyStatusTx(
 /** Whether an undone walk-in should move the waitlist: not for walk-in only events, where the place is for the door. */
 export function undoneWalkInMovesWaitlist(event: { eventGroupId: string | null; entryMode: Parameters<typeof effectiveEntryMode>[0]["entryMode"] }): boolean {
   return effectiveEntryMode(event) !== "WALK_IN";
+}
+
+/**
+ * For public pages (outside a transaction): whether online registration is
+ * full, given the confirmed places already counted. "Registration and
+ * walk-in" events that hold places for the door also stop at their online
+ * share (docs/FEATURES.md, "On-the-spot registration"). Advisory only:
+ * registering decides again under the lock.
+ */
+export async function publicRegistrationFull(event: PlacesEvent & { id: string }, confirmed: number): Promise<boolean> {
+  if (event.capacity == null) return false;
+  if (confirmed >= event.capacity) return true;
+  if (!holdsWalkInPlaces(event)) return false;
+  const walkIns = await prisma.rSVP.count({ where: { eventId: event.id, status: RsvpStatus.CONFIRMED, isWalkIn: true, ...takesCapacity } });
+  return onlineRegistrationFull(event, { confirmed, confirmedOnline: confirmed - walkIns });
 }

@@ -123,15 +123,19 @@ Anyone holding it can act as that person. That is why:
 
 ## 5. The unsubscribe link and the footer fallback
 
-Recipients can unsubscribe from three kinds: `event-invite`,
-`attendance-check` and `results-published` (`optOut: true` in the catalogue,
-"Opt-out" in the [kinds table](#7-the-kinds)). Those kinds and the layout
-offer `{{unsubscribeUrl}}`: a `secretUrl` holding the recipient's email
-preferences page ([Email preferences](../EMAIL_PREFERENCES.md)).
+<!-- BEGIN:generated:opt-out-kinds -->
+
+Recipients can unsubscribe from 5 kinds: `event-invite`, `attendance-check`, `results-published`, `crew-shift-schedule` and `crew-shift-change` (`optOut: true` in the catalogue, "Opt-out" in the [kinds table](#7-the-kinds)).
+
+<!-- END:generated:opt-out-kinds -->
+
+Those kinds and the layout offer `{{unsubscribeUrl}}`: a `secretUrl` holding
+the recipient's email preferences page
+([Email preferences](../EMAIL_PREFERENCES.md)).
 
 - **Put it in the layout's footer, inside a condition:**
   `{{#if unsubscribeUrl}}<a href="{{unsubscribeUrl}}">Unsubscribe or change your email preferences</a>{{/if}}`.
-  The renderer passes it to the layout only for the three opt-out kinds; in
+  The renderer passes it to the layout only for the opt-out kinds; in
   every other email (tickets, team links, certificates) it is empty and the
   condition hides the link. Without the condition the link text would still
   show, without a link.
@@ -191,9 +195,18 @@ Layout rules:
 
 ## 7. The kinds
 
+A kind's **required** value is the reason the email is sent. Insert it as a
+whole link destination (`href="{{ticketUrl}}"`), and for a block such as
+`{{shifts}}` or `{{passes}}`, on its own line. Be aware that
+`checkEmailTemplate` counts a required value as used even when it only
+appears in a condition (`{{#if ticketUrl}}…{{/if}}`) and is never inserted:
+such a draft passes the check, and the email then goes out without its link.
+The check is not enough here; read your draft for it
+([example](#a-mistake-the-check-does-not-catch)).
+
 <!-- BEGIN:generated:kinds -->
 
-15 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+17 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -212,6 +225,8 @@ Layout rules:
 | `submission-link` | Submission link | Hackathons and certificates | `{{submitUrl}}` | no | `Your submission link · {{event}}` |
 | `results-published` | Results published | Hackathons and certificates | `{{resultsUrl}}` | yes | `Results are out · {{event}}` |
 | `feedback-certificate` | Certificate link | Hackathons and certificates | `{{certificateUrl}}` | no | `Your certificate · {{event}}` |
+| `crew-shift-schedule` | Shift schedule | Crew | `{{shifts}}` | yes | `Your shifts for {{event}}` |
+| `crew-shift-change` | Shift changed | Crew | `{{shift}}` | yes | `Shift changed: {{shiftTitle}} · {{event}}` |
 
 <!-- END:generated:kinds -->
 
@@ -525,6 +540,43 @@ Sent after feedback given with only an email address, with the link to claim a c
 | `{{event}}` | text | The event's title | `Community Tech Meetup` |
 | `{{certificateUrl}}` | secretUrl (private) | The private link to get the certificate | `https://events.example.org/certificates/claim/sample` |
 
+### Crew
+
+#### `crew-shift-schedule`: Shift schedule
+
+Sent to each crew member with shifts when an organiser presses Send shift schedule (docs/VOLUNTEER_SHIFTS.md).
+
+- Required: `{{shifts}}`
+- Default subject: `Your shifts for {{event}}`
+- Opt-out: yes, offers `{{unsubscribeUrl}}`
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{shifts}}` | html (block) | A box listing each of the recipient's shifts with its time, role and place | a block built by Yuyu |
+| `{{shiftCount}}` | text | How many shifts the recipient has, as a number | `2` |
+| `{{ticketUrl}}` | secretUrl (private) | The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text | `https://events.example.org/ticket/sample-ticket` |
+| `{{unsubscribeUrl}}` | secretUrl (private) | Where the recipient stops these emails or changes their email preferences. Private. Empty for emails people can't unsubscribe from (tickets, account emails); if you leave it out, Yuyu adds its own unsubscribe line | `https://events.example.org/email/preferences/sample-unsubscribe-link` |
+
+#### `crew-shift-change`: Shift changed
+
+Sent to the crew on a shift when an organiser changes it and ticks Email the crew on this shift.
+
+- Required: `{{shift}}`
+- Default subject: `Shift changed: {{shiftTitle}} · {{event}}`
+- Opt-out: yes, offers `{{unsubscribeUrl}}`
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{shiftTitle}}` | text | The shift's title as it is now | `Registration desk` |
+| `{{shift}}` | html (block) | A ready-made box with the shift's time, role and place as they are now | a block built by Yuyu |
+| `{{changes}}` | text | The parts that changed, e.g. “time and place” | `time and place` |
+| `{{ticketUrl}}` | secretUrl (private) | The recipient's private crew ticket, with My shifts. Only for a link (href) or shown as text | `https://events.example.org/ticket/sample-ticket` |
+| `{{unsubscribeUrl}}` | secretUrl (private) | Where the recipient stops these emails or changes their email preferences. Private. Empty for emails people can't unsubscribe from (tickets, account emails); if you leave it out, Yuyu adds its own unsubscribe line | `https://events.example.org/email/preferences/sample-unsubscribe-link` |
+
 <!-- END:generated:kind-values -->
 
 ## 8. What the sanitiser keeps and removes
@@ -788,6 +840,29 @@ unsubscribe link.
 <p style="margin: 0;">{{organisation}}</p>
 ```
 
+### Crew: `crew-shift-schedule`
+
+The `{{shifts}}` block on its own line lists the recipient's shifts. The crew
+ticket link is optional, so it sits inside a condition; the layout carries the
+unsubscribe link.
+
+**Check:** kind `crew-shift-schedule` · subject `Your shifts for {{event}}` · expect `ok`
+
+```html
+<p style="margin: 0 0 16px;">{{greeting}}</p>
+<p style="margin: 0 0 16px;">Thank you for helping at <strong>{{event}}</strong>. These are your shifts:</p>
+{{shifts}}
+{{#if ticketUrl}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td bgcolor="{{accentColor}}" style="border-radius: 999px; background-color: {{accentColor}};">
+      <a href="{{ticketUrl}}" style="display: inline-block; padding: 14px 26px; font-size: 16px; font-weight: 600; color: {{accentTextColor}}; text-decoration: none;">Open my crew ticket</a>
+    </td>
+  </tr>
+</table>
+<p style="margin: 0 0 16px;">Your crew ticket always shows your shifts as they are now. Bring it to check in.</p>{{/if}}
+<p style="margin: 16px 0 0;">See you there,<br>{{organisation}}</p>
+```
+
 ### Layout
 
 A complete document: one centred 600 px table, the logo or the name in a
@@ -988,13 +1063,29 @@ and reported as cleaned.
 <!--[if mso]></td></tr></table><![endif]-->
 ```
 
+### A mistake the check does not catch
+
+The required `{{ticketUrl}}` only appears in a condition and is never
+inserted. The check reports no issue, but the email has no ticket link. The
+test confirms both.
+
+**Check:** kind `registration-confirmed` · subject `You're confirmed: {{event}}` · expect `ok`
+
+```html
+<p>{{greeting}}</p>
+<p>Your place at <strong>{{event}}</strong> is confirmed.</p>
+{{#if ticketUrl}}<p>Your ticket is ready.</p>{{/if}}
+```
+
 ## 12. Pre-flight checklist
 
 Before you hand over a draft:
 
 - [ ] The kind is right, and every value is in that kind's list (or the
       layout's list for a layout). No other `{{…}}` appears anywhere.
-- [ ] Every required value is used, as a link.
+- [ ] Every required value is inserted, as a whole link (or a block on its own
+      line), not only tested in a `{{#if}}`: the check accepts that, the
+      email does not.
 - [ ] Every `url`, `secretUrl` and `imageUrl` is a **whole** `href`/`src` or
       visible text: no query strings, anchors, redirects or tracking added.
 - [ ] No private link in the subject, the `<title>`, `alt`, `title` or a style.
@@ -1004,8 +1095,9 @@ Before you hand over a draft:
 - [ ] `html` blocks are on their own lines, not inside `<p>` or an attribute.
 - [ ] Layout: a complete document with `{{content}}`, at most 600 px wide, and
       `{{#if unsubscribeUrl}}…{{/if}}` in the footer.
-- [ ] A complete content email of `event-invite`, `attendance-check` or
-      `results-published` has its own `{{unsubscribeUrl}}` link.
+- [ ] A complete content email of an opt-out kind (listed in
+      [section 5](#5-the-unsubscribe-link-and-the-footer-fallback) and the
+      kinds table) has its own `{{unsubscribeUrl}}` link.
 - [ ] Tables and inline styles; system fonts; absolute `https://` images with
       `alt`, `width` and `height`; no scripts, forms, buttons, SVG or
       conditional comments.
@@ -1029,7 +1121,10 @@ Run the real check rather than reasoning about it:
   issue as `ERROR`, `WARNING` or `CLEANED` with its line. `--preview` renders
   the draft with the catalogue's sample values (inside `--layout`, or the
   Standard layout) through `composeTemplatedEmail`, writes the HTML and prints
-  the subject and plain-text part; `--json` prints the whole result, with the
+  the subject and plain-text part. A layout is previewed around Yuyu's
+  Standard email of the first opt-out kind (`event-invite`), so its
+  `{{#if unsubscribeUrl}}` footer shows; the script notes when a preview has
+  no unsubscribe link. `--json` prints the whole result, with the
   cleaned HTML that would be saved. `-` reads the draft from standard input.
   It exits 0 when the draft can be saved and 1 when it cannot. Without
   `--subject`, the kind's default subject is checked.

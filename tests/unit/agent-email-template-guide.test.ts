@@ -109,11 +109,14 @@ describe("agent email template guide: generated tables", () => {
     expect(sanitizeEmailTemplateHtml("<p>Hi</p><button>Go</button>").html).toBe("<p>Hi</p>Go");
   });
 
-  it("names the three opt-out kinds the unsubscribe section describes", () => {
+  it("names every opt-out kind in the unsubscribe section, in catalogue order", () => {
     const optOut = EMAIL_TEMPLATE_KINDS.filter((kind) => kind.optOut).map((kind) => `\`${kind.id}\``);
-    expect(optOut).toEqual(["`event-invite`", "`attendance-check`", "`results-published`"]);
+    expect(optOut.length).toBeGreaterThan(0);
     const section = guide.slice(guide.indexOf("## 5. The unsubscribe link"), guide.indexOf("## 6. Layout and content"));
-    expect(section).toContain(`Recipients can unsubscribe from three kinds: ${optOut[0]},\n${optOut[1]} and ${optOut[2]}`);
+    const list = optOut.length === 1 ? optOut[0] : `${optOut.slice(0, -1).join(", ")} and ${optOut[optOut.length - 1]}`;
+    expect(section).toContain(`Recipients can unsubscribe from ${optOut.length} ${optOut.length === 1 ? "kind" : "kinds"}: ${list} (`);
+    // The hand-written prose never fixes a count that would go stale when a kind is added.
+    expect(guide).not.toMatch(/\b(?:two|three|four|five|six) opt-out kinds\b|unsubscribe from (?:two|three|four|five|six) kinds/);
   });
 });
 
@@ -155,6 +158,19 @@ describe("agent email template guide: worked examples", () => {
         expect(errors.some((message) => message.includes(example.message!)), errors.join("\n")).toBe(true);
         break;
     }
+  });
+
+  it("shows the gap the guide warns about: a required value used only in a condition passes the check but is not in the email", () => {
+    const section = guide.slice(guide.indexOf("### A mistake the check does not catch"), guide.indexOf("## 12. Pre-flight checklist"));
+    const [example] = [...section.matchAll(EXAMPLE)].map((match) => examples.find((entry) => entry.html === match[5])!);
+    expect(example).toBeDefined();
+    expect(example!.expect).toBe("ok");
+    const check = checkEmailTemplate(example!.kind as EmailTemplateId, example!.html, example!.subject);
+    expect(check.issues).toEqual([]);
+    expect(example!.html).toContain("{{#if ticketUrl}}");
+    expect(example!.html).not.toMatch(/\{\{ticketUrl\}\}/);
+    const email = render(example!, null)!;
+    expect(email.html).not.toContain(String(sampleValues("registration-confirmed").ticketUrl));
   });
 
   it("renders every passing example with sample values, alone and inside the guide's layout", () => {

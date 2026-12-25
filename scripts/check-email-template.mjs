@@ -76,6 +76,7 @@ const subject = isLayout ? null : (options.subject ?? catalog.emailTemplateKind(
 const check = checkEmailTemplate(kind, source, subject);
 
 let preview = null;
+let previewKind = null;
 if (check.ok && options.preview) {
   const { composeTemplatedEmail } = await importTypeScript("lib/emailTemplates/render.ts");
   const layoutSource = options.layout ? await readFile(options.layout, "utf8") : null;
@@ -95,8 +96,11 @@ if (check.ok && options.preview) {
     platformFooter: "This email was sent by Yuyu Events.",
     accentColor: null,
   };
+  // A layout is previewed around the Standard email of the first opt-out kind,
+  // so its {{#if unsubscribeUrl}} footer shows as it will in those emails.
+  previewKind = isLayout ? catalog.EMAIL_TEMPLATE_KINDS.find((entry) => entry.optOut).id : kind;
   const email = isLayout
-    ? composeTemplatedEmail({ kind: "registration-confirmed", content: null, layout: { html: check.html }, context, values: catalog.sampleValues("registration-confirmed") })
+    ? composeTemplatedEmail({ kind: previewKind, content: null, layout: { html: check.html }, context, values: catalog.sampleValues(previewKind) })
     : composeTemplatedEmail({ kind, content: { html: check.html, subject }, layout: layoutSource === null ? null : { html: layoutSource }, context, values: catalog.sampleValues(kind) });
   preview = email ?? false;
   if (email) await writeFile(options.preview, email.html);
@@ -112,8 +116,10 @@ if (options.json) {
   if (preview === false) console.log("The draft passed its check but could not be rendered with sample values.");
   if (preview) {
     console.log(`\nPreview written to ${options.preview}\nSubject: ${preview.subject}\n\nPlain-text part:\n${preview.text}`);
-    if (!isLayout && catalog.offersUnsubscribe(kind) && !preview.html.includes("sample-unsubscribe-link")) {
-      console.log("\nNote: the rendered email has no {{unsubscribeUrl}} link, so Yuyu adds its own unsubscribe line at send time.");
+    if (isLayout) console.log(`\n(The layout is previewed around Yuyu's "${previewKind}" email, which people can unsubscribe from.)`);
+    const unsubscribeUrl = String(catalog.sampleValues(previewKind).unsubscribeUrl ?? "");
+    if (catalog.offersUnsubscribe(previewKind) && unsubscribeUrl && !preview.html.includes(unsubscribeUrl)) {
+      console.log(`\nNote: the rendered ${isLayout ? "layout" : "email"} has no {{unsubscribeUrl}} link, so Yuyu adds its own unsubscribe line at send time.`);
     }
   }
 }

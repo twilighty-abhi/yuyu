@@ -23,7 +23,7 @@ import { MAX_CONDITION_DEPTH, MAX_TEMPLATE_ERRORS, RENDERED_SUBJECT_MAX } from "
 
 export const AGENT_EMAIL_GUIDE_PATH = "docs/agents/email-templates.md";
 
-export const AGENT_GUIDE_SECTIONS = ["kinds", "common-values", "layout-values", "kind-values", "allowlist", "limits"] as const;
+export const AGENT_GUIDE_SECTIONS = ["opt-out-kinds", "kinds", "common-values", "layout-values", "kind-values", "allowlist", "limits"] as const;
 
 export type AgentGuideSection = (typeof AGENT_GUIDE_SECTIONS)[number];
 
@@ -74,6 +74,17 @@ function kindsTable(): string {
     "| --- | --- | --- | --- | --- | --- |",
     ...rows,
   ].join("\n");
+}
+
+/** Joins `a`, `b` and `c` the way the guide's prose does. */
+function joinList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+function optOutKinds(): string {
+  const kinds = EMAIL_TEMPLATE_KINDS.filter((kind) => kind.optOut).map((kind) => code(kind.id));
+  return `Recipients can unsubscribe from ${kinds.length} ${kinds.length === 1 ? "kind" : "kinds"}: ${joinList(kinds)} (\`optOut: true\` in the catalogue, "Opt-out" in the [kinds table](#7-the-kinds)).`;
 }
 
 function commonValues(): string {
@@ -145,6 +156,7 @@ function limits(): string {
 }
 
 const BUILDERS: Record<AgentGuideSection, () => string> = {
+  "opt-out-kinds": optOutKinds,
   kinds: kindsTable,
   "common-values": commonValues,
   "layout-values": layoutValues,

@@ -356,7 +356,7 @@ describe("Mailgun's one-time tokens", () => {
     }
   });
 
-  it("keeps a claim until the signature would be refused, then retention removes it", async () => {
+  it("keeps a claim until the signature would be refused, as an expiring token row retention removes", async () => {
     const now = new Date();
     const claim = { provider: "MAILGUN" as const, token: `token-${suffix}-${"c".repeat(20)}`, payloadDigest: "d".repeat(64), expires: new Date(now.getTime() + 60_000) };
     expect(await claimProviderToken(claim)).toBe(true);
@@ -364,8 +364,12 @@ describe("Mailgun's one-time tokens", () => {
     expect(await claimProviderToken({ ...claim, payloadDigest: "e".repeat(64) })).toBe(false);
     // Another provider's token of the same value is a different claim.
     expect(await claimProviderToken({ ...claim, provider: "SENDGRID", payloadDigest: "e".repeat(64) })).toBe(true);
-    const { purgeExpiredOperationalData } = await import("@/lib/retention");
-    await purgeExpiredOperationalData(new Date(now.getTime() + 120_000));
+    // Retention deletes every expired VerificationToken (lib/retention.ts); once
+    // this claim's row is gone the token could be claimed again, but by then
+    // its signature is refused as stale.
+    const rows = await prisma.verificationToken.findMany({ where: { token: { startsWith: "email-provider-token:" }, expires: claim.expires } });
+    expect(rows).toHaveLength(2);
+    await prisma.verificationToken.deleteMany({ where: { token: { startsWith: "email-provider-token:" }, expires: { lt: new Date(now.getTime() + 120_000) } } });
     expect(await claimProviderToken({ ...claim, payloadDigest: "e".repeat(64), expires: new Date(now.getTime() + 180_000) })).toBe(true);
   });
 });

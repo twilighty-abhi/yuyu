@@ -47,6 +47,7 @@ import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
 import { revokeApiCredential } from "@/app/actions/api-clients";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
+import { GET as exportAttendeeEmails } from "@/app/api/exports/events/[eventId]/attendee-emails/route";
 import { GET as exportOrgAnalytics } from "@/app/api/exports/orgs/[orgSlug]/analytics/route";
 
 const suffix = randomUUID().replace(/-/g, "");
@@ -121,11 +122,15 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
       "You do not have permission to email attendees.",
       "ok",
     ),
+  // Both guest downloads (the full CSV and the email list) must give the same answer.
   "exports.attendees": async () => {
-    const response = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${eventId}/attendees`), { params: Promise.resolve({ eventId }) });
-    expect([200, 404]).toContain(response.status);
-    await response.body?.cancel();
-    return response.status === 200;
+    const full = await exportAttendees(new Request(`https://events.example.test/api/exports/events/${eventId}/attendees`), { params: Promise.resolve({ eventId }) });
+    const emails = await exportAttendeeEmails(new Request(`https://events.example.test/api/exports/events/${eventId}/attendee-emails`), { params: Promise.resolve({ eventId }) });
+    expect([200, 404]).toContain(full.status);
+    expect(emails.status, "the email export agrees with the attendee CSV").toBe(full.status);
+    await full.body?.cancel();
+    await emails.body?.cancel();
+    return full.status === 200;
   },
   "analytics.view": async () => {
     const response = await exportOrgAnalytics(new Request(`https://events.example.test/api/exports/orgs/${orgSlug}/analytics?range=12m`), { params: Promise.resolve({ orgSlug }) });
@@ -266,5 +271,20 @@ describe("permission catalogue against the real server checks", () => {
     // Refused and allowed probes alike leave the organisation and its event in place.
     expect(await prisma.organisation.count({ where: { id: orgId } })).toBe(1);
     expect(await prisma.event.count({ where: { id: eventId } })).toBe(1);
+  });
+
+  it("opens the email export to the event's own registrations grant, not to guests.manage alone", async () => {
+    const emailExport = async (userId: string) => {
+      identity.id = userId;
+      const response = await exportAttendeeEmails(new Request(`https://events.example.test/api/exports/events/${eventId}/attendee-emails`), { params: Promise.resolve({ eventId }) });
+      await response.body?.cancel();
+      return response.status;
+    };
+    // guests.manage sees the guest list (and events.manage covers the grant) but neither downloads it.
+    expect(await emailExport(actors.get("custom role with guests.manage")!)).toBe(404);
+    expect(await emailExport(actors.get("custom role with events.manage")!)).toBe(404);
+    const grantee = await user("registrations grantee");
+    await prisma.eventCollaborator.create({ data: { eventId, userId: grantee, permissions: [EventPermission.MANAGE_REGISTRATIONS] } });
+    expect(await emailExport(grantee)).toBe(200);
   });
 });

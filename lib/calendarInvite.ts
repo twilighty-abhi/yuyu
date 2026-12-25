@@ -199,11 +199,12 @@ export function createCalendarDocument(document: CalendarDocument) {
 }
 
 /** Builds a portable UTC iCalendar event. Calendar clients display UTC values in the recipient's local timezone. */
-export function createCalendarInvite(event: CalendarEvent & { uid: string; createdAt?: Date }) {
+export function createCalendarInvite(event: CalendarEvent & { uid: string; sequence?: number; createdAt?: Date }) {
   return createCalendarDocument({
     entries: [
       {
         uid: event.uid,
+        sequence: event.sequence,
         stamp: event.createdAt ?? new Date(),
         start: event.startDateTime,
         end: event.endDateTime,

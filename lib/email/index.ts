@@ -69,6 +69,9 @@ export async function sendRSVPConfirmation(params: {
     endDateTime: Date;
     timezone: string;
     location?: string | null;
+    /** The stable calendarUid of the event or series date; older callers fall back to the message ID. */
+    uid?: string;
+    sequence?: number;
   };
   messageId?: string;
   recipientName?: string;
@@ -271,7 +274,7 @@ export async function sendRSVPConfirmation(params: {
         content: createCalendarInvite({
           ...params.calendarEvent,
           title: params.eventTitle,
-          uid: params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
+          uid: params.calendarEvent.uid ?? params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
         }),
         method: "PUBLISH",
       }

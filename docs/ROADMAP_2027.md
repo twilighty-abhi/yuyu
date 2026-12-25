@@ -141,13 +141,15 @@ address).
 
 ### 1.3 Bounce and complaint handling · L
 
-**Status: part 1 built** (`feat/email-bounces`): send-time SMTP
+**Status: parts 1 and 2 built** (`feat/email-bounces`, `feat/email-bounce-mailbox`;
+the bounce mailbox is described in
+[Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)). Part 1: send-time SMTP
 classification, `EmailSuppression`, the hard, soft and complaint rules,
 enforcement at delivery, `EventBroadcast.bouncedCount`, the super-admin Email
 page (lookup, removal, rates, alert thresholds) and the organiser's marker
-are described in [Bounce handling](EMAIL_BOUNCES.md). Parts 2
-(`feat/email-bounce-mailbox`) and 3 (`feat/email-provider-events`) add the
-other two sources and record through `lib/core/emailSuppressions.ts`.
+are described in [Bounce handling](EMAIL_BOUNCES.md). Part 2 adds the
+bounce mailbox and part 3 (`feat/email-provider-events`) the provider
+webhooks; both record through `lib/core/emailSuppressions.ts`.
 
 **Problem.** Mail to dead addresses keeps being sent, which harms the
 instance's sender reputation, and spam complaints are invisible.

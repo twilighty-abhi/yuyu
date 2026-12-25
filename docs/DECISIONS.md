@@ -4,6 +4,85 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Bounce mailbox: VERP with a mac, a 30-day send record, reports matched to the recipient
+
+Roadmap item 1.3, part 2 ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)).
+Decisions it relies on:
+
+- **All three bounce sources are built; which one production uses is the
+  owner's configuration choice** (open question 9, owner decision
+  2026-12-25). The bounce mailbox is off until a super-admin turns it on.
+- The roadmap's design (VERP envelope sender, IMAP polling by the
+  scheduler, DSN and ARF parsing, write-only encrypted credentials) is taken
+  as written (recommended option accepted by the owner, 2026-12-25).
+
+Choices made while building it, where the roadmap or the code left them open:
+
+- **The roadmap says "match to the outbox row", but that row is often gone.**
+  Messages with a private link (tickets, resets, invitations) are deleted the
+  moment they are sent, and others after 30 days, while bounces arrive minutes
+  to days later and complaints later still. So while the mailbox is on the
+  worker writes a small `EmailSendRecord` per message the mail server accepted
+  (the outbox id, the recipient's HMAC email key, the organisation and the
+  broadcast; never the address), kept 30 days, and reports are matched to
+  that. Keeping outbox rows longer would have kept private links in the
+  database, which the outbox deliberately avoids.
+- **The VERP tag carries a mac, not just the outbox id.** Outbox ids are
+  cuids, which are guessable; without the mac anyone could mail the bounce
+  address a fake report and suppress someone's address. The mac is an
+  HMAC-SHA256 of the id under its own HKDF subkey of `MFA_ENCRYPTION_KEY`
+  (`yuyu-bounce-verp-v1`), cut to 64 bits and written in lower-case base32
+  (13 characters): reports arrive at most once a minute in batches of 50, so
+  64 bits cannot be guessed, and lower case survives mail systems that fold
+  local parts. With the 25-character cuid, the base address may have at most
+  24 characters before the @ to stay within the 64-character local-part limit.
+  The plus delimiter is fixed (`+`); a catch-all mailbox also works.
+- **A bounce counts only when its failed recipient is the message's
+  recipient.** The DSN's Final-Recipient or Original-Recipient must have the
+  same email key as the send record. A failure further down a forwarding chain
+  or alias is about another mailbox and must not silence the address Yuyu
+  sent to. A report without either field is ignored. Complaints are not
+  checked this way: feedback loops usually redact the recipient, and the mac
+  already ties the report to the message.
+- **Only `Action: failed` with a mailbox code counts, by the SMTP rules**
+  (`classifyEnhancedStatus`, the same hard and soft lists). `delayed` is a
+  warning while the server keeps trying. Only `Feedback-Type: abuse` is a
+  complaint. The diagnostic text is never read.
+- **Each message's hard bounce and complaint count once**, through
+  `hardBouncedAt` and `complainedAt` on the send record, claimed with a
+  conditional update in the transaction that records them. Soft bounces
+  share EmailSoftBounce's one-per-message rule with the SMTP source, so a
+  message refused while sending and reported again later counts once.
+- **A late hard bounce moves a broadcast recipient from delivered to bounced**
+  (never below zero). A complaint about account mail (no organisation), or
+  from an organisation deleted since, counts for the instance only: there is
+  no organisation to opt the address out of.
+- **The poll never changes the mailbox except to delete recorded reports**
+  (on by default, a setting). It reads by UID above the last one read, at most
+  50 messages and 25 seconds a poll, only the first 256 KiB of each (the
+  status part comes before the returned message), with `BODY.PEEK` so nothing
+  is marked read. The first poll of a mailbox starts at its newest message:
+  VERP tags only exist on mail sent while the mailbox is on, and a mailbox that
+  is also someone's inbox must not be scanned back to its first message. A
+  change of host, port, user, folder or UIDVALIDITY starts over the same way.
+- **One replica polls at a time, about once a minute**, through a lease on
+  the one-row `EmailBounceMailboxState`, and beside the email drain rather than
+  after it, so a slow IMAP server never delays email. A failure is kept as a
+  fixed category (`auth`, `tls`, `connection`, `mailbox`,
+  `password_unreadable`, `other`), never the server's text, and raises one
+  warning alert when a working mailbox starts failing, not one a minute.
+- **IMAP follows the SMTP transport rules**: verified TLS 1.2 or later in
+  production (implicit TLS, or STARTTLS required), with the same two
+  relaxations (`scripts/transport-relaxations.mjs`); the password is kept only
+  for the same host, port, TLS mode and user; ImapFlow's logging is off.
+- **Libraries**: `imapflow` for IMAP and `postal-mime` (no dependencies) for
+  MIME, both maintained by the Nodemailer author and MIT-licensed. Writing an
+  IMAP client or MIME parser by hand for untrusted input would be riskier.
+
+To revisit: a provider that rewrites the envelope sender (some hosted SMTP
+services do) gets no VERP tag back, so its bounces are not matched; use its
+webhooks (part 3) instead.
+
 ## 2026-12-25: Bounces: enhanced status codes only, hard bounces never retried, rates per UTC day
 
 Roadmap item 1.3, part 1 ([Bounce handling](EMAIL_BOUNCES.md)). Decisions it

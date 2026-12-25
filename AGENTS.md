@@ -187,7 +187,10 @@ field, constraint, or cascade from a component alone.
   (`docs/EMAIL_BOUNCES.md`: hard and soft bounces, complaints, manual) are
   checked in the same delivery call and keyed by the same email HMAC; record
   bounces only through `lib/core/emailSuppressions.ts`, never store a bounce
-  message or server reply, and keep essential mail unsuppressed.
+  message or server reply, and keep essential mail unsuppressed. The optional
+  bounce mailbox matches a report only through a VERP address whose mac
+  verifies (`lib/email/verp.ts`) and a 30-day `EmailSendRecord`; never trust
+  an outbox id, address or header from an incoming report on its own.
 - Hackathon emails (results published, submission receipts) are off by
   default per event, and attendance confirmation is sent (or one guest's
   link shared by hand) only by an owner/admin; never add an automatic send

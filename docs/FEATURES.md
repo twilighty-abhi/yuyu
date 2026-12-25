@@ -122,6 +122,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Organisers see **Email bouncing** on the guest in Guests → People and correct the address with Edit; never the reason or the server's reply. A sent email's delivery line says how many bounced.
 - Super admin → **Email**: sent, bounce and complaint rates today and over seven days, the busiest organisations' rates, suppressions in force by reason, a lookup of one typed address (Remove, Suppress this address), and the thresholds of the daily operational alert (defaults 5% bounces, 0.3% complaints, after 100 emails in the day).
 - Suppressions are in the personal data export and survive account deletion; soft-bounce suppressions end after seven days.
+- **Bounce mailbox** (part 2, optional, off by default): Super admin → Email → Bounce mailbox. Each email goes out with its own VERP return address (`bounces+<id>.<mac>@domain`, the mac stops forged reports); Yuyu reads the IMAP mailbox about once a minute, parses delivery status notifications (RFC 3464) and abuse reports (ARF, RFC 5965), matches each to the message it is about and records hard and soft bounces and complaints by the same rules. Write-only, encrypted IMAP password; **Check now**; recorded reports are deleted from the mailbox by default; reports are never stored or shown.
 
 ### Registering children
 

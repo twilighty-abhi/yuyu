@@ -9,19 +9,19 @@ organisers which guests' addresses bounce, and gives the super-admin rates,
 an alert and a way to look one address up. The user guide is the help
 article `guests/bouncing-emails`.
 
-This page is the design contract. Part 1 (this page as written) covers the
-classification of SMTP refusals at send time, the data, the rules,
-enforcement, the super-admin Email page and the organiser's marker. Part 2
-(`feat/email-bounce-mailbox`) adds the bounce mailbox and part 3
-(`feat/email-provider-events`) the provider webhooks; both record through
-the same functions (`lib/core/emailSuppressions.ts`).
+This page is the design contract. Part 1 covers the classification of SMTP
+refusals at send time, the data, the rules, enforcement, the super-admin
+Email page and the organiser's marker. Part 2 (`feat/email-bounce-mailbox`)
+adds [the bounce mailbox](#the-bounce-mailbox) and part 3
+(`feat/email-provider-events`) the provider webhooks; all record through the
+same functions (`lib/core/emailSuppressions.ts`).
 
 ## Sources
 
 | Source | Part | What it records |
 | --- | --- | --- |
 | `SMTP`: the mail server refuses the recipient while Yuyu sends | 1 (built) | Hard and soft bounces |
-| `BOUNCE_MAILBOX`: delivery status notifications and complaint reports (RFC 3464, RFC 5965) in a VERP mailbox | 2 | Hard and soft bounces, complaints |
+| `BOUNCE_MAILBOX`: delivery status notifications and complaint reports (RFC 3464, RFC 5965) in a VERP mailbox | 2 (built) | Hard and soft bounces, complaints |
 | `PROVIDER_WEBHOOK`: signed event webhooks from SES, Postmark, SendGrid, Mailgun and Brevo | 3 | Hard and soft bounces, complaints |
 | `SUPER_ADMIN`: added by hand on the Email page | 1 (built) | Manual suppressions |
 
@@ -69,6 +69,128 @@ the error Nodemailer throws for one message:
   message is handled. No alert either.
 - The super-admin **Retry failed email** action leaves hard bounces failed:
   the mailbox does not exist, and they are counted as bounced, not failed.
+
+## The bounce mailbox
+
+Optional, off by default, set up by the super-admin under **Email → Bounce
+mailbox**. Most self-hosted setups (including Gmail and other hosted SMTP
+relays) accept every message at send time and report a dead mailbox later by
+email: a delivery status notification (DSN, RFC 3464) to the envelope
+sender. Mailbox providers' feedback loops report spam complaints in the
+Abuse Reporting Format (ARF, RFC 5965).
+
+### VERP envelope senders
+
+While the mailbox is on, every outbox message is sent with the envelope
+sender (SMTP `MAIL FROM`, which becomes `Return-Path`)
+
+    <local>+<outboxId>.<mac>@<domain>
+
+built from the super-admin's bounce address `<local>@<domain>`
+(`lib/email/verp.ts`; a Nodemailer plugin in `lib/email/transporter.ts` sets
+it for messages whose Message-ID is the outbox's own). The From header and the
+recipient do not change; other mail, such as the super-admin's test email,
+keeps the plain sender.
+
+- The **mac** is an HMAC-SHA256 of the outbox id under its own HKDF subkey of
+  `MFA_ENCRYPTION_KEY` (`yuyu-bounce-verp-v1`), 64 bits in lower-case base32.
+  Outbox ids are guessable; the mac is what stops anyone mailing the bounce
+  address a forged report about someone else's address.
+- Everything is lower case, because some mail systems fold the case of local
+  parts. The local part stays within 64 characters: at most 24 for the base,
+  `+`, the 25-character outbox id, `.` and 13 for the mac.
+- The bounce address needs a mailbox that accepts plus-addressing (or a
+  catch-all) and, for deliverability, a domain whose SPF allows the mail
+  server. With a hosted relay such as Gmail SMTP, try the signed-in
+  account's own address as the base, since providers usually accept that
+  account's plus-addresses as the envelope sender, and confirm it: email an
+  address that does not exist on a domain you control, then use **Check
+  now**. A provider that rewrites the envelope sender returns no tag, so its
+  reports are not matched (use its webhooks, part 3).
+
+### Send records
+
+A report can arrive minutes to days after the message, when its outbox row is
+gone (messages with a private link are deleted as soon as they are sent). So
+after the mail server accepts a message while the mailbox is on, the worker
+writes an `EmailSendRecord` (`lib/core/bounceMailboxReports.ts`): the outbox
+id, the recipient's email key (never the address), the organisation and the
+broadcast. A retry keeps the first row; a failure to write it only means a
+report about that message is not matched. Records are deleted 30 days after
+sending, so later reports are ignored.
+
+### Polling
+
+The scheduler calls `pollBounceMailbox` (`lib/email/bounceMailbox.ts`) beside
+every email drain (never after it, so a slow IMAP server never delays email):
+
+- One replica at a time, about once a minute: a two-minute lease on the
+  one-row `EmailBounceMailboxState`, claimed only when the last poll is at
+  least 55 seconds old (the super-admin's **Check now** skips that wait, not
+  the lease).
+- It connects with `imapflow` (verified TLS 1.2+ in production, by implicit
+  TLS or required STARTTLS, with the transport relaxations of
+  `scripts/transport-relaxations.mjs`; logging off), opens the folder
+  (`INBOX` unless set) and reads messages with a UID above the last one read,
+  oldest first: at most 50 and 25 seconds per poll, each only up to its first
+  256 KiB, with `BODY.PEEK` so nothing is marked read.
+- The first poll of a mailbox starts at its newest message, and so does a
+  change of host, port, user or folder (the state keeps a SHA-256 of them) or
+  of the folder's UIDVALIDITY: VERP tags only exist on mail sent while the
+  mailbox is on, and the mailbox may also be someone's inbox.
+- A report that was recorded, or had been already, is deleted from the
+  mailbox when **Delete reports once recorded** is on (the default). Nothing
+  else in the mailbox is changed.
+- A failure is kept as a category (`auth`, `tls`, `connection`, `mailbox`,
+  `password_unreadable`, `other`), never the server's reply. The first
+  failure after a working poll raises one operational alert (`warning`,
+  source `email`, the category only). A database failure while recording
+  stops the poll before that message, so the next poll reads it again.
+
+### Reading a report
+
+`parseBounceReport` and `reportOutcome` (`lib/email/bounceReports.ts`, pure)
+parse the message with `postal-mime` under tight limits (16 levels, 64 parts,
+256 KiB of headers, one level of attached messages) and never throw:
+
+- **DSN** (`message/delivery-status` or `message/global-delivery-status`):
+  per recipient, the `Action`, the `Status` and the `Final-Recipient` and
+  `Original-Recipient` addresses. Only `Action: failed` counts, classified by
+  the SMTP rules above (`classifyEnhancedStatus`): hard for `5.1.1` and the
+  rest of that list, soft for a full or unavailable mailbox. `delayed` is a
+  warning (the server is still trying) and is ignored; so are policy codes.
+  The diagnostic text is never read.
+- **ARF** (`message/feedback-report`): a complaint only with
+  `Feedback-Type: abuse`.
+- **The message it is about**: the VERP address may be in the report's own
+  `To`, `Delivered-To`, `X-Original-To`, `Envelope-To` or `X-Envelope-To`,
+  the ARF `Original-Mail-From` field, or the `Return-Path` of the returned
+  message or headers. The first one built from the bounce address whose mac
+  verifies names the outbox id. Messages that are not reports, or name no
+  message of Yuyu's, are skipped.
+
+### Recording
+
+`recordMailboxReport` (`lib/core/bounceMailboxReports.ts`) finds the send
+record and records with the source `BOUNCE_MAILBOX` through the same rules as
+the other sources:
+
+- **Bounce**: only when one of the report's failed recipients has the
+  record's email key. A failure further down a forwarding chain or an alias is
+  about another mailbox, and must not silence the address Yuyu sent to.
+- **Hard bounce**: claims `hardBouncedAt` with a conditional update and, in
+  the same transaction, adds the `HARD_BOUNCE` suppression and the day's
+  hard-bounce count, and on a broadcast moves one recipient from delivered to
+  bounced (never below zero). A report read twice changes nothing.
+- **Soft bounce**: `recordSoftBounce` with the outbox id, so it counts once
+  per message, shared with an SMTP soft bounce of the same message.
+- **Complaint**: claims `complainedAt` and adds the organisation's
+  `COMPLAINT` suppression and count in one transaction. Account mail (no
+  organisation), or an organisation deleted since, counts for the instance
+  only.
+
+Nothing from a report is stored, logged, audited or shown: not the message,
+the diagnostic, the addresses or the key.
 
 ## Rules
 
@@ -148,6 +270,31 @@ the Analytics card adds them up.
 `bounceAlertBasisPoints` and `complaintAlertBasisPoints` (1 = 0.01%, CHECK
 1..10000; null uses the defaults).
 
+The bounce mailbox (migration `20270204162000_email_bounce_mailbox`):
+`bounceMailboxEnabled` (default off), `bounceMailboxAddress` (lower case),
+`bounceImapHost`, `bounceImapPort` (null for 993 with implicit TLS or 143;
+CHECK 1..65535), `bounceImapSecure` (default on), `bounceImapUser`,
+`bounceImapPasswordEncrypted` (AES-GCM under the instance settings subkey,
+`lib/instanceConfigSecrets.ts`, write-only), `bounceImapFolder` (null for
+`INBOX`) and `bounceMailboxDeleteReports` (default on). A CHECK
+(`InstanceSetting_bounce_mailbox_complete`) allows it on only with an address,
+a host, a user and a password.
+
+### `EmailSendRecord`
+
+One message sent while the bounce mailbox was on: `outboxMessageId` (primary
+key), `emailKey` (CHECK on its shape), `organisationId`, `broadcastId`,
+`createdAt` (indexed for the 30-day purge), `hardBouncedAt` and
+`complainedAt` (each message's bounce and complaint count once). No foreign
+keys: queue rows are transient.
+
+### `EmailBounceMailboxState`
+
+One row (`id` = `global`, CHECK): `mailboxKey` (a SHA-256 of host, port,
+user and folder), `uidValidity` and `lastUid` (the IMAP position),
+`leaseUntil`, `lastPolledAt`, `lastSuccessAt`, `lastErrorAt`, `lastError` (a
+category, CHECK `^[a-z_]{1,40}$`), `lastRead` and `lastRecorded`.
+
 ## Enforcement
 
 At delivery, in `deliveryPreference` (`lib/email/preferences.ts`), before the
@@ -196,9 +343,19 @@ message's organisation only. Essential kinds never ask.
   again. Bounce messages are never stored, so there is nothing more to show.
 - **Operational alert**: the two thresholds as percentages (empty for the
   default).
+- **Bounce mailbox**: when it is on, when it last read the mailbox, whether
+  that worked (or the failure's category in words) and how many new messages
+  and recorded reports the last read found; the settings form (the password
+  is write-only: a blank field keeps the saved one only while the host, port,
+  TLS setting and username stay the same; an unreadable saved password is
+  flagged); **Save bounce mailbox** and **Check now**, which reads the saved
+  mailbox at once and reports the counts or the failure in fixed words.
 - The **Failed** tile says how many of the failed messages were hard bounces.
 
-Audit: `EMAIL_SUPPRESSION_LOOKED_UP` (how many rows were found),
+Audit: `BOUNCE_MAILBOX_SETTINGS_UPDATED` (on or off, whether the password,
+the server or the address changed, the delete setting; never the password or
+address) and `BOUNCE_MAILBOX_CHECKED` (the outcome, counts and error
+category), `EMAIL_SUPPRESSION_LOOKED_UP` (how many rows were found),
 `EMAIL_SUPPRESSION_REMOVED` and `EMAIL_SUPPRESSION_ADDED` (the suppression id
 and reason), `EMAIL_ALERT_THRESHOLDS_UPDATED` (the values). Never the address
 or its key.
@@ -229,6 +386,12 @@ and a failure only hides the marker.
   manual suppressions stay until a super-admin removes them (complaints also
   go with their organisation). Daily counts are deleted after 90 days.
 - `EmailDeliveryDay` holds counts only and is not personal data.
+- **Bounce mailbox send records** (`EmailSendRecord`): keyed by the email
+  HMAC, never exported (a 30-day delivery record with no content; what it
+  leads to is in the suppressions), untouched by account deletion (about the
+  mailbox) and deleted 30 days after sending (`purgeExpiredBounceRecords`).
+  `EmailBounceMailboxState` holds no address or message and is not personal
+  data. Reports themselves are never stored.
 
 ## Rollout
 
@@ -239,3 +402,11 @@ image-only rollback stays possible. While both releases run, the previous
 release's worker retries hard bounces up to eight times, does not enforce
 suppressions and does not count sent mail, so the day's rates read low until
 the new release has the worker to itself. No outbox kind was added.
+
+The bounce mailbox migration (`20270204162000_email_bounce_mailbox`) adds
+nullable or constant-default `InstanceSetting` columns with CHECKs added
+`NOT VALID` and validated separately, and two new tables without foreign
+keys; no enum value. The previous release ignores all of it: while it runs,
+its worker sends with the plain envelope sender (those messages get no send
+record, so reports about them are not matched) and never polls. An
+image-only rollback stays possible.

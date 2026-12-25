@@ -273,4 +273,20 @@ describe("production migration safety contracts", () => {
     for (const column of ["entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"]) expect(script).toContain(`"${column}"`);
     expect(script).toContain(`row.conname === "RSVP_passId_fkey" && row.confdeltype === "a") ? [] : ["RSVP_passId_fkey:ON DELETE NO ACTION"]`);
   });
+  it("adds shared badge designs as one new table that cascades with its event", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270201120000_event_badge_designs/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/ALTER TABLE "(?!EventBadgeDesign")/);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('CREATE TABLE "EventBadgeDesign"');
+    expect(sql).toContain('CREATE UNIQUE INDEX "EventBadgeDesign_eventId_key" ON "EventBadgeDesign"("eventId")');
+    expect(sql).toContain(`"EventBadgeDesign_design_object" CHECK (jsonb_typeof("design") = 'object')`);
+    expect(sql).toContain('"EventBadgeDesign_design_size" CHECK (octet_length("design"::text) <= 32768)');
+    expect(sql).toContain('"EventBadgeDesign_version_positive" CHECK ("version" >= 1)');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
+  });
 });

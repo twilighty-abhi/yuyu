@@ -154,7 +154,7 @@ export const helpSections = [
       { slug: "check-in/daily-check-in", title: "Separate check-in for each day", summary: "Check people in again on every day of a multi-day event." },
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
-      { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges and print one after each check-in." },
+      { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
     ],
   },
   {
@@ -203,6 +203,7 @@ export const helpSections = [
       { slug: "instance/settings", title: "Instance settings", summary: "Sign-ups, branding and home page, email delivery, Google sign-in, alerts, backup posture and the hosting credit." },
       { slug: "instance/email-delivery", title: "Email delivery", summary: "How the outbox sends email, and what to do when it fails." },
       { slug: "instance/security-and-audit", title: "Security and the audit log", summary: "MFA adoption, API clients and the searchable record of important actions." },
+      { slug: "instance/personal-data", title: "Personal data in Yuyu", summary: "What Yuyu stores about people, what people can download, and what goes away on its own." },
     ],
   },
   {

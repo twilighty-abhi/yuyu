@@ -16,6 +16,7 @@ import { deskCheckInDay, loadCheckInStats } from "@/lib/checkInDayState";
 import { currentCheckInDay, eventCheckInDays } from "@/lib/checkInDays";
 import { allowsWalkIns } from "@/lib/walkInRules";
 import { isStationExpired } from "@/lib/checkInStation";
+import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
@@ -95,7 +96,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
   const requestedDay = typeof dayParam === "string" ? dayParam : null;
   const resolvedDay = deskCheckInDay(event, requestedDay);
   const dailyDay = !event.dailyCheckIn ? null : resolvedDay.ok ? resolvedDay.day : currentCheckInDay(event);
-  const [stats, recentPage, registrationForm] = await Promise.all([
+  const [stats, recentPage, registrationForm, sharedBadgeDesign] = await Promise.all([
     loadCheckInStats(event, dailyDay),
     // The first page of Recent check-ins; "Load more" pages through loadRecentCheckIns.
     listRecentCheckIns(event.id, null, dailyDay?.date ?? null),
@@ -108,6 +109,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         },
       },
     }),
+    loadSharedBadgeDesign(event, organisation.name),
   ]);
 
   const origin = await getRequestOrigin();
@@ -135,6 +137,8 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
         attendeeExportHref={capabilities.canExportAttendees ? `/api/exports/events/${event.id}/attendees` : null}
         walkIns={allowsWalkIns(event) ? { canOverride: capabilities.canManageRegistrations } : null}
         capacity={event.capacity}
+        sharedBadgeDesign={sharedBadgeDesign}
+        canSaveBadgeDesign
       />
       {capabilities.canManageCheckInStation ? <CheckInStationSettings organisationSlug={organisation.slug} eventId={event.id} stationUrl={stationUrl} enabled={Boolean(event.checkInStationPinHash) && !stationExpired} expired={stationExpired} /> : null}
     </div>

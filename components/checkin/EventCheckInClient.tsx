@@ -65,6 +65,7 @@ import {
 import { useToast } from "@/components/feedback/ToastProvider";
 import { CheckInQrScanner } from "@/components/checkin/CheckInQrScanner";
 import { IdCardPrintDialog } from "@/components/checkin/IdCardPrintDialog";
+import type { SharedBadgeDesign } from "@/lib/badgeDesign";
 import { shouldRefreshCheckIn } from "@/lib/checkInRefresh";
 import { appendRecentPage, mergeRecentFirstPage, type RecentList } from "@/lib/checkInRecentMerge";
 import { InstallCheckInAppButton } from "@/components/checkin/InstallCheckInAppButton";
@@ -221,8 +222,12 @@ export function EventCheckInClient(props: {
   stationCanOverride?: boolean;
   /** The event's capacity, for the fast scan count ("18 of 20") at events that take walk-ins. */
   capacity?: number | null;
+  /** The event's shared badge design (docs/FEATURES.md, "Badge printing"), or null when none is saved. */
+  sharedBadgeDesign?: SharedBadgeDesign | null;
+  /** The signed-in desk may save the shared badge design; the PIN station only reads it. */
+  canSaveBadgeDesign?: boolean;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false, sharedBadgeDesign = null, canSaveBadgeDesign = false } = props;
   const showOverride = !stationMode || stationCanOverride;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
@@ -1446,6 +1451,9 @@ export function EventCheckInClient(props: {
         } : null}
         registrationFields={registrationFields}
         teamEvent={teamEvent}
+        organisationSlug={organisationSlug}
+        sharedDesign={sharedBadgeDesign}
+        canSaveSharedDesign={canSaveBadgeDesign && !stationMode}
       />
 
       <Dialog open={Boolean(detailsAttendee)} onOpenChange={(next) => { if (!next) setDetailsAttendee(null); }}>

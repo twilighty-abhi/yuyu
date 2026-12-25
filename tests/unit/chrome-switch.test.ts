@@ -25,6 +25,10 @@ describe("chromeFor", () => {
     expect(chromeFor("/pass/print/abc.def")).toBe("own");
   });
 
+  it("shows call-for-speakers manage links with the site chrome", () => {
+    expect(chromeFor("/proposal/" + "p".repeat(43))).toBe("site");
+  });
+
   it("runs \"Now and next\" display links as a full-screen kiosk without the site chrome", () => {
     expect(chromeFor("/display/" + "d".repeat(43))).toBe("own");
     expect(chromeFor("/acme/launch/now")).toBe("own");

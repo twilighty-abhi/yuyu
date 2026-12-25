@@ -51,6 +51,18 @@ describe("capability page caching", () => {
     }
   });
 
+  it("marks call-for-speakers manage links no-store but leaves the public call page alone", async () => {
+    for (const path of ["/proposal/" + "p".repeat(43), "/proposal/" + "p".repeat(43) + "/"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toContain("private");
+      expect(response.headers.get("cache-control"), path).toContain("no-store");
+    }
+    for (const path of ["/acme/launch/call-for-speakers", "/proposals"]) {
+      const response = await proxy(new NextRequest(`https://events.example.test${path}`));
+      expect(response.headers.get("cache-control"), path).toBe("no-transform");
+    }
+  });
+
   it("marks \"Now and next\" display links no-store but leaves the public screen and its help alone", async () => {
     for (const path of ["/display/" + "d".repeat(43), "/display/" + "d".repeat(43) + "/"]) {
       const response = await proxy(new NextRequest(`https://events.example.test${path}`));

@@ -23,6 +23,7 @@ import {
 } from "@/lib/crewShifts";
 import { asCrewShiftChangePayload, asCrewShiftSchedulePayload } from "@/lib/crewShiftEmails";
 import { describeShiftChanges } from "@/lib/email/crewShifts";
+import { RESERVED_EVENT_GRANTS } from "@/lib/permissionCatalogue";
 import { crewShiftsBlock } from "@/lib/emailTemplates/blocks";
 import { PERMISSION_OPTIONS, permissionChipLabels } from "@/components/event-dashboard/settings/helpers";
 import { hasMobileOrganiserPermission, isMobileEventPermission } from "@/lib/mobile/permissions";
@@ -237,8 +238,8 @@ describe("the MANAGE_VOLUNTEERS grant", () => {
   it("is offered to co-organisers with its own label", () => {
     expect(PERMISSION_OPTIONS.map((option) => option.value)).toContain(EventPermission.MANAGE_VOLUNTEERS);
     expect(permissionChipLabels([EventPermission.MANAGE_VOLUNTEERS])).toEqual(["Volunteers"]);
-    // Every grant in the schema is offered exactly once.
-    expect(new Set(PERMISSION_OPTIONS.map((option) => option.value))).toEqual(new Set(Object.values(EventPermission)));
+    // Every grant in the schema is offered exactly once, except the reserved ones nothing may assign yet.
+    expect(new Set(PERMISSION_OPTIONS.map((option) => option.value))).toEqual(new Set(Object.values(EventPermission).filter((grant) => !RESERVED_EVENT_GRANTS.includes(grant))));
   });
 
   it("is web-only, like JUDGE", () => {

@@ -83,7 +83,9 @@ export type Bucket =
   | "calendarFeed"
   | "calendarFeedManage"
   | "emailUnsubscribe"
-  | "emailPreferences";
+  | "emailPreferences"
+  | "proposalSubmit"
+  | "proposalManage";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
   global: { max: 300, windowMs: 60_000 },
@@ -129,6 +131,11 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   // "sign in to register" email per address and event every 15 minutes. The
   // on-screen answer is the same either way; extra emails are skipped silently.
   registrationNotice: { max: 1, windowMs: 15 * 60_000 },
+  // Call for speakers (docs/SPEAKER_CALL.md): proposals per client address
+  // and per email (each sends a receipt), and edits or withdrawals per
+  // manage link or account.
+  proposalSubmit: { max: 20, windowMs: 60 * 60_000 },
+  proposalManage: { max: 30, windowMs: 60_000 },
   feedback: { max: 8, windowMs: 60_000 },
   // Shared by every image upload (covers, logos, speaker photos, sponsor logos,
   // media, certificates, crew photos). Building one event page can take dozens.

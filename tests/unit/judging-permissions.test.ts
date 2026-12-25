@@ -19,11 +19,20 @@ describe("JUDGE permission isolation", () => {
   it("JUDGE never stands in for another permission, and others never imply JUDGE", () => {
     for (const permission of ALL.filter((value) => value !== EventPermission.JUDGE)) {
       expect(judgingPermissionsFor(false, false, [permission])).toEqual({ canJudge: false, canManageJudging: false, isJudgeOnly: false });
-      expect(hasNonJudgePermission([permission, EventPermission.JUDGE])).toBe(true);
+      // REVIEW_PROPOSALS is isolated like JUDGE (docs/SPEAKER_CALL.md): it is no organiser grant either.
+      expect(hasNonJudgePermission([permission, EventPermission.JUDGE])).toBe(permission !== EventPermission.REVIEW_PROPOSALS);
       const withJudge = eventPermissionsFor(false, [EventPermission.JUDGE, permission]);
       const without = eventPermissionsFor(false, [permission]);
       expect(withJudge).toEqual(without);
     }
+  });
+
+  it("treats REVIEW_PROPOSALS as isolated: never an organiser grant, never more than judging beside JUDGE", () => {
+    expect(hasNonJudgePermission([EventPermission.REVIEW_PROPOSALS])).toBe(false);
+    expect(judgingPermissionsFor(false, false, [EventPermission.JUDGE, EventPermission.REVIEW_PROPOSALS]).isJudgeOnly).toBe(true);
+    expect(Object.values(eventPermissionsFor(false, [EventPermission.REVIEW_PROPOSALS])).every((value) => value === false)).toBe(true);
+    // Not offered in the co-organiser form while it is reserved.
+    expect(PERMISSION_OPTIONS.map((option) => option.value)).not.toContain("REVIEW_PROPOSALS");
   });
 
   it("is not judge-only with another grant or an organisation membership", () => {

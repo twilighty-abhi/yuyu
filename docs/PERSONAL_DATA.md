@@ -151,6 +151,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
+| `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 
 "Not yet" marks personal data the export leaves out today; adding it is a
@@ -165,10 +166,11 @@ registration, feedback and group question definitions, `CheckInList`,
 custom roles and co-organiser presets (`OrganisationRole`,
 `CollaboratorPreset`: organiser-written labels and permission ids; who holds
 a role is on `Membership`),
-judging criteria and awards), machine identities (`ApiClient`,
+judging criteria and awards, `EventNowScreen`), machine identities (`ApiClient`,
 `ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
-operator's published address), `RsvpStatusChange` (opaque ids only, see
+operator's published address and whose Google Wallet service account address
+is a machine identity), `RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

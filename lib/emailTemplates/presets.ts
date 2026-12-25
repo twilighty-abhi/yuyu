@@ -43,6 +43,7 @@ ${HEAD}
     </div>
     <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -66,6 +67,7 @@ ${HEAD}
     </div>
     <div style="padding: 18px 32px; font-size: 12px; line-height: 1.6; color: #79747e; border-top: 1px solid #ecebe8;">
       Sent by <a href="{{organisationUrl}}" style="color: #79747e;">{{organisation}}</a> through {{platformName}}.
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -89,6 +91,7 @@ ${HEAD}
     </div>
     <div style="margin-top: 32px; padding-top: 16px; border-top: 1px solid #e7e6e2; font-size: 12px; line-height: 1.6; color: #8a8990;">
       {{organisation}} · sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8a8990; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -112,6 +115,7 @@ ${HEAD}
     <div style="text-align: center; padding: 20px 12px; font-size: 12px; line-height: 1.6; color: #7c7f8a;">
       <a href="{{organisationUrl}}" style="color: #7c7f8a;">{{organisation}}</a><br>
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #7c7f8a; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -136,6 +140,7 @@ ${HEAD}
     <p style="margin: 28px 0 0; font-family: ${SERIF}; font-size: 16px; font-style: italic; color: #5c564c;">— {{organisation}}</p>
     <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #e9e1d3; font-size: 12px; line-height: 1.6; color: #8b8273; text-align: center;">
       Sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8b8273; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -166,6 +171,7 @@ ${HEAD}
           <tr>
             <td style="padding: 16px 28px; background-color: #fafafa; border-top: 1px solid #eeeeee; font-family: ${SANS}; font-size: 12px; line-height: 1.6; color: #888888;">
               {{organisation}} · {{platformFooter}}
+              {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #888888; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
             </td>
           </tr>
         </table>
@@ -215,6 +221,7 @@ export const CONTENT_PRESETS: KindPresets = {
         `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}<p style="font-size: 12px; color: #79747e; margin: 12px 0 0;">An .ics calendar invite is also attached for other calendar apps.</p></div>{{/if}}`,
         `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
         `<p style="font-size: 14px; text-align: center; color: #79747e; margin: 0 0 24px; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
         children,
       ),
     },
@@ -233,6 +240,7 @@ export const CONTENT_PRESETS: KindPresets = {
 </table>`,
         p("Bring your ticket on your phone: we'll scan the QR code at the door."),
         button("ticketUrl", "Open my ticket"),
+        "{{walletButtons}}",
         calendar,
         children,
         signoff,
@@ -247,6 +255,7 @@ export const CONTENT_PRESETS: KindPresets = {
         p(`{{greeting}} you're confirmed for <strong>{{event}}</strong>{{#if startsAt}} on {{startsAt}}{{/if}}.`),
         button("ticketUrl", "View ticket"),
         linkLine("ticketUrl"),
+        "{{walletButtons}}",
         children,
       ),
     },
@@ -364,6 +373,7 @@ export const CONTENT_PRESETS: KindPresets = {
         `{{#if calendarUrl}}<div style="text-align: center; margin: 24px 0;">${solid("calendarUrl", "Add to Google Calendar")}</div>{{/if}}`,
         `<div style="text-align: center; margin: 32px 0 8px;">${solid("ticketUrl", "View Your Ticket &amp; QR Code")}</div>`,
         `<p style="font-size: 14px; text-align: center; color: #79747e; overflow-wrap: anywhere;">Or copy and paste this link:<br><a href="{{ticketUrl}}" style="color: #18181B;">{{ticketUrl}}</a></p>`,
+        "{{walletButtons}}",
       ),
     },
     {
@@ -377,6 +387,7 @@ export const CONTENT_PRESETS: KindPresets = {
         p("Thanks for helping make <strong>{{event}}</strong> happen. Here's your crew ticket: show it at check-in and you're in."),
         "{{eventDetails}}",
         button("ticketUrl", "Open my crew ticket"),
+        "{{walletButtons}}",
         calendar,
         p("Thank you,<br>{{organisation}}"),
       ),
@@ -386,7 +397,7 @@ export const CONTENT_PRESETS: KindPresets = {
       name: "Short",
       description: "The ticket, nothing else.",
       subject: "Crew ticket: {{event}}",
-      html: lines(p("{{greeting}} you're on the crew for <strong>{{event}}</strong>."), button("ticketUrl", "Crew ticket"), linkLine("ticketUrl")),
+      html: lines(p("{{greeting}} you're on the crew for <strong>{{event}}</strong>."), button("ticketUrl", "Crew ticket"), linkLine("ticketUrl"), "{{walletButtons}}"),
     },
   ],
   "registration-sign-in": [

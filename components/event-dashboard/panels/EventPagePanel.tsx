@@ -13,6 +13,10 @@ import { ProgrammeCard } from "../event-page/ProgrammeCard";
 import { htmlExcerpt, programmeCounts, programmeSummary } from "../event-page/summary";
 import { SubTabs } from "../SubTabs";
 import { NoPermission } from "./shared";
+import { shareDateLine, shareKitAvailability } from "@/lib/shareKitData";
+import { shareKitBackground } from "@/lib/shareKits";
+import { takesOnlineRegistration } from "@/lib/walkInRules";
+import type { ShareKitContext } from "../event-page/ShareKits";
 
 export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now } = ctx;
@@ -50,6 +54,25 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
     scheduleHref,
     crewShown,
   };
+  // Share kits (docs/FEATURES.md, "Share kits"): each speaker's first published session goes in their post text.
+  const speakerSessions: Record<string, string> = {};
+  for (const session of publishedSessions) {
+    for (const link of session.speakers) speakerSessions[link.speakerId] ??= session.title;
+  }
+  const availability = shareKitAvailability({ status: event.status, privacyType: event.privacyType, page: event.page });
+  const shareKit: ShareKitContext = {
+    enabled: event.page?.shareKitsEnabled ?? false,
+    background: shareKitBackground(event.page?.shareKitBackground),
+    unavailableReason: availability.available ? null : availability.reason,
+    origin: ctx.origin,
+    orgSlug: organisation.slug,
+    eventSlug: event.slug,
+    eventTitle: event.title,
+    dateLine: shareDateLine(event.startDateTime, event.endDateTime, event.timezone),
+    hasCover: Boolean(event.coverImageUrl),
+    speakerSessions,
+    takesRegistration: takesOnlineRegistration(event),
+  };
   const programme = <ProgrammeCard summary={programmeSummary(counts)} scheduleHref={scheduleHref} />;
   return (
     <SubTabs
@@ -64,7 +87,7 @@ export async function EventPagePanel({ ctx }: { ctx: EventDashboardContext }) {
           value: "page",
           label: "Page & programme",
           content: permissions.canEditPageContent ? (
-            <EventWebsiteManager organisationSlug={organisation.slug} eventId={event.id} eventSlug={event.slug} {...website} preview={preview} programme={programme} canEditDetails={permissions.canEditEventDetails} />
+            <EventWebsiteManager organisationSlug={organisation.slug} eventId={event.id} eventSlug={event.slug} {...website} preview={preview} programme={programme} canEditDetails={permissions.canEditEventDetails} shareKit={shareKit} />
           ) : (
             <div className="flex flex-col gap-5">
               {programme}

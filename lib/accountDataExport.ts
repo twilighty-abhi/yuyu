@@ -91,6 +91,17 @@ export type AccountExportSource = {
     event: { title: string; organisation: { name: string } } | null;
     series: { title: string; organisation: { name: string } } | null;
   }>;
+  /**
+   * Email opt-outs recorded for the account's verified address
+   * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
+   * older callers keep working. The key itself is never exported.
+   */
+  emailPreferences?: Array<{
+    category: string;
+    optedOutAt: Date;
+    organisation: { name: string };
+    event: { title: string } | null;
+  }>;
 };
 
 /** Whether a booking's contact email is this account's verified email. */
@@ -235,12 +246,21 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         addedAt: collaboration.createdAt.toISOString(),
       }];
     }),
+    // Which emails this address stopped: "event_messages" for an event (or
+    // every event when `event` is null) and "org_announcements".
+    emailPreferences: cap(source.emailPreferences ?? []).map((preference) => ({
+      organisation: preference.organisation.name,
+      event: preference.event?.title ?? null,
+      category: preference.category,
+      optedOutAt: preference.optedOutAt.toISOString(),
+    })),
     truncated: {
       memberships: source.memberships.length > ACCOUNT_EXPORT_LIMIT,
       registrations: source.registrations.length > ACCOUNT_EXPORT_LIMIT,
       feedback: source.feedback.length > ACCOUNT_EXPORT_LIMIT,
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
       eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }

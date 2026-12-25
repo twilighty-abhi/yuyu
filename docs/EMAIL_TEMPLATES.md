@@ -102,7 +102,22 @@ again before every send:
    `{{content}}`.
 
 Errors stop a save. Warnings (missing alt text; a full document that skips the
-layout) and cleaned notes do not.
+layout; a layout, or a complete email of an opt-out-able kind, without
+`{{unsubscribeUrl}}`) and cleaned notes do not.
+
+### The unsubscribe link
+
+`event-invite`, `attendance-check` and `results-published` are emails people
+can unsubscribe from ([Email preferences](EMAIL_PREFERENCES.md)); their kinds
+carry `optOut: true`. They and the layout offer `{{unsubscribeUrl}}`, a
+`secretUrl` (whole `href` or visible text only) holding the recipient's
+preferences page. The renderer passes it to the layout only for those kinds,
+so in every other email it is empty and `{{#if unsubscribeUrl}}` hides the
+link. All six layout presets include it. When a design leaves it out, the
+check warns, and the sender (`withUnsubscribeFooter` in
+`lib/email/unsubscribeLinks.ts`) adds Yuyu's footer line before `</body>`, so
+an opt-out-able email always links to the preferences page; the
+`List-Unsubscribe` headers are added by the sender whatever the design.
 
 ## Rendering and delivery
 

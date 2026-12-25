@@ -298,6 +298,12 @@ Registration form counting adds the tables `EventFormDailyStat` and
 both tables and the `funnel` field of a registration request, so an
 image-only rollback past it is safe; form use is not counted while the older image runs.
 
+The machine API reads without personal data (`series:read`, `programme:read`,
+`teams:read`, `feedback:read`) add no schema change: scopes are text on
+`ApiClientScope`. An older image grants nothing for a scope it does not know
+and hides it on **Settings → API access**; saving a client's scopes on the
+older image drops the hidden ones, so re-tick them after rolling forward.
+
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
 image cannot read either, so an account that turned two-step verification on
@@ -1035,6 +1041,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   A test send queued just before the rollback fails once on the older
   worker and is requeued by this release.
 
+
 ### `20270201120000_event_badge_designs`
 
 - **What it adds.** Shared badge designs ([Features](FEATURES.md), "Badge
@@ -1050,6 +1057,114 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working: desks print with the design kept in their own
   browser, exactly as before, and the shared design is used again after the
   roll-forward. Nothing needs to be removed.
+
+### `20270201120500_share_kits`
+
+- **What it adds.** Share kit settings on the event page ([Features](FEATURES.md#share-kits)):
+  `EventPage.shareKitsEnabled BOOLEAN NOT NULL DEFAULT false` and
+  `EventPage.shareKitBackground TEXT NOT NULL DEFAULT 'ink'`, with the CHECK
+  `EventPage_share_kit_background_known` (`ink`, `accent`, `light`, `cover`).
+  No enum values, no new tables, no existing value changes. Kits start off
+  for every event, existing ones included, so nothing changes until an
+  organiser turns them on.
+- **Locks.** Both columns have constant defaults, so `ADD COLUMN` changes the
+  catalogue only (no table rewrite). Prisma applies the file as one
+  transaction, so the ACCESS EXCLUSIVE lock on `EventPage` from `ADD COLUMN`
+  is held until it commits, including while the CHECK (added `NOT VALID`) is
+  validated. The lock is brief: the column is new and holds the constant
+  default on every row, so the validation scan is trivial.
+- **Rollback.** The previous release never reads the columns, so an
+  image-only rollback keeps working; share kit routes simply do not exist
+  there. To remove them: `ALTER TABLE "EventPage" DROP CONSTRAINT
+  "EventPage_share_kit_background_known", DROP COLUMN "shareKitsEnabled",
+  DROP COLUMN "shareKitBackground";` (organisers' kit settings are lost).
+
+### `20270201140000_wallet_passes`
+
+- **What it adds.** [Wallet passes](WALLET_PASSES.md), version 1: nullable
+  `InstanceSetting` columns `appleWalletPassTypeId`, `appleWalletTeamId`,
+  `appleWalletKeysEncrypted`, `appleWalletCertExpiresAt`,
+  `googleWalletIssuerId`, `googleWalletAccountEmail` and
+  `googleWalletKeyEncrypted`; `Organisation.walletPassesEnabled` (boolean,
+  `NOT NULL DEFAULT false`, a catalogue-only change with no table rewrite);
+  and nullable `Event.latitude` and `Event.longitude` (double precision) with
+  the CHECK `Event_venue_coordinates` (both or neither, within range). No
+  enum values, no backfill, no new outbox kind.
+- **Locks.** `ALTER TABLE` on the one-row `InstanceSetting`, on
+  `Organisation` and on `Event` takes ACCESS EXCLUSIVE on each until commit; the CHECK is added `NOT VALID`
+  and validated in the same transaction, one scan of `Event` with every new
+  value NULL. Event reads and writes, including registration, wait for it:
+  quick, but run it outside doors-open hours.
+- **Rollback.** The previous release ignores the columns, so an image-only
+  rollback keeps working; wallet buttons disappear while it runs and come back
+  after the roll-forward with the saved settings. To remove the schema:
+  `ALTER TABLE "Event" DROP CONSTRAINT "Event_venue_coordinates", DROP COLUMN
+  "latitude", DROP COLUMN "longitude";`, `ALTER TABLE "Organisation" DROP
+  COLUMN "walletPassesEnabled";` and drop the seven `InstanceSetting`
+  columns (this deletes saved wallet credentials, organisations' choices and
+  venue coordinates).
+
+### `20270201141300_event_now_screen`
+
+- **What it adds.** "Now and next" screen settings ([Features](FEATURES.md#now-and-next-screen)):
+  the table `EventNowScreen` (primary key `eventId`, unique
+  `displayTokenHash`, CHECKs `EventNowScreen_notice_length`,
+  `_notice_single_line` and `_display_token_shape`), with an `ON DELETE
+  CASCADE` foreign key to `Event`. No enum changes and no existing row
+  changes; rows appear only when an organiser sets a notice or a display link.
+- **Locks.** The table is empty; adding the foreign key takes a brief SHARE
+  ROW EXCLUSIVE lock on `Event` (reads go on; writes wait for the catalogue
+  change only).
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working: `/now` and `/display/` are not found while it runs
+  and come back, with the saved notice and display link, after the
+  roll-forward. Remove it with `DROP TABLE "EventNowScreen";` (display links
+  are lost and must be created again).
+- **Before deploying.** The new `/display/{token}` route takes over the
+  path `/display/…`: an organisation whose slug is exactly `display` loses
+  its event pages there (they answer "not found"); its `/display` home page
+  keeps working. New slugs can't be `display` any more, but check existing
+  data first. Organisers can't change a slug themselves, so if a row comes
+  back, agree a new slug with the organisation's owner and rename it before
+  deploying (links that used the old slug stop working either way):
+
+  ```sql
+  SELECT "id", "slug" FROM "Organisation" WHERE "slug" = 'display';
+  -- Only if a row came back, with the agreed slug:
+  -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
+  ```
+
+### `20270201141800_email_preferences`
+
+- **What it adds.** Unsubscribe and email preferences, part 1
+  ([Email preferences](EMAIL_PREFERENCES.md)): the table `EmailPreference`
+  (HMAC email key, organisation, optional event, category, time) with CHECKs
+  `EmailPreference_email_key_shape`, `_known_category` and
+  `_announcements_organisation_wide`, the partial unique indexes
+  `EmailPreference_organisation_scope_key` and `EmailPreference_event_scope_key`,
+  three plain indexes (one on `emailKey`, for the personal export), and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `Event`; and the
+  column `EventBroadcast.essentialNotice BOOLEAN NOT NULL DEFAULT false` (an
+  organiser-marked cancellation or move, delivered as essential mail). No enum
+  values (the category is a string), no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
+  created empty for later roadmap kinds.
+- **Locks.** The table is empty; adding the two foreign keys takes a brief
+  SHARE ROW EXCLUSIVE lock on `Organisation` and `Event` for the catalogue
+  change only, which blocks writes to those tables (event edits, not
+  registrations or check-ins) for that moment. The new column has a constant
+  default, so PostgreSQL 11+ adds it without rewriting `EventBroadcast`; the
+  ACCESS EXCLUSIVE lock lasts only for the catalogue change.
+- **Configuration.** Unsubscribe links need `NEXT_PUBLIC_BASE_URL` and
+  `MFA_ENCRYPTION_KEY`, both already required in production. The email keys
+  and tokens derive from `MFA_ENCRYPTION_KEY`: rotating it voids every stored
+  opt-out and every unsubscribe link already sent.
+- **Rollback.** The previous release ignores the table, so an image-only
+  rollback keeps working. While it runs, its worker neither adds unsubscribe
+  links and headers nor enforces opt-outs, so guests who unsubscribed may get
+  organiser emails it delivers; their opt-outs apply again after the
+  roll-forward. Recorded opt-outs are never lost by a rollback. The previous
+  release ignores `essentialNotice` (it sends every broadcast to everyone
+  anyway) and the `eventId` in invitation payloads.
 
 ### `20270204100000_custom_roles`
 

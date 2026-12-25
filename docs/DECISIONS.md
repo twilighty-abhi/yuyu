@@ -59,6 +59,12 @@ where the plan left room:
   custom role that still invites keeps their member links.
 - **A custom role removes only plain members**, so it never removes a peer
   who may hold as much access.
+- **Display links follow `events.publish`.** The "Now and next" display link
+  check, which still tested the owner or admin role when 4.3 landed (see that
+  entry), now asks for `events.publish` like publishing does: owners and
+  admins as before, plus custom roles that may publish events; a co-organiser
+  grant never does. The wallet passes switch on Settings asks for
+  `org.settings`, and its card shows only to holders.
 - **Presets are templates.** `CollaboratorPreset` only fills in the
   co-organiser invite form; grants never link back to it, so editing or
   deleting a preset changes nobody's access. Presets are managed by
@@ -69,6 +75,223 @@ where the plan left room:
   organiser-written labels, not data about a person. `Membership.customRoleId`
   is part of the membership: the personal export now lists the active custom
   role name per organisation, and it goes when the membership goes.
+
+## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
+
+Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of
+the ten open questions in the roadmap applies to this part (the owner's
+2026-12-25 answers, recommended options accepted, concern later items). The
+choices below were made while building it, where the roadmap left them open,
+and are flagged for the owner in the pull request:
+
+- **One-click unsubscribe stops the event the email is about**, not the whole
+  organisation. A guest who leaves
+  one event's emails keeps getting the next event they sign up for; the
+  preferences page (part 2) offers the organisation-wide choice. Invitations
+  follow the same rule as the other event messages, so the category stays
+  one rule rather than one per kind.
+- **Invitations to private events are `event_messages`**, not essential: they
+  are sent by an organiser to a list, unsolicited, which is exactly the mail
+  one-click unsubscribe exists for.
+- **Cancellations and moves go out as an organiser-marked essential notice.**
+  The roadmap's category table makes "event cancelled or moved" essential, and
+  Yuyu has no system email for either: organisers announce them with a
+  broadcast. So the confirmation step lets the organiser mark a broadcast as
+  an essential notice (only for a cancellation or a change of date, time or
+  venue). It is stored on `EventBroadcast.essentialNotice`, audited, shown on
+  the confirmation step and in the history, and delivered as essential mail
+  without unsubscribe headers or links. This follows the roadmap's table
+  (owner-approved plan) rather than adding a new rule. The risk is an
+  organiser marking ordinary news; the audit row records every use, and the
+  help article tells guests what the mark is for.
+- **Opted-out guests are left out of "Are you still coming?" when it is
+  queued**, not only at delivery, so they never count as asked or remindable;
+  the confirmation step and result say how many.
+- **An invitation finds its event by id.** Slugs can change after an
+  invitation is queued; an invitation whose event cannot be found is dropped
+  rather than sent with an organisation-wide unsubscribe link.
+- **Enforcement at delivery, not at enqueue**, as the roadmap says: an
+  opt-out made while a large broadcast drains (at 20 emails a minute by
+  default) stops the rest of it. A skipped broadcast recipient counts in
+  `skippedCount`; other event messages are dropped like any message that no
+  longer applies (neither sent nor failed).
+- **The token is encrypted (AES-256-GCM), not only signed.** The roadmap asks
+  for a signed token that reveals nothing; authenticated encryption gives
+  both, so not even the organisation and event ids or the email key are
+  readable. It is versioned (`u1.`) and never expires; no row is stored per
+  email.
+- **The email key keeps plus tags and dots.** The address is trimmed, NFC
+  normalised and lower-cased only. Folding `name+tag@` or Gmail dots (as the
+  rate limits do) would let one person's opt-out silence a different mailbox
+  on providers that treat them as separate.
+- **No audit row for an unsubscribe.** The actor is anonymous and the row
+  would only tie an organisation to an email key.
+- **The one-click limit is wide and survives a Redis outage** (120 a minute
+  per address, counted in memory when Redis is down, in the route and in the
+  proxy's global API bucket for this path), because mail providers post from
+  shared servers and a refused unsubscribe is lost: providers do not retry.
+  The token is the authorisation.
+- **The personal export lists opt-outs of the verified address only**, since an
+  unverified address may belong to someone else. Opt-outs survive account
+  deletion (roadmap). In the personal data registry `EmailPreference` owns the
+  `emailPreferences` export section, and account deletion does nothing to it
+  (`action: "none"`).
+- **`OUTBOX_KINDS_ADDED_AFTER_1_1` is created here, empty** (roadmap rule 5):
+  this part adds no email kind, and later roadmap kinds go in it.
+
+Revisit the one-click scope if mailbox providers start treating event-scoped
+unsubscribes as ignored; changing it means organisation-wide tokens for some
+kinds, not a migration.
+
+## 2026-12-25: "Now and next" screen: tracks are the rooms, display links are owner/admin only
+
+Roadmap item 4.3 ([Features](FEATURES.md#now-and-next-screen)). Choices
+the plan left open or that the code forced:
+
+- **`?room=` matches tracks.** The plan asks for `?track=` and `?room=`
+  filters, but sessions have no room: in Yuyu a programme track *is* the
+  room, stage or stream (the schedule editor and `/help` say so), and venue
+  rooms are a separate, unlinked list on the venue section. Rather than add a
+  session-to-room link (a schema and editor change outside this item, and
+  one that 4.2's room mode may want to design), `?room=` matches a track's
+  name and `?track=` its name or id, ignoring case; several values show every
+  matching track. Revisit if sessions gain a real room.
+- **Display links are for owners and admins only.** A display link shows the
+  programme of an event that isn't public to anyone holding it, which is
+  closer to setting an event Live (owners and admins) than to editing the
+  programme. The notice is programme content, so `PUBLISH_AND_SCHEDULE`
+  co-organisers may set it. The check still tests the role directly, so it is
+  listed under `events.publish` in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks)
+  and moves to `hasOrgPermission` with custom roles (item 6.3).
+- **Display links work only while the event is live**, whatever its privacy,
+  and are shown once and stored as a SHA-256 digest (roadmap rule 7); a lost
+  link is replaced, not recovered.
+- **A session that runs over stays "now" until it really ends.** A live delay
+  is how late a session finishes; the programme page keeps that session's
+  own times and moves only later ones, but a venue screen would otherwise say
+  nothing is on while the overrunning talk is still going.
+- **One generic table** (`EventNowScreen`, created on first use) rather than
+  columns on `Event`, so events that never use the screen carry nothing and
+  the migration takes no lock on event rows beyond the foreign key.
+- No other roadmap open question applies to this item (recommended option
+  accepted by the owner for the rest). It sends no email, holds no personal
+  data (`EventNowScreen` is registered as not personal in the
+  [personal data registry](PERSONAL_DATA.md)) and adds no catalogue
+  permission.
+
+## 2026-12-25: Machine API reads without personal data come first, each behind its own scope
+
+Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
+adds only reads that hold no personal data about registrants: series and
+dates (`series:read`), the published programme (`programme:read`), teams
+(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
+non-personal reads may ship before the personal data registry (2.1) (owner
+decision); reads that return personal data wait for their registry entries.
+Choices made here, so they are not loosened by accident:
+
+- **Machine API scopes stay separate from the organisation permission
+  catalogue (1.1).** A scope limits what one credential can read; it is not a
+  member permission. Creating and revoking credentials stays `api.manage`,
+  which only the owner holds.
+- **Ticket and other bearer links are never returned** by the machine API, not
+  even behind a separate scope (open question 8; owner decision). Integrators
+  that send their own messages link to Yuyu's pages instead.
+- **Programme: Published entries only, public fields only.** The roadmap says
+  "sessions and speakers"; the code keeps Draft and Hidden speakers who may
+  not have agreed to be announced, so the API returns exactly what the public
+  website can show (the organiser's Published switch, the public fields, the
+  live programme times computed over published sessions), whatever the
+  event's own status. Speaker profiles are personal data, but the organiser
+  chose to publish them; this is the safest generic reading.
+- **Teams: no members.** Name, status, size and the looking-for-members flag
+  only. A member list joins people to teams and waits for the
+  registration scopes of the next 7.1 part (`registrations:read`), which
+  will go through the personal data registry.
+- **Feedback: counts and numbers, never written answers.** Every question is
+  listed with how many answered; choices get counts per option and
+  typed-in or outdated values are folded into "Other" (as on the Analytics
+  tab and the PDF report); numbers and numeric scales get average, lowest and
+  highest; text, email, phone and date questions report the count only.
+  Responses are never linked to a registration or certificate.
+- **Events say whether they are grouped.** `Event` gains `registrationMode`
+  and `eventGroup` (`{ id, role }` or `null`), so clients know a grouped event
+  registers only through its pass and that registration writes will refuse
+  it with `PASS_REQUIRED`. The fields are additive; a client that rejects
+  unknown fields must accept them (spec version 1.1.0).
+- **Rate limits per route, with a write floor.** `handleMachineApiRequest`
+  takes the route's bucket (`apiRead`, or the so far unused `apiWrite`); any
+  method other than `GET`/`HEAD` always counts against `apiWrite`, so a future
+  write route cannot land in the larger read bucket by mistake.
+- **A machine-readable contract like the mobile one.** `docs/api-v1.openapi.yaml`
+  and `docs/api-v1-fixtures/` are checked against the routes' strict Zod
+  schemas and the route files by `tests/unit/api-v1-contract.test.ts`.
+
+Revisit only together with the personal data registry (2.1): a scope that
+returns personal data needs its registry entry first.
+
+## 2026-12-25: Wallet passes v1 are static, opt-in per organisation, and built without new dependencies
+
+Roadmap item 5.3, version 1 ([Wallet passes](WALLET_PASSES.md)). The roadmap
+answers this PR relies on are the plan itself (static first, live updates
+later; credentials write-only and encrypted; confirmed tickets only; one pass
+per child), accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"). Choices made here:
+
+- **Two switches: the instance's credentials and each organisation's
+  opt-in.** A super-admin's Apple or Google Wallet credentials make that
+  wallet possible on the instance; an organisation shows the buttons only
+  after an owner or admin turns on `Organisation.walletPassesEnabled`
+  (default off, `org.settings`). This follows roadmap rule 1 ("an
+  organisation that never turns it on sees no change"), which the roadmap
+  rules accepted by the owner on 2026-12-25 make binding; it is not a new
+  open question. The flag is checked in `ticketWalletEligible`,
+  `groupPassWalletContent` and the confirmation email
+  (`getOrganisationWalletAvailability`).
+- **No new dependency.** The detached CMS signature (`lib/wallet/cms.ts`) and
+  the ZIP writer (`lib/wallet/zip.ts`) are small purpose-built modules on
+  Node's `crypto` and `zlib`; the Google JWT uses the existing `jose`. Libraries
+  such as `passkit-generator` pull in `node-forge` and a ZIP library for one
+  shape of signature and archive. The unit suite checks the signature with
+  OpenSSL (`openssl cms -verify`) where it is installed and with Node's
+  `crypto.verify` everywhere.
+- **Google passes travel inside the save JWT.** Yuyu makes no call to Google
+  in version 1. Because Google keeps the first copy of an id, class and object
+  ids end in a digest of what the pass shows (`passVersion`), so saving again
+  after a change gives a new pass; version 2 replaces this with patching. Ids
+  never contain the QR value.
+- **What is encrypted.** The Apple certificates and key are one encrypted
+  bundle (certificates are public, but keeping the set together means it is
+  always replaced whole); the pass type ID, team ID, certificate expiry,
+  issuer ID and service account address are plain because the settings page
+  shows them. An encrypted key's passphrase is used once to read it and not
+  kept.
+- **Who gets a pass.** Confirmed ordinary tickets of events that aren't
+  cancelled, not yet used at the door unless the event checks guests in each
+  day; event-group passes with at least one confirmed place. Used tickets lose
+  their QR on the ticket page, so they get no pass either.
+- **Plain text buttons.** "Add to Apple Wallet" and "Save to Google Wallet"
+  are ordinary buttons, not Apple's and Google's badge artwork, which comes
+  with its own licence terms; an instance can restyle them later.
+- **Scope kept out of version 1.** Wallet links in the event-group booking
+  email (its pass links open the pass page, which has the buttons), the mobile
+  API, and venue coordinates on event groups (a group pass uses its events'
+  coordinates).
+
+## 2026-12-25: Share kits are off by default, tracked through page visits, and not emailed yet
+
+Roadmap item 3.4 ([Features](FEATURES.md#share-kits)). Decisions this work relies on:
+
+- **Off by default; organisers turn kits on per event** (follows roadmap rule 1, "an organisation that never turns it on sees no change"; the default was not one of the owner-settled open questions, so the owner may revisit it). The guest "Share that you're going" panel follows the same switch and would otherwise appear on the ticket page of every confirmed guest of every public event with no organiser action. `EventPage.shareKitsEnabled` defaults to false, existing events included; the **Offer share kits** switch in Event page → Page & programme turns kits on, and the Share kit dialog points there while they are off.
+- **Tracked through existing page visits, no new tracking.** Links carry `utm_source=speaker|sponsor&utm_medium=social&utm_campaign=sp-<id>|sn-<id>`, which page visits already count per day in `EventTrafficSource`. There is no click redirect, pixel or per-person counter. Guest links carry only `utm_source=attendee&utm_medium=social`, never a campaign, so a visit can never be tied to a registration.
+- **Invite-only events get no kits**, matching the event link card, which also hides invite-only events: their page is not public, so a public image of them would reveal more than the page does. Unlisted public and approval-only events do get kits, because anyone with the link can see their page.
+- **Guest cards use the ticket token to find the registration, and show the name only on request.** The roadmap allows an attendee card "never with the QR or, unless they choose, their name". A public guest route without a token would let anyone print any name on an event's card, so the guest card hangs off the existing ticket capability (`/api/ticket/:token/share-card`, private, `no-store`, `no-referrer`), like the ticket download. The image never contains the token or the QR code, and only a name the guest gave is shown (never one made from the email address).
+- **No email yet** (owner decision: emailing kits waits for 4.5 and 6.2). Speakers and sponsors have no email address until the speaker portal and sponsor contacts exist. `shareKitEmailRecipient` in `lib/shareKits.ts` is the hook; a send added later must be organiser-pressed, never automatic (roadmap rule 6), and use a categorised outbox kind.
+- **Backgrounds are a short fixed list** (ink, the event colour, light, the cover image under a scrim), stored as a string with a CHECK constraint rather than a Prisma enum, so adding one later needs no enum value the previous release cannot read. Text keeps at least 4.5:1 contrast on each.
+- **The ticket links decision stands** (owner decision, roadmap open question 8): nothing in a kit, its post text or its link is a ticket, check-in, certificate or other bearer link.
+
+Revisit the default only with the owner's agreement: turning kits on by default would show the guest panel on existing tickets without organiser action, so it would need either a separate opt-in for the guest panel or an explicit exception to roadmap rule 1. The switch already exists, so the change itself is a default change plus a migration for new rows.
+
 ## 2026-12-25: Personal data registry: every model classified, handlers take the client, deletion primitives ship unwired
 
 Roadmap item 2.1 ([Personal data registry](PERSONAL_DATA.md)). `lib/personalData/registry.ts`

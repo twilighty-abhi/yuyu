@@ -145,10 +145,11 @@ export async function sendEventBroadcastForUser(
     if (!idempotencyKey) return null;
     const earlier = await prisma.eventBroadcast.findUnique({
       where: { eventId_createdByUserId_idempotencyKey: { eventId: context.event.id, createdByUserId: userId, idempotencyKey } },
-      select: { id: true, recipientCount: true, subject: true, body: true, design: true, statuses: true, attendance: true },
+      select: { id: true, recipientCount: true, subject: true, body: true, design: true, statuses: true, attendance: true, essentialNotice: true },
     });
     if (!earlier) return null;
     const same = earlier.subject === parsed.data.subject && earlier.body === body.body && earlier.design === parsed.data.design
+      && earlier.essentialNotice === parsed.data.essentialNotice
       && earlier.attendance === audience.attendance && [...earlier.statuses].sort().join() === [...audience.statuses].sort().join();
     if (!same) return { ok: false, error: "This send was already used for a different message. Refresh and send again." };
     return { ok: true, data: { broadcastId: earlier.id, recipientCount: earlier.recipientCount } };
@@ -174,6 +175,7 @@ export async function sendEventBroadcastForUser(
           subject: parsed.data.subject,
           body: body.body,
           design: parsed.data.design,
+          essentialNotice: parsed.data.essentialNotice,
           recipientCount: recipients.length,
           // Counted by the outbox worker as each recipient's message finishes.
           deliveredCount: 0,
@@ -203,6 +205,8 @@ export async function sendEventBroadcastForUser(
         recipientCount: result.recipientCount,
         statuses: audience.statuses.join(","),
         attendance: audience.attendance,
+        // Reaches people who unsubscribed from event messages: always recorded.
+        essentialNotice: parsed.data.essentialNotice,
       },
     });
     revalidatePath(`/dashboard/${context.org.slug}/event/${context.event.id}`);

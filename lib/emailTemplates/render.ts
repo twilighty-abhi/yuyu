@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { EMAIL_LAYOUT_KIND, emailTemplateKind, variableTypes, type EmailTemplateKindId } from "./catalog";
+import { EMAIL_LAYOUT_KIND, emailTemplateKind, offersUnsubscribe, variableTypes, type EmailTemplateKindId } from "./catalog";
 import {
   DEFAULT_TEMPLATE_ACCENT,
   emailHtmlToText,
@@ -131,6 +131,8 @@ export function composeTemplatedEmail(input: ComposeInput): ComposedEmail | null
         organisationLogoUrl: input.context.organisationLogoUrl ?? "",
         platformHeader: input.context.platformHeader,
         platformFooter: input.context.platformFooter,
+        // Only emails people can unsubscribe from have one (docs/EMAIL_PREFERENCES.md).
+        unsubscribeUrl: offersUnsubscribe(input.kind) && typeof values.unsubscribeUrl === "string" ? values.unsubscribeUrl : "",
       },
       variableTypes(EMAIL_LAYOUT_KIND),
       "html",

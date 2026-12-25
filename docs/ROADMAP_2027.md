@@ -84,6 +84,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
+**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
+the email key, the token, the headers, `POST /api/email/unsubscribe`,
+enforcement at delivery and `{{unsubscribeUrl}}` are described in
+[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
+is the preferences page, Account → Email preferences, the skipped count on the
+broadcast confirmation and the organiser's marker and CSV column.
+
 **Problem.** Guests can't stop event or organisation emails, and Gmail and
 Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
 push (5.4) need the same preference model.
@@ -312,6 +319,8 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 3.4 Speaker and sponsor share kits · M
 
+**Built** in `feat/share-kits` (see [Features](FEATURES.md#share-kits) and [Decisions](DECISIONS.md)), except emailing a kit to its speaker or sponsor, which waits for their email addresses from 4.5 and 6.2 (hook: `shareKitEmailRecipient` in `lib/shareKits.ts`).
+
 - Images made with the existing `lib/og` renderer in three sizes: square
   1080×1080, story 1080×1920, and 1200×627. Speaker: photo, name, session
   title, event, date ("I'm speaking at …"). Sponsor: logo ("Proud partner of
@@ -370,16 +379,8 @@ Not in v1: per-session places, offline list check-in.
 
 ### 4.3 "Now and next" screen · S
 
-- `/:orgSlug/:eventSlug/now`, read-only, for venue screens: the clock in the
-  event's time zone, what is running in each track with its progress, what is
-  next, delays highlighted. `?track=` and `?room=` narrow it.
-- Follows the event page's visibility. Events that aren't public get a
-  revocable display link from the organiser (`/display/:token`).
-- An optional one-line notice the organiser sets for the screens.
-- Polls a small JSON endpoint every 30 seconds with `ETag`; full-screen button;
-  screen wake lock; never counted as a page visit.
-
-**Branch** `feat/now-next-screen`.
+**Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
+and [Decisions](DECISIONS.md) (2026-12-25).
 
 ### 4.4 Call for speakers · XL
 
@@ -479,6 +480,11 @@ short-lived download, never emailed.
 **Branch** `feat/badge-designs-server`, `feat/bulk-badge-print`.
 
 ### 5.3 Apple and Google Wallet passes · L
+
+**Version 1 built** on `feat/wallet-passes` (instance settings, static passes,
+buttons, confirmation email, per-child passes, venue coordinates): see
+[Features](FEATURES.md#wallet-passes) and [Wallet passes](WALLET_PASSES.md).
+Version 2 (live updates) below is still to do.
 
 - **Instance settings** (super-admin, write-only, encrypted): Apple pass type
   ID, team ID, signing certificate and key, WWDR certificate; Google Wallet
@@ -583,6 +589,12 @@ Builds on crew (`docs/CREW.md`).
 ## Phase 7: Integrations
 
 ### 7.1 Machine API writes and wider reads · L
+
+**Built (first part):** the reads without personal data, `series:read`,
+`programme:read`, `teams:read` and `feedback:read`, the event's
+`registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
+machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
+Everything below that is not listed here is still planned.
 
 **Reads**, each behind its own scope: series and dates (`series:read`),
 sessions and speakers (`programme:read`), teams (`teams:read`), registrations in

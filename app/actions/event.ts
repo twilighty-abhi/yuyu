@@ -386,6 +386,12 @@ export async function updateEvent(input: unknown): Promise<ActionResult> {
           timezone: data.timezone,
           location: data.location ?? "",
           mapLinkUrl: data.mapLinkUrl || null,
+          // Venue coordinates (docs/WALLET_PASSES.md): omitted leaves them; an online event has none.
+          ...(data.isOnline
+            ? { latitude: null, longitude: null }
+            : data.latitude !== undefined || data.longitude !== undefined
+              ? { latitude: data.latitude ?? null, longitude: data.longitude ?? null }
+              : {}),
           isOnline: data.isOnline ?? false,
           capacity: data.capacity ?? null,
           status: data.status,
@@ -692,6 +698,8 @@ export async function cloneEvent(
         timezone: source.timezone,
         location: source.location ?? "",
         mapLinkUrl: source.mapLinkUrl,
+        latitude: source.latitude,
+        longitude: source.longitude,
         isOnline: source.isOnline,
         capacity: source.capacity,
         // Clone as draft to prevent accidental double-publishing.

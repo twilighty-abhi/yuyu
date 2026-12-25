@@ -98,6 +98,7 @@ try {
         'RsvpDayCheckIn_rsvpId_fkey', 'RsvpDayCheckIn_eventId_fkey',
         'Event_walk_in_places_range', 'Event_walk_in_places_mode',
         'RSVP_walk_in_needs_pass',
+        'Event_venue_coordinates',
         'Submission_exactly_one_entrant', 'Submission_links_https',
         'Event_submission_window_order', 'SubmissionLink_token_hash_shape',
         'JudgingCriterion_weight_range', 'JudgingCriterion_max_score_range',
@@ -146,6 +147,11 @@ try {
   const feedbackAnswerColumnNames = new Set(feedbackAnswerColumns.map((row) => row.column_name));
   const nullableFeedbackAnswerColumns = new Set(feedbackAnswerColumns.filter((row) => row.is_nullable === "YES").map((row) => row.column_name));
   const instanceSettingColumnNames = new Set(instanceSettingColumns.map((row) => row.column_name));
+  // Wallet passes opt-in (20270201140000_wallet_passes).
+  const organisationColumns = await prisma.$queryRaw`
+    SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Organisation'
+  `;
+  const organisationColumnNames = new Set(organisationColumns.map((row) => row.column_name));
   const constraintNames = new Set(constraints.map((row) => row.conname));
   const indexNames = new Set(indexes.map((row) => row.indexname));
   const triggerNames = new Set(triggers.map((row) => row.trigger_name));
@@ -160,8 +166,15 @@ try {
     ...["EventCollaborator", "EventCollaboratorInvite", "EventScheduleItem", "EventPage", "EventPageSection", "EventHighlight", "EventVenue", "EventVenueRoom", "EventSession", "EventSpeaker", "EventSessionSpeaker", "EventSponsor", "EventFaq", "EventResource", "Team", "TeamSeekerProfile", "TeamJoinRequest", "Submission", "SubmissionLink", "JudgingCriterion", "JudgeAssignment", "JudgeScore", "JudgeReview", "EventAward", "EventAwardWinner", "CheckInList", "CheckInListRecord", "CheckInListEvent", "SavedView", "AttendanceCheck", "EventCrewMember", "EventCrewJoinLink", "EventGroup", "EventGroupField", "RsvpDayCheckIn", "MobileRefreshTokenHistory", "OrganisationEmailTemplate", "OrganisationRole", "CollaboratorPreset"].filter((table) => !featureTableNames.has(table)),
     ...["registrationClosesAt", "registrationLeadMinutes", "checkInStationPinHash", "checkInStationPinEncrypted", "checkInStationSecretVersion", "registrationMode", "teamMinSize", "teamMaxSize", "soloPolicy", "submissionsEnabled", "submissionsOpenAt", "submissionsCloseAt", "judgingStatus", "judgesSeeAll", "projectGalleryPublic", "resultsPublishedAt", "resultsAnnouncedAt", "reviewsPerProject", "scoreNormalization", "emailEntrantsOnResults", "emailSubmissionReceipts", "attendanceCheckReleaseOnDecline", "eventGroupId", "groupRole", "dailyCheckIn", "checkInDayStartMinute", "entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"].filter((column) => !eventColumnNames.has(column)),
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
+    // Share kits (20270201120500_share_kits).
+    ...["shareKitsEnabled", "shareKitBackground"].filter((column) => !eventPageColumnNames.has(column)).map((column) => `EventPage.${column}`),
     ...["delayMinutes"].filter((column) => !eventSessionColumnNames.has(column)),
     ...["smtpPasswordEncrypted", "googleClientSecretEncrypted", "opsWebhookUrlEncrypted", "opsWebhookEnabled", "opsWebhookIncludeWarnings", "hostingCreditEnabled", "hostingCreditName", "hostingCreditUrl", "hostingCreditDescription", "hostingCreditShowLogo", "emailSendRatePerMinute"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
+    // Wallet passes (20270201140000_wallet_passes).
+    ...["latitude", "longitude"].filter((column) => !eventColumnNames.has(column)).map((column) => `Event.${column}`),
+    ...["appleWalletPassTypeId", "appleWalletTeamId", "appleWalletKeysEncrypted", "appleWalletCertExpiresAt", "googleWalletIssuerId", "googleWalletAccountEmail", "googleWalletKeyEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
+    ...["Event_venue_coordinates"].filter((name) => !constraintNames.has(name)),
+    ...(organisationColumnNames.has("walletPassesEnabled") ? [] : ["Organisation.walletPassesEnabled"]),
     // Instance branding (20261228000000_instance_branding).
     ...["instanceName", "instanceLogoKey", "instanceHomePath"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     ...["RSVP_exactly_one_target", "CheckInEvent_rsvpId_fkey", "AuditEvent_organisationId_fkey", "ApiClient_organisationId_fkey", "AuditEvent_actorApiClientId_fkey", "ApiCredential_secret_hash_length", "AuditEvent_single_actor", "Event_registration_cutoff_mode", "EventCollaborator_one_target", "EventCollaboratorInvite_one_target", "EventResource_one_parent", "EventResource_one_source", "Event_valid_time_range", "Event_positive_capacity", "EventSeries_positive_duration", "EventInstance_valid_time_range", "EventSession_valid_time_range", "OrganisationInvite_usage_pair", "EventCollaboratorInvite_usage_pair", "CheckInEvent_known_action", "CheckInEvent_known_source", "EventFeedbackAnswer_fieldId_fkey", "EventFeedbackResponse_identity_capability_pair", "EventFeedbackAnswer_typed_value", "OutboxMessage_attempts_nonnegative", "OutboxMessage_state_shape", "Event_team_min_size_positive", "Event_team_max_size_at_least_two", "Event_team_size_order", "Event_team_mode_requires_max_size", "TeamSeekerProfile_skills_limit", "RSVP_teamId_fkey", "Team_eventId_fkey", "Team_leaderRsvpId_fkey", "Submission_exactly_one_entrant", "Submission_links_https", "Event_submission_window_order", "SubmissionLink_token_hash_shape", "JudgingCriterion_weight_range", "JudgingCriterion_max_score_range", "JudgeScore_score_range", "EventAwardWinner_place_positive", "Event_reviews_per_project_range", "Submission_teamId_fkey", "Submission_rsvpId_fkey", "CheckInListRecord_known_source", "CheckInListEvent_known_action", "CheckInListEvent_known_source", "SavedView_name_length", "SavedView_params_object", "SavedView_eventId_fkey", "AttendanceCheck_token_hash_shape", "AttendanceCheck_note_length", "AttendanceCheck_response_pair", "AttendanceCheck_rsvpId_fkey", "AttendanceCheck_eventId_fkey", "RSVP_crew_shape", "EventCrewMember_rsvpId_fkey", "EventGroup_max_people_range", "EventGroup_minor_age_range", "EventGroup_valid_time_range", "Event_group_role_pair", "Event_eventGroupId_fkey", "Event_check_in_day_start_range", "RsvpDayCheckIn_known_source", "RsvpDayCheckIn_rsvpId_fkey", "RsvpDayCheckIn_eventId_fkey", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_walk_in_needs_pass", "InstanceSetting_email_send_rate_range", "OrganisationEmailTemplate_kind_shape", "OrganisationEmailTemplate_html_length", "OrganisationEmailTemplate_subject_length", "OrganisationEmailTemplate_accent_shape", "OrganisationEmailTemplate_organisationId_fkey", "Membership_custom_role_member_only", "OrganisationInvite_custom_role_member_only"].filter((name) => !constraintNames.has(name)),
@@ -314,6 +327,9 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
+  // Share kit background CHECK (20270201120500_share_kits).
+  const shareKitConstraints = await prisma.$queryRaw`SELECT conname FROM pg_constraint WHERE conname = 'EventPage_share_kit_background_known' AND convalidated`;
+  if (shareKitConstraints.length === 0) missing.push("EventPage_share_kit_background_known");
   // Shared badge designs (20270201120000_event_badge_designs).
   const [badgeDesignTables, badgeDesignConstraints, badgeDesignIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'EventBadgeDesign'`,

@@ -37,6 +37,7 @@ import { loadEventPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { StatusHistorySection } from "../analytics/StatusHistorySection";
 import { EmailReachCard } from "../analytics/EmailReachCard";
+import { ShareKitReachCard } from "../analytics/ShareKitReachCard";
 import { EventFormFunnelCard } from "@/components/analytics/FormFunnelCard";
 import { EventFieldDropOffCard } from "@/components/analytics/FieldDropOffCard";
 
@@ -172,6 +173,7 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
       <StatusHistorySection ctx={ctx} />
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
       <EmailReachCard ctx={ctx} />
+      <ShareKitReachCard ctx={ctx} />
       <EventFormFunnelCard eventId={event.id} now={now} />
       <EventFieldDropOffCard eventId={event.id} now={now} />
     </div>

@@ -46,7 +46,7 @@ describe("capability link referrer policy", () => {
     const rules = await nextConfig.headers!();
     const noReferrer = (source: string) =>
       rules.some((rule) => rule.source === source && rule.headers.some((h) => h.key === "Referrer-Policy" && h.value === "no-referrer"));
-    for (const source of ["/join/:kind/:token", "/reset-password", "/verify-email", "/ticket/:token", "/team/:token", "/submit/:token", "/attend/:token", "/pass/:path*"]) {
+    for (const source of ["/join/:kind/:token", "/reset-password", "/verify-email", "/ticket/:token", "/team/:token", "/submit/:token", "/attend/:token", "/pass/:path*", "/display/:token", "/api/display/:token"]) {
       expect(noReferrer(source), source).toBe(true);
     }
   });
@@ -58,6 +58,10 @@ describe("capability link referrer policy", () => {
       `/api/ticket/${token}/status`,
       `/api/ticket/${token}/events`,
       `/api/ticket/${token}/download`,
+      `/api/ticket/${token}/wallet/apple`,
+      `/api/ticket/${token}/wallet/google`,
+      `/api/pass/${"p".repeat(43)}/wallet/apple`,
+      `/api/pass/${"p".repeat(43)}/wallet/google`,
       `/api/feedback/certificate/${token}`,
       `/ticket/${token}`,
     ]) {

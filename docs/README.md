@@ -13,7 +13,9 @@ This directory is the source of truth for the current product, its operation, an
 | [Event crew](CREW.md) ([test conditions](CREW_TEST_CONDITIONS.md)) | Design contract for an event's organising team: crew tickets outside capacity, the crew join link, the public Crew section, and what the guest flows refuse |
 | [Event groups](EVENT_GROUPS.md) | Design contract for event groups: main entry and activities, group settings and questions, which events can join, what is locked once grouped, passes and registering children, scanning and publishing, walk-in entry, fast scan, and removing personal details |
 | [Separate check-in for each day](DAILY_CHECK_IN.md) | Design contract for per-day entry check-in on multi-day events: operating days and the day start, the day check-in rows, undo per day, the setting and its rules |
+| [Wallet passes](WALLET_PASSES.md) | Design contract for Apple and Google Wallet passes: who gets one, the wallet routes, the write-only instance settings, how passes are signed, privacy, venue coordinates |
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
+| [Unsubscribe and email preferences](EMAIL_PREFERENCES.md) | Design contract for email categories, opt-outs keyed by an HMAC of the address, the never-expiring unsubscribe token, RFC 8058 one-click headers and endpoint, and enforcement at delivery |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |
@@ -21,7 +23,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Routes](ROUTES.md) | Public pages, dashboards, APIs, and protected endpoints |
 | [Security](SECURITY.md) | Authentication, authorization, privacy, abuse protection, and known boundaries |
 | [Permissions](PERMISSIONS.md) | Event and series dashboard matrix: every control, its server check, and what owners, admins, members and each co-organiser grant see |
-| [Machine API v1](API.md) | Server-to-server authentication, scopes, contracts, and credential lifecycle |
+| [Machine API v1](API.md) | Server-to-server authentication, scopes, contracts, and credential lifecycle, with an [OpenAPI 3.1 spec](api-v1.openapi.yaml) and [fixtures](api-v1-fixtures/) |
 | [Organisation webhooks](WEBHOOKS.md) | Outgoing signed webhooks: event types, payloads, signature verification, retries, auto-disable, and SSRF rules |
 | [Mobile API v1](MOBILE_API.md) | User-authenticated API for the Yuyu mobile apps (Android and iOS), with an [OpenAPI 3.1 spec](mobile-api.openapi.yaml) and [fixtures](mobile-api-fixtures/) |
 | [Testing](TESTING.md) | Test suites, CI checks, coverage, and release verification |

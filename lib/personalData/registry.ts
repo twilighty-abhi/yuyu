@@ -22,6 +22,7 @@ import {
 } from "@/lib/personalData/anonymise";
 import {
   loadCollaborations,
+  loadEmailPreferences,
   loadFeedback,
   loadMemberships,
   loadPassBookings,
@@ -258,6 +259,7 @@ export const personalDataRegistry = {
     retention: EVENT_LIFETIME,
   },
   EventCrewJoinLink: { personal: false, reason: "An event's crew sign-up link." },
+  EventNowScreen: { personal: false, reason: "An event's \"Now and next\" screen settings: the organiser's one-line notice and a hashed display link, never about a person." },
   EventSponsor: { personal: false, reason: "A sponsor organisation on an event website." },
   EventFaq: { personal: false, reason: "An event website question and answer." },
   EventResource: { personal: false, reason: "A link or file on an event website." },
@@ -462,8 +464,8 @@ export const personalDataRegistry = {
   OperationalHeartbeat: { personal: false, reason: "Scheduler run state." },
   InstanceSetting: {
     personal: false,
-    reason: "Instance configuration. The privacy contact is the operator's published contact address, not a user's data.",
-    reviewedFields: ["privacyContactEmail"],
+    reason: "Instance configuration. The privacy contact is the operator's published contact address, and the Google Wallet service account address is a machine identity of the operator's Google Cloud project; neither is a user's data.",
+    reviewedFields: ["privacyContactEmail", "googleWalletAccountEmail"],
   },
   Asset: {
     personal: true,
@@ -510,6 +512,15 @@ export const personalDataRegistry = {
     "The template stays; the last editor is cleared.",
     { retention: ORGANISATION_LIFETIME },
   ),
+  EmailPreference: {
+    personal: true,
+    about: "An address's opt-out from an organisation's or event's emails, keyed by an HMAC of the address (docs/EMAIL_PREFERENCES.md).",
+    fields: ["emailKey"],
+    exportForUser: { section: "emailPreferences", load: loadEmailPreferences, note: "Opt-outs of the account's verified address, found through its email key; the key itself is never exported." },
+    deleteForUser: { action: "none", reason: "An opt-out outlives the account (roadmap 1.2): it is keyed by an HMAC of the address, not the account, so the person does not start getting the emails again." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: { action: "keep", reason: "Kept until the person resubscribes, or deleted with its organisation or event." },
+  },
   EventBadgeDesign: actorLink(
     "The member who last saved an event's shared badge design.",
     ["updatedByUserId"],

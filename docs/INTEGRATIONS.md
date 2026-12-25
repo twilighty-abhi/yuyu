@@ -95,7 +95,8 @@ until the columns are edited, so other columns do not shift.
   an account registration's Name column is the account's name.
 - **Deletion**: a cancelled or removed registration is deleted; the foreign
   key clears its row's `rsvpId` and the worker deletes the outside row.
-- **Anonymising** a registration (personal data registry, account deletion)
+- **Anonymising** a registration (personal data registry: account deletion, a
+  retention policy's guests period)
   marks its rows, so the next sync writes the anonymised values over them.
 - **Resync** (and creating a sync or changing its columns) marks every
   registration of the event.

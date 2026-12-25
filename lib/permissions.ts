@@ -101,6 +101,11 @@ export function canManageApiAccess(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "api.manage");
 }
 
+/** The organisation's retention policy (docs/RETENTION.md) — `org.retention` (OWNER only). */
+export function canManageRetention(m: OrgMembership | null): boolean {
+  return hasOrgPermission(m, "org.retention");
+}
+
 /** Delete the organisation — `org.delete` (OWNER only). */
 export function canDeleteOrg(m: OrgMembership | null): boolean {
   return hasOrgPermission(m, "org.delete");

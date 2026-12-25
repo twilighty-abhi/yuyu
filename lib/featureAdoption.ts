@@ -35,6 +35,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
   { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
   { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): at least one shift planned.
+  { key: "volunteerShifts", label: "Volunteer shifts", group: "Organising", where: { crewShifts: { some: {} } } },
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
@@ -71,6 +73,8 @@ export type FeatureRow = {
   organisations: number;
   /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
   recent: number | null;
+  /** For organisation features, what `recent` counts when not new items ("new" by default). */
+  recentLabel?: string;
 };
 
 export type AdoptionData = {
@@ -130,7 +134,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, integrationOrgs, integrationRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -149,6 +153,10 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // Integrations (docs/INTEGRATIONS.md): organisations with a connected account; "recent" counts new syncs.
     prisma.integrationConnection.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.integrationSync.count({ where: recentItem }),
+    // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
+    // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
+    prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
+    prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -159,6 +167,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
+    { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([

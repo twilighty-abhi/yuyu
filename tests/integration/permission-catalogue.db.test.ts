@@ -47,6 +47,7 @@ import { deleteWebhookEndpoint } from "@/app/actions/webhooks";
 import { resetEmailTemplate } from "@/app/actions/email-templates";
 import { revokeApiCredential } from "@/app/actions/api-clients";
 import { requestIntegrationResyncAction } from "@/app/actions/integrations";
+import { updateOrganisationRetentionAction } from "@/app/actions/retention";
 import { GET as exportAttendees } from "@/app/api/exports/events/[eventId]/attendees/route";
 import { GET as exportAttendeeEmails } from "@/app/api/exports/events/[eventId]/attendee-emails/route";
 import { GET as exportOrgAnalytics } from "@/app/api/exports/orgs/[orgSlug]/analytics/route";
@@ -89,6 +90,13 @@ const PROBES: Record<Exclude<OrgPermission, "org.transferOwnership">, (userId: s
     decide(await updateOrganisation({ organisationSlug: orgSlug, name: "Permission catalogue", description: "", logoUrl: "" }), "You do not have permission to edit the organisation profile.", "ok"),
   "org.delete": async () =>
     decide(await deleteOrganisation({ organisationSlug: orgSlug }), "Only the organisation owner can delete it.", "For security, sign in again before deleting an organisation."),
+  // Saving the default (off) changes nothing for an allowed caller.
+  "org.retention": async () =>
+    decide(
+      await updateOrganisationRetentionAction({ organisationSlug: orgSlug, guestMonths: null, answerMonths: null, feedbackTextMonths: null }),
+      "Only the organisation's owner can change the retention policy.",
+      "ok",
+    ),
   // Allowed: the request reaches the cover check, which refuses another organisation's upload, so nothing is created.
   "events.create": async () =>
     decide(

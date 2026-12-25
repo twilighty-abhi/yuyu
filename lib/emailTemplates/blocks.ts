@@ -85,3 +85,18 @@ export function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
+
+export type CrewShiftItem = { title: string; when: string; role?: string | null; place?: string | null };
+
+/** A crew member's volunteer shifts (docs/VOLUNTEER_SHIFTS.md), in start order. */
+export function crewShiftsBlock(shifts: CrewShiftItem[], heading = "Your shifts"): string {
+  if (shifts.length === 0) return "";
+  const line = (shift: CrewShiftItem) => {
+    const details = [shift.role, shift.place].map((value) => value?.trim()).filter(Boolean).map((value) => escapeHtml(value!));
+    return `<li style="margin: 0 0 10px;"><strong>${escapeHtml(shift.title)}</strong><br>${escapeHtml(shift.when)}${details.length ? `<br><span style="color: #49454f;">${details.join(" · ")}</span>` : ""}</li>`;
+  };
+  return `<div style="${BOX} background-color: #f8f9fa;">
+  <h3 style="margin: 0 0 12px; color: ${INK}; font-size: 16px;">${escapeHtml(heading)}</h3>
+  <ul style="margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5;">${shifts.map(line).join("")}</ul>
+</div>`;
+}

@@ -51,6 +51,8 @@ export const OUTBOX_KIND_CATEGORIES = {
   "email-verification": "essential",
   "mfa-lockout-notice": "essential",
   "collaborator-invite": "essential",
+  // Notices to an organisation's owners about their own organisation's data.
+  "retention-notice": "essential",
   // Tests an organiser sends to their own address.
   "event-broadcast-test": "essential",
   "email-template-test": "essential",
@@ -59,6 +61,9 @@ export const OUTBOX_KIND_CATEGORIES = {
   "event-invite": "event_messages",
   "attendance-check": "event_messages",
   "results-published": "event_messages",
+  // Volunteer shift emails an organiser sends to an event's crew (docs/VOLUNTEER_SHIFTS.md).
+  "crew-shift-schedule": "event_messages",
+  "crew-shift-change": "event_messages",
 } as const satisfies Record<string, EmailCategory>;
 
 export type OutboxKind = keyof typeof OUTBOX_KIND_CATEGORIES;

@@ -72,6 +72,145 @@ here:
   answer "not found" within the caller's own organisation.
 - **One-off events only in v1.** Series dates, event-group booking answers
   and per-day columns are left out until there is a need.
+## 2026-12-25: Retention policies: off by default, 14 days' notice before any removal, the instance limit is a maximum for everyone
+
+Roadmap item 2.3 ([Retention policies](RETENTION.md)). Decisions this
+change relies on:
+
+- **Off until an owner turns it on** (open question 10, **recommended option
+  accepted by the owner**, 2026-12-25). New and existing organisations keep
+  every guest's details until their owner chooses a period; nothing is
+  backfilled. The instance limit and the audit log retention are off too.
+- **Past registrations are anonymised, not deleted** (open question 3,
+  **recommended option accepted by the owner**, 2026-12-25). Retention uses the
+  registry's anonymise handlers, so counts, check-ins, status history and
+  analytics stay correct.
+- **Nothing is removed sooner than 14 days after the owners were told.** The
+  roadmap asked for "one email 14 days before an event's first removal"; we
+  made it a guarantee rather than a best effort: a part is removed only when
+  it is due *and* its notice is 14 days old, and the date shown is the later
+  of the two. "Told" means the email was delivered: the 14 days run from
+  when the outbox handed the first owner's notice to the mail server, not
+  from when it was queued, so an SMTP outage or a refused address delays
+  removal instead of letting it happen unannounced. A notice still
+  undelivered 14 days after it was queued is sent again. The one exception
+  is an organisation with no owner who can receive email (every owner
+  account deleted): nobody can be told, so the notice counts as delivered
+  when it is recorded rather than the policy never applying. Turning a
+  policy on for events that ended years ago therefore
+  gives two weeks to download what is needed instead of an immediate,
+  irreversible removal. The notice is one email per owner per organisation
+  per day listing every newly affected event, group and series date, not one
+  email per event, so an owner turning on a policy for hundreds of past
+  events gets one message.
+- **A policy change withdraws pending notices.** Any change to the
+  organisation's policy, an event's period or the instance limit withdraws
+  every notice that still has a part left to remove, including where an
+  earlier part (answers, feedback text) was already removed, so the owners
+  are told again under the new policy and the 14 days start again. Saving the
+  same values again is not a change. Simpler and safer than tracking which
+  notice announced which date; the cost is that repeated changes postpone
+  removal, which errs towards keeping data a little longer rather than
+  removing it without notice.
+- **The instance limit is a maximum for every organisation.** The roadmap's
+  "the longest any organisation may keep guests' personal details" is read
+  literally: an organisation whose own policy is off is still capped. Owners
+  see the limit in their settings, and the change follows the same 14-day
+  notice.
+- **Who may change what.** The organisation's policy is owner only (new
+  catalogue permission `org.retention`, never grantable to a future custom
+  role, because it removes data from every event). One event's shorter period
+  is for owners and admins (`events.manage`), not co-organisers: shortening
+  removes data sooner, and the owners are still told 14 days ahead. Grouped
+  events follow their group's end and cannot set their own period, because
+  bookings span the group's events.
+- **Scope beyond one-off events.** Event groups (bookings, passes, group
+  answers) and recurring-series dates (their registrations) are covered too,
+  so a policy means what it says for every guest of the organisation. A
+  series' invite list stays while the series exists.
+- **Feedback free text is removed only on its own setting.** Anonymised
+  feedback no longer names anyone, so its free text stays unless the owner
+  chooses a period; email and phone answers to feedback go with the guests
+  either way, because they would still identify someone.
+- **Daily, in batches, one replica at a time.** The job rides the existing
+  one-minute scheduler pass (no new process or cron), claims the day's run on
+  its `OperationalHeartbeat` row, works 15 seconds per pass in 200-row
+  transactions under the target's row lock, and hands over to the next pass
+  until done. When nothing is configured a pass costs one read.
+- **New outbox kind `retention-notice`** in the new
+  `OUTBOX_KINDS_ADDED_AFTER_1_1` list (the same list roadmap item 1.2 adds; the
+  two merge as one). Its category under 1.2 is `essential`: an owner notice
+  about their own organisation's data, not organiser mail to an audience. It
+  is an automatic send allowed by roadmap rule 6, because it goes to the
+  organisation's owners only, never to an audience.
+
+To revisit: a default period for new organisations needs a new owner
+decision (open question 10's second option); per-event notices or a
+different notice length would change `RETENTION_NOTICE_DAYS` and the
+schedule rule in `lib/retention/policy.ts`.
+
+## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
+
+Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules
+and its recommended answers were accepted by the owner on 2026-12-25
+("recommended option accepted by the owner"); this item needed no open
+question. Choices made here:
+
+- **`MANAGE_VOLUNTEERS` is exact and covers shifts only.** It manages the
+  shift board, assignments, shift check-in from the board, hours, the
+  sign-up switch, shift emails and the hours CSV. It does not add, edit or
+  remove crew members: that issues tickets, emails them, and can turn a
+  guest's registration into a crew ticket (freeing a place), which are
+  guest-list decisions, so Guests → Crew keeps `MANAGE_REGISTRATIONS`. Like
+  every grant, `MANAGE_REGISTRATIONS` does not imply it either. Volunteer
+  coordinators see crew names, emails and crew roles (to tell people apart
+  and contact them) and food preferences only as grouped meal counts.
+- **The desk's Crew shifts mode follows `CHECK_IN`**, the desk's own rule,
+  so door staff can check crew in to shifts without being able to change the
+  rota; the board's own check-in buttons follow `MANAGE_VOLUNTEERS`.
+- **Shift emails may be sent by `MANAGE_VOLUNTEERS`** although emailing
+  guests stays owner/admin only: both go only to the event's crew, carry no
+  free text, are sent only when someone presses **Send shift schedule** or
+  ticks **Email the crew on this shift** (rule 6: no automatic bulk sends),
+  and share a 20-an-hour limit (`crewShiftEmail`). A change to the people
+  needed, or to a shift that has ended, sends nothing.
+- **Organisers may over-assign and double-book; crew may not.** The board
+  warns (coverage "7 of 6", "Clash"), because organisers know when a short
+  overlap is fine. Crew signing themselves up are refused when a shift is
+  full or overlaps one of their shifts, under row locks, so concurrent
+  sign-ups cannot exceed the places. Crew can withdraw only from shifts they
+  signed up for, before they start; organiser assignments stay put.
+- **Shift sign-up is off by default per event**
+  (`Event.crewShiftSignupEnabled`), per rule 1.
+- **Cancelled assignments are kept** (status `CANCELLED`) so the board shows
+  who was taken off or withdrew; they never count. Reassigning revives the
+  row with its times cleared. An organiser's removal is recorded
+  (`removedByOrganiserAt`) and blocks signing back up from the crew ticket,
+  so a self-service sign-up never undoes the organiser's decision.
+- **Withdrawing does not need the sign-up switch.** Turning sign-up off
+  stops new sign-ups only; crew can still drop a shift they chose, before it
+  starts, as the help centre says.
+- **Send shift schedule is deduplicated.** Crew whose schedule from an
+  earlier press is still waiting in the outbox are skipped, and an event may
+  send it 3 times an hour whoever presses, so several coordinators or a
+  double click never email the crew twice.
+- **Hours.** Recorded hours are the organiser's override, else check-in to
+  check-out; a check-in without a check-out counts until the shift's
+  scheduled end. Scheduled hours are shown beside them. Volunteer
+  certificates with `{{hours}}` are left for later, as the roadmap says.
+- **Cross-event safety in the database.** `CrewShiftAssignment` carries
+  `eventId` in both composite foreign keys, so a shift and a crew member of
+  different events can never be paired, beyond the application's scoping.
+- **Web-only for now.** The mobile API leaves `MANAGE_VOLUNTEERS` out of
+  `GET /me` and treats a grant made only of it as no organiser access, like
+  `JUDGE`; shifts in the apps are a later mobile contract change.
+- **Outbox kinds.** `crew-shift-schedule` (in `BULK_OUTBOX_KINDS`) and
+  `crew-shift-change` fill `OUTBOX_KINDS_ADDED_AFTER_1_1` (rule 5; created
+  empty by email preferences, item 1.2). Both are `event_messages`: an
+  organiser sends them to the event's crew, so crew can unsubscribe like any
+  event audience, and an opted-out crew member is dropped at delivery. Payloads hold ids and the address; the crew ticket link
+  is read at delivery and never stored.
+
 ## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
 
 Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:

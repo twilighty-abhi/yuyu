@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ExternalLink, KeyRound, Mail, Plug, ShieldCheck, Webhook } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { canDeleteOrg, canManageIntegrations, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
+import { canDeleteOrg, canManageIntegrations, canManageRetention, hasOrgPermission, requireOrgPermission } from "@/lib/permissions";
 import { ORG_SETTINGS_PERMISSIONS } from "@/lib/permissionCatalogue";
 import { EditOrgForm } from "@/components/org/EditOrgForm";
 import { CopyOrganisationUrl } from "@/components/org/CopyOrganisationUrl";
@@ -12,6 +12,9 @@ import { Chip } from "@/components/ui/display";
 import { cn } from "@/lib/cn";
 import { countWebhookEndpoints } from "@/lib/webhooks/management";
 import { countIntegrations } from "@/lib/integrations/queries";
+import { RetentionPolicyForm } from "@/components/org/RetentionPolicyForm";
+import { HelpLink } from "@/components/help/HelpLink";
+import { loadInstanceRetention } from "@/lib/retention/settings";
 import { OrganisationWalletSettings } from "@/components/org/OrganisationWalletSettings";
 import { getWalletAvailability } from "@/lib/wallet/settings";
 
@@ -33,7 +36,7 @@ export default async function OrgSettingsPage({ params }: Props) {
 
   const org = await prisma.organisation.findUnique({
     where: { id: organisation.id },
-    select: { name: true, description: true, logoUrl: true, slug: true, walletPassesEnabled: true },
+    select: { name: true, description: true, logoUrl: true, slug: true, walletPassesEnabled: true, retentionGuestMonths: true, retentionAnswerMonths: true, retentionFeedbackTextMonths: true },
   });
 
   if (!org) {
@@ -79,6 +82,10 @@ export default async function OrgSettingsPage({ params }: Props) {
   // (org.settings); buttons also need the instance's credentials, which only a
   // super admin manages.
   const walletAvailability = canEditProfile ? await getWalletAvailability() : { apple: false, google: false };
+  // Owners change the retention policy (org.retention); whoever may edit the profile (org.settings) sees it read-only.
+  const canEditRetention = canManageRetention(membership);
+  const showRetention = canEditRetention || canEditProfile;
+  const instanceRetention = showRetention ? await loadInstanceRetention() : null;
 
   return (
     <div className="flex flex-col gap-7">
@@ -247,6 +254,24 @@ export default async function OrgSettingsPage({ params }: Props) {
               organisationSlug={org.slug}
               enabled={org.walletPassesEnabled}
               instanceReady={walletAvailability.apple || walletAvailability.google}
+            />
+          </section>
+        ) : null}
+
+        {showRetention && instanceRetention ? (
+          <section id="retention" aria-labelledby="retention-title" className={cn(sectionCard, "flex flex-col gap-4")}>
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="retention-title" className="text-h4 text-ink">Retention</h2>
+                <p className="mt-0.5 text-body-ui text-ink-muted">Remove guests&apos; personal details a while after each event ends. Off unless you choose a period.</p>
+              </div>
+              <HelpLink article="organisations/data-retention" />
+            </div>
+            <RetentionPolicyForm
+              organisationSlug={org.slug}
+              initial={{ guestMonths: org.retentionGuestMonths, answerMonths: org.retentionAnswerMonths, feedbackTextMonths: org.retentionFeedbackTextMonths }}
+              instanceMaxGuestMonths={instanceRetention.retentionMaxGuestMonths}
+              canEdit={canEditRetention}
             />
           </section>
         ) : null}

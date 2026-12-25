@@ -37,6 +37,8 @@ describe("event browser DTO", () => {
       stationCanOverrideCapacity: false,
       allowChildren: false,
       maxChildrenPerRegistration: 3,
+      retentionMonths: null,
+      crewShiftSignupEnabled: true,
       registrationManuallyClosedAt: new Date("2034-01-01T00:00:00Z"),
       registrationCutoffBeforeManualClose: null,
       registrationLeadBeforeManualClose: 90,

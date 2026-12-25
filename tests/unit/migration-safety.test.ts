@@ -329,7 +329,7 @@ describe("production migration safety contracts", () => {
     for (const name of ["Event_calendar_sequence", "PersonalCalendarFeed", "PersonalCalendarFeed_token_hash_shape", "PersonalCalendarFeed_tokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
   it("adds the personal agenda as one new table with cascading keys, nothing destructive", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270205160000_personal_agenda/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270207160000_personal_agenda/migration.sql"), "utf8");
     expect(sql).not.toMatch(/\bDROP\b/i);
     expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO|ALTER TYPE|CREATE TYPE)\b/m);
     expect(sql).not.toMatch(/ALTER TABLE "(RSVP|EventSession)"/);
@@ -342,7 +342,7 @@ describe("production migration safety contracts", () => {
     for (const name of ["AgendaItem", "AgendaItem_pkey", "AgendaItem_sessionId_idx"]) expect(script).toContain(`'${name}'`);
   });
   it("adds the personal agenda switch as one catalogue-only column, off by default", () => {
-    const sql = readFileSync(resolve(root, "prisma/migrations/20270205160100_agenda_switch/migration.sql"), "utf8");
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270207160100_agenda_switch/migration.sql"), "utf8");
     const statements = sql.split("\n").filter((line) => line.trim() && !line.trim().startsWith("--"));
     expect(statements).toEqual(['ALTER TABLE "EventPage" ADD COLUMN "agendaEnabled" BOOLEAN NOT NULL DEFAULT false;']);
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");

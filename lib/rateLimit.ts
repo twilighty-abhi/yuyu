@@ -60,6 +60,7 @@ export type Bucket =
   | "mobileApi"
   | "clientError"
   | "webhookManage"
+  | "integrationManage"
   | "emailTemplateManage"
   | "badgeDesign"
   | "badgePrintRun"
@@ -223,6 +224,9 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   clientError: { max: 10, windowMs: 60_000 },
   // Organisation webhook endpoint changes (create, edit, rotate, enable, delete).
   webhookManage: { max: 30, windowMs: 60_000 },
+  // Integrations (docs/INTEGRATIONS.md): sync changes, Resync, disconnecting,
+  // and loading an event's column choices in the "Add sync" dialog.
+  integrationManage: { max: 30, windowMs: 60_000 },
   // Organisation email templates (docs/EMAIL_TEMPLATES.md): saves and resets,
   // the editor's live preview (debounced while typing), and test sends.
   emailTemplateManage: { max: 30, windowMs: 60_000 },

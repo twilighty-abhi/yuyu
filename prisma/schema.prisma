@@ -308,6 +308,8 @@ model User {
   passBookings                 PassBooking[]
   emailTemplatesUpdated        OrganisationEmailTemplate[] @relation("OrganisationEmailTemplateUpdatedBy")
   badgeDesignsUpdated          EventBadgeDesign[]          @relation("EventBadgeDesignUpdatedBy")
+  integrationsConnected        IntegrationConnection[]     @relation("IntegrationConnectionConnectedBy")
+  integrationSyncsCreated      IntegrationSync[]           @relation("IntegrationSyncCreatedBy")
   speakerProposals             SpeakerProposal[]
   proposalReviews              ProposalReview[]
   sponsorRevisionsReviewed     EventSponsorRevision[]      @relation("SponsorRevisionReviewedBy")
@@ -431,6 +433,8 @@ model Organisation {
   savedViews        SavedView[]
   eventGroups       EventGroup[]
   emailTemplates    OrganisationEmailTemplate[]
+  integrationConnections IntegrationConnection[]
+  integrationSyncs  IntegrationSync[]
   emailPreferences  EmailPreference[]
   walletPasses      WalletPass[]
   emailSuppressions EmailSuppression[]
@@ -737,6 +741,7 @@ model Event {
   nowScreen           EventNowScreen?
   dayCheckIns         RsvpDayCheckIn[]
   badgeDesign         EventBadgeDesign?
+  integrationSyncs    IntegrationSync[]
   speakerCall         SpeakerCall?
   retentionState      RetentionState?
   badgePrints         BadgePrint[]
@@ -1649,6 +1654,7 @@ model RSVP {
   attendanceCheck    AttendanceCheck?
   crewMember         EventCrewMember?
   dayCheckIns        RsvpDayCheckIn[]
+  integrationRows    IntegrationSyncRow[]
   walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
   agendaItems        AgendaItem[]
@@ -2836,6 +2842,127 @@ model EventGroupTrafficSource {
   group EventGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@id([groupId, day, source, medium, campaign])
+}
+
+/// Outside services an organisation copies registrations to (docs/INTEGRATIONS.md,
+/// roadmap 7.2). Provider adapters live in lib/integrations/adapters.ts.
+enum IntegrationProvider {
+  GOOGLE_SHEETS
+  NOTION
+}
+
+enum IntegrationConnectionStatus {
+  ACTIVE
+  /// The provider refused the stored credentials: an owner or admin must connect again.
+  NEEDS_RECONNECT
+}
+
+enum IntegrationSyncStatus {
+  ACTIVE
+  /// Stopped after repeated failures or a missing target; Resync starts it again.
+  ERROR
+}
+
+/// One outside account an organisation connected (Settings → Integrations,
+/// owners and admins). The credentials are write-only: AES-256-GCM ciphertext
+/// under their own HKDF label, bound to the organisation, never sent to the
+/// browser, logged or audited (lib/integrations/credentials.ts).
+model IntegrationConnection {
+  id                   String                      @id @default(cuid())
+  organisationId       String
+  provider             IntegrationProvider
+  /// What the provider calls the account (an address or a workspace name), shown so admins know which one it is.
+  accountLabel         String                      @default("")
+  credentialsEncrypted String
+  /// When the access token expires, if the provider says; not secret.
+  credentialsExpireAt  DateTime?
+  scopes               String[]                    @default([])
+  status               IntegrationConnectionStatus @default(ACTIVE)
+  /// Short, UI-safe reason for NEEDS_RECONNECT (never a provider response body).
+  lastError            String?
+  /// The provider asked Yuyu to slow down (HTTP 429): no requests before this time.
+  backoffUntil         DateTime?
+  /// Lease while one worker refreshes the access token, so replicas do not refresh at once.
+  refreshingUntil      DateTime?
+  connectedByUserId    String?
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  connectedBy  User?             @relation("IntegrationConnectionConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  syncs        IntegrationSync[]
+
+  @@index([organisationId])
+}
+
+/// One event copied to one target (a spreadsheet or a Notion database) through
+/// a connection. `columns` are the column keys the organiser chose explicitly
+/// (lib/integrations/columns.ts). The worker (lib/integrations/worker.ts)
+/// claims due syncs with FOR UPDATE SKIP LOCKED under a lease (`lockedAt`).
+model IntegrationSync {
+  id                  String                @id @default(cuid())
+  organisationId      String
+  connectionId        String
+  eventId             String
+  /// The provider's id for the target; null until the first pass creates it.
+  targetId            String?
+  targetLabel         String                @default("")
+  targetUrl           String?
+  columns             String[]
+  status              IntegrationSyncStatus @default(ACTIVE)
+  /// Set on creation, by Resync and by a column change: the next pass rewrites every row.
+  resyncRequestedAt   DateTime?
+  lastSyncedAt        DateTime?
+  /// Short, UI-safe failure summary.
+  lastError           String?
+  consecutiveFailures Int                   @default(0)
+  nextAttemptAt       DateTime              @default(now())
+  lockedAt            DateTime?
+  createdByUserId     String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  organisation Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  connection   IntegrationConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  event        Event                 @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  createdBy    User?                 @relation("IntegrationSyncCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  rows         IntegrationSyncRow[]
+
+  @@index([status, nextAttemptAt])
+  @@index([organisationId])
+  @@index([connectionId])
+  @@index([eventId])
+}
+
+/// Which row (or Notion page) holds each registration. Holds no personal
+/// values: only the registration id and the provider's row id. When the
+/// registration is deleted (cancelled or removed) `rsvpId` becomes NULL and
+/// the worker deletes the outside row. `dirty` with `version` marks rows to
+/// push; the worker clears `dirty` only if `version` is unchanged.
+model IntegrationSyncRow {
+  id         String    @id @default(cuid())
+  syncId     String
+  rsvpId     String?
+  externalId String?
+  dirty      Boolean   @default(true)
+  version    Int       @default(1)
+  syncedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  sync IntegrationSync @relation(fields: [syncId], references: [id], onDelete: Cascade)
+  rsvp RSVP?           @relation(fields: [rsvpId], references: [id], onDelete: SetNull)
+
+  @@unique([syncId, rsvpId])
+  @@index([syncId, dirty])
+  @@index([rsvpId])
+}
+
+/// Requests made in the current minute, per provider (instance-wide) and per
+/// connection, so the worker stays inside each provider's quota across replicas.
+model IntegrationQuotaWindow {
+  key         String   @id
+  windowStart DateTime
+  used        Int
 }
 
 /// A wallet pass issued while live updates are on (docs/WALLET_PASSES.md,

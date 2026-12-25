@@ -1113,7 +1113,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
-### `20270205160100_agenda_switch`
+### `20270207160100_agenda_switch`
 
 - **What it adds.** The organiser's personal agenda switch
   ([Features](FEATURES.md#personal-agenda)): `EventPage.agendaEnabled BOOLEAN
@@ -1131,7 +1131,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   `AgendaItem`).
 - **Check.** `npm run db:verify` reports the column.
 
-### `20270205160000_personal_agenda`
+### `20270207160000_personal_agenda`
 
 - **What it adds.** The personal agenda ([Features](FEATURES.md#personal-agenda)):
   the `AgendaItem` table (one row per starred session: registration id,
@@ -1259,6 +1259,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
+
+### `20270206180000_integrations_framework`
+
+- **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
+  roadmap 7.2, first PR): the tables `IntegrationConnection`,
+  `IntegrationSync`, `IntegrationSyncRow` and `IntegrationQuotaWindow`, with
+  CHECKs `IntegrationConnection_account_label_length`,
+  `IntegrationConnection_last_error_length`, `IntegrationSync_columns_count`,
+  `IntegrationSync_last_error_length`, `IntegrationSync_failures_nonnegative`,
+  `IntegrationSyncRow_version_positive` and
+  `IntegrationQuotaWindow_used_nonnegative`; foreign keys to `Organisation`
+  (cascade), `User` (set null), `Event` (cascade) and `RSVP`
+  (`IntegrationSyncRow.rsvpId`, set null, indexed). Three **new enum types**:
+  `IntegrationProvider` (`GOOGLE_SHEETS`, `NOTION`),
+  `IntegrationConnectionStatus` (`ACTIVE`, `NEEDS_RECONNECT`) and
+  `IntegrationSyncStatus` (`ACTIVE`, `ERROR`). No value is added to an existing
+  enum, no existing row changes, and no new outbox kind. `npm run db:verify`
+  checks the tables, the CHECKs, the two row-map indexes and the three
+  foreign-key actions that matter.
+- **Locks.** The tables are empty; adding the foreign keys takes a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation`, `User`, `Event` and `RSVP`. Reads
+  continue, but inserts, updates and deletes on those tables wait while it is
+  held, and the lock itself queues behind any long-running transaction, so
+  migrate with a lock timeout (step 2 of the release checklist above).
+  After the deploy, every registration delete also checks
+  `IntegrationSyncRow` through the `rsvpId` index (an empty index until an
+  organisation adds a sync).
+- **Rollback.** The previous release never reads these tables or enum types,
+  so an image-only rollback keeps working: syncs simply stop while it runs
+  and resume, from the changes marked since, after the roll-forward (changes
+  made while the older image runs are not marked; **Resync** catches them up).
+  The new enum types are only used by the new tables, so no row an older
+  image reads holds one of their values. To remove the schema:
+  `DROP TABLE "IntegrationSyncRow", "IntegrationSync", "IntegrationConnection",
+  "IntegrationQuotaWindow"; DROP TYPE "IntegrationSyncStatus",
+  "IntegrationConnectionStatus", "IntegrationProvider";` (this deletes
+  connected accounts' encrypted credentials and every sync; outside copies are
+  untouched, and grants at the providers stay until revoked there).
 
 ### `20270201141800_email_preferences`
 

@@ -35,7 +35,7 @@ export default async function DoorRegistrationPage({ params, searchParams }: Pro
   const [{ orgSlug, eventSlug }, query] = await Promise.all([params, searchParams]);
   const key = typeof query.k === "string" ? query.k.trim() : "";
   if (!isDoorKeyShape(key)) notFound();
-  const view = await resolveDoorPage(decodeURIComponent(orgSlug), decodeURIComponent(eventSlug), key);
+  const view = await resolveDoorPage(orgSlug, eventSlug, key);
   if (view.state === "unknown") notFound();
 
   const timeZone = safeTimeZone(view.event.timezone);
@@ -57,7 +57,7 @@ export default async function DoorRegistrationPage({ params, searchParams }: Pro
       ) : view.state === "full" ? (
         <Callout tone="warning" title="The event is full">Sorry, there are no places left. Ask at the desk.</Callout>
       ) : (
-        <DoorRegistrationForm orgSlug={decodeURIComponent(orgSlug)} eventSlug={decodeURIComponent(eventSlug)} doorKey={key} questions={view.questions} />
+        <DoorRegistrationForm orgSlug={orgSlug} eventSlug={eventSlug} doorKey={key} questions={view.questions} />
       )}
     </div>
   );

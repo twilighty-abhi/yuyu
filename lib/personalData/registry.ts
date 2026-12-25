@@ -295,6 +295,29 @@ export const personalDataRegistry = {
   },
   EventNowScreen: { personal: false, reason: "An event's \"Now and next\" screen settings: the organiser's one-line notice and a hashed display link, never about a person." },
   EventSponsor: { personal: false, reason: "A sponsor organisation on an event website." },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md).
+  EventSponsorContact: {
+    personal: true,
+    about: "A person at a sponsor whom an organiser added for the sponsor portal.",
+    fields: ["name", "email", "portalTokenHash", "invitedAt", "lastOpenedAt"],
+    exportForUser: { excluded: "Not linked to an account: organisers add sponsor contacts by hand, and the portal shows the contact their own details." },
+    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser removes the contact, and it is deleted with its sponsor or event." },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: EVENT_LIFETIME,
+  },
+  EventSponsorRevision: actorLink(
+    "A sponsor's proposed profile change: which contact sent it, and which organiser reviewed it with what note.",
+    ["submittedByContactId", "reviewedByUserId", "reviewNote"],
+    "Sponsor page content the organiser manages, not account data.",
+    "The reviewer link is cleared (set null); the change stays with its sponsor.",
+  ),
+  EventSponsorDeliverable: { personal: false, reason: "An item on an event's sponsor checklist." },
+  EventSponsorDeliverableSubmission: actorLink(
+    "What a sponsor sent for a checklist item: the sending contact, their note, and the reviewing organiser and note.",
+    ["submittedByContactId", "reviewedByUserId", "note", "reviewNote"],
+    "Sponsor material the organiser manages, not account data.",
+    "The reviewer link is cleared (set null); the item stays with its sponsor.",
+  ),
   EventFaq: { personal: false, reason: "An event website question and answer." },
   EventResource: { personal: false, reason: "A link or file on an event website." },
   SeriesInvite: {

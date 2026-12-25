@@ -59,6 +59,7 @@ Grants and invites follow changes to the people behind them:
 | `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
 | `MANAGE_VOLUNTEERS` | Volunteer shifts ([Volunteer shifts](VOLUNTEER_SHIFTS.md)): the Guests · Shifts board, adding, editing and deleting shifts, putting crew on shifts and taking them off, shift check-in, check-out and hours from the board, the crew sign-up switch, **Send shift schedule**, shift-change emails and the hours CSV. It reads crew names, emails and crew roles (and food preferences as grouped counts) but does not add, edit or remove crew members (`MANAGE_REGISTRATIONS`). Standalone events only, never on a series; not in the mobile API yet. Not a column in the matrix below: its rows say where it applies⁶ |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
+| `MANAGE_SPONSORS` | The sponsor portal ([Sponsor portal](SPONSOR_PORTAL.md)), shown as **Sponsors** in the grant picker: Event page · Sponsors, sponsor contacts and their portal links, approving or declining sponsors' profile changes (which changes the public sponsor profile), the deliverables checklist, reviewing and downloading what sponsors sent, and emailing share kits. Standalone events only (refused on a series, like `JUDGE`) and web-only (the mobile API ignores it). It satisfies no other check: adding, editing and publishing sponsors in Page & programme stays `EDIT_DETAILS`. The table below has no column for it; it unlocks only the rows marked ⁷ |
 
 ## Event dashboard
 
@@ -99,6 +100,8 @@ Grants and invites follow changes to the people behind them:
 | Event page · Details (title, dates, venue, capacity, privacy, discovery, registration window, cover, logo) | `updateEvent`, `uploadEventCoverImage`: admin | Yes | — | — | — | — | — | — | — | — |
 | Event page · Page & programme: content editor | `app/actions/event-website.ts`: `EDIT_DETAILS` | Yes | — | Yes | — | — | — | — | — | Yes |
 | Event page · Page & programme: **Share kits** settings and each speaker's or sponsor's **Share kit** ([Features](FEATURES.md#share-kits)) | `updateShareKitSettingsForUser` in `lib/core/shareKits.ts`, audited: `EDIT_DETAILS`; the kit images themselves are public for published speakers and sponsors | Yes | — | Yes | — | — | — | — | — | Yes |
+| Event page · Sponsors: deliverables checklist, contacts, portal invitations and links, profile change approval, deliverable review, Email share kit ([Sponsor portal](SPONSOR_PORTAL.md))⁷ | `lib/core/sponsorPortal.ts` via `eventWebsiteContextForUser`, audited: `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS` | Yes | — | — | — | — | — | — | — | Yes |
+| Event page · Sponsors: download a sponsor's deliverable file⁷ | `GET /api/events/:eventId/sponsor-files/:submissionId` (`loadSponsorFileForUser`): `events.manage` (owners, admins, custom roles) or `MANAGE_SPONSORS`; one empty 404 otherwise | Yes | — | — | — | — | — | — | — | Yes |
 | Event page · Page & programme: "Open schedule" | schedule page and actions: `PUBLISH_AND_SCHEDULE` | Yes | — | — | — | — | — | Yes | — | Yes |
 | Event page · Registration form | `app/actions/registration-form.ts`: `requireOrgRole(ADMIN)` | Yes | — | — | — | — | — | — | — | — |
 | Emails: compose, test, send, history | `lib/core/broadcasts.ts`: admin | Yes | — | — | — | — | — | — | — | — |
@@ -198,6 +201,15 @@ hand, which is why this grant may send them while emailing guests stays
 owner/admin only (footnote 4). The desk's Crew shifts mode follows
 `CHECK_IN`, the desk's own rule, so door staff can check crew in to shifts
 without managing them.
+
+⁷ `MANAGE_SPONSORS` has no column above: a co-organiser whose only grant
+is `MANAGE_SPONSORS` opens the dashboard, sees the Event page tab with
+**Sponsors** and "no permission" notes on the other sub-tabs, and nothing
+else; **Edit details** alone does not reach the sponsor portal. The
+sponsor's own portal (`/sponsor/:token`) needs no account: the emailed link
+is the only credential (see [Security](SECURITY.md#tokens-and-sensitive-links)).
+A custom role reaches the portal through `events.manage`, which stands in for
+`MANAGE_SPONSORS` like every other grant; `guests.manage` does not.
 
 A saved view only selects filters inside a list. It is never an access
 grant: the list's own check runs first, a shared view is listed only to
@@ -425,9 +437,10 @@ for a mobile release. Mobile collaborations list standalone-event grants only.
 `judge` mirrors `canJudge` (`events.manage` or `JUDGE`) on events with submissions
 switched on; the mobile judging routes resolve judges with the web's
 `resolveJudgeContext`, and a `JUDGE`-only collaborator reaches nothing else
-(organiser routes answer `NOT_FOUND`). `MANAGE_VOLUNTEERS` is web-only like
-`JUDGE`: `GET /me` leaves it out of collaborations, and a grant made only of
-web-only permissions opens no organiser route (`hasMobileOrganiserPermission`).
+(organiser routes answer `NOT_FOUND`). `MANAGE_VOLUNTEERS` and
+`MANAGE_SPONSORS` are web-only like `JUDGE`: `GET /me` leaves them out of
+collaborations, and a grant made only of web-only permissions opens no
+organiser route (`hasMobileOrganiserPermission`).
 The mobile Teams view and whole-team
 actions use the web's `canManageRegistrationsFor` (so the
 `MANAGE_REGISTRATIONS` grant works there, unlike the `manageRegistrations`

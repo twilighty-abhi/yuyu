@@ -574,7 +574,7 @@ While an event is in a group, the server refuses:
 - **Adding its own registration questions**
   (`upsertEventRegistrationField` in `app/actions/registration-form.ts`).
 - **Switching to team registration, invite-only or approval required**
-  (`updateEvent` in `app/actions/event.ts`). The event form greys these
+  (`updateEventForActor` in `lib/core/events.ts`). The event form greys these
   options out with a note.
 
 Everything else is unchanged: details, capacity, publishing, the event page,

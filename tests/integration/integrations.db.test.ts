@@ -534,6 +534,40 @@ describe.sequential("integrations framework", () => {
     expect(await prisma.auditEvent.count({ where: { action: "INTEGRATION_SYNC_RESYNC_REQUESTED", targetId: syncId, actorUserId: adminId } })).toBe(1);
   });
 
+  it("saves the rows written before a failure part-way, and handles the failure by its kind", async () => {
+    for (const name of ["Radia Perlman", "Shafi Goldwasser", "Leslie Lamport"]) await register(name);
+    const connectionId = await connect();
+    const syncId = await addSync(connectionId, ["name"]);
+    expect(await syncNow()).toMatchObject({ written: 3 });
+    const targetId = (await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } })).targetId!;
+    await prisma.integrationSyncRow.updateMany({ where: { syncId }, data: { dirty: true } });
+    await prisma.integrationSync.update({ where: { id: syncId }, data: { consecutiveFailures: 5 } });
+
+    // A transient failure after progress restarts the failure streak instead of adding to it.
+    fake.failPartwayNext("transient", 1);
+    expect(await syncNow()).toMatchObject({ written: 1, failed: 1 });
+    let sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    expect(sync).toMatchObject({ status: IntegrationSyncStatus.ACTIVE, consecutiveFailures: 1, lastError: "Fake transient" });
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(2);
+
+    // Rate limited part-way: the rows are kept, the connection waits and no failure is counted.
+    fake.failPartwayNext("rate_limited", 1);
+    expect(await syncNow()).toMatchObject({ written: 1 });
+    sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    expect(sync).toMatchObject({ status: IntegrationSyncStatus.ACTIVE, consecutiveFailures: 0, lastError: null });
+    expect((await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connectionId } })).backoffUntil).not.toBeNull();
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(1);
+    await prisma.integrationConnection.update({ where: { id: connectionId }, data: { backoffUntil: null } });
+
+    // Refused part-way: the row is kept and the connection asks for a new sign-in.
+    await prisma.integrationSyncRow.updateMany({ where: { syncId }, data: { dirty: true } });
+    fake.failPartwayNext("auth", 2);
+    expect(await syncNow()).toMatchObject({ written: 2 });
+    expect((await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connectionId } })).status).toBe("NEEDS_RECONNECT");
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, dirty: true } })).toBe(1);
+    expect(fake.targets.get(targetId)!.rows.size).toBe(3);
+  });
+
   it("stops a sync whose target was deleted, and asks for a new sign-in when the provider refuses it", async () => {
     await register("Margaret Hamilton");
     const connectionId = await connect();
@@ -635,7 +669,7 @@ describe.sequential("integrations framework", () => {
     setIntegrationAdapterForTests("GOOGLE_SHEETS", createFakeIntegrationAdapter({ configured: false }).adapter);
     expect(await syncNow()).toEqual({ synced: 0, failed: 0, written: 0, deleted: 0 });
     expect(await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } })).toMatchObject({ status: IntegrationSyncStatus.ACTIVE, consecutiveFailures: 0, targetId: null });
-    expect((await loadIntegrationSettings(orgId)).availableProviders).toEqual([]);
+    expect((await loadIntegrationSettings(orgId)).availableProviders).not.toContain("GOOGLE_SHEETS");
   });
 
   it("rewrites an anonymised registration's row on the next sync", async () => {

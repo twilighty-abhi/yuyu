@@ -57,6 +57,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
+  // Sponsor staff passes (docs/SPONSOR_PORTAL.md, "Staff passes"): a sponsor named someone for a staff pass.
+  { key: "sponsorStaffPasses", label: "Sponsor staff passes", group: "Organising", where: { sponsors: { some: { staffPasses: { some: {} } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
@@ -204,6 +206,11 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   ]);
   // Suppressions the bounce mailbox recorded first (counts only, never the keys).
   const bounceMailboxRecorded = await prisma.emailSuppression.count({ where: { source: "BOUNCE_MAILBOX", createdAt: { gte: recentSince } } });
+  // Notion sync (docs/INTEGRATIONS.md#notion): organisations with a Notion connection; "recent" counts new Notion syncs.
+  const [notionOrgs, notionRecent] = await Promise.all([
+    prisma.integrationConnection.groupBy({ by: ["organisationId"], where: { provider: "NOTION" } }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: { ...recentItem, connection: { provider: "NOTION" } } }),
+  ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -214,6 +221,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
     { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
+    { key: "notionSync", label: "Notion sync", group: "Organisation", organisations: notionOrgs, recent: notionRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
     { key: "emailComplaints", label: "Email reported as spam (complaints)", group: "Organisation", organisations: complaintOrgs, recent: complaintRecent },

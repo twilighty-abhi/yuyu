@@ -97,6 +97,68 @@ Choices made while building it, where the roadmap or the code left them open:
 To revisit: a provider that rewrites the envelope sender (some hosted SMTP
 services do) gets no VERP tag back, so its bounces are not matched; use its
 webhooks (part 3) instead.
+## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
+
+Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The
+roadmap plan ("OAuth with an instance Notion app, or an internal integration
+token pasted by the owner"; "a removed registration … archives its page")
+was accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"), as was the owner decision on
+open question 8 (no ticket, check-in, certificate or other bearer links leave
+Yuyu), which this provider keeps: it writes only the framework's columns.
+Choices made here:
+
+- **The organiser names a parent page; Yuyu creates the database.** Notion's
+  API cannot create a database at the top of a workspace, and the framework
+  creates each sync's target on the first pass. Naming the page once, when
+  connecting, keeps **Add sync** the same for every provider. Choosing an
+  existing database (typed properties, someone else's schema) is left out
+  of this version.
+- **Notion is always offered.** An internal integration token needs nothing
+  from the instance, so Notion does not show **Not available on this
+  server**; the instance's Notion app only adds **Connect with Notion**. An
+  organisation that never connects sees no change.
+- **The Notion app lives in Super admin → Settings only**, write-only and
+  encrypted like the wallet keys, with no environment fallback: it is a new
+  setting, so there is no legacy variable to honour.
+- **The OAuth callback is bound to the member and the sign-in that started
+  it** through a signed, path-scoped, 10-minute state cookie, instead of
+  asking for a second recent sign-in at the callback: Notion's page picker
+  can take minutes, and the sign-in was checked when connecting started. A
+  grant that cannot open the named page is revoked at once rather than kept.
+- **A removed registration's page is archived**, as the roadmap says, not
+  deleted for good: Notion's API only archives (moves to the trash), and the
+  workspace can restore a page removed by mistake until Notion empties its
+  trash. Yuyu never edits an archived page again.
+- **Every column is plain text and the first column is the title.** Values
+  are already plain text (lib/integrations/columns.ts); writing them as text
+  objects means nothing is read as a mention, link or equation, and Notion
+  requires exactly one title property. Typed properties are left for later.
+- **Pages are rewritten in place on Resync.** Clearing a database would cost
+  one archive request per page; stored page ids stay valid instead, and a
+  page deleted or trashed in Notion is written anew. Pages added by hand in
+  Notion are not removed.
+- **Only Yuyu's own properties are ever removed or retyped.** Organisers add
+  their own properties (a status, a checkbox, notes) next to the synced
+  ones, and every column change rewrites the schema, so removing whatever is
+  not a chosen column would delete their work. The sync stores the ids of
+  the properties Yuyu created (`IntegrationSync.targetState`, a generic,
+  opaque per-target field any adapter may use); anything else is left
+  alone, and an organiser's property in a column's way is renamed aside
+  rather than converted.
+- **Every Notion request counts against the budget**, including retries
+  and schema reads, and a part-way failure keeps the pages already written
+  and is still handled by its kind (back-off, reconnect, quota stop), so a
+  busy Notion slows a large sync down instead of stopping it.
+- **Connect again revokes the OAuth grant it replaces**, best effort, once
+  the new sign-in is saved: after that Yuyu has forgotten the old token and
+  Disconnect could never revoke it.
+- **Internal tokens cannot be revoked through the API**, so disconnecting
+  one reports that revocation was not confirmed and the screen asks the
+  organiser to remove the integration in Notion.
+
+Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
+only with open question 8.
 
 ## 2026-12-25: Proposal review: organisers see everything, reviewers see only their own scores, nobody reviews their own proposal
 
@@ -332,6 +394,167 @@ Roadmap item 4.1 ([Features](FEATURES.md#personal-agenda)). Decisions this work 
 - **The mobile contract for the agenda is 1.8.0.** On-the-spot registration took 1.7.0 in the roadmap branch first; the agenda adds new paths only.
 - **The migrations are named `20270207160000_personal_agenda` and `20270207160100_agenda_switch`**, not the reserved `20270202160000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4); the time part keeps it distinct from other roadmap work.
 - **Push for changes to starred sessions waits for 5.4** (roadmap). Nothing here sends email.
+
+## 2026-12-25: Sponsor staff passes are registrations of their own, outside capacity, named without revealing anyone's registration
+
+Roadmap item 6.2, part 2 ([Sponsor portal](SPONSOR_PORTAL.md#staff-passes)),
+built as the roadmap describes it (the plan as accepted by the owner; open
+questions take the recommended option). The work relies on these choices:
+
+- **Off by default, set per sponsor** (rule 1 of the roadmap; recommended
+  option accepted by the owner). `EventSponsor.staffPassLimit` starts at 0,
+  which shows no staff section in the portal and names nobody. Organisers set
+  0 to 100; the limit can't drop below the passes already named, so nobody
+  loses a ticket because a number changed.
+- **A staff pass is an ordinary registration with `RSVP.sponsorId`**, as the
+  roadmap names it, and like crew it never counts against capacity:
+  `takesCapacity` is now `{ isCrew: false, sponsorId: null }`, moved to
+  `lib/registrationKinds.ts` with `guestRegistration`, which the guest flows
+  (teams, judging, attendance questions, waitlists, event-group checks) use
+  where they used `isCrew: false`. A CHECK keeps a pass `CONFIRMED`, on a
+  one-off event, and out of teams, passes, walk-ins and children. No separate
+  staff table: the registration already holds the name and email, follows the
+  personal data registry, and checks in like any ticket.
+- **Its own key, so the portal never enumerates registrations.** The roadmap
+  did not say what happens when a sponsor names an address that is already
+  registered. Converting that registration (as organisers can for crew) would
+  let a sponsor change a guest's registration and learn that the address is
+  registered; refusing would tell them too. The safest generic design: the
+  key is `sponsor:<sponsorId>:<email>`, which never equals a guest or account
+  key, so the existing registration is untouched and the sponsor gets the same
+  answer as for anyone. The trade-off is that one person can hold their own
+  registration and a staff pass; organisers see both, and the person can
+  cancel their own. Only the same sponsor naming an address twice is refused
+  (its own list). The guest form still finds the staff pass by email and
+  sends that ticket instead of making a second registration.
+- **A daily cap on sending.** Each pass emails a ticket to an address the
+  sponsor typed, and removing a pass frees it, so a sponsor may send at most
+  twice its limit (and at least 20) passes in 24 hours, counted from the
+  `SPONSOR_STAFF_ADDED` audit rows under the sponsor row lock (no new table).
+- **Masked addresses in the portal.** The portal link is a bearer capability
+  (part 1 shows no contact addresses at all), so staff addresses show as the
+  first character and the domain; organisers see them in full.
+- **Who removes a pass.** Contacts remove their own sponsor's passes until
+  the event ends and only before check-in, so attendance stays on record;
+  organisers with `MANAGE_SPONSORS` remove any pass at any time.
+  `MANAGE_REGISTRATIONS` does not cover staff passes (Guests · People refuses
+  to edit or remove them, as for crew), and Page & programme (`EDIT_DETAILS`)
+  refuses to delete a sponsor that still has passes, so tickets are never
+  cancelled as a side effect of editing page content.
+- **No new email kind or status-history reason.** The pass is an
+  `rsvp-confirmation` (it answers what the sponsor just did, like a crew
+  ticket; rule 6) worded by the worker from the row, with the new template
+  kind `sponsor-staff-pass` and a Standard preset (rule 5). The status history
+  records `register` and `organiser-remove`: adding a reason would mean
+  replacing the trigger function and its CHECK for no behaviour change.
+- **Analytics count them, in their own bucket.** Staff passes count as
+  confirmed registrations in the event and organisation analytics (people
+  "Everyone"). The organisation audience mix shows them as **Sponsor staff
+  passes** (only when there are some), so the mix still adds up to the
+  confirmed total. Like group passes and children they are left out of new
+  vs returning people and the cohort filter, which follow account and guest
+  keys only. Excluding them everywhere (including the trigger-written status
+  history) is a separate change if organisers ask.
+- **Migration name.** The orchestration reserved `20270204040000`, which sorts
+  before migrations already on `feat/roadmap-2027` and fails
+  `scripts/check-migration-order.mjs`; the migration is
+  `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first).
+
+## 2026-12-25: Core mutations take an actor; API clients are scoped, draft-only for events, and quiet by default
+
+Roadmap item 7.1, first writes step (`lib/core/actor.ts`). Before the machine
+API can write, the mutations it will call must accept something other than a
+signed-in user. Choices the plan left open or that the code forced:
+
+- **One `CoreActor` type: a user, or an API client bound to one
+  organisation.** Every mutation the write routes need (organiser-side
+  registration through `reserveRsvp`, cancel, approve, reject, promote from
+  the waitlist, check in by registration id and undo, create and edit a
+  draft event, publish) now has a `...ForActor(actor, input)` version. The
+  existing `...ForUser(actorUserId, input)` functions are thin wrappers that
+  refuse a missing user exactly as before, so the web, the dashboard and the
+  mobile API keep their behaviour; create, edit and publish moved from
+  `app/actions/event.ts` into `lib/core/events.ts` for the same reason.
+- **API clients are authorised by organisation plus one explicit scope,
+  never by membership or role.** The organisation comes only from the
+  credential; another organisation's slug answers like an unknown one, and
+  every event and registration is looked up inside the client's own
+  organisation. The scopes are `registrations:write`,
+  `registrations:manage`, `checkins:write`, `events:write` and
+  `events:publish` (`API_WRITE_SCOPES`). They are deliberately **not
+  grantable yet**: they are not in `API_SCOPES`, so the settings page cannot
+  offer them and stored clients cannot hold them until the write routes ship
+  and move each one into `API_SCOPES` with its route.
+- **Audited as `actorApiClientId`, rate limited per client.** Every API-client
+  change writes the same audit action a user's would, with
+  `actorApiClientId` set and `actorUserId` null (the existing
+  `AuditEvent_single_actor` CHECK keeps it to one); the super-admin audit
+  tables show the client's name. Check-ins, which users record only in the
+  door log, are also audited for API clients (`CHECK_IN_RECORDED`,
+  `CHECK_IN_UNDONE`) so an organisation's audit log shows what an
+  integration did. Each core mutation counts against the client's
+  `apiMutation` bucket (60 a minute, the same as the route limit, checked
+  again so a caller that skipped the route is still bounded), with no
+  address key. Webhooks fire exactly as for a user, after commit.
+- **The door log names the client** (`CheckInEvent.actorApiClientId`, source
+  `api`, migration `20270208040000_api_client_actor`) rather than writing an
+  API check-in as `online` with no actor. Deleting a client clears the actor
+  and keeps the row, like a deleted account. The door-operations card does
+  not label API check-ins yet (they count with the desk); the write routes
+  will add that when API check-ins can happen.
+- **API-triggered guest emails are off unless asked, and capped.** Owner
+  decision (machine API: API-triggered confirmation emails default off and
+  are capped per client). This covers every core change an API client makes
+  that would email the guest: registering, approving, declining and
+  promoting from the waitlist. `notify: true` queues the email a user's
+  change would send (a confirmation with the ticket link, a waitlist notice
+  or a decline), at most 200 a day per client across all of them
+  (`apiConfirmationEmail`). One email is reserved from the allowance before
+  the change, so concurrent requests cannot overshoot the cap, and given
+  back when nothing was sent (refused, duplicate, no room, no address);
+  over the cap the change is refused with `CONFIRMATION_EMAIL_LIMIT` rather
+  than made silently without email. A user's add, approve, decline and
+  promote always email the guest, as before.
+- **The machine API never receives a ticket or pass code.** Owner decision
+  (open question 8). An API client's check-in result has `checkInQrToken`
+  null, set in the core so no route can pass it on by mistake.
+- **"Cancel" for an API client is the guest's cancellation on their behalf,
+  by registration id** (`cancelRegistrationForActor` in
+  `lib/core/rsvpAdmin.ts`), not the Guests "Remove": it frees the place to
+  the waitlist, keeps declined and checked-in registrations, needs
+  `withChildren` for a parent, keeps an event-group main entry an activity
+  still needs, and refuses crew tickets. Remove keeps a five-minute Undo
+  owned by the deleting account, which an API client is not. The status
+  history records it as `guest-cancel` (the reason list is a database CHECK
+  and trigger; adding a value is a separate migration) and the audit log
+  names who did it.
+- **API clients create and edit drafts only.** Recommended option accepted
+  by the owner (the plan: create and edit draft events; publishing needs
+  `events:publish`). A non-draft status, or an edit to an event that is no
+  longer a draft (re-checked under the Event row lock), is refused with
+  `DRAFT_ONLY`; publishing is `publishEventForActor`, which keeps the one
+  transaction that sets `Event.status` and `EventPage.isPublished` together.
+  An API client skips the "verify your email" check, because its credential
+  was issued by an owner.
+- **Publishing never emails followers for an API client.** The follower
+  announcement (roadmap 3.3, `notifyFollowers`) moved with publish into
+  `publishEventForActor`; for a user it behaves exactly as in the action
+  before. An API client asking for it is refused before the event changes:
+  the organiser chooses each announcement (owner decision, open question 1)
+  under `followers.email`, which is a person's permission, not a scope.
+- **The organiser-side registration ignores open/closed, like a manual
+  add.** The API registers as the organisation, so it may add someone to a
+  draft or closed event, as an owner can from Guests; capacity, waitlist,
+  approval, duplicate and event-group (`PASS_REQUIRED`) rules all hold under
+  the Event row lock.
+
+Recorded per the shared roadmap context: the other open questions take the
+recommended option accepted by the owner; none of them changes this item.
+No personal data is added (`CheckInEvent.actorApiClientId` names a machine
+client, not a person) and no email kind is added. Revisit when the write
+routes ship (they add the routes, the idempotency keys and the OpenAPI
+contract) or when custom roles (6.3) want API clients to hold role-based
+permissions instead of scopes.
 
 ## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
 

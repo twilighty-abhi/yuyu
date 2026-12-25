@@ -187,6 +187,8 @@ try {
     ...["appleWalletPassTypeId", "appleWalletTeamId", "appleWalletKeysEncrypted", "appleWalletCertExpiresAt", "googleWalletIssuerId", "googleWalletAccountEmail", "googleWalletKeyEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     ...["Event_venue_coordinates"].filter((name) => !constraintNames.has(name)),
     ...(organisationColumnNames.has("walletPassesEnabled") ? [] : ["Organisation.walletPassesEnabled"]),
+    // Notion sync: the instance's Notion app (20270207200400_notion_integration).
+    ...["notionClientId", "notionClientSecretEncrypted"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     // Instance branding (20261228000000_instance_branding).
     ...["instanceName", "instanceLogoKey", "instanceHomePath"].filter((column) => !instanceSettingColumnNames.has(column)).map((column) => `InstanceSetting.${column}`),
     ...["RSVP_exactly_one_target", "CheckInEvent_rsvpId_fkey", "AuditEvent_organisationId_fkey", "ApiClient_organisationId_fkey", "AuditEvent_actorApiClientId_fkey", "ApiCredential_secret_hash_length", "AuditEvent_single_actor", "Event_registration_cutoff_mode", "EventCollaborator_one_target", "EventCollaboratorInvite_one_target", "EventResource_one_parent", "EventResource_one_source", "Event_valid_time_range", "Event_positive_capacity", "EventSeries_positive_duration", "EventInstance_valid_time_range", "EventSession_valid_time_range", "OrganisationInvite_usage_pair", "EventCollaboratorInvite_usage_pair", "CheckInEvent_known_action", "CheckInEvent_known_source", "EventFeedbackAnswer_fieldId_fkey", "EventFeedbackResponse_identity_capability_pair", "EventFeedbackAnswer_typed_value", "OutboxMessage_attempts_nonnegative", "OutboxMessage_state_shape", "Event_team_min_size_positive", "Event_team_max_size_at_least_two", "Event_team_size_order", "Event_team_mode_requires_max_size", "TeamSeekerProfile_skills_limit", "RSVP_teamId_fkey", "Team_eventId_fkey", "Team_leaderRsvpId_fkey", "Submission_exactly_one_entrant", "Submission_links_https", "Event_submission_window_order", "SubmissionLink_token_hash_shape", "JudgingCriterion_weight_range", "JudgingCriterion_max_score_range", "JudgeScore_score_range", "EventAwardWinner_place_positive", "Event_reviews_per_project_range", "Submission_teamId_fkey", "Submission_rsvpId_fkey", "CheckInListRecord_known_source", "CheckInListEvent_known_action", "CheckInListEvent_known_source", "SavedView_name_length", "SavedView_params_object", "SavedView_eventId_fkey", "AttendanceCheck_token_hash_shape", "AttendanceCheck_note_length", "AttendanceCheck_response_pair", "AttendanceCheck_rsvpId_fkey", "AttendanceCheck_eventId_fkey", "RSVP_crew_shape", "EventCrewMember_rsvpId_fkey", "EventGroup_max_people_range", "EventGroup_minor_age_range", "EventGroup_valid_time_range", "Event_group_role_pair", "Event_eventGroupId_fkey", "Event_check_in_day_start_range", "RsvpDayCheckIn_known_source", "RsvpDayCheckIn_rsvpId_fkey", "RsvpDayCheckIn_eventId_fkey", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_walk_in_shape", "RSVP_door_registration_shape", "InstanceSetting_email_send_rate_range", "OrganisationEmailTemplate_kind_shape", "OrganisationEmailTemplate_html_length", "OrganisationEmailTemplate_subject_length", "OrganisationEmailTemplate_accent_shape", "OrganisationEmailTemplate_organisationId_fkey", "Membership_custom_role_member_only", "OrganisationInvite_custom_role_member_only"].filter((name) => !constraintNames.has(name)),
@@ -365,6 +367,23 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
+  // API-client check-ins (20270208040000_api_client_actor): the actor column,
+  // its SET NULL foreign key, and 'api' in both known-source CHECKs.
+  const [apiActorColumns, apiActorConstraints] = await Promise.all([
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'actorApiClientId'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname IN ('CheckInEvent_actorApiClientId_fkey', 'CheckInEvent_api_actor_source', 'CheckInEvent_known_source', 'RsvpDayCheckIn_known_source') AND convalidated
+    `,
+  ]);
+  missing.push(
+    ...(apiActorColumns.length > 0 ? [] : ["CheckInEvent.actorApiClientId"]),
+    ...(apiActorConstraints.some((row) => row.conname === "CheckInEvent_actorApiClientId_fkey" && row.confdeltype === "n") ? [] : ["CheckInEvent_actorApiClientId_fkey:ON DELETE SET NULL"]),
+    ...(apiActorConstraints.some((row) => row.conname === "CheckInEvent_api_actor_source") ? [] : ["CheckInEvent_api_actor_source"]),
+    ...["CheckInEvent_known_source", "RsvpDayCheckIn_known_source"]
+      .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
+      .map((name) => `${name}:api`),
+  );
   // Follow an organisation (20270206180100_organisation_followers).
   const [followerTables, followerEventColumns, followerConstraints, followerIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'OrganisationFollower'`,
@@ -402,6 +421,8 @@ try {
     "IntegrationSync_failures_nonnegative",
     "IntegrationSyncRow_version_positive",
     "IntegrationQuotaWindow_used_nonnegative",
+    // Notion sync (20270207200400_notion_integration): the adapter's target state.
+    "IntegrationSync_target_state_length",
   ];
   const [integrationTables, integrationConstraints, integrationIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${integrationTableNames})`,
@@ -463,6 +484,26 @@ try {
     ...sponsorPortalConstraintNames.filter((name) => !sponsorConstraintSet.has(name)),
     ...sponsorPortalIndexNames.filter((name) => !sponsorIndexSet.has(name)),
     ...(sponsorPermission.length > 0 ? [] : ["EventPermission.MANAGE_SPONSORS"]),
+  );
+  // Sponsor staff passes (20270208030000_sponsor_staff_passes).
+  const [staffColumns, staffConstraints, staffIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND ((table_name = 'EventSponsor' AND column_name = 'staffPassLimit') OR (table_name = 'RSVP' AND column_name = 'sponsorId'))
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventSponsor_staff_pass_limit_range', 'RSVP_sponsor_staff_shape', 'RSVP_sponsor_key', 'RSVP_sponsorId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'RSVP_sponsorId_idx'`,
+  ]);
+  const staffColumnNames = new Set(staffColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  const staffConstraintNames = new Set(staffConstraints.map((row) => row.conname));
+  missing.push(
+    ...["EventSponsor.staffPassLimit", "RSVP.sponsorId"].filter((name) => !staffColumnNames.has(name)),
+    ...["EventSponsor_staff_pass_limit_range", "RSVP_sponsor_staff_shape", "RSVP_sponsor_key"].filter((name) => !staffConstraintNames.has(name)),
+    ...(staffConstraints.some((row) => row.conname === "RSVP_sponsorId_fkey" && row.confdeltype === "c") ? [] : ["RSVP_sponsorId_fkey:ON DELETE CASCADE"]),
+    ...(staffIndexes.length > 0 ? [] : ["RSVP_sponsorId_idx"]),
   );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];

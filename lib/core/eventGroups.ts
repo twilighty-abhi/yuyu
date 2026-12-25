@@ -1,5 +1,6 @@
 import "server-only";
 import { EventGroupRole, GroupQuestionScope, Prisma, RegistrationFieldType } from "@prisma/client";
+import { guestRegistration } from "@/lib/registrationKinds";
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
@@ -163,7 +164,7 @@ export async function deleteEventGroup(ctx: OrganiserGroupContext, groupId: stri
         SELECT "id" FROM "Event" WHERE "eventGroupId" = ${groupId} ORDER BY "id" FOR UPDATE
       `;
       if (members.length > 0) {
-        const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, isCrew: false } });
+        const registered = await tx.rSVP.count({ where: { eventId: { in: members.map((row) => row.id) }, ...guestRegistration } });
         if (registered > 0) throw new GroupRefusal("People have registered for events in this group, so it can't be deleted.");
       }
       await dropDoorLinksTx(tx, members.map((row) => row.id));
@@ -307,7 +308,7 @@ export async function getEventGroupForOrganiser(organisationId: string, groupId:
       events: {
         where: { organisationId },
         take: MAX_EVENTS_PER_GROUP,
-        select: { id: true, title: true, slug: true, startDateTime: true, endDateTime: true, timezone: true, status: true, capacity: true, groupRole: true, _count: { select: { rsvps: { where: { isCrew: false } } } } },
+        select: { id: true, title: true, slug: true, startDateTime: true, endDateTime: true, timezone: true, status: true, capacity: true, groupRole: true, _count: { select: { rsvps: { where: { ...guestRegistration } } } } },
       },
       fields: { orderBy: { sortOrder: "asc" }, take: MAX_GROUP_QUESTIONS },
     },
@@ -380,7 +381,7 @@ export async function listGroupCandidates(organisationId: string, now: Date = ne
       privacyType: true,
       registrationMode: true,
       eventGroupId: true,
-      _count: { select: { rsvps: { where: { isCrew: false } } } },
+      _count: { select: { rsvps: { where: { ...guestRegistration } } } },
       registrationForm: { select: { _count: { select: { fields: true } } } },
     },
   });
@@ -436,7 +437,7 @@ export async function addEventToGroup(ctx: OrganiserGroupContext, groupId: strin
           status: true,
           endDateTime: true,
           eventGroupId: true,
-          _count: { select: { rsvps: { where: { isCrew: false } } } },
+          _count: { select: { rsvps: { where: { ...guestRegistration } } } },
           registrationForm: { select: { _count: { select: { fields: true } } } },
         },
       });
@@ -486,7 +487,7 @@ export async function removeEventFromGroup(ctx: OrganiserGroupContext, groupId: 
         FOR UPDATE
       `;
       if (locked.length === 0) throw new GroupRefusal(EVENT_NOT_FOUND);
-      const registered = await tx.rSVP.count({ where: { eventId, isCrew: false } });
+      const registered = await tx.rSVP.count({ where: { eventId, ...guestRegistration } });
       if (registered > 0) throw new GroupRefusal("People have registered for this event through the group, so it can't be removed.");
       await dropDoorLinksTx(tx, [eventId]);
       await tx.event.update({ where: { id: eventId }, data: { eventGroupId: null, groupRole: null, ...WALK_IN_DEFAULTS } });

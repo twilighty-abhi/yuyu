@@ -5,10 +5,10 @@
 Design contract for **Settings → Integrations**: an organisation connects an
 outside account and keeps a copy of an event's registrations there, one row
 (or Notion page) per registration. This page describes the framework that
-every provider shares. The Google Sheets and Notion adapters are separate
-pull requests (`feat/sync-google-sheets`, `feat/sync-notion`); until one
-ships, its service shows **Not available on this server** and no connection
-to it can be made.
+every provider shares, and the [Notion](#notion) provider. The Google Sheets
+adapter is a separate pull request (`feat/sync-google-sheets`); until it
+ships, Google Sheets shows **Not available on this server** and no
+connection to it can be made.
 
 ## Who can use it
 
@@ -146,6 +146,11 @@ next pass with its progress kept. A provider's HTTP 429
 (`rate_limited`) sets the connection's `backoffUntil` (the provider's
 `Retry-After`, or a minute, capped at an hour).
 
+The worker takes one request for each `ensureTarget` and `prepareTarget`
+call and one per row request; an adapter that needs more (a schema read,
+a retry) takes them through the call's `takeQuota`, which ends the sync's
+pass, progress kept, when the minute is spent.
+
 ### Failures
 
 | Adapter error | Effect |
@@ -154,6 +159,13 @@ next pass with its progress kept. A provider's HTTP 429
 | `target_missing` | The sync turns `ERROR` at once ("The spreadsheet was deleted…"), audited |
 | `auth` | The connection turns `NEEDS_RECONNECT` (audited `INTEGRATION_CONNECTION_NEEDS_RECONNECT`); none of its syncs runs until **Connect again** |
 | `rate_limited` | Connection back-off, no failure counted |
+
+When a write fails after some rows of the batch were written, the adapter
+throws `IntegrationPartialWriteError` with those rows and the failure: the
+rows are saved first, then the failure is handled by its kind as above (a
+quota stop or the end of the budget is no failure at all). A `transient`
+failure in a pass that wrote or deleted rows restarts the count at 1
+instead of adding to it, so a sync that keeps making progress never stops.
 
 Messages are the adapter's short, UI-safe text or a generic sentence; an
 unexpected error's text is never stored. **Resync** starts an `ERROR` sync
@@ -212,8 +224,13 @@ is added to `BUILT_IN_ADAPTERS` in `lib/integrations/adapters.ts`:
 - `quota`: `perConnection`, `perInstance` and `rowsPerRequest`.
 - `needsRefresh` / `refreshCredentials`, `ensureTarget`, `prepareTarget`,
   `upsertRows` (returns the provider id for each `rowKey`, which is the
-  `IntegrationSyncRow` id, never a registration id), `deleteRows` (ids already
-  gone are fine) and `revoke`.
+  `IntegrationSyncRow` id, never a registration id; part-way failures throw
+  `IntegrationPartialWriteError`), `deleteRows` (ids already gone are fine)
+  and `revoke`.
+- `ensureTarget` and `prepareTarget` may return `targetState`, a short
+  opaque string (at most 8,000 characters, never a token or a guest's value)
+  that the worker stores on the sync (`IntegrationSync.targetState`) and
+  passes back to every call on that target.
 - Every request honours the `AbortSignal`, pins its own provider host, writes
   values literally, and throws `IntegrationProviderError` with a kind and a
   short, safe message.
@@ -222,6 +239,142 @@ is added to `BUILT_IN_ADAPTERS` in `lib/integrations/adapters.ts`:
 behaves like a spreadsheet; `tests/integration/integrations.db.test.ts`
 drives the whole framework through it.
 
+## Notion
+
+The Notion adapter (`lib/integrations/notion/*`) keeps one Notion database
+per synced event, with one page (database row) per registration.
+
+### Connecting
+
+**Connect Notion** opens `/dashboard/:orgSlug/settings/integrations/notion`
+(owners and admins, behind the Integrations layout's
+`integrations.manage` guard). The member first pastes the link of a Notion
+page (**Share → Copy link**, or a bare page id): Yuyu creates each sync's
+database inside that page. Links must be https on `notion.so`, `notion.com`
+or a `notion.site` subdomain; the page id is parsed before anything is sent
+to Notion. Then one of:
+
+- **Connect with Notion** (shown only when the instance has a Notion app
+  and a usable `NEXT_PUBLIC_BASE_URL`): OAuth with the instance's public
+  Notion integration. `startNotionOAuthAction` checks `integrations.manage`,
+  a sign-in within 10 minutes and the page link, then sets a state cookie
+  and sends the browser to `https://api.notion.com/v1/oauth/authorize`
+  (`owner=user`). The state is 256 random bits in the URL; the cookie
+  (`yuyu.notion-oauth.v1`, HttpOnly, SameSite=Lax, `Secure` in production,
+  path `/api/integrations/notion/callback`, 10 minutes) carries it with the
+  member, the sign-in time, the organisation, the page and any connection
+  being replaced, HMAC-signed with `AUTH_SECRET`. The callback
+  (`GET /api/integrations/notion/callback`) clears the cookie whatever
+  happens, and connects only when the cookie is genuine and unexpired, the
+  returned state matches, the signed-in member is the one who started and
+  their session is the same sign-in (so the callback inherits the recent
+  sign-in check), and they still hold `integrations.manage`. It exchanges
+  the code (Basic auth with the app's client ID and secret), checks that
+  the new token can open the chosen page (if the member picked another page
+  in Notion's picker, the grant is revoked and nothing is saved), and saves
+  through `saveIntegrationConnection`. The answer is always a `303` into the
+  dashboard (`no-store`, `no-referrer`); failures go back to the connect
+  page with a fixed error code, never Notion's text.
+- **Internal integration token**: the owner creates an internal
+  integration in Notion with the Read, Update and Insert content
+  capabilities, adds it to the page (**••• → Connections**) and pastes its
+  secret. Yuyu checks the token (`GET /v1/users/me`) and the page before
+  saving; the token field is cleared after every attempt.
+
+Credentials hold the access token (and a refresh token and expiry if
+Notion ever sends them), `extra.mode` (`oauth` or `internal`) and
+`extra.parentPageId`. The account label is the workspace name and the
+page title. **Connect again** replaces the token in place and keeps the
+page when no new link is given. When the replaced sign-in was an OAuth
+grant, Yuyu revokes it at Notion after the new one is saved (best effort),
+since Disconnect could no longer reach it.
+
+Notion is always offered: internal integration tokens need nothing from
+the instance. The instance's Notion app only adds **Connect with Notion**.
+
+### The instance's Notion app
+
+**Super admin → Settings → Notion app** holds the OAuth client ID and the
+client secret of a public Notion integration (`InstanceSetting.notionClientId`
+and `notionClientSecretEncrypted`). The secret is write-only, encrypted
+with the domain-separated instance key, never returned to the browser,
+logged or audited (`NOTION_APP_SETTINGS_UPDATED` records the client ID and
+whether the secret changed; `NOTION_APP_SETTINGS_REMOVED`). The form shows
+the redirect URI to register in Notion:
+`NEXT_PUBLIC_BASE_URL` + `/api/integrations/notion/callback` (https only in
+production). There is no environment fallback. Removing the app hides
+**Connect with Notion**; connections made with it keep working until
+Notion stops accepting their tokens, but can no longer be refreshed or
+revoked from Yuyu.
+
+### What is written
+
+- **The database** is created on the first pass, titled "*Event*
+  registrations". The first chosen column (Name, when chosen: columns are
+  in display order) is the title property; every other column is a plain
+  text property named after its header (control characters removed, at
+  most 100 characters, a " (2)" suffix for duplicate names ignoring case).
+- **Pages**: one per registration, values written as plain text objects,
+  so nothing is read as a mention, link, equation or markup. An empty
+  value clears the cell. Notion takes one page per request, so the adapter
+  writes up to 10 rows per call, one after another, and reports the pages
+  already written when a later one fails, so none is created twice.
+- **Updates** patch the stored page in place. When it was deleted or put
+  in the trash in Notion, or belongs to a database that was replaced, a new
+  page is written in the current database instead. A write Notion refuses
+  is retried once after the database's properties are checked again (a
+  property renamed or retyped in Notion is renamed back or turned back into
+  text).
+- **Removed registrations**: their pages are **archived** (moved to
+  Notion's trash, where the workspace can still restore them until Notion
+  empties it), never edited further. A page already gone is not an error.
+- **Yuyu's properties and the organiser's.** The sync's target state holds
+  the ids of the text properties Yuyu created for its columns (or found
+  already named like one). Only those, and the title property, are Yuyu's:
+  properties the organiser adds in Notion (a status select, a checkbox,
+  notes) and their values are never removed or retyped. An organiser's
+  property of another type under a column's name is renamed aside
+  ("Status (2)") and a text property is added for the column.
+- **Column changes and Resync** bring the database's properties in line:
+  the title property is renamed, missing properties are added, and Yuyu's
+  text properties that are no longer chosen are removed (one the organiser
+  turned into another type is left alone); pages are rewritten in place
+  (stored page ids stay valid). A property Yuyu adds mid-pass, after one
+  was deleted or renamed in Notion, is recorded at the next column change
+  or Resync if it still carries a column's name; until then it is never
+  removed.
+- **A deleted database** stops the sync ("The Notion database was
+  deleted…"). **Resync** then creates a new database in the chosen page and
+  writes every registration as a new page.
+
+### Requests, quotas and errors
+
+Every request goes to `https://api.notion.com` with
+`Notion-Version: 2022-06-28`, never follows a redirect, honours the
+worker's abort signal and reads at most 2 MiB; ids are checked as 32 hex
+digits before they go into a path. Budgets: 150 requests a minute per
+connection (Notion allows about three a second per integration) and 1,200
+for the instance. Every request counts: beyond the one the worker takes per
+call or row, the adapter takes quota for the schema read before a batch
+(at most once per database and column set per process), schema reads and
+changes after a refused write, checks on a stored page, retried writes,
+and creating a database again after one was deleted. Errors map to the
+framework's kinds without Notion's text: 401 → `auth` (connect again);
+403 → `target_missing` (the integration lacks a capability); 404 →
+`target_missing` (database or page gone or no longer shared); 429 →
+`rate_limited` with `Retry-After`; 400, 409, 5xx and network failures →
+`transient`. When a page fails after others in the batch were written, the
+written pages are reported with the failure (`IntegrationPartialWriteError`),
+so a 429 part-way still backs the connection off and a 401 still asks for
+a new sign-in.
+
+**Disconnect** revokes an OAuth grant at `POST /v1/oauth/revoke`. An
+internal integration token cannot be revoked through the API, so
+disconnecting reports that revocation was not confirmed and the screen asks
+the organiser to remove the integration in Notion.
+
+Outbound HTTPS to `api.notion.com` must be allowed from the app.
+
 ## Not in this version
 
 - Recurring series dates (only one-off events, including grouped ones).
@@ -229,3 +382,5 @@ drives the whole framework through it.
   per-day and check-in list columns.
 - Reading changes back from the outside service: Yuyu is the source, and
   manual edits in the copy are overwritten.
+- Notion: choosing an existing database as the target, typed properties
+  (dates, selects, emails), and pages added by hand being removed on Resync.

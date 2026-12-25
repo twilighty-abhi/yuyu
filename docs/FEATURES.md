@@ -108,6 +108,18 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
 - Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
 
+### Bounce and complaint handling
+
+[Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, part 1):
+
+- When the mail server refuses a recipient while Yuyu sends, the refusal is classified by its RFC 3463 enhanced status code (never its wording). A **hard bounce** (no such mailbox or domain, mailbox disabled) finishes the message at once, stops all non-essential mail to that address on the instance and counts as **bounced** on its broadcast. **Three soft bounces** (mailbox full) in seven days stop non-essential mail for seven days. Policy and spam refusals stay ordinary failures.
+- A **complaint** (bounce mailbox and provider webhooks, parts 2 and 3) stops one organisation's non-essential mail to that address and counts against the organisation.
+- Essential mail (password resets, sign-in links, verification, tickets, registration status, essential notices) is still attempted.
+- Suppressions are `EmailSuppression` rows keyed by the email HMAC of 1.2 and checked at delivery; a suppressed broadcast recipient counts as skipped.
+- Organisers see **Email bouncing** on the guest in Guests → People and correct the address with Edit; never the reason or the server's reply. A sent email's delivery line says how many bounced.
+- Super admin → **Email**: sent, bounce and complaint rates today and over seven days, the busiest organisations' rates, suppressions in force by reason, a lookup of one typed address (Remove, Suppress this address), and the thresholds of the daily operational alert (defaults 5% bounces, 0.3% complaints, after 100 emails in the day).
+- Suppressions are in the personal data export and survive account deletion; soft-bounce suppressions end after seven days.
+
 ### Registering children
 
 Everyone registers themselves, one person per form; the only way to register someone else is a parent registering their own children in the same form. Event groups follow the same rule with passes ([Event groups](EVENT_GROUPS.md#registering-children)). A parent and the children registered with them are a **family**, and a family moves as one unit (`lib/familyUnits.ts`).

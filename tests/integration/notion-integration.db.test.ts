@@ -234,7 +234,7 @@ describe.sequential("Notion sync", () => {
     if (!started.ok) throw new Error(started.error);
     const authorize = new URL(started.data!.authorizeUrl);
     expect(authorize.origin + authorize.pathname).toBe("https://api.notion.com/v1/oauth/authorize");
-    expect(authorize.searchParams.get("redirect_uri")).toBe("https://events.example.test/api/integrations/notion/callback");
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${process.env.NEXT_PUBLIC_BASE_URL!.trim().replace(/\/+$/, "")}/api/integrations/notion/callback`);
     const state = authorize.searchParams.get("state")!;
     const cookie = started.data!.stateCookie;
     expect(cookie).not.toContain(state);

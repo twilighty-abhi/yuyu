@@ -8,11 +8,15 @@ decided, why, and what would have to change before revisiting it.
 
 Roadmap 2027 item 7.1 widens the machine API ([API](API.md)). The first part
 adds only reads that hold no personal data about registrants, before the
-permission catalogue (1.1) and the personal data registry (2.1): series and
-dates (`series:read`), the published programme (`programme:read`), teams
-(`teams:read`) and feedback totals (`feedback:read`). The owner agreed that
-non-personal reads may ship before 1.1 and 2.1 (owner decision). Choices made
-here, so they are not loosened by accident:
+personal data registry (2.1): series and dates (`series:read`), the published
+programme (`programme:read`), teams (`teams:read`) and feedback totals
+(`feedback:read`). The owner agreed that non-personal reads may ship before
+2.1 (owner decision). Choices made here, so they are not loosened by accident:
+
+- **Machine API scopes stay separate from the organisation permission
+  catalogue (1.1).** A scope limits what one credential can read; it is not a
+  member permission. Creating and revoking credentials stays `api.manage`,
+  which only the owner holds.
 
 - **Ticket and other bearer links are never returned** by the machine API, not
   even behind a separate scope (open question 8; owner decision). Integrators
@@ -47,8 +51,8 @@ here, so they are not loosened by accident:
   and `docs/api-v1-fixtures/` are checked against the routes' strict Zod
   schemas and the route files by `tests/unit/api-v1-contract.test.ts`.
 
-Revisit only together with the registry (2.1) and the permission catalogue
-(1.1): a scope that returns personal data needs its registry entry first.
+Revisit only together with the personal data registry (2.1): a scope that
+returns personal data needs its registry entry first.
 
 ## 2026-12-24: Organisation email templates use a small purpose-built template language
 

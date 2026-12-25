@@ -206,6 +206,19 @@ describe.sequential("machine API reads without personal data", () => {
     await expect(listApiSessions(orgB, programmeEvent, 50, null)).resolves.toBeNull();
   });
 
+  it("reads the full public fields only for the sessions on the page", async () => {
+    const findMany = vi.spyOn(prisma.eventSession, "findMany");
+    try {
+      const page = await listApiSessions(orgA, programmeEvent, 1, null);
+      expect(page?.data.map((session) => session.title)).toEqual(["Opening"]);
+      const [timings, details] = findMany.mock.calls.map(([args]) => args);
+      expect(Object.keys(timings?.select ?? {})).not.toContain("descriptionHtml");
+      expect(details?.where?.id).toEqual({ in: [page!.data[0]!.id] });
+    } finally {
+      findMany.mockRestore();
+    }
+  });
+
   it("returns only published speakers in the organiser's order, linked to published sessions", async () => {
     const speakers = await listApiSpeakers(orgA, programmeEvent, 1, null);
     expect(speakers?.data.map((speaker) => speaker.name)).toEqual(["Published speaker"]);

@@ -24,29 +24,13 @@ export async function listApiSessions(organisationId: string, eventId: string, l
   if (!id) return null;
   // Effective times carry lateness from earlier sessions in the same track,
   // so they are computed over the whole published programme (as the public
-  // page does) before the page is cut.
-  const sessions = await prisma.eventSession.findMany({
+  // page does) before the page is cut. Only the timing columns are read for
+  // that; the public fields are then read for the page's sessions alone.
+  const timings = await prisma.eventSession.findMany({
     where: { eventId: id, visibility: ContentVisibility.PUBLISHED },
-    select: {
-      id: true,
-      title: true,
-      slug: true,
-      descriptionHtml: true,
-      type: true,
-      startDateTime: true,
-      endDateTime: true,
-      sortOrder: true,
-      delayMinutes: true,
-      trackId: true,
-      track: { select: { id: true, name: true } },
-      speakers: {
-        where: { speaker: { visibility: ContentVisibility.PUBLISHED } },
-        orderBy: { sortOrder: "asc" },
-        select: { speakerId: true },
-      },
-    },
+    select: { id: true, trackId: true, startDateTime: true, endDateTime: true, sortOrder: true, delayMinutes: true },
   });
-  const ordered = effectiveEventProgram(sessions).sort(
+  const ordered = effectiveEventProgram(timings).sort(
     (a, b) => a.startDateTime.getTime() - b.startDateTime.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   const after = cursor
@@ -58,21 +42,46 @@ export async function listApiSessions(organisationId: string, eventId: string, l
     : ordered;
   const page = after.slice(0, limit);
   const last = page.at(-1);
-  return sessionsResponseSchema.parse({
-    data: page.map((session) => ({
+  const details = page.length
+    ? await prisma.eventSession.findMany({
+        where: { id: { in: page.map((session) => session.id) }, eventId: id, visibility: ContentVisibility.PUBLISHED },
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          descriptionHtml: true,
+          type: true,
+          track: { select: { id: true, name: true } },
+          speakers: {
+            where: { speaker: { visibility: ContentVisibility.PUBLISHED } },
+            orderBy: { sortOrder: "asc" },
+            select: { speakerId: true },
+          },
+        },
+      })
+    : [];
+  const detailsById = new Map(details.map((session) => [session.id, session]));
+  const data = page.flatMap((session) => {
+    // A session unpublished between the two reads is left out of this page.
+    const detail = detailsById.get(session.id);
+    if (!detail) return [];
+    return [{
       id: session.id,
-      title: session.title,
-      slug: session.slug,
-      descriptionHtml: session.descriptionHtml,
-      type: session.type,
-      track: { id: session.track.id, name: session.track.name },
+      title: detail.title,
+      slug: detail.slug,
+      descriptionHtml: detail.descriptionHtml,
+      type: detail.type,
+      track: { id: detail.track.id, name: detail.track.name },
       startDateTime: session.startDateTime.toISOString(),
       endDateTime: session.endDateTime.toISOString(),
       delayMinutes: session.delayMinutes,
       effectiveStartDateTime: session.effectiveStartDateTime.toISOString(),
       effectiveEndDateTime: session.effectiveEndDateTime.toISOString(),
-      speakerIds: session.speakers.map((link) => link.speakerId),
-    })),
+      speakerIds: detail.speakers.map((link) => link.speakerId),
+    }];
+  });
+  return sessionsResponseSchema.parse({
+    data,
     pagination: { nextCursor: after.length > limit && last ? encodeCursor(last.startDateTime, last.id) : null },
   });
 }

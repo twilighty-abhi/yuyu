@@ -343,6 +343,8 @@ and account deletion; Account → Organisations lists who you follow.
 
 ### 4.2 Session check-in · L
 
+**Built** in `feat/session-check-in` (see [Session check-in](SESSION_CHECK_IN.md), [Features](FEATURES.md#tickets-and-check-in) and [Decisions](DECISIONS.md)): session lists kept in step with the programme, the desk's session picker and room mode, allowed lists and room mode at the PIN door station, and attendance against stars on Analytics. Still to come: the mobile API endpoints for list check-in (`feat/check-in-lists-mobile`).
+
 Built on custom check-in lists instead of a new mechanism.
 - `CheckInList.sessionId` (nullable, unique, cascade). **Track attendance at
   sessions** in Check-in settings creates a list for each published session

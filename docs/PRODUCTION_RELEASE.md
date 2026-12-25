@@ -1113,6 +1113,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   columns (this deletes saved wallet credentials, organisations' choices and
   venue coordinates).
 
+### `20270208180000_session_check_in`
+
+- **What it adds.** Session check-in ([Session check-in](SESSION_CHECK_IN.md)):
+  `Event.sessionCheckIn` and `Event.stationSessionCheckIn` (`BOOLEAN NOT
+  NULL DEFAULT false`), `CheckInList.sessionId` (nullable, unique, foreign
+  key `ON DELETE CASCADE` to `EventSession`) and `CheckInList.stationEnabled`
+  (`BOOLEAN NOT NULL DEFAULT false`); the `CheckInList_station_custom_only`
+  CHECK; the two list source CHECKs widened to accept `venue-station`; and
+  `CheckInList_eventId_active_name_key` re-created for organisers' own lists
+  only (`... AND "sessionId" IS NULL`). No enum value, no backfill, no
+  existing row change.
+- **Locks.** `ADD COLUMN` with constant defaults is catalogue-only but takes
+  ACCESS EXCLUSIVE on `Event` and `CheckInList` until the file commits. The
+  CHECKs are added `NOT VALID`, so nothing scans `CheckInListRecord`,
+  `CheckInListEvent` or `CheckInList` under that lock. The two index builds
+  and the foreign key validation read `CheckInList` only (at most 30 open
+  lists per event). Sub-second on a normal installation; like every
+  migration touching `Event`, run it outside doors-open hours.
+- **Mixed releases.** The previous release never reads the new columns and
+  never writes `venue-station`. While both run, the old release would show
+  session lists as ordinary lists on its desk (named after their sessions,
+  allowing rename and archive there), and its station has no list access.
+  Turn session check-in on only once the old release is gone.
+- **Rollback.** An image-only rollback is safe while no event has turned
+  session check-in on: `SELECT count(*) FROM "Event" WHERE "sessionCheckIn";`
+  and `SELECT count(*) FROM "CheckInList" WHERE "sessionId" IS NOT NULL;`. With
+  session lists in place the old release still works but shows them among
+  the organiser's lists; turn tracking off first (which archives them) to
+  hide them from its desk. The previous release reads `venue-station` rows as
+  plain text and never validates them. To remove the change: drop the
+  foreign key, the `sessionId` unique index and the four columns, restore the
+  two source CHECKs without `venue-station` (after deleting or relabelling
+  those rows), and re-create the active-name index without the `sessionId`
+  condition (it fails while two open lists of one event share a name).
+- **Check.** `npm run db:verify` reports the columns, the station CHECK, the
+  cascading foreign key, the `sessionId` index, the narrowed name index and
+  the `venue-station` source.
+
 ### `20270207160100_agenda_switch`
 
 - **What it adds.** The organiser's personal agenda switch

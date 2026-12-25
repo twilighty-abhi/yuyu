@@ -326,6 +326,11 @@ describe.sequential("lists and rooms at the PIN door station", () => {
     expect(await stationCall(event, { action: "checkIn", trackId: hall.id, rawInput: guest.checkInToken })).toMatchObject({ status: 409, body: { ok: false } });
     // Another event's allowed list is never reachable through this station.
     expect(await stationCall(event, { action: "checkIn", listId: otherListId, rawInput: guest.checkInToken })).toMatchObject({ status: 409 });
+    // Another event's ticket reads as unknown at the station.
+    const stranger = await makeRsvp(otherEvent.id);
+    await setCheckInListStationForUser(ids.owner, { ...ref, listId: swagId, stationEnabled: true });
+    expect(await stationCall(event, { action: "checkIn", listId: swagId, rawInput: stranger.checkInToken })).toMatchObject({ status: 409, body: { error: "No matching ticket found." } });
+    await setCheckInListStationForUser(ids.owner, { ...ref, listId: swagId, stationEnabled: false });
     // An RSVP id instead of a scan is refused outright.
     expect(await stationCall(event, { action: "checkIn", listId: swagId, rsvpId: guest.id })).toMatchObject({ status: 400 });
 

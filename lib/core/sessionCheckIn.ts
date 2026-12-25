@@ -391,6 +391,8 @@ export async function stationListCheckIn(
   if (!outcome.ok) {
     // Without the station's override switch, a waitlisted guest is refused with no Override offered.
     if (outcome.needsForce && !event.stationCanOverrideCapacity) return fail(STATION_NO_OVERRIDE);
+    // Like the main station, never say that a code belongs to another event.
+    if (outcome.error === "This ticket is not for this event.") return fail("No matching ticket found.");
     return outcome;
   }
   return {

@@ -1,17 +1,27 @@
 import "server-only";
 
-import { IntegrationProviderError, type IntegrationAdapter, type IntegrationCallContext, type IntegrationColumn, type IntegrationTarget } from "@/lib/integrations/adapter";
+import {
+  IntegrationPartialWriteError,
+  IntegrationProviderError,
+  type IntegrationAdapter,
+  type IntegrationCallContext,
+  type IntegrationColumn,
+  type IntegrationTarget,
+} from "@/lib/integrations/adapter";
 import type { IntegrationCredentials } from "@/lib/integrations/credentials";
-import { NotionApiError, notionRequest } from "@/lib/integrations/notion/api";
+import { NotionApiError, notionRequest, type NotionRequest } from "@/lib/integrations/notion/api";
 import { normaliseNotionId, safeNotionUrl } from "@/lib/integrations/notion/ids";
 import { refreshNotionToken, revokeNotionToken } from "@/lib/integrations/notion/oauth";
 import {
+  managedNotionPropertyIds,
   newDatabaseProperties,
   notionPageProperties,
   notionPropertyNames,
   notionSchemaSignature,
   notionTitle,
   planNotionSchema,
+  readNotionManagedIds,
+  writeNotionManagedIds,
   type NotionPropertyInfo,
 } from "@/lib/integrations/notion/schema";
 import { getNotionApp } from "@/lib/integrations/notion/settings";
@@ -23,7 +33,15 @@ import { getNotionApp } from "@/lib/integrations/notion/settings";
  * removed registration's page is archived (moved to Notion's trash), not
  * deleted for good. Notion takes one page per request, so `rowsPerRequest`
  * is 1 and the budgets stay under Notion's average of three requests a
- * second per integration.
+ * second per integration. Every request counts against them: the worker
+ * pays for one request per call or row, and any request beyond those (a
+ * schema read before a batch, a retry after a refused write, a check on a
+ * stored page, creating a database again) is taken through `takeQuota`.
+ *
+ * The sync's target state holds the ids of the database properties Yuyu
+ * created or adopted for its columns; only those are ever removed or
+ * retyped, so properties the organiser adds in Notion keep their values
+ * (see planNotionSchema).
  *
  * Credentials: `accessToken` (an OAuth token from the instance's Notion app,
  * or an internal integration token the owner pasted), optional
@@ -92,6 +110,33 @@ function bearer(credentials: IntegrationCredentials) {
   return { bearer: credentials.accessToken };
 }
 
+/**
+ * One adapter call's way to Notion: `prepaid` requests were already taken
+ * from the quota by the worker, and every request after those is taken
+ * through `takeQuota` first (which ends the pass when the minute is spent).
+ */
+type NotionCall = { credentials: IntegrationCredentials; signal: AbortSignal; spend: () => Promise<void> };
+
+function notionCall(context: IntegrationCallContext, prepaid: number): NotionCall {
+  let left = prepaid;
+  return {
+    credentials: context.credentials,
+    signal: context.signal,
+    spend: async () => {
+      if (left > 0) {
+        left -= 1;
+        return;
+      }
+      await context.takeQuota?.(1);
+    },
+  };
+}
+
+async function request<T = Record<string, unknown>>(call: NotionCall, options: Omit<NotionRequest, "auth" | "signal">) {
+  await call.spend();
+  return notionRequest<T>({ ...options, auth: bearer(call.credentials), signal: call.signal });
+}
+
 function modeOf(credentials: IntegrationCredentials): NotionConnectionMode {
   return credentials.extra?.mode === "oauth" ? "oauth" : "internal";
 }
@@ -134,71 +179,71 @@ function toTarget(database: DatabaseObject, fallbackTitle: string): IntegrationT
   return { targetId: id, targetLabel: plainTitle(database.title) || fallbackTitle.slice(0, 200), targetUrl: safeNotionUrl(database.url) };
 }
 
-async function retrieveDatabase(credentials: IntegrationCredentials, databaseId: string, signal: AbortSignal) {
-  return notionRequest<DatabaseObject>({ method: "GET", path: `/v1/databases/${databaseId}`, auth: bearer(credentials), signal });
+async function retrieveDatabase(call: NotionCall, databaseId: string) {
+  return request<DatabaseObject>(call, { method: "GET", path: `/v1/databases/${databaseId}` });
 }
 
-async function createDatabase(context: IntegrationCallContext & { title: string; columns: readonly IntegrationColumn[] }) {
-  const parentPageId = normaliseNotionId(context.credentials.extra?.parentPageId);
+async function createDatabase(call: NotionCall, title: string, columns: readonly IntegrationColumn[]): Promise<IntegrationTarget> {
+  const parentPageId = normaliseNotionId(call.credentials.extra?.parentPageId);
   if (!parentPageId) throw new IntegrationProviderError("target_missing", PARENT_GONE);
-  const names = notionPropertyNames(context.columns);
+  const names = notionPropertyNames(columns);
   let database: DatabaseObject;
   try {
-    database = await notionRequest<DatabaseObject>({
+    database = await request<DatabaseObject>(call, {
       method: "POST",
       path: "/v1/databases",
-      auth: bearer(context.credentials),
-      body: { parent: { type: "page_id", page_id: parentPageId }, title: notionTitle(context.title), properties: newDatabaseProperties(names) },
-      signal: context.signal,
+      body: { parent: { type: "page_id", page_id: parentPageId }, title: notionTitle(title), properties: newDatabaseProperties(names) },
     });
   } catch (error) {
     throw providerError(error, PARENT_GONE);
   }
-  const target = toTarget(database, context.title);
+  const target = toTarget(database, title);
   remember(target.targetId, notionSchemaSignature(names));
-  return target;
+  // Every text property of a new database is one of Yuyu's columns.
+  return { ...target, targetState: writeNotionManagedIds(managedNotionPropertyIds(databaseProperties(database), names, new Set())) };
 }
 
-/** Bring the database's properties in line with the columns (see planNotionSchema). */
-async function alignSchema(credentials: IntegrationCredentials, databaseId: string, columns: readonly IntegrationColumn[], reset: boolean, signal: AbortSignal) {
+/**
+ * Bring the database's properties in line with the columns (see
+ * planNotionSchema). Returns the property names, and the managed property
+ * ids afterwards when the schema was read (null when this process already
+ * knew it was in line).
+ */
+async function alignSchema(call: NotionCall, databaseId: string, columns: readonly IntegrationColumn[], options: { reset: boolean; managed: ReadonlySet<string> }) {
   const names = notionPropertyNames(columns);
   const signature = notionSchemaSignature(names);
-  if (!reset && schemaCache().checked.get(databaseId) === signature) return names;
+  if (!options.reset && schemaCache().checked.get(databaseId) === signature) return { names, managed: null };
+  let managed: string[];
   try {
-    const database = await retrieveDatabase(credentials, databaseId, signal);
+    let database = await retrieveDatabase(call, databaseId);
     if (isGone(database)) throw new IntegrationProviderError("target_missing", DATABASE_GONE);
-    for (const properties of planNotionSchema(databaseProperties(database), names, reset)) {
-      await notionRequest({ method: "PATCH", path: `/v1/databases/${databaseId}`, auth: bearer(credentials), body: { properties }, signal });
+    for (const properties of planNotionSchema(databaseProperties(database), names, options)) {
+      database = await request<DatabaseObject>(call, { method: "PATCH", path: `/v1/databases/${databaseId}`, body: { properties } });
     }
+    managed = managedNotionPropertyIds(databaseProperties(database), names, options.managed);
   } catch (error) {
     schemaCache().checked.delete(databaseId);
     throw providerError(error);
   }
   remember(databaseId, signature);
-  return names;
+  return { names, managed };
 }
 
 function pageId(page: PageObject) {
   return normaliseNotionId(page.id);
 }
 
-async function createPage(credentials: IntegrationCredentials, databaseId: string, properties: Record<string, unknown>, signal: AbortSignal) {
-  const page = await notionRequest<PageObject>({
-    method: "POST",
-    path: "/v1/pages",
-    auth: bearer(credentials),
-    body: { parent: { database_id: databaseId }, properties },
-    signal,
-  });
+async function createPage(call: NotionCall, databaseId: string, properties: Record<string, unknown>) {
+  const page = await request<PageObject>(call, { method: "POST", path: "/v1/pages", body: { parent: { database_id: databaseId }, properties } });
   const id = pageId(page);
   if (!id) throw new IntegrationProviderError("transient", "Notion sent an unexpected answer; Yuyu will try again");
   return id;
 }
 
 /** Whether a stored page can still be updated in place: it exists, is not in the trash and belongs to this database. */
-async function pageStillHere(credentials: IntegrationCredentials, databaseId: string, id: string, signal: AbortSignal) {
+async function pageStillHere(call: NotionCall, databaseId: string, id: string) {
   try {
-    const page = await notionRequest<PageObject>({ method: "GET", path: `/v1/pages/${id}`, auth: bearer(credentials), signal });
+    const page = await request<PageObject>(call, { method: "GET", path: `/v1/pages/${id}` });
     return !isGone(page) && normaliseNotionId(page.parent?.database_id) === databaseId;
   } catch (error) {
     if (error instanceof NotionApiError && (error.status === 404 || error.status === 400)) return false;
@@ -213,33 +258,33 @@ async function pageStillHere(credentials: IntegrationCredentials, databaseId: st
  * database's properties are checked again (a column renamed in Notion).
  */
 async function writePage(
-  credentials: IntegrationCredentials,
+  call: NotionCall,
   databaseId: string,
   columns: readonly IntegrationColumn[],
+  managed: ReadonlySet<string>,
   externalId: string | null,
   values: Record<string, string>,
-  signal: AbortSignal,
 ) {
-  let names = await alignSchema(credentials, databaseId, columns, false, signal);
+  let { names } = await alignSchema(call, databaseId, columns, { reset: false, managed });
   let existing = externalId ? normaliseNotionId(externalId) : null;
   for (let attempt = 0; ; attempt += 1) {
     if (attempt > 3) throw new IntegrationProviderError("transient", "Notion refused the change; Yuyu will try again");
     const properties = notionPageProperties(names, columns, values);
     try {
-      if (!existing) return await createPage(credentials, databaseId, properties, signal);
-      const page = await notionRequest<PageObject>({ method: "PATCH", path: `/v1/pages/${existing}`, auth: bearer(credentials), body: { properties }, signal });
+      if (!existing) return await createPage(call, databaseId, properties);
+      const page = await request<PageObject>(call, { method: "PATCH", path: `/v1/pages/${existing}`, body: { properties } });
       if (normaliseNotionId(page.parent?.database_id) === databaseId) return existing;
       // A page of a database that was replaced: write a new one in this database.
       existing = null;
     } catch (error) {
       if (!(error instanceof NotionApiError)) throw error;
-      if (existing && (error.status === 404 || (error.status === 400 && !(await pageStillHere(credentials, databaseId, existing, signal))))) {
+      if (existing && (error.status === 404 || (error.status === 400 && !(await pageStillHere(call, databaseId, existing))))) {
         existing = null;
         continue;
       }
       if (error.status === 400 && attempt === 0) {
         schemaCache().checked.delete(databaseId);
-        names = await alignSchema(credentials, databaseId, columns, false, signal);
+        ({ names } = await alignSchema(call, databaseId, columns, { reset: false, managed }));
         continue;
       }
       throw error;
@@ -247,9 +292,9 @@ async function writePage(
   }
 }
 
-async function archivePage(credentials: IntegrationCredentials, id: string, signal: AbortSignal) {
+async function archivePage(call: NotionCall, id: string) {
   try {
-    await notionRequest({ method: "PATCH", path: `/v1/pages/${id}`, auth: bearer(credentials), body: { archived: true }, signal });
+    await request(call, { method: "PATCH", path: `/v1/pages/${id}`, body: { archived: true } });
   } catch (error) {
     // Already deleted for good, or already in the trash (Notion refuses to edit an archived page).
     if (error instanceof NotionApiError && (error.status === 404 || error.status === 400)) return;
@@ -287,53 +332,59 @@ export const notionAdapter: IntegrationAdapter = {
     }
   },
 
-  async ensureTarget({ credentials, signal, targetId, title, columns }) {
+  async ensureTarget(context) {
+    const { targetId, title, columns } = context;
+    const call = notionCall(context, 1);
     schemaCache().recreated.delete(targetId ?? "");
-    if (!targetId) return createDatabase({ credentials, signal, title, columns });
+    if (!targetId) return createDatabase(call, title, columns);
     const id = checkedId(targetId);
     try {
-      const database = await retrieveDatabase(credentials, id, signal);
+      const database = await retrieveDatabase(call, id);
       if (!isGone(database)) return toTarget(database, title);
     } catch (error) {
       if (!(error instanceof NotionApiError && error.status === 404)) throw providerError(error);
     }
     // Resync after the database was deleted: start a new one in the chosen page.
-    const target = await createDatabase({ credentials, signal, title, columns });
+    const target = await createDatabase(call, title, columns);
     schemaCache().recreated.add(target.targetId);
     return target;
   },
 
-  async prepareTarget({ credentials, signal, targetId, columns, reset }) {
-    const id = checkedId(targetId);
+  async prepareTarget(context) {
+    const id = checkedId(context.targetId);
     // A database created a moment ago in place of a deleted one already has
     // exactly these properties, and none of the old page ids belong to it.
     const replaced = schemaCache().recreated.delete(id);
-    await alignSchema(credentials, id, columns, reset && !replaced, signal);
+    const { managed } = await alignSchema(notionCall(context, 1), id, context.columns, { reset: context.reset && !replaced, managed: readNotionManagedIds(context.targetState) });
     // Otherwise pages are rewritten in place on Resync, so stored page ids stay valid.
-    return { externalIdsValid: !replaced };
+    return { externalIdsValid: !replaced, ...(managed ? { targetState: writeNotionManagedIds(managed) } : {}) };
   },
 
-  async upsertRows({ credentials, signal, targetId, columns, rows }) {
-    const id = checkedId(targetId);
+  async upsertRows(context) {
+    const id = checkedId(context.targetId);
+    const call = notionCall(context, context.rows.length);
+    const managed = readNotionManagedIds(context.targetState);
     const written: Array<{ rowKey: string; externalId: string }> = [];
-    for (const row of rows) {
+    for (const row of context.rows) {
       try {
-        written.push({ rowKey: row.rowKey, externalId: await writePage(credentials, id, columns, row.externalId, row.values, signal) });
+        written.push({ rowKey: row.rowKey, externalId: await writePage(call, id, context.columns, managed, row.externalId, row.values) });
       } catch (error) {
-        // Report the pages already written, so they are not created twice; the rest wait for the next pass.
-        if (written.length > 0) return written;
+        // Report the pages already written, so they are not created twice, with
+        // the failure, so the worker still backs off, asks to reconnect or stops.
+        if (written.length > 0) throw new IntegrationPartialWriteError(written, providerError(error));
         throw providerError(error);
       }
     }
     return written;
   },
 
-  async deleteRows({ credentials, signal, externalIds }) {
-    for (const externalId of externalIds) {
+  async deleteRows(context) {
+    const call = notionCall(context, context.externalIds.length);
+    for (const externalId of context.externalIds) {
       const id = normaliseNotionId(externalId);
       if (!id) continue;
       try {
-        await archivePage(credentials, id, signal);
+        await archivePage(call, id);
       } catch (error) {
         throw providerError(error);
       }

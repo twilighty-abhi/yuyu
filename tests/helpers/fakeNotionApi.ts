@@ -12,7 +12,7 @@ export type FakeNotionDatabase = { id: string; parentPageId: string; title: stri
 
 const compact = (id: string) => id.replace(/-/g, "").toLowerCase();
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
-const error = (status: number, code: string) => json(status, { object: "error", status, code, message: `fake ${code}` });
+const error = (status: number, code: string, headers: Record<string, string> = {}) => json(status, { object: "error", status, code, message: `fake ${code}` }, headers);
 
 function plain(value: unknown) {
   return Array.isArray(value) ? value.map((part) => (part as { text?: { content?: string } }).text?.content ?? "").join("") : "";
@@ -28,6 +28,7 @@ export function createFakeNotionApi(options: { tokens: string[]; app?: { clientI
   const revoked: string[] = [];
   const requests: Array<{ method: string; path: string; body: unknown }> = [];
   let failNext: { status: number; code: string; headers?: Record<string, string> } | null = null;
+  let failLater: { method: string; path: string; skip: number; status: number; code: string; headers?: Record<string, string> } | null = null;
 
   function addPage(title: string, sharedWith: string[] = []) {
     const id = randomUUID().replace(/-/g, "");
@@ -84,7 +85,16 @@ export function createFakeNotionApi(options: { tokens: string[]; app?: { clientI
     if (failNext) {
       const failure = failNext;
       failNext = null;
-      return error(failure.status, failure.code);
+      return error(failure.status, failure.code, failure.headers);
+    }
+    if (failLater && failLater.method === method && failLater.path === url.pathname) {
+      if (failLater.skip > 0) {
+        failLater.skip -= 1;
+      } else {
+        const failure = failLater;
+        failLater = null;
+        return error(failure.status, failure.code, failure.headers);
+      }
     }
     const auth = headers.Authorization ?? "";
 
@@ -185,8 +195,12 @@ export function createFakeNotionApi(options: { tokens: string[]; app?: { clientI
       codes.set(code, token);
       return code;
     },
-    failNextRequest(status: number, code: string) {
-      failNext = { status, code };
+    failNextRequest(status: number, code: string, headers?: Record<string, string>) {
+      failNext = { status, code, headers };
+    },
+    /** Fail the (skip + 1)th request with this method and path from now on, once. */
+    failRequestAfter(method: string, path: string, skip: number, status: number, code: string, headers?: Record<string, string>) {
+      failLater = { method, path, skip, status, code, headers };
     },
     /** The pages of a database that are not archived, as property name → plain text, for the database's current properties. */
     rowsOf(databaseId: string) {

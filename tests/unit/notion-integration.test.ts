@@ -14,9 +14,17 @@ vi.mock("@/lib/integrations/notion/settings", () => ({
   notionRedirectUri: () => "https://events.example.test/api/integrations/notion/callback",
 }));
 
-import { IntegrationProviderError } from "@/lib/integrations/adapter";
+import { IntegrationPartialWriteError, IntegrationProviderError } from "@/lib/integrations/adapter";
 import { normaliseNotionId, parseNotionPageLink, safeNotionUrl } from "@/lib/integrations/notion/ids";
-import { notionPageProperties, notionPropertyNames, notionTitle, planNotionSchema } from "@/lib/integrations/notion/schema";
+import {
+  managedNotionPropertyIds,
+  notionPageProperties,
+  notionPropertyNames,
+  notionTitle,
+  planNotionSchema,
+  readNotionManagedIds,
+  writeNotionManagedIds,
+} from "@/lib/integrations/notion/schema";
 import { createNotionOAuthState, notionAuthorizeUrl, readNotionOAuthState } from "@/lib/integrations/notion/oauth";
 import { forgetNotionSchemaCacheForTests, notionAdapter } from "@/lib/integrations/notion/adapter";
 import { notionConnectError } from "@/lib/integrations/notion/messages";
@@ -90,29 +98,66 @@ describe("Notion database shape", () => {
     { id: "b", name: "Dietary needs", type: "rich_text" },
   ];
 
+  const ours = new Set(["a", "b"]);
+  const plan = (props: typeof existing, names: string[], reset: boolean, managed: ReadonlySet<string> = ours) => planNotionSchema(props, names, { reset, managed });
+
   it("changes nothing when the database already matches", () => {
-    expect(planNotionSchema(existing, ["Name", "Email", "Dietary needs"], false)).toEqual([]);
-    expect(planNotionSchema(existing, ["Name", "Email", "Dietary needs"], true)).toEqual([]);
+    expect(plan(existing, ["Name", "Email", "Dietary needs"], false)).toEqual([]);
+    expect(plan(existing, ["Name", "Email", "Dietary needs"], true)).toEqual([]);
   });
 
   it("adds new columns, keeps old ones until Resync, and removes them on Resync", () => {
-    expect(planNotionSchema(existing, ["Name", "Email", "Team"], false)).toEqual([{ Team: { rich_text: {} } }]);
-    expect(planNotionSchema(existing, ["Name", "Email", "Team"], true)).toEqual([{ b: null, Team: { rich_text: {} } }]);
+    expect(plan(existing, ["Name", "Email", "Team"], false)).toEqual([{ Team: { rich_text: {} } }]);
+    expect(plan(existing, ["Name", "Email", "Team"], true)).toEqual([{ b: null, Team: { rich_text: {} } }]);
   });
 
-  it("turns a column changed to another type in Notion back into text", () => {
-    expect(planNotionSchema([...existing.slice(0, 2), { id: "b", name: "Dietary needs", type: "select" }], ["Name", "Email", "Dietary needs"], false)).toEqual([{ b: { rich_text: {} } }]);
+  it("never removes or retypes properties the organiser added in Notion, even on Resync", () => {
+    const withOrganiserColumns = [
+      ...existing,
+      { id: "s", name: "Status", type: "select" },
+      { id: "c", name: "Contacted", type: "checkbox" },
+      { id: "n", name: "Notes", type: "rich_text" },
+    ];
+    // Resync (and every column change) keeps the organiser's select, checkbox and text notes.
+    expect(plan(withOrganiserColumns, ["Name", "Email"], true)).toEqual([{ b: null }]);
+    expect(plan(withOrganiserColumns, ["Name", "Email", "Dietary needs"], true)).toEqual([]);
+    // Without stored ids (nothing known to be Yuyu's), nothing is removed at all.
+    expect(plan(withOrganiserColumns, ["Name", "Email"], true, new Set())).toEqual([]);
+    // A column of Yuyu's that the organiser turned into another type is theirs to keep once it is no longer chosen.
+    expect(plan([...existing.slice(0, 2), { id: "b", name: "Dietary needs", type: "multi_select" }], ["Name", "Email"], true)).toEqual([]);
+  });
+
+  it("turns a column of Yuyu's changed to another type in Notion back into text", () => {
+    expect(plan([...existing.slice(0, 2), { id: "b", name: "Dietary needs", type: "select" }], ["Name", "Email", "Dietary needs"], false)).toEqual([{ b: { rich_text: {} } }]);
+  });
+
+  it("moves an organiser's property of another type out of a column's way instead of retyping it", () => {
+    const props = [...existing.slice(0, 2), { id: "s", name: "Dietary needs", type: "select" }, { id: "x", name: "Dietary needs (2)", type: "rich_text" }];
+    expect(plan(props, ["Name", "Email", "Dietary needs"], false)).toEqual([{ s: { name: "Dietary needs (3)" } }, { "Dietary needs": { rich_text: {} } }]);
+    // An organiser's text property under a column's name is simply used.
+    expect(plan([...existing.slice(0, 2), { id: "t", name: "Team", type: "rich_text" }], ["Name", "Email", "Team"], false)).toEqual([]);
   });
 
   it("renames the title first when the name it gives up is added as a column", () => {
     const emailTitle = [{ id: "title", name: "Email", type: "title" }];
-    expect(planNotionSchema(emailTitle, ["Name", "Email"], false)).toEqual([{ title: { name: "Name" } }, { Email: { rich_text: {} } }]);
-    expect(planNotionSchema(emailTitle, ["Name", "Team"], false)).toEqual([{ title: { name: "Name" }, Team: { rich_text: {} } }]);
+    expect(plan(emailTitle, ["Name", "Email"], false)).toEqual([{ title: { name: "Name" } }, { Email: { rich_text: {} } }]);
+    expect(plan(emailTitle, ["Name", "Team"], false)).toEqual([{ title: { name: "Name" }, Team: { rich_text: {} } }]);
   });
 
-  it("removes a text property holding the new title's name before renaming the title", () => {
-    const plan = planNotionSchema([{ id: "title", name: "Email", type: "title" }, { id: "n", name: "Name", type: "rich_text" }], ["Name", "Email"], false);
-    expect(plan).toEqual([{ n: null }, { title: { name: "Name" } }, { Email: { rich_text: {} } }]);
+  it("removes a property of Yuyu's holding the new title's name, and moves an organiser's aside", () => {
+    const props = [{ id: "title", name: "Email", type: "title" }, { id: "n", name: "Name", type: "rich_text" }];
+    expect(plan(props, ["Name", "Email"], false, new Set(["n"]))).toEqual([{ n: null }, { title: { name: "Name" } }, { Email: { rich_text: {} } }]);
+    expect(plan(props, ["Name", "Email"], false, new Set())).toEqual([{ n: { name: "Name (2)" } }, { title: { name: "Name" } }, { Email: { rich_text: {} } }]);
+  });
+
+  it("stores and reads the ids of the properties Yuyu manages, ignoring anything else", () => {
+    expect([...readNotionManagedIds(writeNotionManagedIds(["a", "b", "a"]))]).toEqual(["a", "b"]);
+    expect(readNotionManagedIds(null).size).toBe(0);
+    expect(readNotionManagedIds("not json").size).toBe(0);
+    expect(readNotionManagedIds(JSON.stringify({ notionProperties: [1, "", "x".repeat(61), "ok"] }))).toEqual(new Set(["ok"]));
+    expect(writeNotionManagedIds(Array.from({ length: 500 }, (_, index) => `id-${index}`)).length).toBeLessThanOrEqual(8000);
+    const after = [...existing, { id: "s", name: "Status", type: "select" }, { id: "n", name: "Notes", type: "rich_text" }];
+    expect(managedNotionPropertyIds(after, ["Name", "Email"], new Set(["b", "gone"]))).toEqual(["a", "b"]);
   });
 });
 
@@ -191,7 +236,8 @@ describe("Notion adapter", () => {
   it("creates the database in the chosen page, pinned to api.notion.com", async () => {
     respond = () => ({ status: 200, body: database });
     const target = await notionAdapter.ensureTarget({ credentials, signal: signal(), targetId: null, title: "Meetup registrations", columns });
-    expect(target).toEqual({ targetId: DB, targetLabel: "Meetup registrations", targetUrl: `https://www.notion.so/${DB}` });
+    // The text property it created is remembered as Yuyu's.
+    expect(target).toEqual({ targetId: DB, targetLabel: "Meetup registrations", targetUrl: `https://www.notion.so/${DB}`, targetState: JSON.stringify({ notionProperties: ["e"] }) });
     expect(calls).toHaveLength(1);
     const [call] = calls;
     expect(call!.url).toBe("https://api.notion.com/v1/databases");
@@ -274,24 +320,84 @@ describe("Notion adapter", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(3);
   });
 
-  it("reports the pages already written when a later one fails, so none is created twice", async () => {
-    let posts = 0;
-    respond = (call) => {
-      if (call.method === "GET") return { status: 200, body: database };
-      posts += 1;
-      return posts === 1 ? { status: 200, body: { id: PAGE_A, parent: { database_id: DB } } } : { status: 503, body: { code: "service_unavailable" } };
+  it("reports the pages already written when a later one fails, with the failure's kind, so none is created twice", async () => {
+    const cases: Array<[number, string, Record<string, string> | undefined, string]> = [
+      [503, "service_unavailable", undefined, "transient"],
+      [429, "rate_limited", { "retry-after": "30" }, "rate_limited"],
+      [401, "unauthorized", undefined, "auth"],
+    ];
+    for (const [status, code, headers, kind] of cases) {
+      forgetNotionSchemaCacheForTests();
+      let posts = 0;
+      respond = (call) => {
+        if (call.method === "GET") return { status: 200, body: database };
+        posts += 1;
+        return posts === 1 ? { status: 200, body: { id: PAGE_A, parent: { database_id: DB } } } : { status, headers, body: { code } };
+      };
+      const error = await notionAdapter
+        .upsertRows({
+          credentials,
+          signal: signal(),
+          targetId: DB,
+          columns,
+          rows: [
+            { rowKey: "r1", externalId: null, values: { name: "Ada" } },
+            { rowKey: "r2", externalId: null, values: { name: "Grace" } },
+          ],
+        })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(IntegrationPartialWriteError);
+      expect((error as IntegrationPartialWriteError).written).toEqual([{ rowKey: "r1", externalId: PAGE_A }]);
+      const failure = (error as IntegrationPartialWriteError).failure as IntegrationProviderError;
+      expect(failure).toBeInstanceOf(IntegrationProviderError);
+      expect(failure.kind).toBe(kind);
+      if (kind === "rate_limited") expect(failure.retryAfterMs).toBe(30_000);
+    }
+  });
+
+  it("takes quota for every request beyond the ones the worker paid for", async () => {
+    let taken = 0;
+    const takeQuota = async (units: number) => {
+      taken += units;
     };
-    const written = await notionAdapter.upsertRows({
-      credentials,
-      signal: signal(),
-      targetId: DB,
-      columns,
-      rows: [
-        { rowKey: "r1", externalId: null, values: { name: "Ada" } },
-        { rowKey: "r2", externalId: null, values: { name: "Grace" } },
-      ],
-    });
-    expect(written).toEqual([{ rowKey: "r1", externalId: PAGE_A }]);
+    respond = (call) => (call.method === "GET" ? { status: 200, body: database } : { status: 200, body: { id: PAGE_A, parent: { database_id: DB } } });
+    const rows = [
+      { rowKey: "r1", externalId: null, values: { name: "Ada" } },
+      { rowKey: "r2", externalId: null, values: { name: "Grace" } },
+    ];
+    // Two rows paid for, plus the schema read before the batch.
+    await notionAdapter.upsertRows({ credentials, signal: signal(), takeQuota, targetId: DB, columns, rows });
+    expect(calls).toHaveLength(3);
+    expect(taken).toBe(1);
+
+    // When the minute is spent part-way, the pages written so far are reported with the stop.
+    forgetNotionSchemaCacheForTests();
+    calls = [];
+    const stop = new Error("quota spent");
+    const error = await notionAdapter
+      .upsertRows({
+        credentials,
+        signal: signal(),
+        takeQuota: async () => {
+          throw stop;
+        },
+        targetId: DB,
+        columns,
+        rows,
+      })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(IntegrationPartialWriteError);
+    expect((error as IntegrationPartialWriteError).written).toEqual([{ rowKey: "r1", externalId: PAGE_A }]);
+    expect((error as IntegrationPartialWriteError).failure).toBe(stop);
+    expect(calls).toHaveLength(2);
+
+    // Re-creating a deleted database costs a second request.
+    taken = 0;
+    calls = [];
+    respond = (call) => (call.method === "GET" ? { status: 404, body: { code: "object_not_found" } } : { status: 200, body: { ...database, id: PAGE_B } });
+    await notionAdapter.ensureTarget({ credentials, signal: signal(), takeQuota, targetId: DB, title: "Meetup registrations", columns });
+    expect(calls).toHaveLength(2);
+    expect(taken).toBe(1);
   });
 
   it("archives removed registrations' pages; pages already gone are fine", async () => {

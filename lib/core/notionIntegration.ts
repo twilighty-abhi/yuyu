@@ -23,7 +23,9 @@ import type { ActionResult } from "@/app/actions/org";
  *   token and the page before saving.
  * Both need `integrations.manage` and a sign-in within the last 10 minutes,
  * and save only through `saveIntegrationConnection`. The token is never
- * returned, logged, audited or put in an error.
+ * returned, logged, audited or put in an error. **Connect again** over an
+ * OAuth connection hands the replaced grant back to Notion once the new
+ * sign-in is saved, since Disconnect can no longer reach it afterwards.
  */
 
 const NOTION_CALL_TIMEOUT_MS = 10_000;
@@ -108,6 +110,27 @@ async function resolveParentPage(organisationId: string, link: string | undefine
   return { ok: false, error: PAGE_LINK_ERROR };
 }
 
+/** The OAuth token a Connect again replaces, if the connection holds one (internal tokens are revoked in Notion). */
+function replacedOAuthToken(organisationId: string, connection: { credentialsEncrypted: string } | null): string | null {
+  if (!connection) return null;
+  try {
+    const credentials = decryptIntegrationCredentials(organisationId, connection.credentialsEncrypted);
+    return credentials.extra?.mode === "oauth" ? credentials.accessToken : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Best effort: revoke the replaced OAuth grant at Notion after the new sign-in was saved. */
+async function revokeReplacedGrant(previousToken: string | null, newToken: string) {
+  if (!previousToken || previousToken === newToken) return;
+  const app = await getNotionApp();
+  if (!app) return;
+  await revokeNotionToken({ token: previousToken, app, signal: AbortSignal.timeout(NOTION_CALL_TIMEOUT_MS) }).catch(() => {
+    console.warn("[integrations] Notion did not confirm revoking a replaced grant");
+  });
+}
+
 async function prepare(actor: NotionConnectActor, input: { organisationSlug: string; pageLink?: string; reconnectId?: string }) {
   const access = await requireIntegrationAdmin(actor.userId, input.organisationSlug);
   if (!access.ok) return access;
@@ -116,7 +139,7 @@ async function prepare(actor: NotionConnectActor, input: { organisationSlug: str
   if (input.reconnectId && !reconnect) return { ok: false as const, error: INTEGRATION_NOT_FOUND };
   const parent = await resolveParentPage(access.organisation.id, input.pageLink, reconnect);
   if (!parent.ok) return { ok: false as const, error: parent.error };
-  return { ok: true as const, access, parentPageId: parent.parentPageId, reconnectId: reconnect?.id ?? null };
+  return { ok: true as const, access, parentPageId: parent.parentPageId, reconnectId: reconnect?.id ?? null, replacedToken: replacedOAuthToken(access.organisation.id, reconnect) };
 }
 
 /**
@@ -196,6 +219,7 @@ export async function completeNotionOAuth(input: NotionCallbackInput): Promise<N
     ...(grant.expiresAt ? { expiresAt: grant.expiresAt } : {}),
     extra: { mode: "oauth", parentPageId: state.parentPageId, ...(grant.workspaceId ? { workspaceId: grant.workspaceId.slice(0, 128) } : {}) },
   };
+  const replacedToken = state.reconnectId ? replacedOAuthToken(state.organisationId, await findNotionConnection(state.organisationId, state.reconnectId)) : null;
   const saved = await saveIntegrationConnection({
     organisationId: state.organisationId,
     provider: "NOTION",
@@ -209,6 +233,7 @@ export async function completeNotionOAuth(input: NotionCallbackInput): Promise<N
     await revokeNotionToken({ token: grant.accessToken, app, signal: AbortSignal.timeout(NOTION_CALL_TIMEOUT_MS) }).catch(() => undefined);
     return fail(saved.error === "limit" ? "limit" : "reconnect");
   }
+  await revokeReplacedGrant(replacedToken, grant.accessToken);
   return { path: `/dashboard/${encodeURIComponent(organisation.slug)}/settings/integrations?connected=notion` };
 }
 
@@ -245,5 +270,6 @@ export async function connectNotionWithToken(actor: NotionConnectActor, input: u
     ...(ready.reconnectId ? { replaceConnectionId: ready.reconnectId } : {}),
   });
   if (!saved.ok) return { ok: false, error: saved.error === "limit" ? "Your organisation has connected as many accounts as it can. Disconnect one first." : INTEGRATION_NOT_FOUND };
+  await revokeReplacedGrant(ready.replacedToken, parsed.data.token);
   return { ok: true, data: { connectionId: saved.connectionId } };
 }

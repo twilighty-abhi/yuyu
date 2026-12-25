@@ -47,6 +47,7 @@ const otherOrgSlug = `notion-b-${suffix}`;
 const TOKEN = `ntn_${suffix}internaltoken`;
 const OTHER_TOKEN = `ntn_${suffix}othertoken000`;
 const OAUTH_TOKEN = `oauth_${suffix}granted00000`;
+const SECOND_OAUTH_TOKEN = `oauth_${suffix}granted11111`;
 const APP = { clientId: "0123abcd-0000-4000-8000-00000000abcd", clientSecret: `secret_${suffix}appsecret000` };
 let orgId = "";
 let otherOrgId = "";
@@ -317,12 +318,29 @@ describe.sequential("Notion sync", () => {
     expect(notion.archivedCount(sync.targetId!)).toBe(1);
     expect(await prisma.integrationSyncRow.count({ where: { syncId } })).toBe(1);
 
-    // Removing a column and Resync rewrite the pages in place and drop the old property.
+    // Properties the organiser adds in Notion, and what they type into them, are theirs.
+    database.properties.set("org-status", { id: "org-status", name: "Status", type: "select" });
+    database.properties.set("org-done", { id: "org-done", name: "Contacted", type: "checkbox" });
+    database.properties.set("org-notes", { id: "org-notes", name: "Notes", type: "rich_text" });
+    const adaPage = [...notion.pages.values()].find((page) => page.databaseId === sync.targetId && !page.archived)!;
+    adaPage.properties = { ...adaPage.properties, Status: { select: { name: "Seated" } }, Contacted: { checkbox: true }, Notes: { rich_text: [{ type: "text", text: { content: "Call back" } }] } };
+    const organiserValues = { Status: adaPage.properties.Status, Contacted: adaPage.properties.Contacted, Notes: adaPage.properties.Notes };
+
+    // Removing a column rewrites the pages in place and drops only Yuyu's old property.
     await expect(updateIntegrationSyncColumnsAction({ organisationSlug: orgSlug, syncId, columns: ["name", "email"] })).resolves.toEqual({ ok: true });
     await syncNow();
-    expect([...database.properties.values()].map((property) => property.name)).toEqual(["Name", "Email"]);
-    expect(notion.rowsOf(sync.targetId!)).toEqual([{ Name: "Ada King", Email: `ada-lovelace-${suffix}@example.test` }]);
+    expect([...database.properties.values()].map((property) => property.name)).toEqual(["Name", "Email", "Status", "Contacted", "Notes"]);
+    expect(notion.rowsOf(sync.targetId!)).toEqual([{ Name: "Ada King", Email: `ada-lovelace-${suffix}@example.test`, Status: "", Contacted: "", Notes: "Call back" }]);
+    expect(adaPage.properties).toMatchObject(organiserValues);
     expect(notion.pages.size).toBe(pagesBefore);
+
+    // Resync keeps them too.
+    await expect(requestIntegrationResyncAction({ organisationSlug: orgSlug, syncId })).resolves.toEqual({ ok: true });
+    await syncNow();
+    expect([...database.properties.values()].map((property) => property.name)).toEqual(["Name", "Email", "Status", "Contacted", "Notes"]);
+    expect(adaPage.properties).toMatchObject(organiserValues);
+    const emailProperty = [...database.properties.values()].find((property) => property.name === "Email")!;
+    expect((await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } })).targetState).toBe(JSON.stringify({ notionProperties: [emailProperty.id] }));
   });
 
   it("stops a sync whose database was deleted, and Resync creates a new one", async () => {
@@ -345,6 +363,59 @@ describe.sequential("Notion sync", () => {
     expect(after.status).toBe("ACTIVE");
     expect(after.targetId).not.toBe(first);
     expect(notion.rowsOf(after.targetId!).map((row) => row.Name).sort()).toEqual(["Frances Allen", "Lynn Conway"]);
+  });
+
+  it("keeps the pages written before Notion slows down, backs the connection off and counts no failure", async () => {
+    for (const name of ["Ada One", "Ada Two", "Ada Three", "Ada Four"]) await register(name);
+    const connectionId = await connectWithToken();
+    as(adminId);
+    const created = await createIntegrationSyncAction({ organisationSlug: orgSlug, connectionId, eventId, columns: ["name"], acknowledgeOutsideRetention: true });
+    if (!created.ok) throw new Error(created.error);
+    const syncId = created.data!.syncId;
+    // Notion answers 429 on the third page.
+    notion.failRequestAfter("POST", "/v1/pages", 2, 429, "rate_limited", { "retry-after": "30" });
+    const before = Date.now();
+    expect(await syncNow()).toMatchObject({ written: 2 });
+    const sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    expect(sync).toMatchObject({ status: "ACTIVE", consecutiveFailures: 0, lastError: null, lockedAt: null });
+    expect(sync.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + 25_000);
+    const connection = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connectionId } });
+    expect(connection.status).toBe("ACTIVE");
+    expect(connection.backoffUntil!.getTime()).toBeGreaterThanOrEqual(before + 25_000);
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, externalId: { not: null }, dirty: false } })).toBe(2);
+
+    // After the wait, the rest is written once; nothing is created twice.
+    await prisma.integrationConnection.update({ where: { id: connectionId }, data: { backoffUntil: null } });
+    expect(await syncNow()).toMatchObject({ written: 2, failed: 0 });
+    expect(notion.rowsOf(sync.targetId!).map((row) => row.Name).sort()).toEqual(["Ada Four", "Ada One", "Ada Three", "Ada Two"]);
+  });
+
+  it("hands the replaced OAuth grant back to Notion when connecting again", async () => {
+    await saveNotionAppSettings(APP);
+    notion.share(OAUTH_TOKEN, parentPageId);
+    notion.share(SECOND_OAUTH_TOKEN, parentPageId);
+    const connectWithOAuth = async (token: string, reconnectId?: string) => {
+      const started = await startNotionOAuth(actor(adminId), { organisationSlug: orgSlug, ...(reconnectId ? { reconnectId } : { pageLink: pageLink() }) });
+      if (!started.ok) throw new Error(started.error);
+      const state = new URL(started.data!.authorizeUrl).searchParams.get("state")!;
+      return completeNotionOAuth({ userId: adminId, authenticatedAt: signedInAt, stateCookie: started.data!.stateCookie, state, error: null, code: notion.issueCode(token) });
+    };
+    await expect(connectWithOAuth(OAUTH_TOKEN)).resolves.toEqual({ path: `/dashboard/${orgSlug}/settings/integrations?connected=notion` });
+    const connectionId = (await prisma.integrationConnection.findFirstOrThrow({ where: { organisationId: orgId } })).id;
+    expect(notion.revoked).toEqual([]);
+
+    // Connect with Notion again: the new grant is saved, then the old one is revoked.
+    await expect(connectWithOAuth(SECOND_OAUTH_TOKEN, connectionId)).resolves.toEqual({ path: `/dashboard/${orgSlug}/settings/integrations?connected=notion` });
+    const stored = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connectionId } });
+    expect(decryptIntegrationCredentials(orgId, stored.credentialsEncrypted).accessToken).toBe(SECOND_OAUTH_TOKEN);
+    expect(notion.revoked).toEqual([OAUTH_TOKEN]);
+
+    // Switching to an internal token revokes the OAuth grant it replaces; replacing an internal token revokes nothing.
+    await expect(connectNotionWithToken(actor(adminId), { organisationSlug: orgSlug, token: TOKEN, reconnectId: connectionId })).resolves.toEqual({ ok: true, data: { connectionId } });
+    expect(notion.revoked).toEqual([OAUTH_TOKEN, SECOND_OAUTH_TOKEN]);
+    await expect(connectNotionWithToken(actor(adminId), { organisationSlug: orgSlug, token: TOKEN, reconnectId: connectionId })).resolves.toEqual({ ok: true, data: { connectionId } });
+    expect(notion.revoked).toEqual([OAUTH_TOKEN, SECOND_OAUTH_TOKEN]);
+    expect(await prisma.integrationConnection.count({ where: { organisationId: orgId } })).toBe(1);
   });
 
   it("asks for a new connection when Notion refuses the token, and backs off when it is busy", async () => {

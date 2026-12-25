@@ -5,6 +5,10 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { hasValidSuperAdminMfaProof, SUPER_ADMIN_MFA_COOKIE } from "@/lib/superAdminMfa";
 import type { Session } from "next-auth";
+import { hasOrgPermission } from "@/lib/permissionCatalogue";
+
+export { hasOrgPermission } from "@/lib/permissionCatalogue";
+export type { OrgPermission } from "@/lib/permissionCatalogue";
 
 const roleRank: Record<MembershipRole, number> = {
   MEMBER: 0,
@@ -40,37 +44,55 @@ export function isOrgAdmin(role: MembershipRole): boolean {
   return role === "OWNER" || role === "ADMIN";
 }
 
-/** Create, edit, delete events and manage attendees — OWNER or ADMIN. */
+/*
+ * Organisation-level checks go through the permission catalogue
+ * (lib/permissionCatalogue.ts, docs/PERMISSIONS.md). The helpers below are
+ * one-line wrappers kept so existing call sites read the same.
+ */
+
+/** Create, edit, delete events and manage attendees — `events.manage` (OWNER or ADMIN). */
 export function canManageEvents(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+  return hasOrgPermission(m, "events.manage");
 }
 
-/** @deprecated Use canManageEvents — kept name for gradual migration */
+/**
+ * @deprecated Use canManageEvents. Besides creating events it also guards
+ * editing, cloning and deleting them, so it checks `events.manage`, the
+ * stronger permission; creation call sites move to `events.create` with
+ * custom roles.
+ */
 export function canCreateEvent(m: Membership | null): m is Membership {
-  return canManageEvents(m);
+  return m != null && hasOrgPermission(m, "events.manage");
 }
 
-/** Publish, set PUBLISHED/HIDDEN on create or update — OWNER/ADMIN. */
+/** Publish, set PUBLISHED/HIDDEN on create or update — `events.publish` (OWNER or ADMIN). */
 export function canPublishEvents(m: Membership | null): boolean {
-  return canManageEvents(m);
+  return hasOrgPermission(m, "events.publish");
 }
 
-/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — OWNER/ADMIN only. */
+/** Outgoing webhooks: endpoints, secrets, tests and delivery logs — `webhooks.manage` (OWNER or ADMIN). */
 export function canManageWebhooks(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+  return hasOrgPermission(m, "webhooks.manage");
 }
 
-/** The organisation's email designs (docs/EMAIL_TEMPLATES.md) — OWNER/ADMIN only. */
+/** The organisation's email designs (docs/EMAIL_TEMPLATES.md) — `emailTemplates.manage` (OWNER or ADMIN). */
 export function canManageEmailTemplates(m: Membership | null): boolean {
-  return m != null && isOrgAdmin(m.role);
+  return hasOrgPermission(m, "emailTemplates.manage");
 }
 
+/** Change member roles and remove admins — `members.roles` (OWNER only). */
 export function canManageMembers(m: Membership | null): boolean {
-  return m?.role === "OWNER";
+  return hasOrgPermission(m, "members.roles");
 }
 
+/** Machine API clients and credentials — `api.manage` (OWNER only). */
+export function canManageApiAccess(m: Membership | null): boolean {
+  return hasOrgPermission(m, "api.manage");
+}
+
+/** Delete the organisation — `org.delete` (OWNER only). */
 export function canDeleteOrg(m: Membership | null): boolean {
-  return m?.role === "OWNER";
+  return hasOrgPermission(m, "org.delete");
 }
 
 export async function requireAuth(): Promise<Session & { user: { id: string } }> {

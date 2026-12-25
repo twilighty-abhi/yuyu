@@ -4,6 +4,7 @@ import { EventPrivacyType, EventStatus, RegistrationMode, type Prisma } from "@p
 import { prisma } from "@/lib/db";
 import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { DAY_MS } from "@/lib/superAdminInsights";
+import type { ApiScope } from "@/lib/api/v1/scopes";
 
 /*
  * Super admin → Adoption: which Yuyu features organisations use. Read-only
@@ -45,6 +46,9 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "certificates", label: "Certificates", group: "After the event", where: { feedbackForm: { is: { certificateEnabled: true } } } },
   { key: "judging", label: "Hackathon submissions and judging", group: "After the event", where: { submissionsEnabled: true } },
 ];
+
+/** Machine API scopes that read beyond events and participants (docs/API.md). */
+export const API_WIDER_READ_SCOPES: ApiScope[] = ["series:read", "programme:read", "teams:read", "feedback:read"];
 
 export type FeatureRow = {
   key: string;
@@ -104,7 +108,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   );
 
   const recentItem = { createdAt: { gte: recentSince } };
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent] = await Promise.all([
+  const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -113,12 +118,15 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.webhookEndpoint.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.apiClient.count({ where: recentItem }),
+    prisma.apiClient.groupBy({ by: ["organisationId"], where: widerReads }).then((rows) => rows.length),
+    prisma.apiClient.count({ where: { ...recentItem, ...widerReads } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+    { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
   ];
 
   return {

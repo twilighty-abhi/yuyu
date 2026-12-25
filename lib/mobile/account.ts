@@ -5,6 +5,7 @@ import { loadAccountRegistrationRecords, canCancelRegistration, type NormalisedA
 import { prisma } from "@/lib/db";
 import { absoluteUrl, mobileUserSelect, toMyTeam, toUserDto } from "@/lib/mobile/dto";
 import { meDtoSchema, myTeamResultDtoSchema, myTeamSchema, registrationsDtoSchema, type MyTeamDto } from "@/lib/mobile/schemas";
+import { isMobileEventPermission } from "@/lib/mobile/permissions";
 
 export async function loadMe(userId: string, baseUrl: string) {
   const [user, memberships, collaborations, judgeGrants] = await Promise.all([
@@ -47,10 +48,11 @@ export async function loadMe(userId: string, baseUrl: string) {
       logoUrl: absoluteUrl(membership.organisation.logoUrl, baseUrl),
       role: membership.role,
     })),
-    // JUDGE is web-only (docs/HACKATHON.md) and not part of the mobile DTO:
-    // drop it, and drop JUDGE-only grants entirely.
+    // JUDGE (docs/HACKATHON.md), MANAGE_VOLUNTEERS (docs/VOLUNTEER_SHIFTS.md)
+    // and MANAGE_SPONSORS (docs/SPONSOR_PORTAL.md) are web-only and not part of the mobile DTO: drop them, and drop grants
+    // made only of them entirely.
     collaborations: collaborations.flatMap((grant) => {
-      const permissions = grant.permissions.filter((permission) => permission !== EventPermission.JUDGE);
+      const permissions = grant.permissions.filter(isMobileEventPermission);
       return grant.event && permissions.length > 0 ? [{
         organisation: { slug: grant.event.organisation.slug, name: grant.event.organisation.name },
         eventId: grant.event.id,

@@ -155,7 +155,7 @@ export const agendaSessionSchema = z.object({
   clashesWith: z.array(z.string()),
 }).strict();
 
-/** The caller's personal agenda for one registration (contract 1.7.0). */
+/** The caller's personal agenda for one registration (contract 1.8.0). */
 export const agendaDtoSchema = z.object({
   /** False when the event isn't live (or is a series date): nothing shows and nothing can be starred. */
   open: z.boolean(),
@@ -377,6 +377,27 @@ export const checkInResultSchema = z.object({
    * A note for staff; it never blocks entry.
    */
   notAtMainEntryToday: z.literal(true).optional(),
+}).strict();
+
+/*
+ * Contract 1.7.0 (docs/FEATURES.md, "On-the-spot registration"): Add walk-in
+ * for individual events outside an event group. `available` is false where
+ * the event (or this person) can't add walk-ins; then the rest is empty.
+ */
+export const walkInFormSchema = z.object({
+  available: z.boolean(),
+  questions: z.array(registrationFieldSchema),
+  placesTaken: z.number().int().nullable(),
+  capacity: z.number().int().nullable(),
+  full: z.boolean(),
+  canOverride: z.boolean(),
+}).strict();
+
+export const walkInAddedSchema = z.object({
+  result: checkInResultSchema,
+  placesTaken: z.number().int(),
+  capacity: z.number().int().nullable(),
+  emailed: z.boolean(),
 }).strict();
 
 export const checkInPreviewSchema = checkInResultSchema.extend({

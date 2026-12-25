@@ -46,6 +46,8 @@ Read the relevant page in `docs/` before changing an unfamiliar product area:
 - `docs/TESTING.md` for the appropriate verification level.
 - `docs/TEAMS.md` and `docs/HACKATHON.md` for team registration, judging and
   results; `docs/EVENT_GROUPS.md` for event groups; `docs/PRODUCTION_RELEASE.md` for the release and upgrade runbook.
+- `docs/agents/` for references written for agents, such as
+  `docs/agents/email-templates.md` when drafting organisation email templates.
 
 `prisma/schema.prisma` is authoritative for data model details. Do not infer a
 field, constraint, or cascade from a component alone.
@@ -181,7 +183,11 @@ field, constraint, or cascade from a component alone.
   once. Every kind also needs a category in `lib/email/categories.ts`
   (`docs/EMAIL_PREFERENCES.md`): non-essential kinds are checked against the
   recipient's opt-outs at delivery and carry unsubscribe headers and a footer
-  link; `email-categories` fails on an uncategorised kind.
+  link; `email-categories` fails on an uncategorised kind. Suppressions
+  (`docs/EMAIL_BOUNCES.md`: hard and soft bounces, complaints, manual) are
+  checked in the same delivery call and keyed by the same email HMAC; record
+  bounces only through `lib/core/emailSuppressions.ts`, never store a bounce
+  message or server reply, and keep essential mail unsuppressed.
 - Hackathon emails (results published, submission receipts) are off by
   default per event, and attendance confirmation is sent (or one guest's
   link shared by hand) only by an owner/admin; never add an automatic send
@@ -204,6 +210,14 @@ field, constraint, or cascade from a component alone.
   token and manage token (stored only as a SHA-256 digest) are secrets: never
   log, audit, webhook or show them in errors. A booking locks every chosen
   `Event` row in one id-ordered statement before counting places.
+- The sponsor portal (`lib/core/sponsorPortal.ts`, `lib/core/sponsorPortalPublic.ts`,
+  `docs/SPONSOR_PORTAL.md`) needs `MANAGE_SPONSORS` on the organiser side; on
+  the sponsor side the `/sponsor/:token` link (stored only as a SHA-256
+  digest, expiring 90 days after the event) is the only credential and
+  reaches only its contact's own sponsor. Profile changes never reach the
+  public page without approval. Deliverable files are private, byte-checked
+  and served only as sandboxed attachments to organisers; never route them
+  through `/api/uploads`.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event

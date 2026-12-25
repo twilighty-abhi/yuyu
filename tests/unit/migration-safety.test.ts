@@ -267,7 +267,7 @@ describe("production migration safety contracts", () => {
 
   it("makes the production schema check require the event-group pass and walk-in objects", () => {
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
-    for (const name of ["Pass", "PassBooking", "PassAnswer", "RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor", "RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex", "RSVP_walk_in_needs_pass", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_eventId_passId_key"]) {
+    for (const name of ["Pass", "PassBooking", "PassAnswer", "RSVP.passId", "RSVP.isWalkIn", "EventGroup.accentColor", "RSVP_pass_attendee_key", "RSVP_crew_without_pass", "EventGroup_accent_color_hex", "RSVP_walk_in_shape", "Event_walk_in_places_range", "Event_walk_in_places_mode", "RSVP_eventId_passId_key"]) {
       expect(script).toContain(`"${name}"`);
     }
     for (const column of ["entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"]) expect(script).toContain(`"${column}"`);
@@ -340,5 +340,32 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('FOREIGN KEY ("sessionId") REFERENCES "EventSession"("id") ON DELETE CASCADE');
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["AgendaItem", "AgendaItem_pkey", "AgendaItem_sessionId_idx"]) expect(script).toContain(`'${name}'`);
+  });
+
+  it("adds on-the-spot registration additively, relaxing the walk-in CHECK without a scan", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204150000_standalone_walk_ins/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).not.toMatch(/DROP (TABLE|COLUMN|INDEX)/i);
+    // The only DROP replaces the stricter walk-in rule with one it implies.
+    expect(sql.match(/\bDROP\b/gi)).toHaveLength(1);
+    expect(sql).toContain('ALTER TABLE "RSVP" DROP CONSTRAINT "RSVP_walk_in_needs_pass";');
+    expect(sql).toContain('ADD CONSTRAINT "RSVP_walk_in_shape"');
+    expect(sql).toContain('CHECK (NOT "isWalkIn" OR "passId" IS NOT NULL OR ("eventId" IS NOT NULL AND NOT "isCrew" AND "guardianRsvpId" IS NULL)) NOT VALID;');
+    expect(sql).toContain('CHECK (NOT "registeredAtDoor" OR ("isWalkIn" AND "passId" IS NULL)) NOT VALID;');
+    // Not validated inside the migration's transaction: no scan of "RSVP" under ACCESS EXCLUSIVE.
+    expect(sql).not.toMatch(/VALIDATE CONSTRAINT/);
+    expect(sql).toContain('ALTER TABLE "RSVP" ADD COLUMN     "registeredAtDoor" BOOLEAN NOT NULL DEFAULT false;');
+    // The only data change resets walk-in settings left behind by a group, on events outside one.
+    expect(sql.match(/^UPDATE\b/gm)).toHaveLength(1);
+    expect(sql).toMatch(/UPDATE "Event"[\s\S]*WHERE "eventGroupId" IS NULL/);
+    expect(sql).not.toMatch(/^\s*(DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).toContain('CREATE TABLE "EventDoorRegistration"');
+    expect(sql).toContain(`"EventDoorRegistration_key_hash_shape" CHECK ("keyHash" ~ '^[0-9a-f]{64}$')`);
+    expect(sql).toContain('"EventDoorRegistration_opens_range" CHECK ("opensMinutesBefore" BETWEEN 0 AND 1440)');
+    expect(sql).toContain('CREATE UNIQUE INDEX "EventDoorRegistration_keyHash_key"');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["EventDoorRegistration", "RSVP.registeredAtDoor", "EventDoorRegistration_key_hash_shape", "EventDoorRegistration_opens_range", "EventDoorRegistration_keyHash_key", "RSVP_walk_in_shape", "RSVP_door_registration_shape"]) expect(script).toContain(name);
+    expect(script).not.toContain("RSVP_walk_in_needs_pass");
   });
 });

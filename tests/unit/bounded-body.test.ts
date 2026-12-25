@@ -124,8 +124,8 @@ describe("POST /api/rsvp body cap (256 KiB)", () => {
 });
 
 describe("other public JSON handlers", () => {
-  it("POST /api/check-in/station refuses a body over 16 KiB before any lookup", async () => {
-    const body = JSON.stringify({ organisationSlug: "org", eventSlug: "event", action: "unlock", pin: "12345678", padding: "x".repeat(32 * KIB) });
+  it("POST /api/check-in/station refuses a body over 64 KiB before any lookup", async () => {
+    const body = JSON.stringify({ organisationSlug: "org", eventSlug: "event", action: "unlock", pin: "12345678", padding: "x".repeat(80 * KIB) });
     const response = await stationPost(post("/api/check-in/station", body));
     expect(response.status).toBe(413);
     await expect(response.json()).resolves.toEqual({ ok: false, error: "Request is too large." });

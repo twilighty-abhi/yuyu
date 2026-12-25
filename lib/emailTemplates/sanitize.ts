@@ -3,6 +3,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 import { Parser } from "htmlparser2";
+import { EMAIL_ALLOWED_TAGS, EMAIL_GLOBAL_ATTRIBUTES, EMAIL_META_NAMES, EMAIL_TAG_ATTRIBUTES } from "./allowlist";
 import {
   EMAIL_LAYOUT_KIND,
   EMAIL_TEMPLATE_HTML_MAX,
@@ -27,34 +28,17 @@ import { lineIndex, MAX_TEMPLATE_ERRORS, parseTemplate, templateReferences, type
  * send, so a template saved under an older, looser rule is cleaned again.
  */
 
-const ALLOWED_TAGS = [
-  "html", "head", "body", "title", "meta", "style",
-  "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col",
-  "div", "span", "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
-  "strong", "b", "em", "i", "u", "s", "strike", "small", "big", "sub", "sup", "mark",
-  "a", "img", "ul", "ol", "li", "dl", "dt", "dd", "blockquote", "pre", "code",
-  "center", "font", "section", "header", "footer", "article", "main", "aside", "nav", "figure", "figcaption", "address",
-];
+const ALLOWED_TAGS = [...EMAIL_ALLOWED_TAGS];
 
-const GLOBAL_ATTRIBUTES = ["style", "class", "id", "align", "valign", "width", "height", "bgcolor", "dir", "lang", "title", "role", "aria-label", "aria-hidden"];
+const GLOBAL_ATTRIBUTES = [...EMAIL_GLOBAL_ATTRIBUTES];
 
 const ALLOWED_ATTRIBUTES: Record<string, string[]> = {
   "*": GLOBAL_ATTRIBUTES,
-  a: ["href", "target", "rel", "name"],
-  img: ["src", "alt", "border"],
-  table: ["border", "cellpadding", "cellspacing", "summary"],
-  td: ["colspan", "rowspan", "nowrap"],
-  th: ["colspan", "rowspan", "nowrap", "scope"],
-  col: ["span"],
-  colgroup: ["span"],
-  font: ["color", "face", "size"],
-  ol: ["start", "type"],
-  li: ["value"],
-  meta: ["charset", "name", "content"],
+  ...Object.fromEntries(Object.entries(EMAIL_TAG_ATTRIBUTES).map(([tag, attributes]) => [tag, [...attributes]])),
 };
 
 /** Safe <meta name> values; anything else (refresh, CSP, redirects) is dropped. */
-const META_NAMES = new Set(["viewport", "color-scheme", "supported-color-schemes", "x-apple-disable-message-reformatting", "format-detection"]);
+const META_NAMES = new Set(EMAIL_META_NAMES);
 
 /** Anything that could run script, load another stylesheet or bind behaviour. */
 const SCRIPT_CSS = /expression\s*\(|javascript\s*:|vbscript\s*:|-moz-binding|behaviou?r\s*:|@import|@charset|@namespace|image-set\s*\(|(?:^|[^-\w])image\s*\(/i;
@@ -550,7 +534,7 @@ export function checkEmailTemplate(id: EmailTemplateId, source: string, subject:
     issues.push({
       severity: "warning",
       message: id === EMAIL_LAYOUT_KIND
-        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?” and results) will get Yuyu's own unsubscribe line added at the bottom."
+        ? "The layout has no {{unsubscribeUrl}} link. Emails people can unsubscribe from (invitations, “Are you still coming?”, results and volunteer shift emails) will get Yuyu's own unsubscribe line added at the bottom."
         : "This complete HTML email has no {{unsubscribeUrl}} link, so Yuyu will add its own unsubscribe line at the bottom.",
     });
   }

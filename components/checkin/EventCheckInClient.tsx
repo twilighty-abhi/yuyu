@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import type { RsvpStatus } from "@prisma/client";
 import { useRouter } from "next/navigation";
-import { BadgeCheck, Check, CloudCheck, CloudOff, Download, Info, Printer, RefreshCw, Search, Users, X } from "lucide-react";
+import { BadgeCheck, Check, CloudCheck, CloudOff, Download, Info, Printer, RefreshCw, Search, UserPlus, Users, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { Switch } from "@/components/ui/choice";
 import { Callout, Chip, ProgressBar, type ChipTone } from "@/components/ui/display";
@@ -76,6 +76,9 @@ import type { CheckInDay } from "@/lib/checkInDays";
 import { checkInDayHeading } from "@/lib/checkInDayPicker";
 import { placesTakenLabel } from "@/lib/walkInRules";
 import { FastScanStatus, type FastScanResult } from "@/components/checkin/FastScanStatus";
+import { AddWalkInDialog, type AddWalkInAnswer, type AddWalkInPerson } from "@/components/checkin/AddWalkInDialog";
+import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
+import { addWalkIn } from "@/app/actions/walk-in";
 import {
   FAST_SCAN_RESULT_MS,
   FAST_SCAN_SOUND_STORAGE_KEY,
@@ -219,6 +222,14 @@ export function EventCheckInClient(props: {
    * a scan never adds anyone. The server decides again on every scan.
    */
   walkIns?: { canOverride: boolean } | null;
+  /**
+   * Add walk-in (docs/FEATURES.md, "On-the-spot registration"): an individual
+   * event outside a group that takes walk-ins, at a desk or a station allowed
+   * to add them. `questions` are the ones marked Ask at the door; `canOverride`
+   * offers Add over capacity (desk: registration managers; station: its own
+   * setting). Absent: no Add walk-in button. The server decides again.
+   */
+  standaloneWalkIns?: { canOverride: boolean; questions: RegistrationFieldDefinition[] } | null;
   /** Station only: whether this door station may check in waitlisted guests (the organiser's station override switch). */
   stationCanOverride?: boolean;
   /** The event's capacity, for the fast scan count ("18 of 20") at events that take walk-ins. */
@@ -230,7 +241,7 @@ export function EventCheckInClient(props: {
   /** Desk only: the Print badges page (bulk badge printing); absent at the PIN station. */
   badgePrintHref?: string | null;
 }) {
-  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, capacity = null, stationCanOverride = false, sharedBadgeDesign = null, canSaveBadgeDesign = false, badgePrintHref = null } = props;
+  const { organisationSlug, organisationName, organisationLogoUrl, eventId, eventTitle, registrationFields, stats, recent, recentNextCursor, attendeeExportHref, stationMode = false, eventSlug, teamEvent = false, checkInDay = null, checkInDays = [], todayCheckInDate, dayFromUrl = false, walkIns = null, standaloneWalkIns = null, capacity = null, stationCanOverride = false, sharedBadgeDesign = null, canSaveBadgeDesign = false, badgePrintHref = null } = props;
   const showOverride = !stationMode || stationCanOverride;
   // The desk sends its chosen day with every action; the station never does
   // (the server picks today), and other events send nothing.
@@ -254,6 +265,7 @@ export function EventCheckInClient(props: {
     | null
   >(null);
   const [walkInDialog, setWalkInDialog] = useState<WalkInDialog | null>(null);
+  const [addWalkInOpen, setAddWalkInOpen] = useState(false);
   const [lookupQuery, setLookupQuery] = useState("");
   const [lookupRows, setLookupRows] = useState<LookupRow[]>([]);
   const [scanPreview, setScanPreview] = useState<CheckInPreviewData | null>(null);
@@ -601,6 +613,25 @@ export function EventCheckInClient(props: {
       router.refresh();
     });
   }, [dayInput, eventId, idCardPrintingEnabled, organisationSlug, router, showIdCard, showToast, stationMode, stationRequest, walkInDialog]);
+
+  /** Add walk-in (docs/FEATURES.md, "On-the-spot registration"): registered, confirmed and checked in in one server transaction. */
+  const submitAddWalkIn = useCallback(async (person: AddWalkInPerson, overrideCapacity: boolean): Promise<AddWalkInAnswer> => {
+    const payload = { name: person.name, ...(person.email ? { email: person.email } : {}), answers: person.answers };
+    const res = stationMode
+      ? ((await stationRequest("addWalkIn", { person: payload, overrideCapacity })) as unknown as { ok: true; data: CheckInResultData } | { ok: false; error: string; code?: string })
+      : await (async () => {
+          const added = await addWalkIn({ organisationSlug, eventId, person: payload, overrideCapacity, ...dayInput });
+          return added.ok ? { ok: true as const, data: added.data!.result } : { ok: false as const, error: added.error, code: added.code };
+        })();
+    if (!res.ok) return { ok: false, error: res.error, code: res.code };
+    const d = res.data;
+    setLastResult({ ...d, kind: "success", walkIn: "added" });
+    showToast(`${resultHeading({ kind: "success", walkIn: "added" })}: ${d.displayName}`, "success");
+    playSuccessFeedback();
+    if (idCardPrintingEnabled) showIdCard(d);
+    router.refresh();
+    return { ok: true };
+  }, [dayInput, eventId, idCardPrintingEnabled, organisationSlug, router, showIdCard, showToast, stationMode, stationRequest]);
 
   /* ---------- Fast scan mode (docs/EVENT_GROUPS.md, "Fast scan mode") ---------- */
 
@@ -1223,6 +1254,19 @@ export function EventCheckInClient(props: {
               </Button>
             </form>
           </section>
+
+          {standaloneWalkIns ? (
+            <section aria-labelledby="walk-in-title" className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4">
+              <div>
+                <h2 id="walk-in-title" className="text-title text-ink">Walk-ins</h2>
+                <p className="text-sm text-ink-muted">Someone without a registration? Add them here while there is room. They are checked in straight away.</p>
+              </div>
+              <Button variant="secondary" startIcon={<UserPlus />} onClick={() => setAddWalkInOpen(true)} disabled={pending || (!stationMode && !isOnline)} className="self-start">
+                Add walk-in
+              </Button>
+              {!stationMode && !isOnline ? <p className="text-sm text-ink-muted">Walk-ins need a connection.</p> : null}
+            </section>
+          ) : null}
         </div>
 
         <div className="flex flex-col gap-5">
@@ -1390,6 +1434,9 @@ export function EventCheckInClient(props: {
         </DialogContent>
       </Dialog>
 
+      {standaloneWalkIns ? (
+        <AddWalkInDialog open={addWalkInOpen} onOpenChange={setAddWalkInOpen} questions={standaloneWalkIns.questions} canOverride={standaloneWalkIns.canOverride} submit={submitAddWalkIn} />
+      ) : null}
       <Dialog open={Boolean(walkInDialog)} onOpenChange={(next) => { if (!next) setWalkInDialog(null); }}>
         <DialogContent
           size="sm"

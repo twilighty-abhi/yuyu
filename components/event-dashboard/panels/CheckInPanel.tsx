@@ -9,6 +9,9 @@ import { doorsStatus, seatDots, stationAutoOffNotice, type DoorsTone } from "@/c
 import { DoorStationControls } from "@/components/event-dashboard/check-in/DoorStationControls";
 import { DailyCheckInSettings } from "@/components/event-dashboard/check-in/DailyCheckInSettings";
 import { WalkInSettings } from "@/components/event-dashboard/check-in/WalkInSettings";
+import { DoorRegistrationLink } from "@/components/event-dashboard/check-in/DoorRegistrationLink";
+import { prisma } from "@/lib/db";
+import { DEFAULT_DOOR_OPENS_MINUTES, takesStandaloneWalkIns } from "@/lib/walkInRules";
 import { dailyCheckInIneligibility, formatCheckInDate } from "@/lib/checkInDays";
 import { NoPermission } from "./shared";
 import { loadCheckInLists, type CheckInListView } from "@/lib/eventDashboard/checkInLists";
@@ -169,22 +172,27 @@ export async function CheckInPanel({ ctx }: { ctx: EventDashboardContext }) {
 }
 
 /**
- * "Check-in settings": separate check-in for each day (docs/DAILY_CHECK_IN.md).
- * Shown only on events that run on several days, or that already have it on,
- * to people who can edit the event.
+ * "Check-in settings": separate check-in for each day (docs/DAILY_CHECK_IN.md)
+ * on events that run on several days, or that already have it on, and walk-in
+ * entry: by pass scan in an event group (docs/EVENT_GROUPS.md), or at the desk
+ * and through the door registration link for individual events outside a
+ * group (docs/FEATURES.md, "On-the-spot registration"). Shown to people who
+ * can edit the event.
  */
-function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
+async function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation } = ctx;
   const ineligible = dailyCheckInIneligibility(event);
   const showDaily = !ineligible || event.dailyCheckIn;
-  // Walk-in entry: only events in an event group, where people carry a pass (docs/EVENT_GROUPS.md).
-  const showWalkIns = Boolean(event.eventGroupId);
+  // Team events stay registration only.
+  const standalone = !event.eventGroupId && event.registrationMode === "INDIVIDUAL";
+  const showWalkIns = Boolean(event.eventGroupId) || standalone;
   if (!permissions.canManageCheckInLists || (!showDaily && !showWalkIns)) return null;
+  const door = standalone && takesStandaloneWalkIns(event) ? await prisma.eventDoorRegistration.findUnique({ where: { eventId: event.id }, select: { opensMinutesBefore: true, keyCreatedAt: true } }) : null;
   return (
     <section aria-labelledby="checkin-settings-title" className={cardClass}>
       <div className="flex items-center gap-1">
         <h2 id="checkin-settings-title" className="text-h4 text-ink">Check-in settings</h2>
-        <HelpLink article={showWalkIns ? "check-in/walk-ins" : "check-in/daily-check-in"} />
+        <HelpLink article={standalone ? "check-in/on-the-spot-registration" : showWalkIns ? "check-in/walk-ins" : "check-in/daily-check-in"} />
       </div>
       {showWalkIns ? (
         <WalkInSettings
@@ -195,6 +203,19 @@ function CheckInSettingsCard({ ctx }: { ctx: EventDashboardContext }) {
           capacity={event.capacity}
           stationCanAdmitWalkIns={event.stationCanAdmitWalkIns}
           stationCanOverrideCapacity={event.stationCanOverrideCapacity}
+          canManage={permissions.canManageCheckInStation}
+          standalone={standalone}
+        />
+      ) : null}
+      {standalone && takesStandaloneWalkIns(event) ? (
+        <DoorRegistrationLink
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          eventSlug={event.slug}
+          on={door != null}
+          opensMinutesBefore={door?.opensMinutesBefore ?? DEFAULT_DOOR_OPENS_MINUTES}
+          keyCreatedAt={door?.keyCreatedAt.toISOString() ?? null}
+          timeZone={event.timezone}
           canManage={permissions.canManageCheckInStation}
         />
       ) : null}

@@ -11,7 +11,8 @@
 - Authenticator-app MFA for credential accounts, including recovery codes.
 - Account pages at `/account`, `/account/registrations`, `/account/organisations`, and `/account/security`. The personal data export (`GET /api/exports/account`) returns only the signed-in user's own allow-listed data as JSON, is limited to five downloads per hour, and is audited as `ACCOUNT_DATA_EXPORTED`. Leaving an organisation removes only your own membership, is refused for the sole owner, and is audited as `ORGANISATION_MEMBER_LEFT`.
 - JWT session-version invalidation after sensitive account operations.
-- A personal data registry (`lib/personalData/registry.ts`, [Personal data registry](PERSONAL_DATA.md)) classifies every database table as personal or not and records, for each personal one, what the personal export includes, what account deletion does, what anonymising a registration or booking does and what retention removes. The personal export and the event-group **Remove personal details** run through it (their behaviour is unchanged), and a unit test fails when a new table is not classified. Its anonymise and account-deletion handlers are ready for self-service account deletion and retention policies, which do not exist yet.
+- A personal data registry (`lib/personalData/registry.ts`, [Personal data registry](PERSONAL_DATA.md)) classifies every database table as personal or not and records, for each personal one, what the personal export includes, what account deletion does, what anonymising a registration or booking does and what retention removes. The personal export and the event-group **Remove personal details** run through it (their behaviour is unchanged), and a unit test fails when a new table is not classified. Its anonymise handlers are used by retention policies (below); its account-deletion handlers are ready for self-service account deletion, which does not exist yet.
+- **Retention policies** ([Retention policies](RETENTION.md), off by default). An organisation's owner can choose, under **Settings → Retention**, to remove guests' personal details 3, 6, 12, 24 or 36 months after each event ends, with registration answers and feedback free text optionally sooner; owners and admins can give one event a shorter period from its **Settings** tab; the super-admin can cap every organisation and limit the audit log. A daily job emails the owners 14 days before an event's first removal (`retention-notice`) and never removes anything sooner; it then anonymises registrations, event-group bookings and series dates through the personal data registry in batches and deletes private guest lists, keeping counts, check-ins and analytics. Certificates stop working once names are removed. The event **Overview** shows the removal date. Audited with counts only.
 - A user-authenticated mobile API (`/api/mobile/v1`) for the Yuyu mobile apps (Android and iOS): email/password and Google sign-in with rotating refresh tokens, your registrations and tickets, public discovery and registration, organiser day-of work (guest and whole-team approval, check-in with offline roster and sync, attendee emails, the programme with speakers and live delays, feedback open/close, closing sign-ups), and a judge's scoring workspace. Mobile sessions end with "sign out everywhere" and password or MFA changes. Android App Links and iOS Universal Links association files are served under `/.well-known/` when configured. See [Mobile API](MOBILE_API.md).
 
 Google OAuth users rely on the Google account's MFA policy; the application TOTP prompt applies to password authentication.
@@ -35,7 +36,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Expiring, revocable organisation invitation links.
 - Organisation deletion (the owner types the organisation's exact name to confirm) and audited administrative changes.
 - Outgoing webhooks (owners and admins, **Settings → Webhooks**): up to 10 signed endpoints per organisation for registrations, status changes, check-ins, publish/cancel and feedback, with a reveal-once signing secret, rotation, test sends, a delivery log with redelivery, automatic retries and auto-disable. Payloads carry names and statuses only. See [Organisation webhooks](WEBHOOKS.md).
-- Event collaborators (co-organisers) invited per event through expiring links (`/join/event-collaborator/:token`), with exact grants: `EDIT_DETAILS`, `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS`, `CHECK_IN`, `PUBLISH_AND_SCHEDULE`, and `JUDGE`. Collaborators reach only the events they were granted. `EDIT_DETAILS` covers event-page content (page settings, highlights, speakers, sponsors, resources, FAQs) and setting up custom check-in lists, `MANAGE_REGISTRATIONS` the guest list (approvals, waitlist, manual guests, edits, removals, attendee CSV, registration numbers), `MANAGE_INVITATIONS` the invite list, `CHECK_IN` the check-in desk, badges and scanning into custom check-in lists, `PUBLISH_AND_SCHEDULE` the programme schedule, and `JUDGE` the hackathon judging workspace only (scoring assigned entries; never available on a series, and never any other control); the other grants apply the same way on a series page. Setting the event Live, short links, the Details form, the registration form, emails, feedback, reports, the check-in station PIN, cloning, embedding, deleting, co-organisers, judging settings, and organisation settings stay with owners and admins (see [Permissions](PERMISSIONS.md)).
+- Event collaborators (co-organisers) invited per event through expiring links (`/join/event-collaborator/:token`), with exact grants: `EDIT_DETAILS`, `MANAGE_REGISTRATIONS`, `MANAGE_INVITATIONS`, `CHECK_IN`, `PUBLISH_AND_SCHEDULE`, `JUDGE`, and `MANAGE_SPONSORS`. Collaborators reach only the events they were granted. `EDIT_DETAILS` covers event-page content (page settings, highlights, speakers, sponsors, resources, FAQs) and setting up custom check-in lists, `MANAGE_REGISTRATIONS` the guest list (approvals, waitlist, manual guests, edits, removals, attendee CSV, registration numbers), `MANAGE_INVITATIONS` the invite list, `CHECK_IN` the check-in desk, badges and scanning into custom check-in lists, `PUBLISH_AND_SCHEDULE` the programme schedule, `JUDGE` the hackathon judging workspace only (scoring assigned entries; never available on a series, and never any other control), and `MANAGE_SPONSORS` the [sponsor portal](#sponsor-portal) (one-off events only; web only); the other grants apply the same way on a series page. Setting the event Live, short links, the Details form, the registration form, emails, feedback, reports, the check-in station PIN, cloning, embedding, deleting, co-organisers, judging settings, and organisation settings stay with owners and admins (see [Permissions](PERMISSIONS.md)).
 
 ## Events
 
@@ -80,7 +81,7 @@ Roadmap 4.1. Nothing to turn on: every live event with a published programme get
 - **My agenda** on the ticket page and in **Account → Registrations → My agenda** (upcoming live events with at least one star, soonest first, at most ten): the starred sessions at their live times (planned times moved by live delays, `lib/eventProgram.ts`), a **Running N min late** chip, a **Clashes with …** chip when two starred sessions overlap at live times (sessions that only touch don't clash), an unstar button, and **Star more sessions** with the rest of the programme. A session that is unpublished drops out of the agenda (its row stays and comes back if it is published again); a deleted one is gone.
 - **Calendar.** The personal calendar feed lists the starred, published sessions of the person's confirmed registrations at live times, linking to the session page (`UID` `yuyu-session-<id>`, the same as the programme feed), at most 500.
 - **Organisers** see **N starred** beside each session in the dashboard schedule editor (anyone who can open it), to pick room sizes. Counts only, never who; declined registrations don't count.
-- **Mobile API** (contract 1.7.0): `GET /api/mobile/v1/me/registrations/:rsvpId/agenda`, and `PUT`/`DELETE` `/agenda/:sessionId` to star and unstar (idempotent, answering the updated agenda with `clashesWith`). See [Mobile API](MOBILE_API.md#personal-agenda).
+- **Mobile API** (contract 1.8.0): `GET /api/mobile/v1/me/registrations/:rsvpId/agenda`, and `PUT`/`DELETE` `/agenda/:sessionId` to star and unstar (idempotent, answering the updated agenda with `clashesWith`). See [Mobile API](MOBILE_API.md#personal-agenda).
 - **Privacy.** Starred sessions are in the personal export (`registrations[].starredSessions`: session title, planned start, when starred), go with a cancelled registration and are deleted when a registration is anonymised ([Personal data](PERSONAL_DATA.md)). Starring is not audited: it is a personal bookmark. A ticket link may change its own registration's agenda, even an account's, because it already shows the ticket itself; nothing returns, logs or audits the token. Changes and the ticket holder's read are rate limited (`agenda`, 120 a minute per person or per ticket; ticket holders also share a venue-sized `agendaIp` limit of 3,000 a minute per address, so guests on one venue network don't run out). When an organiser marks a session as overrunning, clash checks use its later end, so a starred session in another track that starts before the overrun ends shows a clash.
 - Super admin → Adoption shows **Sessions starred in personal agendas** (events with at least one star).
 - Push notifications for changes to starred sessions come with roadmap 5.4.
@@ -107,6 +108,7 @@ Roadmap 4.1. Nothing to turn on: every live event with a published programme get
 - Event dashboard invitations are queued through the same durable outbox and link invitees to the event registration page.
 - Organisation admins can email selected groups of existing registrations from the event's **Emails** tab: choose any combination of confirmed, waitlisted, pending-approval, and rejected registrations, optionally narrowed to people who did or did not check in. Thirteen starter templates (reminders, know-before-you-go logistics, agenda updates, speaker announcements, schedule or venue changes, cancellation, waitlist and approval updates, on-the-day notes, thank-you, missed-you, and slides/resources) prefill the subject, a rich-text message, and a suggested audience. The editor supports headings, bold/italic, lists, quotes, links, call-to-action buttons, and placeholders for `{{name}}`, `{{event}}`, `{{eventDate}}`, `{{location}}`, `{{eventUrl}}`, `{{ticketLink}}`, `{{feedbackUrl}}`, `{{scheduleUrl}}`, and `{{organisation}}`. Message HTML is reduced to a small sanitised subset on the server, a plain-text alternative is generated automatically, and the dashboard preview is rendered by the server with the real email template at desktop and mobile widths. Five visual designs (Classic, Minimal, Accent band in the event colour, Photo header with the event cover, and Letter) frame the same content; the choice is stored with each broadcast and used for the preview, tests and delivery. Organisers can send themselves a test, review the recipient count and subject in a confirmation step that must be ticked before sending, undo within five seconds, and reuse any previously sent email with its design. Each recipient is a separate outbox message rendered at delivery time, one per email address; ticket links are only inserted for confirmed registrations, and a registration that leaves the audience before delivery is skipped. Sends are rate limited and audited without recipient data. Test sends link `{{ticketLink}}` to the organiser's own ticket when they are confirmed for the event, and otherwise to the event page. Sent emails build image and site links from `NEXT_PUBLIC_BASE_URL`; without it, the photo header falls back to the colour band and site-relative images are left out (the dashboard preview works either way).
 - Organisation owners and admins can redesign the emails Yuyu sends for the organisation (Settings → **Email templates**, [Email templates](EMAIL_TEMPLATES.md)): one layout around every email (six presets, a brand colour, the organisation logo) and the subject and content of each registration, waitlist, approval, decline, crew, sign-in, invitation, attendance, team, event-group and hackathon email (Standard, Friendly and Short presets each). The editor takes HTML typed in or uploaded as a file, sanitises and checks it (errors with line numbers, warnings, and a list of what was removed), and previews it live with sample values at desktop and phone widths, with a plain-text tab, a test send to the member's own address, and reset to Yuyu's design. Values such as `{{event}}`, `{{ticketUrl}}` and `{{#if teamName}}…{{/if}}` are filled per recipient at delivery; a template that can't be used falls back to the built-in email.
+- AI agents drafting those templates have their own reference, [docs/agents/email-templates.md](agents/email-templates.md): the template language, every kind and value (tables generated from the catalogue), what the sanitiser keeps, private links, the unsubscribe link and footer fallback, mail-client rules, worked examples that a unit test runs through the real check, and a pre-flight checklist. `npm run email-template:check -- <kind> <file.html>` checks a draft (and with `--preview` renders it with sample values) using the same code as the editor.
 - **Email reach** (`lib/eventDashboard/emailReach.ts`): every broadcast sent since delivery counting began keeps `deliveredCount`, `failedCount` and `skippedCount` on `EventBroadcast`. The outbox worker adds one to exactly one of them when it finishes a recipient's message (sent; failed permanently after its last attempt; dropped because the registration left the audience, was removed or changed address), in the same transaction that marks or deletes the outbox row and only if that claim-checked change happened, so retries, concurrent workers and a claim taken over by stale-claim recovery never count twice; a super-admin **Retry failed email** takes a requeued recipient back out of the failed count. The counts outlive the 30-day outbox retention. Broadcasts sent before have no counts and say "Delivery not tracked". **Sent before** in the Emails tab shows each email's delivered, failed, skipped and still-sending numbers (still sending is read from the queue), and the visits and sign-ups from its links.
 - **Campaign tags on the email's own links** (`lib/broadcastLinks.ts`): in a sent broadcast, `{{eventUrl}}`, `{{scheduleUrl}}`, the event-page fallback of `{{ticketLink}}` and the design's "View the event page" link carry `utm_source=yuyu&utm_medium=email&utm_campaign=b-<broadcast id>`, so page visits ([Page visits](#page-visits)) count the visits and sign-ups each email brings, matched back to the broadcast by its campaign. Ticket, pass, feedback (with or without its token), certificate, manage and any other capability link, links the organiser typed into the message, and test sends are never tagged. There is no open pixel and no click redirect. The send confirmation and each row of **Sent before** say so and show the campaign.
 - The Analytics tab's **Emails** card adds every broadcast of the event up: emails sent, delivered of the tracked recipients, failed and skipped, and visits and sign-ups from emails. Owners and admins (who can open the Emails tab) also see the latest three emails by subject; collaborators with the registrations permission see the totals only.
@@ -123,6 +125,18 @@ Roadmap 4.1. Nothing to turn on: every live event with a published programme get
 - Organisation email templates offer `{{unsubscribeUrl}}` in the layout and the three opt-out-able emails; a design without it gets Yuyu's own footer line, and the check warns about it.
 - Opt-outs appear in the personal data export (for the verified address) and survive account deletion.
 - Part 2 adds the preferences page, **Account → Email preferences**, the skipped count before sending, and the organiser's guest marker and CSV column.
+
+### Bounce and complaint handling
+
+[Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, part 1):
+
+- When the mail server refuses a recipient while Yuyu sends, the refusal is classified by its RFC 3463 enhanced status code (never its wording). A **hard bounce** (no such mailbox or domain, mailbox disabled) finishes the message at once, stops all non-essential mail to that address on the instance and counts as **bounced** on its broadcast. **Three soft bounces** (mailbox full) in seven days stop non-essential mail for seven days. Policy and spam refusals stay ordinary failures.
+- A **complaint** (bounce mailbox and provider webhooks, parts 2 and 3) stops one organisation's non-essential mail to that address and counts against the organisation.
+- Essential mail (password resets, sign-in links, verification, tickets, registration status, essential notices) is still attempted.
+- Suppressions are `EmailSuppression` rows keyed by the email HMAC of 1.2 and checked at delivery; a suppressed broadcast recipient counts as skipped.
+- Organisers see **Email bouncing** on the guest in Guests → People and correct the address with Edit; never the reason or the server's reply. A sent email's delivery line says how many bounced.
+- Super admin → **Email**: sent, bounce and complaint rates today and over seven days, the busiest organisations' rates, suppressions in force by reason, a lookup of one typed address (Remove, Suppress this address), and the thresholds of the daily operational alert (defaults 5% bounces, 0.3% complaints, after 100 emails in the day).
+- Suppressions are in the personal data export and survive account deletion; soft-bounce suppressions end after seven days.
 
 ### Registering children
 
@@ -186,6 +200,15 @@ One-off events can list their organising team. The design contract is [Event cre
 - An optional **Crew** section on the event page (off by default, in **Event page → Sections**) shows visible members' cards, never emails or food preferences.
 - Crew tickets cannot be cancelled by their holder or edited and removed from Guests · People, and crew never join teams.
 - Crew are never asked to confirm attendance and never enter hackathon projects. The mobile and machine APIs show crew tickets as ordinary confirmed registrations (the mobile `capacityUsed` still leaves them out); crew management is web-only.
+
+## Volunteer shifts
+
+Events with a crew can plan volunteer shifts. The design contract is [Volunteer shifts](VOLUNTEER_SHIFTS.md).
+
+- **Guests → Shifts** (organisation owners and admins, or the new `MANAGE_VOLUNTEERS` co-organiser grant): add, edit and delete shifts (title, role, place, start, end, people needed, details), put crew on them, and see the board by day and role with coverage ("4 of 6"), clash warnings for double-booked crew, meals per day and an hours report with a CSV (`/api/exports/events/:eventId/crew-hours`). Shift check-in and check-out, and an hours override, can also be recorded from the board.
+- **My shifts** on a crew ticket lists the holder's shifts. When an organiser turns on **Crew can sign up for open shifts** (off by default), crew can sign up for shifts that have not started and still need people, and withdraw from ones they signed up for before they start; sign-up is refused when a shift is full or overlaps one of their shifts.
+- **Crew shifts** at the check-in desk (events with shifts; `CHECK_IN`): scanning a crew ticket checks them in to their current shift (from an hour before it starts), or offers check-out when they are already on one. Entry check-in is unchanged.
+- **Send shift schedule** emails each crew member with upcoming shifts their list, and saving a shift with **Email the crew on this shift** ticked tells the people on it what changed. Both are sent only by hand and have organisation email templates (group **Crew**).
 
 ## Event groups
 
@@ -252,6 +275,74 @@ The event dashboard's long lists (Guests → People and Teams, Judging → Submi
 
 Only eligible confirmed attendees receive a scannable ticket by default. Organisers can explicitly handle exceptional status cases where supported by the check-in workflow.
 
+## On-the-spot registration
+
+Walk-ins for individual events outside an event group (roadmap 5.1; core in
+`lib/core/standaloneWalkIns.ts` and `lib/core/standaloneWalkInsDesk.ts`,
+rules in `lib/walkInRules.ts`, help article
+`check-in/on-the-spot-registration`). Grouped events keep their pass-scan
+walk-ins ([Event groups](EVENT_GROUPS.md#walk-in-entry)). Off unless turned on.
+
+- **Entry.** **Check-in → Check-in settings → Entry** offers **Registration
+  only** (default), **Walk-in only** (no online registration: the event page
+  says "No online registration – register at the door when you arrive", the
+  RSVP endpoints answer that the event takes no online registration, the
+  mobile public DTO reports `registrationOpen: false` with that reason, and
+  the page carries no structured-data offer) and **Registration and walk-in**
+  (with **Places held for walk-ins**: online registration, manual adds and
+  automatic promotion stop at the capacity minus those places). Team events
+  stay registration only, and an event with walk-ins can't switch to team
+  registration. Owners, admins and roles with `events.manage` change it;
+  turning it back to registration only also turns off the door link. An
+  event that leaves a group goes back to the defaults.
+- **Ask at the door.** A question setting (`settings.askAtDoor`, offered in
+  the question builder while the event takes walk-ins). Only those questions
+  are asked at the desk and on the door form; required ones must be answered,
+  the others are skipped.
+- **Add walk-in** at the signed-in desk (CHECK_IN), the PIN door station (only
+  with **Door station can add walk-ins**) and the mobile app: a name, an
+  optional email and the Ask at the door questions. Under the `Event` row lock
+  the event is re-read and the confirmed places counted (crew excluded); the
+  person is registered (`RSVP.isWalkIn`), confirmed and checked in in the same
+  transaction (live ticket update and `registration.created`/`checkin.created`
+  webhooks after commit) and, with an email, sent the usual ticket email.
+  Walk-ins use any free place up to the capacity, including places held for
+  the door. A full event answers **Full** with the count; **Add over capacity**
+  is offered to organisation `events.manage`/`guests.manage` holders and
+  `MANAGE_REGISTRATIONS` collaborators (and to a station with **Door station
+  can add walk-ins when full**), recorded as `EVENT_WALK_IN_CAPACITY_OVERRIDE`.
+  An email that already holds a registration is refused ("search for them to
+  check them in"). A walk-in without an email gets a random `walkin:` attendee
+  key. Undoing the check-in of a walk-in added at the desk removes it, as for
+  pass walk-ins. Walk-ins need a connection; nothing is queued offline.
+- **Door registration QR** (`EventDoorRegistration`, `lib/doorRegistrationKey.ts`).
+  **Create door registration QR** makes `/:orgSlug/:eventSlug/door?k={key}`
+  with a 256-bit key shown once (with **Download QR code (PNG)** and **Copy
+  link**) and stored only as a SHA-256 digest; **Replace link** stops the old QR
+  at once and **Turn off** deletes it. It works from **Opens (minutes before
+  the start)** (60 by default, 0 to 1,440) until the event ends, while the
+  event is published with its page released and takes walk-ins, also after
+  online registration closed. A guest enters a name, an optional email and
+  the Ask at the door answers; while there is a free place they get a
+  confirmed walk-in registration (`RSVP.registeredAtDoor`, not checked in).
+  Without an email their ticket page opens, to show at the desk; with an email
+  the ticket is only emailed and the page says so, whatever the address (an
+  address already registered for the event is sent its existing ticket and
+  nothing new is made). Before the window, after the end or when full, the
+  page says so; a rush that can't get a turn asks them to try again.
+  Joining, leaving or deleting a group deletes the event's door link. Unknown, replaced and turned-off keys and events that aren't live
+  are a plain 404. Undoing such a guest's check-in keeps the registration.
+- **Mobile API 1.7.0**: `GET`/`POST /api/mobile/v1/orgs/{orgSlug}/events/{eventId}/check-in/walk-ins`
+  ([Mobile API](MOBILE_API.md)).
+- **Adoption** (super admin): **Walk-ins outside a group** and **Door
+  registration QR**.
+- Audit: `EVENT_ENTRY_MODE_UPDATED`, `EVENT_STATION_WALK_INS_UPDATED`,
+  `EVENT_WALK_IN_CAPACITY_OVERRIDE`, `EVENT_WALK_IN_REMOVED`,
+  `EVENT_DOOR_REGISTRATION_LINK_CREATED` (whether replaced),
+  `EVENT_DOOR_REGISTRATION_WINDOW_UPDATED` and
+  `EVENT_DOOR_REGISTRATION_LINK_TURNED_OFF`; never a key or ticket.
+- Not included: team events, children, offline walk-ins.
+
 ## Wallet passes
 
 Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Super admin → Settings → Wallet passes**, and then off for each organisation until an owner or admin turns on **Offer wallet passes** in its **Settings** ([design](WALLET_PASSES.md)).
@@ -316,7 +407,18 @@ Off until a super-admin sets up Apple Wallet, Google Wallet or both under **Supe
 - Confirmed guests see **Share that you're going** on their ticket page: an "I'm going to …" card in the same three sizes, post text and a link tagged only `utm_source=attendee&utm_medium=social` (no campaign, so nothing identifies the guest). The image never contains the QR code or ticket, and shows the guest's name only when they tick **Show my name** (a name they gave, never one made from their email address).
 - Images are served by `GET /api/share-kit/{speaker|sponsor}/:id?format=` (public; only published speakers and sponsors of published, released, non-invite-only events whose kits are on; every other case is the same empty 404) and `GET /api/ticket/:token/share-card?format=` (the guest's card; private, `no-store`, `no-referrer`). Renders are cached per process by a hash of everything drawn, and only renders that miss the cache count against the per-IP `ogImage` limit.
 - Kits are off by default. Organisers with **Edit details** turn them on for an event (**Offer share kits**) and choose the background: ink, the event colour, light, or the event's cover image under a dark scrim (`EventPage.shareKitsEnabled`, `EventPage.shareKitBackground`; audited as `EVENT_SHARE_KITS_UPDATED`). While kits are off (the default) the images do not work and guests see no share option, so an organisation that never turns them on sees no change.
-- Kits are not emailed yet: speakers and sponsors have no email address until the speaker portal and sponsor contacts. `shareKitEmailRecipient` in `lib/shareKits.ts` is the hook for an organiser-pressed send once they do.
+- Sponsors' kits can be emailed to their [sponsor portal](#sponsor-portal) contacts (**Event page → Sponsors → Email share kit**, organiser-pressed). Speakers' kits are not emailed yet: speakers have no email address until the speaker portal. `shareKitEmailRecipient` in `lib/shareKits.ts` decides who a kit goes to.
+
+## Sponsor portal
+
+Details in [Sponsor portal](SPONSOR_PORTAL.md); roadmap 6.2, part 1.
+
+- **Event page → Sponsors** (new sub-tab; event grant **Sponsors**, `MANAGE_SPONSORS`, which owners and admins hold through their role) lists every sponsor with its portal contacts, a profile change waiting for approval and its progress on each deliverable, plus the event's **Deliverables** checklist. Sponsors are still added and published in **Page & programme**.
+- **Contacts.** Organisers add people at a sponsor by name and email (up to 10 per sponsor) and press **Invite to portal**, which emails a private link to `/sponsor/:token` (256-bit token stored only as a SHA-256 digest). **Send new link** retires the old one, **Turn off link** stops it at once, and links stop working 90 days after the event ends. Each contact shows **Not invited**, **Invited**, **Opened the portal** or **Link turned off**.
+- **Profile changes.** In the portal a contact proposes a new logo, description and website; nothing public changes until an organiser approves. Organisers see the current and proposed profile side by side and **Approve** or **Decline** with a note the sponsor sees. A newer proposal replaces a waiting one.
+- **Deliverables.** An organiser-defined checklist per event with an optional due date (a day in the event's time zone), optional tiers (empty means every sponsor) and an optional file requirement, for example "Banner logo, vector, by 10 January". Contacts send each item with a note and a file (PDF, AI, EPS, SVG, PNG, JPEG, WebP, GIF or ZIP up to 5 MB, checked by its bytes and stored privately). Organisers download files (always as an attachment), **Mark done** (also without a submission), **Ask for changes** with a note, or **Reopen**. Overdue items are flagged on both sides.
+- **Share kit.** The portal shows the sponsor's share kit once it can be served, and organisers can email it to every contact.
+- Both emails (`sponsor-portal-invite`, `sponsor-share-kit`) are sent only when an organiser presses a button and can be designed in **Settings → Email templates**. Super admin → Adoption counts organisations that invited a sponsor contact (**Sponsor portal**). An organisation that never adds a contact sees no change.
 
 ## Calendar feeds
 

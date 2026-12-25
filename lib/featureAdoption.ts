@@ -35,6 +35,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
   { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
   { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): at least one shift planned.
+  { key: "volunteerShifts", label: "Volunteer shifts", group: "Organising", where: { crewShifts: { some: {} } } },
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },
@@ -47,9 +49,14 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
   // Personal agendas (docs/FEATURES.md): a guest starred one of the event's sessions. Counts only.
   { key: "personalAgenda", label: "Sessions starred in personal agendas", group: "On the day", where: { sessions: { some: { agendaItems: { some: {} } } } } },
+  // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
+  { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
+  // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
+  { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },
+  { key: "doorRegistration", label: "Door registration QR", group: "On the day", where: { doorRegistration: { isNot: null } } },
   // A screen notice or a display link in use now. The row stays after both are cleared, so it alone
   // doesn't count; opening /now records nothing.
   { key: "nowScreen", label: "Now and next screen settings", group: "On the day", where: { nowScreen: { is: { OR: [{ notice: { not: "" } }, { displayTokenHash: { not: null } }] } } } },
@@ -73,6 +80,8 @@ export type FeatureRow = {
   organisations: number;
   /** Events (or, for organisation features, new items) in the last RECENT_DAYS days. */
   recent: number | null;
+  /** For organisation features, what `recent` counts when not new items ("new" by default). */
+  recentLabel?: string;
 };
 
 export type AdoptionData = {
@@ -132,7 +141,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -148,6 +157,16 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
+    // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
+    // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
+    prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
+    prisma.retentionState.groupBy({ by: ["organisationId"], where: { guestsRemovedAt: { gte: recentSince } } }).then((rows) => rows.length),
+  ]);
+  // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
+  // email hard-bounced in the period, and how many bounces. Daily counts only.
+  const [bounceOrgs, bounceRecent] = await Promise.all([
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
@@ -157,6 +176,8 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
+    { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },
   ];
   // Custom roles (active ones) and co-organiser presets (docs/PERMISSIONS.md#custom-roles).
   const [customRoleOrgs, customRoleRecent, presetOrgs, presetRecent] = await Promise.all([

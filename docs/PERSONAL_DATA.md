@@ -165,6 +165,8 @@ crew flag), so event counts, analytics and history stay correct.
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
+| `EmailSuppression` | `emailSuppressions` (verified address, by its email key; never the key) | none: a suppression is about the mailbox and outlives the account | – | soft bounces expire after seven days; others until a super-admin removes them (complaints also go with their organisation) |
+| `EmailSoftBounce` | excluded (seven-day counter) | none (keyed by email HMAC) | – | expires after seven days |
 | `EventBadgeDesign` | excluded | set null (editor) | – | event lifetime |
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
 | `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |

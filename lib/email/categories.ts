@@ -12,6 +12,9 @@
  * - `event_messages`: what an organiser sends to an event's audience
  *   (broadcasts, invitations, "are you still coming?", results). Opt-out per
  *   event or for the whole organisation.
+ *   A broadcast the organiser marks as an essential notice (cancelled, or a
+ *   new date, time or venue; `EventBroadcast.essentialNotice`) is delivered
+ *   as essential mail instead; see lib/outbox.ts.
  * - `org_announcements`: news from an organisation someone follows (roadmap
  *   item 3.3). Opt-out per organisation only. No kind uses it yet.
  */

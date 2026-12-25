@@ -1,7 +1,9 @@
 -- Unsubscribe and email preferences, part 1 (docs/EMAIL_PREFERENCES.md).
--- One new table only: no existing table is altered or rewritten, and there
--- are no enum values, so the previous release ignores it and an image-only
--- rollback stays possible. The two foreign keys take a brief SHARE ROW
+-- One new table and one new column with a constant default
+-- ("EventBroadcast"."essentialNotice", a catalogue-only change in PostgreSQL
+-- 11+: no row is rewritten). There are no enum values, so the previous
+-- release ignores both and an image-only rollback stays possible (a 1.1
+-- worker sends an essential notice like any broadcast). The two foreign keys take a brief SHARE ROW
 -- EXCLUSIVE lock on "Organisation" and "Event" while the catalogue changes
 -- (the new table is empty, so there is nothing to validate); reads go on and
 -- writes to those two tables wait only for that moment.
@@ -36,6 +38,18 @@ CREATE INDEX "EmailPreference_organisationId_optedOutAt_idx" ON "EmailPreference
 
 -- CreateIndex
 CREATE INDEX "EmailPreference_eventId_idx" ON "EmailPreference"("eventId");
+
+-- The personal export looks a person's opt-outs up by key alone, across
+-- organisations, which neither partial unique index can serve.
+-- CreateIndex
+CREATE INDEX "EmailPreference_emailKey_idx" ON "EmailPreference"("emailKey");
+
+-- An organiser's broadcast marked as an essential notice (the event is
+-- cancelled, or its date, time or venue changed) reaches people who opted
+-- out of event messages and carries no unsubscribe link. ACCESS EXCLUSIVE on
+-- "EventBroadcast" for the catalogue change only.
+-- AlterTable
+ALTER TABLE "EventBroadcast" ADD COLUMN "essentialNotice" BOOLEAN NOT NULL DEFAULT false;
 
 -- AddForeignKey
 ALTER TABLE "EmailPreference" ADD CONSTRAINT "EmailPreference_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE ON UPDATE CASCADE;

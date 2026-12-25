@@ -20,9 +20,24 @@ and are flagged for the owner in the pull request:
   one rule rather than one per kind.
 - **Invitations to private events are `event_messages`**, not essential: they
   are sent by an organiser to a list, unsolicited, which is exactly the mail
-  one-click unsubscribe exists for. An organiser's broadcast is
-  `event_messages` whatever it says, including a cancellation; the roadmap's
-  essential "event cancelled or moved" means a future system email.
+  one-click unsubscribe exists for.
+- **Cancellations and moves go out as an organiser-marked essential notice.**
+  The roadmap's category table makes "event cancelled or moved" essential, and
+  Yuyu has no system email for either: organisers announce them with a
+  broadcast. So the confirmation step lets the organiser mark a broadcast as
+  an essential notice (only for a cancellation or a change of date, time or
+  venue). It is stored on `EventBroadcast.essentialNotice`, audited, shown on
+  the confirmation step and in the history, and delivered as essential mail
+  without unsubscribe headers or links. This follows the roadmap's table
+  (owner-approved plan) rather than adding a new rule. The risk is an
+  organiser marking ordinary news; the audit row records every use, and the
+  help article tells guests what the mark is for.
+- **Opted-out guests are left out of "Are you still coming?" when it is
+  queued**, not only at delivery, so they never count as asked or remindable;
+  the confirmation step and result say how many.
+- **An invitation finds its event by id.** Slugs can change after an
+  invitation is queued; an invitation whose event cannot be found is dropped
+  rather than sent with an organisation-wide unsubscribe link.
 - **Enforcement at delivery, not at enqueue**, as the roadmap says: an
   opt-out made while a large broadcast drains (at 20 emails a minute by
   default) stops the rest of it. A skipped broadcast recipient counts in
@@ -40,9 +55,10 @@ and are flagged for the owner in the pull request:
 - **No audit row for an unsubscribe.** The actor is anonymous and the row
   would only tie an organisation to an email key.
 - **The one-click limit is wide and survives a Redis outage** (120 a minute
-  per address, counted in memory when Redis is down), because mail providers
-  post from shared servers and a refused unsubscribe is lost: providers do not
-  retry. The token is the authorisation.
+  per address, counted in memory when Redis is down, in the route and in the
+  proxy's global API bucket for this path), because mail providers post from
+  shared servers and a refused unsubscribe is lost: providers do not retry.
+  The token is the authorisation.
 - **The personal export lists opt-outs of the verified address only**, since an
   unverified address may belong to someone else. Opt-outs survive account
   deletion (roadmap).

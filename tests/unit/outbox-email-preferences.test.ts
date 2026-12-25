@@ -77,7 +77,7 @@ beforeEach(() => {
   mocks.deleteMany.mockResolvedValue({ count: 1 });
   mocks.broadcastTally.mockResolvedValue({ count: 1 });
   mocks.preference.mockResolvedValue({ optedOut: false, unsubscribe: LINKS });
-  mocks.broadcastFind.mockResolvedValue({ subject: "Update", body: "<p>Hi</p>", design: "classic", statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", eventId: "evt_1", event: broadcastEvent });
+  mocks.broadcastFind.mockResolvedValue({ subject: "Update", body: "<p>Hi</p>", design: "classic", statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", essentialNotice: false, eventId: "evt_1", event: broadcastEvent });
   mocks.rsvpFind.mockResolvedValue({ eventId: "evt_1", status: RsvpStatus.CONFIRMED, checkedInAt: null, checkInToken: "ticket-secret", guestName: "Priya", guestEmail: "priya@example.test", user: null, pass: null, crewMember: null });
 });
 
@@ -129,15 +129,49 @@ describe("email preferences at delivery", () => {
     expect(mocks.sendResults).toHaveBeenCalledWith(expect.objectContaining({ unsubscribe: LINKS }));
   });
 
-  it("checks an invitation against its event, found by slugs within the organisation", async () => {
-    mocks.findMany.mockResolvedValue([message("event-invite", { to: "priya@example.test", eventTitle: "Mixer", organisationName: "Org", orgSlug: "org", eventSlug: "mixer" })]);
-    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", organisationId: "org_1" });
-    mocks.preference.mockResolvedValue({ optedOut: true, unsubscribe: null });
+  it("checks an invitation against its event by id, and links the event's current address", async () => {
+    mocks.findMany.mockResolvedValue([message("event-invite", { to: "priya@example.test", eventTitle: "Mixer", organisationName: "Org", orgSlug: "org", eventSlug: "old-slug", eventId: "evt_1" })]);
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "mixer", organisationId: "org_1", organisation: { slug: "org" } });
     await deliverOutboxBatch();
-    expect(mocks.eventFindFirst).toHaveBeenCalledWith({ where: { slug: "mixer", organisation: { slug: "org" } }, select: { id: true, organisationId: true } });
+    expect(mocks.eventFindFirst).toHaveBeenCalledWith({ where: { id: "evt_1", organisationId: "org_1" }, select: expect.any(Object) });
     expect(mocks.preference).toHaveBeenCalledWith({ kind: "event-invite", to: "priya@example.test", organisationId: "org_1", eventId: "evt_1" });
+    expect(mocks.sendInvite).toHaveBeenCalledWith(expect.objectContaining({ eventSlug: "mixer", orgSlug: "org", unsubscribe: LINKS }));
+  });
+
+  it("drops an invitation to a guest who opted out of its event", async () => {
+    mocks.findMany.mockResolvedValue([message("event-invite", { to: "priya@example.test", eventTitle: "Mixer", organisationName: "Org", orgSlug: "org", eventSlug: "mixer", eventId: "evt_1" })]);
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "mixer", organisationId: "org_1", organisation: { slug: "org" } });
+    mocks.preference.mockResolvedValue({ optedOut: true, unsubscribe: null });
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
     expect(mocks.sendInvite).not.toHaveBeenCalled();
     expectDropped();
+  });
+
+  it("finds an older invitation (no event id) by its slugs within the organisation", async () => {
+    mocks.findMany.mockResolvedValue([message("event-invite", { to: "priya@example.test", eventTitle: "Mixer", organisationName: "Org", orgSlug: "org", eventSlug: "mixer" })]);
+    mocks.eventFindFirst.mockResolvedValue({ id: "evt_1", slug: "mixer", organisationId: "org_1", organisation: { slug: "org" } });
+    await deliverOutboxBatch();
+    expect(mocks.eventFindFirst).toHaveBeenCalledWith({ where: { slug: "mixer", organisation: { slug: "org" } }, select: expect.any(Object) });
+    expect(mocks.preference).toHaveBeenCalledWith({ kind: "event-invite", to: "priya@example.test", organisationId: "org_1", eventId: "evt_1" });
+  });
+
+  it("drops an invitation whose event cannot be found instead of minting an organisation-wide unsubscribe", async () => {
+    mocks.findMany.mockResolvedValue([message("event-invite", { to: "priya@example.test", eventTitle: "Mixer", organisationName: "Org", orgSlug: "org", eventSlug: "renamed" })]);
+    mocks.eventFindFirst.mockResolvedValue(null);
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 0, failed: 0 });
+    expect(mocks.preference).not.toHaveBeenCalled();
+    expect(mocks.sendInvite).not.toHaveBeenCalled();
+    expectDropped();
+  });
+
+  it("sends an essential notice to a recipient who opted out, without unsubscribe links", async () => {
+    mocks.findMany.mockResolvedValue([message("event-broadcast", { to: "priya@example.test", broadcastId: "bc_1", rsvpId: "rsvp_1" })]);
+    mocks.broadcastFind.mockResolvedValue({ subject: "Cancelled", body: "<p>Sorry</p>", design: "classic", statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", essentialNotice: true, eventId: "evt_1", event: broadcastEvent });
+    mocks.preference.mockResolvedValue({ optedOut: true, unsubscribe: null });
+    await expect(deliverOutboxBatch()).resolves.toEqual({ sent: 1, failed: 0 });
+    expect(mocks.preference).not.toHaveBeenCalled();
+    expect(mocks.sendBroadcast).toHaveBeenCalledWith(expect.objectContaining({ to: "priya@example.test", unsubscribe: null }));
+    expect(mocks.broadcastTally).toHaveBeenCalledWith(expect.objectContaining({ data: { deliveredCount: { increment: 1 } } }));
   });
 
   it("never asks about essential mail", async () => {

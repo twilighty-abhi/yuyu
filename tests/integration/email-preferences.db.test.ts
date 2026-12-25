@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { EventPrivacyType, EventStatus, Prisma, RsvpStatus } from "@prisma/client";
+import { EventPrivacyType, EventStatus, MembershipRole, Prisma, RsvpStatus } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
@@ -24,6 +24,12 @@ vi.mock("@/lib/email", async (importOriginal) => ({
   sendRSVPConfirmation: mocks.rsvp,
 }));
 vi.mock("@/lib/opsAlerts", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/opsAlerts")>()), reportOpsAlert: vi.fn() }));
+// Organiser sends (broadcasts, attendance questions) run for real, without
+// rate limits, cache revalidation or the background delivery loop.
+vi.mock("@/lib/auth", () => ({ auth: async () => null }));
+vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false, isUserRateLimited: async () => false, isRegistrationRateLimited: async () => false }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/outboxWorker", () => ({ startOutboxWorker: () => undefined }));
 
 import { prisma } from "@/lib/db";
 import { POST } from "@/app/api/email/unsubscribe/route";
@@ -34,6 +40,8 @@ import { createUnsubscribeToken, readUnsubscribeToken, type UnsubscribeScope } f
 import { deliverOutboxBatchWithCount, enqueueEventBroadcastRecipients, enqueueRsvpConfirmation } from "@/lib/outbox";
 import { buildAccountDataExport, loadAccountExportSource } from "@/lib/accountDataExport";
 import { clearOutboxQueue } from "../helpers/queues";
+import { sendEventBroadcastForUser } from "@/lib/core/broadcasts";
+import { previewAttendanceCheckSendForUser, remindAttendanceChecksForUser, sendAttendanceChecksForUser } from "@/lib/core/attendanceCheck";
 
 const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
 const address = (label: string) => `${label}-${suffix}@example.test`;
@@ -258,6 +266,81 @@ describe("enforcement in the outbox worker", () => {
     await drain();
     expect(mocks.rsvp).toHaveBeenCalledTimes(1);
     expect(mocks.rsvp.mock.calls[0]![0]).not.toHaveProperty("unsubscribe");
+  });
+});
+
+describe("organiser sends and opt-outs", () => {
+  let ownerId = "";
+  let orgSlug = "";
+
+  beforeAll(async () => {
+    ownerId = (await prisma.user.create({ data: { email: address("owner"), name: "Owner", emailVerified: new Date() } })).id;
+    await prisma.membership.create({ data: { userId: ownerId, organisationId: orgA, role: MembershipRole.OWNER } });
+    orgSlug = (await prisma.organisation.findUniqueOrThrow({ where: { id: orgA }, select: { slug: true } })).slug;
+  });
+
+  async function guestOf(eventId: string, label: string) {
+    const email = address(label);
+    return prisma.rSVP.create({ data: { eventId, guestEmail: email, guestName: label, attendeeKey: `guest:${email}`, status: RsvpStatus.CONFIRMED }, select: { id: true, guestEmail: true } });
+  }
+
+  it("delivers a broadcast marked as an essential notice to everyone, without unsubscribe links, and audits the mark", async () => {
+    await clearOutboxQueue();
+    const eventId = await createEvent(orgA, "notice");
+    const optedOut = await guestOf(eventId, "notice-out");
+    const stays = await guestOf(eventId, "notice-stays");
+    await optOutOfEmail(scope(optedOut.guestEmail!, { eventId: null }));
+    const input = { organisationSlug: orgSlug, eventId, statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", subject: "Cancelled", body: "<p>The event is cancelled.</p>", design: "classic", idempotencyKey: `notice${suffix}` };
+
+    const sent = await sendEventBroadcastForUser(ownerId, { ...input, essentialNotice: true });
+    expect(sent).toMatchObject({ ok: true, data: { recipientCount: 2 } });
+    const broadcastId = sent.ok ? sent.data!.broadcastId : "";
+    expect(await prisma.eventBroadcast.findUniqueOrThrow({ where: { id: broadcastId }, select: { essentialNotice: true } })).toEqual({ essentialNotice: true });
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: "EVENT_BROADCAST_QUEUED", targetId: broadcastId }, select: { metadata: true } });
+    expect(audit.metadata).toMatchObject({ essentialNotice: true, recipientCount: 2 });
+    // The same press of Send without the mark is a different message.
+    await expect(sendEventBroadcastForUser(ownerId, input)).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/different message/) });
+
+    await drain();
+    expect(mocks.broadcast.mock.calls.map(([params]) => (params as { to: string }).to).sort()).toEqual([optedOut.guestEmail, stays.guestEmail].sort());
+    for (const [params] of mocks.broadcast.mock.calls) expect((params as { unsubscribe: unknown }).unsubscribe).toBeNull();
+    expect(await prisma.eventBroadcast.findUniqueOrThrow({ where: { id: broadcastId }, select: { deliveredCount: true, skippedCount: true } })).toEqual({ deliveredCount: 2, skippedCount: 0 });
+  });
+
+  it("keeps an unmarked broadcast an event message", async () => {
+    await clearOutboxQueue();
+    const eventId = await createEvent(orgA, "plain");
+    const optedOut = await guestOf(eventId, "plain-out");
+    await guestOf(eventId, "plain-stays");
+    await optOutOfEmail(scope(optedOut.guestEmail!, { eventId }));
+    const sent = await sendEventBroadcastForUser(ownerId, { organisationSlug: orgSlug, eventId, statuses: [RsvpStatus.CONFIRMED], attendance: "ANY", subject: "Doors", body: "<p>Doors at 9.</p>", design: "classic" });
+    const broadcastId = sent.ok ? sent.data!.broadcastId : "";
+    expect(await prisma.eventBroadcast.findUniqueOrThrow({ where: { id: broadcastId }, select: { essentialNotice: true } })).toEqual({ essentialNotice: false });
+    await drain();
+    expect(mocks.broadcast).toHaveBeenCalledTimes(1);
+    expect(await prisma.eventBroadcast.findUniqueOrThrow({ where: { id: broadcastId }, select: { deliveredCount: true, skippedCount: true } })).toEqual({ deliveredCount: 1, skippedCount: 1 });
+  });
+
+  it("does not ask or remind guests who opted out of the event, and says how many were left out", async () => {
+    await clearOutboxQueue();
+    const eventId = await createEvent(orgA, "attend");
+    const optedOut = await guestOf(eventId, "attend-out");
+    const asked = await guestOf(eventId, "attend-asked");
+    await optOutOfEmail(scope(optedOut.guestEmail!.toUpperCase(), { eventId }));
+    const ref = { organisationSlug: orgSlug, eventId };
+
+    await expect(previewAttendanceCheckSendForUser(ownerId, ref)).resolves.toMatchObject({ ok: true, data: { count: 1, unsubscribed: 1 } });
+    await expect(sendAttendanceChecksForUser(ownerId, ref)).resolves.toEqual({ ok: true, data: { queued: 1, skipped: 1 } });
+    expect(await prisma.attendanceCheck.findMany({ where: { eventId }, select: { rsvpId: true } })).toEqual([{ rsvpId: asked.id }]);
+    // Nobody left to ask but the guest who opted out.
+    await expect(sendAttendanceChecksForUser(ownerId, ref)).resolves.toEqual({ ok: false, error: "Everyone left to ask has unsubscribed from this event's emails." });
+
+    // The asked guest opts out of the whole organisation, then is due a reminder.
+    await optOutOfEmail(scope(asked.guestEmail!, { eventId: null }));
+    await prisma.attendanceCheck.updateMany({ where: { eventId }, data: { sentAt: new Date(Date.now() - 2 * 86_400_000) } });
+    const queuedBefore = await prisma.outboxMessage.count({ where: { kind: "attendance-check", organisationId: orgA } });
+    await expect(remindAttendanceChecksForUser(ownerId, ref)).resolves.toEqual({ ok: false, error: "Everyone due a reminder has unsubscribed from this event's emails." });
+    expect(await prisma.outboxMessage.count({ where: { kind: "attendance-check", organisationId: orgA } })).toBe(queuedBefore);
   });
 });
 

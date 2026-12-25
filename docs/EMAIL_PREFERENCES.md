@@ -29,10 +29,23 @@ is missing, so a new email kind cannot ship without a category.
 | `org_announcements` | none yet (new events from an organisation you follow, roadmap 3.3) | Per organisation only |
 
 Every kind in `BULK_OUTBOX_KINDS` (an organiser's send to an audience) must be
-opt-out-able; the test checks that too. An organiser's broadcast is
-`event_messages` whatever it says, including a cancellation written by the
-organiser: the roadmap's "event cancelled or moved" in `essential` refers to a
-system email of its own, which does not exist yet.
+opt-out-able; the test checks that too.
+
+### Essential notices
+
+Yuyu has no system email for a cancelled or moved event: organisers announce
+those with a broadcast. So that the roadmap's essential "event cancelled or
+moved" reaches everyone, the organiser can mark a broadcast as an **essential
+notice** on the confirmation step ("This is an essential notice": only for a
+cancellation or a change of date, time or venue). The mark is stored on
+`EventBroadcast.essentialNotice`, recorded in the `EVENT_BROADCAST_QUEUED`
+audit row (`essentialNotice: true`), shown on the confirmation step and in the
+"Sent before" list, and part of the send's idempotency check. The worker
+delivers a marked broadcast as essential mail: to every recipient, opted out
+or not, with no unsubscribe header or link. The kind stays `event-broadcast`
+(`event_messages`); only the mark changes delivery. The mark is off each time
+the confirmation step opens and is not saved in drafts; the mobile API cannot
+set it (its broadcasts are always event messages).
 
 ## Data
 
@@ -116,7 +129,9 @@ out without them rather than with a localhost link. Production has both.
   message for anything else. Bodies over 4 KB are refused unread.
 - Rate limited per client address (`emailUnsubscribe`, 120 a minute: mail
   providers share addresses), counted in memory when Redis is down so an
-  outage never loses an unsubscribe.
+  outage never loses an unsubscribe. The proxy's global API bucket does the
+  same for this one path (`proxy.ts`), so it does not refuse the request
+  before the route runs.
 - `GET` never changes anything (link scanners open links): it answers
   `303` to `/email/preferences/:token` on the configured public address.
 - Not audited: the actor is an anonymous recipient, and a row tying an
@@ -130,11 +145,25 @@ while a large broadcast drains stops the rest of it:
 
 - `event-broadcast`: an opted-out recipient is dropped and counted in
   `EventBroadcast.skippedCount`, in the same transaction that removes the
-  message.
+  message. A broadcast marked as an essential notice is sent to everyone,
+  without unsubscribe links.
 - `attendance-check`, `results-published`, `event-invite`: the message is
-  dropped (neither sent nor failed). An invitation's event is found from its
-  organisation and event slugs.
+  dropped (neither sent nor failed). An invitation finds its event by the
+  `eventId` stored in its payload (slugs may change after queueing) and links
+  the event's current address; an invitation queued before the id was stored
+  is found by its organisation and event slugs. An invitation whose event
+  cannot be found is dropped, never sent with an organisation-wide
+  unsubscribe.
 - Essential kinds never look at preferences.
+
+"Are you still coming?" questions and their reminders also leave opted-out
+guests out when they are queued (`lib/core/attendanceCheck.ts`): no
+`AttendanceCheck` row is made for them, so they never count as asked, not
+replied or remindable. The confirmation step says how many unsubscribed guests
+won't be asked, the result toast says how many were skipped, and the audit row
+records `skippedCount`. Part 2 also takes them out of the card's "not asked"
+count (today they stay in it, since they were not asked). The worker still
+checks again at delivery, for an opt-out made after queueing.
 
 `optedOutAddresses` answers which of a list of addresses opted out (for the
 part 2 broadcast confirmation count and guest marker); organisers never see a
@@ -153,7 +182,9 @@ footer line. Every layout preset includes it. See [Email templates](EMAIL_TEMPLA
 
 - **Export**: the personal data export lists the opt-outs of the account's
   verified address (organisation, event, category, time), found through its
-  email key; an unverified address finds nothing. The key is never exported.
+  email key (a plain index on `emailKey` serves this lookup across
+  organisations); an unverified address finds nothing. The key is never
+  exported.
 - **Account deletion**: preferences survive it. They are keyed by an HMAC,
   not the account, so an opt-out outlives the account and the person does
   not start receiving the emails again.
@@ -162,9 +193,11 @@ footer line. Every layout preset includes it. See [Email templates](EMAIL_TEMPLA
 
 ## Rollout
 
-The migration adds one table and no enum values, so the previous release
-ignores it. While both releases run, the previous release's worker does not
+The migration adds one table, one `EventBroadcast` column with a constant
+default (`essentialNotice`) and no enum values, so the previous release
+ignores both. While both releases run, the previous release's worker does not
 enforce opt-outs or add unsubscribe links, so an opted-out guest may still get
-a message it delivers. No new outbox kind was added, so
+a message it delivers. A previous-release worker ignores the `eventId` an
+invitation payload now carries. No new outbox kind was added, so
 `OUTBOX_KINDS_ADDED_AFTER_1_1` (created here for the roadmap's new kinds) is
 empty.

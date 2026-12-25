@@ -1044,14 +1044,18 @@ if they really are invalid. A cleared image simply disappears from its page.
   `EmailPreference_email_key_shape`, `_known_category` and
   `_announcements_organisation_wide`, the partial unique indexes
   `EmailPreference_organisation_scope_key` and `EmailPreference_event_scope_key`,
-  two plain indexes, and `ON DELETE CASCADE` foreign keys to `Organisation` and
-  `Event`. No enum values (the category is a string), no existing table
-  altered, no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
+  three plain indexes (one on `emailKey`, for the personal export), and
+  `ON DELETE CASCADE` foreign keys to `Organisation` and `Event`; and the
+  column `EventBroadcast.essentialNotice BOOLEAN NOT NULL DEFAULT false` (an
+  organiser-marked cancellation or move, delivered as essential mail). No enum
+  values (the category is a string), no backfill. No new outbox kind; `OUTBOX_KINDS_ADDED_AFTER_1_1` is
   created empty for later roadmap kinds.
 - **Locks.** The table is empty; adding the two foreign keys takes a brief
   SHARE ROW EXCLUSIVE lock on `Organisation` and `Event` for the catalogue
   change only, which blocks writes to those tables (event edits, not
-  registrations or check-ins) for that moment.
+  registrations or check-ins) for that moment. The new column has a constant
+  default, so PostgreSQL 11+ adds it without rewriting `EventBroadcast`; the
+  ACCESS EXCLUSIVE lock lasts only for the catalogue change.
 - **Configuration.** Unsubscribe links need `NEXT_PUBLIC_BASE_URL` and
   `MFA_ENCRYPTION_KEY`, both already required in production. The email keys
   and tokens derive from `MFA_ENCRYPTION_KEY`: rotating it voids every stored
@@ -1060,4 +1064,6 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback keeps working. While it runs, its worker neither adds unsubscribe
   links and headers nor enforces opt-outs, so guests who unsubscribed may get
   organiser emails it delivers; their opt-outs apply again after the
-  roll-forward. Recorded opt-outs are never lost by a rollback.
+  roll-forward. Recorded opt-outs are never lost by a rollback. The previous
+  release ignores `essentialNotice` (it sends every broadcast to everyone
+  anyway) and the `eventId` in invitation payloads.

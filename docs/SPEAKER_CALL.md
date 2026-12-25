@@ -25,7 +25,7 @@ anywhere.
 
 ## Data
 
-All in `prisma/schema.prisma`, migration `20270203020000_speaker_call`.
+All in `prisma/schema.prisma`, migration `20270205020000_speaker_call`.
 
 - `SpeakerCall` (one per event): `status` (`DRAFT`, `OPEN`, `CLOSED`),
   optional `opensAt`/`closesAt` window, plain-text `intro` (up to 4000

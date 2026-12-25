@@ -169,7 +169,7 @@ try {
     ...["fieldId"].filter((column) => !nullableFeedbackAnswerColumns.has(column)),
     ...["secretHash", "revokedAt", "expiresAt", "lastUsedAt"].filter((column) => !apiCredentialColumnNames.has(column)),
     ...["EventCollaborator", "EventCollaboratorInvite", "EventScheduleItem", "EventPage", "EventPageSection", "EventHighlight", "EventVenue", "EventVenueRoom", "EventSession", "EventSpeaker", "EventSessionSpeaker", "EventSponsor", "EventFaq", "EventResource", "Team", "TeamSeekerProfile", "TeamJoinRequest", "Submission", "SubmissionLink", "JudgingCriterion", "JudgeAssignment", "JudgeScore", "JudgeReview", "EventAward", "EventAwardWinner", "CheckInList", "CheckInListRecord", "CheckInListEvent", "SavedView", "AttendanceCheck", "EventCrewMember", "EventCrewJoinLink", "EventGroup", "EventGroupField", "RsvpDayCheckIn", "MobileRefreshTokenHistory", "OrganisationEmailTemplate", "OrganisationRole", "CollaboratorPreset", "SpeakerCall", "SpeakerCallFormat", "SpeakerCallField", "SpeakerProposal", "ProposalSpeaker", "ProposalAnswer", "ProposalReview"].filter((table) => !featureTableNames.has(table)),
-    // Call for speakers (20270203020000_speaker_call).
+    // Call for speakers (20270205020000_speaker_call).
     ...["SpeakerCall_max_proposals_range", "SpeakerCall_window_order", "SpeakerProposal_submitter_shape", "SpeakerProposal_manage_token_hash_shape", "ProposalReview_score_range"].filter((name) => !constraintNames.has(name)),
     ...["SpeakerCall_eventId_key", "SpeakerProposal_manageTokenHash_key", "ProposalReview_proposalId_reviewerUserId_key"].filter((name) => !indexNames.has(name)),
     ...["registrationClosesAt", "registrationLeadMinutes", "checkInStationPinHash", "checkInStationPinEncrypted", "checkInStationSecretVersion", "registrationMode", "teamMinSize", "teamMaxSize", "soloPolicy", "submissionsEnabled", "submissionsOpenAt", "submissionsCloseAt", "judgingStatus", "judgesSeeAll", "projectGalleryPublic", "resultsPublishedAt", "resultsAnnouncedAt", "reviewsPerProject", "scoreNormalization", "emailEntrantsOnResults", "emailSubmissionReceipts", "attendanceCheckReleaseOnDecline", "eventGroupId", "groupRole", "dailyCheckIn", "checkInDayStartMinute", "entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"].filter((column) => !eventColumnNames.has(column)),
@@ -354,6 +354,30 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventBadgeDesign_eventId_fkey:ON DELETE CASCADE"]),
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
+  );
+  // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
+  // its trigger on "Event", and the personal feed table.
+  const [calendarColumns, calendarFeedTables, calendarFeedConstraints, calendarFeedIndexes, calendarTriggers] = await Promise.all([
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'Event' AND column_name = 'calendarSequence'`,
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'PersonalCalendarFeed'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('PersonalCalendarFeed_token_hash_shape', 'PersonalCalendarFeed_userId_fkey')
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('PersonalCalendarFeed_userId_key', 'PersonalCalendarFeed_tokenHash_key')`,
+    prisma.$queryRaw`
+      SELECT t.tgname FROM pg_trigger t INNER JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE NOT t.tgisinternal AND t.tgenabled <> 'D' AND c.relname = 'Event' AND t.tgname = 'Event_calendar_sequence'
+    `,
+  ]);
+  const calendarFeedIndexNames = new Set(calendarFeedIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(calendarColumns.length > 0 ? [] : ["Event.calendarSequence"]),
+    ...(calendarTriggers.length > 0 ? [] : ["Event.Event_calendar_sequence"]),
+    ...(calendarFeedTables.length > 0 ? [] : ["PersonalCalendarFeed"]),
+    ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_token_hash_shape") ? [] : ["PersonalCalendarFeed_token_hash_shape"]),
+    ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_userId_fkey" && row.confdeltype === "c") ? [] : ["PersonalCalendarFeed_userId_fkey:ON DELETE CASCADE"]),
+    ...["PersonalCalendarFeed_userId_key", "PersonalCalendarFeed_tokenHash_key"].filter((name) => !calendarFeedIndexNames.has(name)),
   );
   if (missing.length > 0) {
     throw new Error(`Database schema contract failed; missing: ${missing.join(", ")}`);

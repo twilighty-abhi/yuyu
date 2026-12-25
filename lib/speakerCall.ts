@@ -6,7 +6,7 @@ import { z } from "@/lib/zod";
  * client-safe: the organiser forms, the public form, the cores in
  * lib/core/speakerCalls.ts and the tests share these limits and schemas, so
  * the browser and the server refuse the same things. The database CHECKs in
- * the 20270203020000_speaker_call migration are the last word.
+ * the 20270205020000_speaker_call migration are the last word.
  */
 
 export const CALL_INTRO_MAX = 4000;

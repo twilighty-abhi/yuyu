@@ -27,13 +27,12 @@ import { CHECK_IN_LIST_SOURCES, MAX_CHECK_IN_LISTS } from "@/lib/checkInLists";
 import {
   actorAuditFields,
   actorMayAct,
-  apiConfirmationEmailAllowed,
-  CONFIRMATION_EMAIL_LIMIT_MESSAGE,
   forSignedInUser,
   isActorRateLimited,
   missingScope,
-  recordApiConfirmationEmail,
+  reserveActorNotification,
   resolveActorOrganisation,
+  type ActorNotifyOptions,
   type CoreActor,
 } from "@/lib/core/actor";
 
@@ -49,14 +48,8 @@ export async function addManualRsvpForUser(
   return forSignedInUser(actorUserId, (actor) => addManualRsvpForActor(actor, input));
 }
 
-export type ManualRsvpOptions = {
-  /**
-   * API-client actors only: queue the registration confirmation (with the
-   * ticket link) to the guest. Off unless asked for, and capped per client
-   * and day (docs/DECISIONS.md). A user's manual add always sends it.
-   */
-  notify?: boolean;
-};
+/** API-client actors only: `notify` queues the registration email (lib/core/actor.ts). */
+export type ManualRsvpOptions = ActorNotifyOptions;
 
 /**
  * The organiser-side registration (reserveRsvp through
@@ -85,14 +78,23 @@ export async function addManualRsvpForActor(
     return { ok: false, error: "You do not have permission to add attendees." };
   }
 
-  const notify = actor.kind === "user" || options.notify === true;
-  if (actor.kind === "apiClient" && notify && !(await apiConfirmationEmailAllowed(actor))) {
-    return { ok: false, error: CONFIRMATION_EMAIL_LIMIT_MESSAGE, code: "CONFIRMATION_EMAIL_LIMIT" };
-  }
+  // Reserved before registering, so concurrent requests cannot overshoot the
+  // per-client cap; given back when nothing was registered (and so sent).
+  const email = await reserveActorNotification(actor, options);
+  if (!email.ok) return email;
+  const { notify } = email;
 
-  const result = await submitManualGuestRsvpCore(parsed.data, { organisationId: org.id, ...(notify ? {} : { sendConfirmation: false }) });
-  if (!result.ok || !result.data) return result;
-  if (actor.kind === "apiClient" && notify) await recordApiConfirmationEmail(actor);
+  let result: Awaited<ReturnType<typeof submitManualGuestRsvpCore>>;
+  try {
+    result = await submitManualGuestRsvpCore(parsed.data, { organisationId: org.id, ...(notify ? {} : { sendConfirmation: false }) });
+  } catch (error) {
+    await email.release();
+    throw error;
+  }
+  if (!result.ok || !result.data) {
+    await email.release();
+    return result;
+  }
 
   await recordAuditEvent({
     action: "MANUAL_RSVP_CREATED",

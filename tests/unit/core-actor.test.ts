@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   checkRateLimitById: vi.fn(async () => true),
-  hasRateLimitRoom: vi.fn(async () => true),
-  recordRateLimitHit: vi.fn(async () => ({ count: 1, max: 200 })),
+  recordRateLimitHit: vi.fn(async (): Promise<{ count: number; max: number } | null> => ({ count: 1, max: 200 })),
+  releaseRateLimitHit: vi.fn(async () => {}),
   isActionRateLimited: vi.fn(async () => false),
   isUserRateLimited: vi.fn(async () => false),
   findUnique: vi.fn(async () => null),
@@ -14,8 +14,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/rateLimit", () => ({
   checkRateLimitById: mocks.checkRateLimitById,
-  hasRateLimitRoom: mocks.hasRateLimitRoom,
   recordRateLimitHit: mocks.recordRateLimitHit,
+  releaseRateLimitHit: mocks.releaseRateLimitHit,
 }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: mocks.isActionRateLimited, isUserRateLimited: mocks.isUserRateLimited }));
 vi.mock("@/lib/db", () => ({ prisma: { organisation: { findUnique: mocks.findUnique, findFirst: mocks.findFirst } } }));
@@ -25,11 +25,10 @@ import {
   actorMayAct,
   actorUserIdOf,
   apiClientActor,
-  apiConfirmationEmailAllowed,
   forSignedInUser,
   isActorRateLimited,
   missingScope,
-  recordApiConfirmationEmail,
+  reserveActorNotification,
   resolveActorOrganisation,
   userActor,
 } from "@/lib/core/actor";
@@ -103,12 +102,37 @@ describe("core actor", () => {
     expect(apiClientRateLimitKey("client_1")).not.toContain("client_1");
   });
 
-  it("checks the email cap without using it and counts only a sent email", async () => {
-    mocks.hasRateLimitRoom.mockResolvedValueOnce(false);
-    expect(await apiConfirmationEmailAllowed(client)).toBe(false);
+  it("always emails for a user and never reserves the API allowance", async () => {
+    const decision = await reserveActorNotification(userActor("user_1"), { notify: false });
+    expect(decision).toMatchObject({ ok: true, notify: true });
     expect(mocks.recordRateLimitHit).not.toHaveBeenCalled();
-    await recordApiConfirmationEmail(client);
+  });
+
+  it("keeps API-client emails off unless asked for", async () => {
+    expect(await reserveActorNotification(client)).toMatchObject({ ok: true, notify: false });
+    expect(await reserveActorNotification(client, { notify: false })).toMatchObject({ ok: true, notify: false });
+    expect(mocks.recordRateLimitHit).not.toHaveBeenCalled();
+  });
+
+  it("reserves one email from the daily cap before the change and gives it back once on release", async () => {
+    const decision = await reserveActorNotification(client, { notify: true });
+    expect(decision).toMatchObject({ ok: true, notify: true });
     expect(mocks.recordRateLimitHit).toHaveBeenCalledWith("apiConfirmationEmail", apiClientRateLimitKey("client_1"));
+    if (!decision.ok) throw new Error("expected a reservation");
+    await decision.release();
+    await decision.release();
+    expect(mocks.releaseRateLimitHit).toHaveBeenCalledTimes(1);
+    expect(mocks.releaseRateLimitHit).toHaveBeenCalledWith("apiConfirmationEmail", apiClientRateLimitKey("client_1"));
+  });
+
+  it("refuses over the cap (or without a counter) and gives back the overshoot", async () => {
+    mocks.recordRateLimitHit.mockResolvedValueOnce({ count: 201, max: 200 });
+    expect(await reserveActorNotification(client, { notify: true })).toMatchObject({ ok: false, code: "CONFIRMATION_EMAIL_LIMIT" });
+    expect(mocks.releaseRateLimitHit).toHaveBeenCalledTimes(1);
+
+    mocks.recordRateLimitHit.mockResolvedValueOnce(null);
+    expect(await reserveActorNotification(client, { notify: true })).toMatchObject({ ok: false, code: "CONFIRMATION_EMAIL_LIMIT" });
+    expect(mocks.releaseRateLimitHit).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -122,7 +146,7 @@ describe("machine API write scopes", () => {
 });
 
 describe("API client actor migration", () => {
-  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270204140000_api_client_actor/migration.sql"), "utf8");
+  const sql = fs.readFileSync(path.join(process.cwd(), "prisma/migrations/20270206050000_api_client_actor/migration.sql"), "utf8");
 
   it("is additive and keeps the door log when a client is deleted", () => {
     expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN)\b/i);

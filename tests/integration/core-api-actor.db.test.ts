@@ -10,7 +10,7 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-real-ip":
 const webhooks = vi.hoisted(() => ({ emit: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/webhooks/emit")>()), emitWebhookEvent: webhooks.emit }));
 // Per-client limits: a test can mark one client as over its mutation limit or email cap.
-const limits = vi.hoisted(() => ({ blockedMutation: new Set<string>(), blockedEmail: new Set<string>(), calls: [] as Array<{ bucket: string; id: string }> }));
+const limits = vi.hoisted(() => ({ blockedMutation: new Set<string>(), blockedEmail: new Set<string>(), calls: [] as Array<{ bucket: string; id: string }>, releases: [] as Array<{ bucket: string; id: string }> }));
 vi.mock("@/lib/rateLimit", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/rateLimit")>();
   return {
@@ -20,10 +20,12 @@ vi.mock("@/lib/rateLimit", async (importOriginal) => {
       if (bucket === "apiMutation" && limits.blockedMutation.has(id)) return false;
       return true;
     },
-    hasRateLimitRoom: async (bucket: Parameters<typeof original.hasRateLimitRoom>[0], id: string) => !(bucket === "apiConfirmationEmail" && limits.blockedEmail.has(id)),
     recordRateLimitHit: async (bucket: Parameters<typeof original.recordRateLimitHit>[0], id: string) => {
       limits.calls.push({ bucket, id });
-      return { count: 1, max: 200 };
+      return bucket === "apiConfirmationEmail" && limits.blockedEmail.has(id) ? { count: 201, max: 200 } : { count: 1, max: 200 };
+    },
+    releaseRateLimitHit: async (bucket: Parameters<typeof original.releaseRateLimitHit>[0], id: string) => {
+      limits.releases.push({ bucket, id });
     },
   };
 });
@@ -32,7 +34,7 @@ import { prisma } from "@/lib/db";
 import { apiClientActor, userActor, type ApiClientActor } from "@/lib/core/actor";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import { addManualRsvpForActor, addManualRsvpForUser } from "@/lib/core/rsvpAdmin";
-import { approveRsvpForActor, approveRsvpForUser, promoteFromWaitlistForActor, rejectRsvpForActor } from "@/lib/core/rsvpLifecycle";
+import { approveRsvpForActor, approveRsvpForUser, promoteFromWaitlistForActor, rejectRsvpForActor, rejectRsvpForUser } from "@/lib/core/rsvpLifecycle";
 import { cancelRegistrationForActor } from "@/lib/core/rsvpAdmin";
 import { checkInByRsvpIdForActor, checkInByRsvpIdForUser, undoCheckInForActor } from "@/lib/core/checkin";
 import { createEventForActor, publishEventForActor, publishEventForUser, updateEventForActor } from "@/lib/core/events";
@@ -107,6 +109,7 @@ describe.sequential("core mutations with an API client actor", () => {
     limits.blockedMutation.clear();
     limits.blockedEmail.clear();
     limits.calls.length = 0;
+    limits.releases.length = 0;
   });
 
   afterAll(async () => {
@@ -151,6 +154,20 @@ describe.sequential("core mutations with an API client actor", () => {
       const refused = await addManualRsvpForActor(client(["registrations:write"]), { organisationSlug: slugs.a, eventId: event.id, guestEmail: capped, name: "Capped Guest" }, { notify: true });
       expect(refused).toMatchObject({ ok: false, code: "CONFIRMATION_EMAIL_LIMIT" });
       expect(await prisma.rSVP.count({ where: { eventId: event.id, guestEmail: capped } })).toBe(0);
+    });
+
+    it("reserves the email before registering and gives it back when nothing was registered", async () => {
+      const event = await makeEvent(ids.orgA);
+      const actor = client(["registrations:write"]);
+      const email = `reserve-${suffix}@example.test`;
+      const input = { organisationSlug: slugs.a, eventId: event.id, guestEmail: email, name: "Reserve Guest" };
+      expect((await addManualRsvpForActor(actor, input, { notify: true })).ok).toBe(true);
+      expect(limits.releases).toHaveLength(0);
+      // A duplicate registers nothing and sends nothing: the reservation is returned.
+      expect((await addManualRsvpForActor(actor, input, { notify: true })).ok).toBe(false);
+      expect(limits.calls.filter((call) => call.bucket === "apiConfirmationEmail")).toHaveLength(2);
+      expect(limits.releases).toEqual([{ bucket: "apiConfirmationEmail", id: apiClientRateLimitKey(ids.clientA) }]);
+      expect(await outboxFor(email)).toHaveLength(1);
     });
 
     it("keeps capacity, waitlist, approval and duplicate rules, and serialises concurrent registrations", async () => {
@@ -224,6 +241,66 @@ describe.sequential("core mutations with an API client actor", () => {
       expect(audits.map((audit) => audit.action).sort()).toEqual(["RSVP_APPROVED", "RSVP_REJECTED", "RSVP_WAITLIST_PROMOTED"]);
       expect(audits.every((audit) => audit.actorUserId === null && audit.actorApiClientId === ids.clientA)).toBe(true);
       expect(webhookTypes()).toContain("registration.status_changed");
+    });
+
+    it("sends no approve, decline or promote email for a client unless asked, and counts asked-for ones against the cap", async () => {
+      const approval = await makeEvent(ids.orgA, { privacyType: EventPrivacyType.APPROVAL_REQUIRED, capacity: 5 });
+      const writer = client(["registrations:write", "registrations:manage"]);
+      // Registered quietly into an approval-required event, then approved: still no email.
+      const quiet = `quiet-${suffix}@example.test`;
+      const registered = await addManualRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, guestEmail: quiet, name: "Quiet Guest" });
+      expect(registered).toMatchObject({ ok: true, data: { status: RsvpStatus.PENDING_APPROVAL } });
+      const quietId = registered.ok ? registered.data!.rsvpId : "";
+      expect(await approveRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: quietId })).toEqual({ ok: true });
+      expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: quietId } })).status).toBe(RsvpStatus.CONFIRMED);
+      expect(await outboxFor(quiet)).toHaveLength(0);
+
+      const declined = await makeRsvp(approval.id, "quiet-decline", RsvpStatus.PENDING_APPROVAL);
+      expect(await rejectRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: declined.id })).toEqual({ ok: true });
+      expect(await outboxFor(declined.guestEmail!)).toHaveLength(0);
+
+      const waiting = await makeRsvp(approval.id, "quiet-promote", RsvpStatus.WAITLISTED);
+      expect(await promoteFromWaitlistForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: waiting.id })).toEqual({ ok: true });
+      expect(await outboxFor(waiting.guestEmail!)).toHaveLength(0);
+      expect(limits.calls.filter((call) => call.bucket === "apiConfirmationEmail")).toHaveLength(0);
+
+      // Asked for: one email each, each reserved from the client's cap and kept.
+      const loud = await makeRsvp(approval.id, "loud", RsvpStatus.PENDING_APPROVAL);
+      expect(await approveRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: loud.id }, { notify: true })).toEqual({ ok: true });
+      expect(await outboxFor(loud.guestEmail!)).toHaveLength(1);
+      const loudDecline = await makeRsvp(approval.id, "loud-decline", RsvpStatus.PENDING_APPROVAL);
+      expect(await rejectRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: loudDecline.id }, { notify: true })).toEqual({ ok: true });
+      expect(await outboxFor(loudDecline.guestEmail!)).toHaveLength(1);
+      expect(limits.calls.filter((call) => call.bucket === "apiConfirmationEmail")).toHaveLength(2);
+      expect(limits.releases).toHaveLength(0);
+
+      // Over the cap: refused, nothing changes and nothing is queued.
+      limits.blockedEmail.add(apiClientRateLimitKey(ids.clientA));
+      const capped = await makeRsvp(approval.id, "capped-approve", RsvpStatus.PENDING_APPROVAL);
+      expect(await approveRsvpForActor(writer, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: capped.id }, { notify: true })).toMatchObject({ ok: false, code: "CONFIRMATION_EMAIL_LIMIT" });
+      expect((await prisma.rSVP.findUniqueOrThrow({ where: { id: capped.id } })).status).toBe(RsvpStatus.PENDING_APPROVAL);
+      expect(await outboxFor(capped.guestEmail!)).toHaveLength(0);
+    });
+
+    it("gives the email reservation back when a promotion finds no room", async () => {
+      const full = await makeEvent(ids.orgA, { capacity: 1 });
+      await makeRsvp(full.id, "holder", RsvpStatus.CONFIRMED);
+      const waiting = await makeRsvp(full.id, "still-waiting", RsvpStatus.WAITLISTED);
+      const result = await promoteFromWaitlistForActor(client(["registrations:manage"]), { organisationSlug: slugs.a, eventId: full.id, rsvpId: waiting.id }, { notify: true });
+      expect(result.ok).toBe(false);
+      expect(limits.releases).toEqual([{ bucket: "apiConfirmationEmail", id: apiClientRateLimitKey(ids.clientA) }]);
+      expect(await outboxFor(waiting.guestEmail!)).toHaveLength(0);
+    });
+
+    it("keeps the user emails: an organiser's approve and decline still notify the guest", async () => {
+      const approval = await makeEvent(ids.orgA, { privacyType: EventPrivacyType.APPROVAL_REQUIRED, capacity: 5 });
+      const approved = await makeRsvp(approval.id, "user-approve", RsvpStatus.PENDING_APPROVAL);
+      const declined = await makeRsvp(approval.id, "user-decline", RsvpStatus.PENDING_APPROVAL);
+      expect(await approveRsvpForUser(ids.owner, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: approved.id })).toEqual({ ok: true });
+      expect(await rejectRsvpForUser(ids.owner, { organisationSlug: slugs.a, eventId: approval.id, rsvpId: declined.id })).toEqual({ ok: true });
+      expect(await outboxFor(approved.guestEmail!)).toHaveLength(1);
+      expect(await outboxFor(declined.guestEmail!)).toHaveLength(1);
+      expect(limits.calls.filter((call) => call.bucket === "apiConfirmationEmail")).toHaveLength(0);
     });
 
     it("refuses with only registrations:write, for another tenant's client, and for a member user", async () => {

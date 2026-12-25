@@ -14,7 +14,7 @@ import { isActionRateLimited } from "@/lib/actionRateLimit";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { familyMembersTx, memberEmail } from "@/lib/familyUnits";
 import { notifyFamilyStatusTx } from "@/lib/eventPlaces";
-import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, missingScope, resolveActorOrganisation, userActor, type CoreActor } from "@/lib/core/actor";
+import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, missingScope, reserveActorNotification, resolveActorOrganisation, userActor, type ActorNotifyOptions, type CoreActor } from "@/lib/core/actor";
 
 class FamilyChangedError extends Error {}
 
@@ -118,6 +118,30 @@ async function actingFamily(
   return { members: ordered, companionIds: companions.map((member) => member.id), notification };
 }
 
+/**
+ * Run a status change with the actor's email decision (lib/core/actor.ts):
+ * a user's change always emails the guest; an API client's only with
+ * `notify`, reserved from its daily cap first. The reservation is given back
+ * unless `change` reports that an email was queued.
+ */
+async function withActorNotification<T>(
+  actor: CoreActor,
+  options: ActorNotifyOptions,
+  change: (notify: boolean) => Promise<{ result: T; queued: boolean }>,
+): Promise<{ ok: false; error: string; code: "CONFIRMATION_EMAIL_LIMIT" } | { ok: true; result: T }> {
+  const email = await reserveActorNotification(actor, options);
+  if (!email.ok) return email;
+  let outcome: { result: T; queued: boolean };
+  try {
+    outcome = await change(email.notify);
+  } catch (error) {
+    await email.release();
+    throw error;
+  }
+  if (!outcome.queued) await email.release();
+  return { ok: true, result: outcome.result };
+}
+
 /** Team registrations change status only as a whole team (docs/TEAMS.md). */
 const TEAM_MEMBER_TRANSITION_ERROR = "This registration belongs to a team. Approve, reject or promote the whole team from the Teams view.";
 
@@ -133,8 +157,12 @@ export async function approveRsvpForUser(actorUserId: string | null, input: unkn
   return forSignedInUser(actorUserId, (actor) => approveRsvpForActor(actor, input));
 }
 
-/** `approveRsvpForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
-export async function approveRsvpForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+/**
+ * `approveRsvpForUser` for any actor; an API client needs the
+ * registrations:manage scope, and the approval email (with the ticket link)
+ * goes only with `notify`, within the client's daily cap (lib/core/actor.ts).
+ */
+export async function approveRsvpForActor(actor: CoreActor, input: unknown, options: ActorNotifyOptions = {}): Promise<ActionResult> {
   const scopeRefusal = missingScope(actor, "registrations:manage");
   if (scopeRefusal) return scopeRefusal;
   if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
@@ -161,15 +189,22 @@ export async function approveRsvpForActor(actor: CoreActor, input: unknown): Pro
 
   if (ctx.event) {
     const family = await actingFamily(rsvp, [RsvpStatus.PENDING_APPROVAL], parsed.data.onlyThisPerson);
-    const result = await confirmRsvpWithinCapacity({
-      rsvpId: rsvp.id,
-      eventId: ctx.event.id,
-      expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
-      historyReason: "approve",
-      requireOpen: true,
-      ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
-      ...family.notification(ctx.event.title),
+    const notification = family.notification(ctx.event.title);
+    const event = ctx.event;
+    const changed = await withActorNotification(actor, options, async (notify) => {
+      const result = await confirmRsvpWithinCapacity({
+        rsvpId: rsvp.id,
+        eventId: event.id,
+        expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
+        historyReason: "approve",
+        requireOpen: true,
+        ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
+        ...(notify ? notification : {}),
+      });
+      return { result, queued: notify && "notification" in notification && result === "confirmed" };
     });
+    if (!changed.ok) return changed;
+    const result = changed.result;
     if (result === "closed") {
       return { ok: false, error: "This event is no longer open for approvals." };
     }
@@ -194,14 +229,19 @@ export async function approveRsvpForActor(actor: CoreActor, input: unknown): Pro
   const instance = ctx.instance!;
   const series = instance.series;
   const to = attendeeEmail(rsvp);
-  const result = await confirmRsvpWithinCapacity({
-    rsvpId: rsvp.id,
-    eventInstanceId: instance.id,
-    expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
-    historyReason: "approve",
-    requireOpen: true,
-    ...(to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
+  const changed = await withActorNotification(actor, options, async (notify) => {
+    const result = await confirmRsvpWithinCapacity({
+      rsvpId: rsvp.id,
+      eventInstanceId: instance.id,
+      expectedStatuses: [RsvpStatus.PENDING_APPROVAL],
+      historyReason: "approve",
+      requireOpen: true,
+      ...(notify && to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
+    });
+    return { result, queued: notify && Boolean(to) && result === "confirmed" };
   });
+  if (!changed.ok) return changed;
+  const result = changed.result;
   if (result === "closed") {
     return { ok: false, error: "This occurrence is no longer open for approvals." };
   }
@@ -301,8 +341,12 @@ export async function rejectRsvpForUser(actorUserId: string | null, input: unkno
   return forSignedInUser(actorUserId, (actor) => rejectRsvpForActor(actor, input));
 }
 
-/** `rejectRsvpForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
-export async function rejectRsvpForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+/**
+ * `rejectRsvpForUser` for any actor; an API client needs the
+ * registrations:manage scope, and the decline email goes only with
+ * `notify`, within the client's daily cap (lib/core/actor.ts).
+ */
+export async function rejectRsvpForActor(actor: CoreActor, input: unknown, options: ActorNotifyOptions = {}): Promise<ActionResult> {
   const scopeRefusal = missingScope(actor, "registrations:manage");
   if (scopeRefusal) return scopeRefusal;
   if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
@@ -333,21 +377,27 @@ export async function rejectRsvpForActor(actor: CoreActor, input: unknown): Prom
   const declinable = [RsvpStatus.PENDING_APPROVAL, RsvpStatus.WAITLISTED];
   const family = await actingFamily(rsvp, declinable, parsed.data.onlyThisPerson);
   const ids = family.members.length > 0 ? family.members.map((member) => member.id) : [rsvp.id];
-  const rejected = await prisma.$transaction(async (tx) => {
-    await setRsvpChangeReason(tx, "decline");
-    const result = await tx.rSVP.updateMany({
-      // `teamId: null`: an RSVP that joined a team meanwhile moves only with its team.
-      where: { id: { in: ids }, teamId: null, status: { in: declinable } },
-      data: { status: RsvpStatus.REJECTED },
+  const eventTitle = ctx.event?.title ?? ctx.instance!.series.title;
+  const changed = await withActorNotification(actor, options, async (notify) => {
+    const result = await prisma.$transaction(async (tx) => {
+      await setRsvpChangeReason(tx, "decline");
+      const updated = await tx.rSVP.updateMany({
+        // `teamId: null`: an RSVP that joined a team meanwhile moves only with its team.
+        where: { id: { in: ids }, teamId: null, status: { in: declinable } },
+        data: { status: RsvpStatus.REJECTED },
+      });
+      if (updated.count !== ids.length) throw new FamilyChangedError();
+      // One email for the family, to the parent, naming everyone declined.
+      if (notify && family.members.length > 0) await notifyFamilyStatusTx(tx, family.members, { eventTitle, approved: false });
+      return updated;
+    }).catch((error: unknown) => {
+      if (error instanceof FamilyChangedError) return { count: 0 };
+      throw error;
     });
-    if (result.count !== ids.length) throw new FamilyChangedError();
-    // One email for the family, to the parent, naming everyone declined.
-    if (family.members.length > 0) await notifyFamilyStatusTx(tx, family.members, { eventTitle: ctx.event?.title ?? ctx.instance!.series.title, approved: false });
-    return result;
-  }).catch((error: unknown) => {
-    if (error instanceof FamilyChangedError) return { count: 0 };
-    throw error;
+    return { result, queued: notify && family.members.length > 0 && result.count === ids.length };
   });
+  if (!changed.ok) return changed;
+  const rejected = changed.result;
   if (rejected.count !== ids.length) return { ok: false, error: "This RSVP was changed by another organiser." };
   for (const member of family.members.length > 0 ? family.members : [{ id: rsvp.id, status: rsvp.status }]) {
     emitWebhookEvent({ type: "registration.status_changed", rsvpId: member.id, status: RsvpStatus.REJECTED, previousStatus: member.status });
@@ -376,8 +426,13 @@ export async function promoteFromWaitlistForUser(actorUserId: string | null, inp
   return forSignedInUser(actorUserId, (actor) => promoteFromWaitlistForActor(actor, input));
 }
 
-/** `promoteFromWaitlistForUser` for any actor; an API client needs the registrations:manage scope (lib/core/actor.ts). */
-export async function promoteFromWaitlistForActor(actor: CoreActor, input: unknown): Promise<ActionResult> {
+/**
+ * `promoteFromWaitlistForUser` for any actor; an API client needs the
+ * registrations:manage scope, and the confirmation email (with the ticket
+ * link) goes only with `notify`, within the client's daily cap
+ * (lib/core/actor.ts).
+ */
+export async function promoteFromWaitlistForActor(actor: CoreActor, input: unknown, options: ActorNotifyOptions = {}): Promise<ActionResult> {
   const scopeRefusal = missingScope(actor, "registrations:manage");
   if (scopeRefusal) return scopeRefusal;
   if (await isActorRateLimited(actor, "rsvp")) return { ok: false, error: "Too many attendee updates. Try again shortly." };
@@ -404,14 +459,21 @@ export async function promoteFromWaitlistForActor(actor: CoreActor, input: unkno
 
   if (ctx.event) {
     const family = await actingFamily(rsvp, [RsvpStatus.WAITLISTED], parsed.data.onlyThisPerson);
-    const result = await confirmRsvpWithinCapacity({
-      rsvpId: rsvp.id,
-      eventId: ctx.event.id,
-      expectedStatuses: [RsvpStatus.WAITLISTED],
-      historyReason: "promote",
-      ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
-      ...family.notification(ctx.event.title),
+    const notification = family.notification(ctx.event.title);
+    const event = ctx.event;
+    const changed = await withActorNotification(actor, options, async (notify) => {
+      const result = await confirmRsvpWithinCapacity({
+        rsvpId: rsvp.id,
+        eventId: event.id,
+        expectedStatuses: [RsvpStatus.WAITLISTED],
+        historyReason: "promote",
+        ...(family.companionIds.length > 0 ? { companionIds: family.companionIds } : {}),
+        ...(notify ? notification : {}),
+      });
+      return { result, queued: notify && "notification" in notification && result === "confirmed" };
     });
+    if (!changed.ok) return changed;
+    const result = changed.result;
     if (result === "full") {
       return {
         ok: false,
@@ -433,13 +495,18 @@ export async function promoteFromWaitlistForActor(actor: CoreActor, input: unkno
   const instance = ctx.instance!;
   const series = instance.series;
   const to = attendeeEmail(rsvp);
-  const result = await confirmRsvpWithinCapacity({
-    rsvpId: rsvp.id,
-    eventInstanceId: instance.id,
-    expectedStatuses: [RsvpStatus.WAITLISTED],
-    historyReason: "promote",
-    ...(to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
+  const changed = await withActorNotification(actor, options, async (notify) => {
+    const result = await confirmRsvpWithinCapacity({
+      rsvpId: rsvp.id,
+      eventInstanceId: instance.id,
+      expectedStatuses: [RsvpStatus.WAITLISTED],
+      historyReason: "promote",
+      ...(notify && to ? { notification: { to, eventTitle: series.title, checkInToken: rsvp.checkInToken } } : {}),
+    });
+    return { result, queued: notify && Boolean(to) && result === "confirmed" };
   });
+  if (!changed.ok) return changed;
+  const result = changed.result;
   if (result === "full") {
     return { ok: false, error: "This occurrence is still at capacity." };
   }

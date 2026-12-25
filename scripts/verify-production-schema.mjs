@@ -347,7 +347,7 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
   );
-  // API-client check-ins (20270204140000_api_client_actor): the actor column,
+  // API-client check-ins (20270206050000_api_client_actor): the actor column,
   // its SET NULL foreign key, and 'api' in both known-source CHECKs.
   const [apiActorColumns, apiActorConstraints] = await Promise.all([
     prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'actorApiClientId'`,

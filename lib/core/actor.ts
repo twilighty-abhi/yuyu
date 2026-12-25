@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Organisation } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { checkRateLimitById, hasRateLimitRoom, recordRateLimitHit, type Bucket } from "@/lib/rateLimit";
+import { checkRateLimitById, recordRateLimitHit, releaseRateLimitHit, type Bucket } from "@/lib/rateLimit";
 import { isActionRateLimited, isUserRateLimited } from "@/lib/actionRateLimit";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import type { ApiWriteScope } from "@/lib/api/v1/scopes";
@@ -127,16 +127,49 @@ export async function isActorRateLimited(
   return per === "user" ? isUserRateLimited(userBucket, subject) : isActionRateLimited(userBucket, subject);
 }
 
-/**
- * Registration emails an API client asks for (`notify`) are capped per
- * client and day. Checked before registering, without using the allowance,
- * so a refused or duplicate registration costs nothing.
- */
-export async function apiConfirmationEmailAllowed(actor: ApiClientActor): Promise<boolean> {
-  return hasRateLimitRoom("apiConfirmationEmail", apiClientRateLimitKey(actor.apiClientId));
-}
+/** Options for a core mutation that may email the guest. */
+export type ActorNotifyOptions = {
+  /**
+   * API-client actors only: queue the email the change normally sends the
+   * guest (a confirmation with the ticket link, a waitlist notice or a
+   * decline). Off unless asked for, and capped per client and day
+   * (docs/DECISIONS.md). A user's change always sends it, as before.
+   */
+  notify?: boolean;
+};
 
-/** Count one registration email an API client caused (after the registration was made). */
-export async function recordApiConfirmationEmail(actor: ApiClientActor): Promise<void> {
-  await recordRateLimitHit("apiConfirmationEmail", apiClientRateLimitKey(actor.apiClientId));
+export type ActorNotification =
+  | { ok: true; notify: boolean; release: () => Promise<void> }
+  | { ok: false; error: string; code: "CONFIRMATION_EMAIL_LIMIT" };
+
+const noRelease = async () => {};
+
+/**
+ * Decide whether a mutation emails the guest. A user actor always does. An
+ * API client does only with `notify: true`, and then one email is reserved
+ * from its daily `apiConfirmationEmail` allowance before anything changes,
+ * so concurrent requests cannot overshoot the cap. Call `release()` when the
+ * change sent nothing (refused, duplicate, raced, no address) to give the
+ * reservation back; it is a no-op when nothing was reserved.
+ */
+export async function reserveActorNotification(actor: CoreActor, options: ActorNotifyOptions = {}): Promise<ActorNotification> {
+  if (actor.kind === "user") return { ok: true, notify: true, release: noRelease };
+  if (options.notify !== true) return { ok: true, notify: false, release: noRelease };
+  const key = apiClientRateLimitKey(actor.apiClientId);
+  const hit = await recordRateLimitHit("apiConfirmationEmail", key);
+  if (!hit) return { ok: false, error: CONFIRMATION_EMAIL_LIMIT_MESSAGE, code: "CONFIRMATION_EMAIL_LIMIT" };
+  if (hit.count > hit.max) {
+    await releaseRateLimitHit("apiConfirmationEmail", key);
+    return { ok: false, error: CONFIRMATION_EMAIL_LIMIT_MESSAGE, code: "CONFIRMATION_EMAIL_LIMIT" };
+  }
+  let released = false;
+  return {
+    ok: true,
+    notify: true,
+    release: async () => {
+      if (released) return;
+      released = true;
+      await releaseRateLimitHit("apiConfirmationEmail", key);
+    },
+  };
 }

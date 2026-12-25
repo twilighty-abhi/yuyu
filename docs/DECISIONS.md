@@ -41,19 +41,24 @@ signed-in user. Choices the plan left open or that the code forced:
   again so a caller that skipped the route is still bounded), with no
   address key. Webhooks fire exactly as for a user, after commit.
 - **The door log names the client** (`CheckInEvent.actorApiClientId`, source
-  `api`, migration `20270204140000_api_client_actor`) rather than writing an
+  `api`, migration `20270206050000_api_client_actor`) rather than writing an
   API check-in as `online` with no actor. Deleting a client clears the actor
   and keeps the row, like a deleted account. The door-operations card does
   not label API check-ins yet (they count with the desk); the write routes
   will add that when API check-ins can happen.
-- **API registrations send no confirmation email unless asked.** Owner
+- **API-triggered guest emails are off unless asked, and capped.** Owner
   decision (machine API: API-triggered confirmation emails default off and
-  are capped per client). `notify: true` queues the normal confirmation with
-  the ticket link to the guest, at most 200 a day per client
-  (`apiConfirmationEmail`, checked before registering and counted only when
-  the registration is made); over the cap the registration is refused with
-  `CONFIRMATION_EMAIL_LIMIT` rather than made silently without email. A
-  user's manual add always sends it, as before.
+  are capped per client). This covers every core change an API client makes
+  that would email the guest: registering, approving, declining and
+  promoting from the waitlist. `notify: true` queues the email a user's
+  change would send (a confirmation with the ticket link, a waitlist notice
+  or a decline), at most 200 a day per client across all of them
+  (`apiConfirmationEmail`). One email is reserved from the allowance before
+  the change, so concurrent requests cannot overshoot the cap, and given
+  back when nothing was sent (refused, duplicate, no room, no address);
+  over the cap the change is refused with `CONFIRMATION_EMAIL_LIMIT` rather
+  than made silently without email. A user's add, approve, decline and
+  promote always email the guest, as before.
 - **The machine API never receives a ticket or pass code.** Owner decision
   (open question 8). An API client's check-in result has `checkInQrToken`
   null, set in the core so no route can pass it on by mistake.

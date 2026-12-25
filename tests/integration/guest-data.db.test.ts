@@ -4,6 +4,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/actionRateLimit", () => ({ isActionRateLimited: async () => false }));
+const mail = vi.hoisted(() => ({ sendMail: vi.fn(async () => ({ accepted: ["ok"], rejected: [] })) }));
+vi.mock("@/lib/email/transporter", () => ({
+  getEmailTransport: async () => ({ transporter: { sendMail: mail.sendMail }, from: "Yuyu <noreply@example.test>" }),
+  assertEmailAccepted: () => undefined,
+}));
 
 import { prisma } from "@/lib/db";
 import { cancelGuestBooking, cancelGuestRegistration, loadGuestDataView, removeGuestDetails, requestGuestDataLink } from "@/lib/core/guestData";
@@ -148,11 +153,17 @@ describe.sequential("asking for a link", () => {
   it("delivers only while the link exists and has not expired", async () => {
     const [message] = await outboxFor(guest);
     expect(await deliverAccountLifecycleMessage("guest-data-link", message!.payload, "<m1@test>")).toBe("sent");
+    expect(mail.sendMail).toHaveBeenCalledTimes(1);
+    const sent = (mail.sendMail.mock.calls[0] as unknown as [{ to: string; text: string; messageId: string }])[0];
+    expect(sent.to).toBe(guest);
+    expect(sent.messageId).toBe("<m1@test>");
+    expect(sent.text).toContain((message!.payload as { linkUrl: string }).linkUrl);
     expect(await deliverAccountLifecycleMessage("guest-data-link", { ...(message!.payload as object), expiresAt: new Date(Date.now() - 1000).toISOString() }, "<m2@test>")).toBe("drop");
     expect(await deliverAccountLifecycleMessage("guest-data-link", { ...(message!.payload as object), expiresAt: new Date(Date.now() + 1_800_000).toISOString() }, "<m3@test>")).toBe("drop");
     expect(await deliverAccountLifecycleMessage("guest-data-link", { to: guest }, "<m4@test>")).toBe("invalid");
     await prisma.verificationToken.deleteMany({ where: { identifier: guestDataIdentifier(guest) } });
     expect(await deliverAccountLifecycleMessage("guest-data-link", message!.payload, "<m5@test>")).toBe("drop");
+    expect(mail.sendMail).toHaveBeenCalledTimes(1);
   });
 });
 

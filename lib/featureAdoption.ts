@@ -45,6 +45,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "structuredData", label: "Listed for search engines", group: "Organising", where: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, AND: [listedEventAudienceWhere] } },
   // Share kits (docs/FEATURES.md): a visit counted through a speaker, sponsor or guest share link.
   { key: "shareKits", label: "Share kit links visited", group: "Organising", where: { trafficSources: { some: { medium: "social", source: { in: ["speaker", "sponsor", "attendee"] } } } } },
+  // Personal agendas (docs/FEATURES.md): a guest starred one of the event's sessions. Counts only.
+  { key: "personalAgenda", label: "Sessions starred in personal agendas", group: "On the day", where: { sessions: { some: { agendaItems: { some: {} } } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
   { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },

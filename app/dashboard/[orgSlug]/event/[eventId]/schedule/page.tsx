@@ -11,6 +11,7 @@ import { canPublishEvents, requireOrgDashboardAccess } from "@/lib/permissions";
 import type { Metadata } from "next";
 import { HelpLink } from "@/components/help/HelpLink";
 import { NowScreenSettings } from "@/components/nowScreen/NowScreenSettings";
+import { loadSessionStarCounts } from "@/lib/core/agenda";
 
 export const metadata: Metadata = { title: "Manage event schedule", robots: { index: false, follow: false } };
 
@@ -22,7 +23,9 @@ export default async function EventScheduleManagePage({ params }: { params: Prom
   if (!access.membership && !(await canViewEventDashboard({ userId: access.userId, organisationId: access.organisation.id, eventId: event.id }))) notFound();
   if (!(await canAccessEvent({ userId: access.userId, organisationId: access.organisation.id, eventId: event.id, permission: EventPermission.PUBLISH_AND_SCHEDULE }))) notFound();
   const conflictIds = conflictingTrackSessionIds(event.sessions);
-  const sessions = effectiveEventProgram(event.sessions).map((session) => ({ id: session.id, trackId: session.trackId, title: session.title, descriptionHtml: session.descriptionHtml, startDateTime: session.startDateTime.toISOString(), endDateTime: session.endDateTime.toISOString(), effectiveStartDateTime: session.effectiveStartDateTime.toISOString(), effectiveEndDateTime: session.effectiveEndDateTime.toISOString(), type: session.type, visibility: session.visibility, sortOrder: session.sortOrder, delayMinutes: session.delayMinutes, cumulativeDelayMinutes: session.cumulativeDelayMinutes, speakerIds: session.speakers.map((speaker) => speaker.speakerId), speakerNames: session.speakers.map((speaker) => speaker.speaker.name), hasConflict: conflictIds.has(session.id) }));
+  // Personal agendas (docs/FEATURES.md, "Personal agenda"): how many guests starred each session, counts only.
+  const starCounts = await loadSessionStarCounts(event.id);
+  const sessions = effectiveEventProgram(event.sessions).map((session) => ({ id: session.id, trackId: session.trackId, title: session.title, descriptionHtml: session.descriptionHtml, startDateTime: session.startDateTime.toISOString(), endDateTime: session.endDateTime.toISOString(), effectiveStartDateTime: session.effectiveStartDateTime.toISOString(), effectiveEndDateTime: session.effectiveEndDateTime.toISOString(), type: session.type, visibility: session.visibility, sortOrder: session.sortOrder, delayMinutes: session.delayMinutes, cumulativeDelayMinutes: session.cumulativeDelayMinutes, speakerIds: session.speakers.map((speaker) => speaker.speakerId), speakerNames: session.speakers.map((speaker) => speaker.speaker.name), hasConflict: conflictIds.has(session.id), starredCount: starCounts.get(session.id) ?? 0 }));
   return (
     <div className="flex flex-col gap-6">
       <EventManageHeader

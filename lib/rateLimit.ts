@@ -80,6 +80,7 @@ export type Bucket =
   | "certificateMail"
   | "calendarFeed"
   | "calendarFeedManage"
+  | "agenda"
   | "emailUnsubscribe";
 
 const limits: Record<Bucket, { max: number; windowMs: number }> = {
@@ -255,6 +256,10 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   calendarFeed: { max: 600, windowMs: 60_000 },
   // Making a new personal feed link or turning it off, per signed-in person.
   calendarFeedManage: { max: 20, windowMs: 60 * 60_000 },
+  // Personal agenda stars and the ticket holder's agenda read
+  // (lib/core/agenda.ts): per signed-in person, or per client address and
+  // ticket. Wide enough to star a whole programme in a minute.
+  agenda: { max: 120, windowMs: 60_000 },
   // One-click unsubscribe (POST /api/email/unsubscribe) per client address.
   // Mail providers send these from shared servers, so the ceiling is wide;
   // the token itself is the authorisation.

@@ -43,6 +43,8 @@ import { getRequestOrigin } from "@/lib/publicUrl";
 import { shareDateLine } from "@/lib/shareKitData";
 import { attendeeShareLink, sharePostText } from "@/lib/shareKits";
 import { takesOnlineRegistration } from "@/lib/walkInRules";
+import { AgendaPanel } from "@/components/agenda/AgendaPanel";
+import { loadAgendaView } from "@/lib/core/agenda";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -347,6 +349,24 @@ export default async function TicketPage({ params }: Props) {
     );
   }
 
+  // "My agenda" (docs/FEATURES.md, "Personal agenda"): any registration that
+  // isn't declined, for a live event with a published programme. The ticket
+  // token is the holder's proof here, as it is for the ticket itself.
+  const agenda = rsvp.eventId && rsvp.event && eventSlug && rsvp.status !== "REJECTED" ? await loadAgendaView({ rsvpId: rsvp.id, eventId: rsvp.eventId }) : null;
+  const agendaSection =
+    agenda?.open && agenda.programme.length > 0 && rsvp.eventId && eventSlug ? (
+      <AgendaPanel
+        holder={{ kind: "ticket", ticketToken: rsvp.checkInToken }}
+        orgSlug={orgSlug}
+        eventSlug={eventSlug}
+        eventId={rsvp.eventId}
+        timeZone={timeZone}
+        programme={agenda.programme}
+        initialStarredIds={agenda.starredIds}
+        offerLocalStars
+      />
+    ) : null;
+
   const ticketMain = (
     <>
       <header className="bg-accent px-6 py-5 text-on-accent">
@@ -452,6 +472,8 @@ export default async function TicketPage({ params }: Props) {
             </HideAfterLiveCheckIn>
           )
         ) : null}
+
+        {agendaSection}
 
         {shareKit}
 

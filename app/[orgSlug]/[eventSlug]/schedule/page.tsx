@@ -14,6 +14,8 @@ import type { Metadata } from "next";
 import { SubscribeCalendarMenu } from "@/components/calendar/SubscribeCalendarMenu";
 import { programmeFeedPath } from "@/lib/calendarPaths";
 import { getRequestOrigin } from "@/lib/publicUrl";
+import { AgendaNote, ProgrammeAgendaProvider, SessionStar } from "@/components/agenda/ProgrammeAgenda";
+import { programmeAgendaState } from "@/lib/agendaPage";
 
 export const metadata: Metadata = { title: "Event programme" };
 
@@ -32,8 +34,10 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
     event.status === "PUBLISHED" && event.page?.isPublished === true && event.privacyType !== EventPrivacyType.INVITE_ONLY && tracks.length > 0
       ? `${await getRequestOrigin()}${programmeFeedPath(org.slug, event.slug)}`
       : null;
+  // Personal agenda stars (docs/FEATURES.md, "Personal agenda"): live events only.
+  const agenda = tracks.length > 0 ? await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true }) : { enabled: false as const };
 
-  return (
+  const page = (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope flex flex-col gap-6">
       {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
       {!access.preview && event.status === "PUBLISHED" && event.page?.isPublished === true ? <PageVisitBeacon eventId={event.id} orgSlug={org.slug} eventSlug={event.slug} /> : null}
@@ -44,6 +48,11 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
         {feedUrl ? (
           <div className="mt-4">
             <SubscribeCalendarMenu feedUrl={feedUrl} label="Subscribe to the programme" />
+          </div>
+        ) : null}
+        {agenda.enabled ? (
+          <div className="mt-4">
+            <AgendaNote />
           </div>
         ) : null}
       </header>
@@ -62,10 +71,10 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
                 {track.sessions.map((session) => {
                   const late = session.cumulativeDelayMinutes > 0;
                   return (
-                    <li key={session.id}>
+                    <li key={session.id} className="relative">
                       <Link
                         href={`/${org.slug}/${event.slug}/sessions/${session.slug}`}
-                        className={cn("block rounded-lg p-4 transition-colors", trackIndex === 0 ? "bg-accent-soft hover:brightness-[0.98]" : "bg-muted hover:bg-emphasis")}
+                        className={cn("block rounded-lg p-4 transition-colors", agenda.enabled && "pr-14", trackIndex === 0 ? "bg-accent-soft hover:brightness-[0.98]" : "bg-muted hover:bg-emphasis")}
                       >
                         <p className={cn("text-[13px] font-bold", trackIndex === 0 ? "text-accent-text" : "text-ink-secondary")}>
                           {formatTime(session.effectiveStartDateTime, event.timezone)} – {formatTime(session.effectiveEndDateTime, event.timezone)}
@@ -75,6 +84,8 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
                         {session.speakers.length > 0 ? <p className="mt-0.5 text-sm text-ink-secondary">{session.speakers.map((item) => item.speaker.name).join(", ")}</p> : null}
                         {late ? <Chip tone="warning" size="sm" className="mt-2">Running {session.cumulativeDelayMinutes} min late</Chip> : null}
                       </Link>
+                      {/* A sibling of the link, never inside it: one control per element. */}
+                      <SessionStar sessionId={session.id} sessionTitle={session.title} className="absolute right-2 top-2" />
                     </li>
                   );
                 })}
@@ -84,5 +95,13 @@ export default async function EventSchedulePage({ params }: { params: Promise<{ 
         </div>
       )}
     </div>
+  );
+
+  return agenda.enabled ? (
+    <ProgrammeAgendaProvider orgSlug={org.slug} eventSlug={event.slug} eventId={event.id} accountStarredIds={agenda.accountStarredIds}>
+      {page}
+    </ProgrammeAgendaProvider>
+  ) : (
+    page
   );
 }

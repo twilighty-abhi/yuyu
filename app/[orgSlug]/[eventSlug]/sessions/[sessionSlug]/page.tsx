@@ -17,6 +17,8 @@ import { shouldIndexPublicEvent } from "@/lib/eventVisibility";
 import { getRequestOrigin } from "@/lib/publicUrl";
 import { eventPageEmitsStructuredData, sessionJsonLd } from "@/lib/structuredData";
 import { richTextSummarySource } from "@/lib/structuredDataPages";
+import { AgendaError, ProgrammeAgendaProvider, SessionStar } from "@/components/agenda/ProgrammeAgenda";
+import { programmeAgendaState } from "@/lib/agendaPage";
 
 export const metadata: Metadata = { title: "Event session" };
 
@@ -73,7 +75,10 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
       )
     : null;
 
-  return (
+  // Personal agenda star (docs/FEATURES.md, "Personal agenda"): live events only.
+  const agenda = await programmeAgendaState({ id: event.id, status: event.status, websiteReleased: event.page?.isPublished === true });
+
+  const page = (
     <div style={accentStyle(event.page?.accentColor)} className="yy-accent-scope grid gap-10 md:grid-cols-[minmax(0,1fr)_300px] md:gap-14">
       <JsonLd data={structuredData} />
       {/* Page visits (docs/FEATURES.md): live pages only, never an organiser's own preview. */}
@@ -85,6 +90,12 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
           {session.type ? <Chip size="sm">{session.type}</Chip> : null}
         </div>
         <h1 className="text-display-m wrap-anywhere text-ink">{session.title}</h1>
+        {agenda.enabled ? (
+          <div className="flex flex-col gap-1">
+            <SessionStar sessionId={session.id} sessionTitle={session.title} showLabel className="self-start" />
+            <AgendaError />
+          </div>
+        ) : null}
         <p className="flex flex-wrap gap-x-6 gap-y-1 text-body-ui text-ink-secondary">
           <span><strong className="text-ink">{formatDayShort(effective.effectiveStartDateTime, event.timezone)}</strong> · {formatTimeRange(effective.effectiveStartDateTime, effective.effectiveEndDateTime, event.timezone)}</span>
           <span>{session.track.name}</span>
@@ -142,5 +153,13 @@ export default async function SessionPage({ params }: { params: Promise<{ orgSlu
         </aside>
       ) : null}
     </div>
+  );
+
+  return agenda.enabled ? (
+    <ProgrammeAgendaProvider orgSlug={org.slug} eventSlug={event.slug} eventId={event.id} accountStarredIds={agenda.accountStarredIds}>
+      {page}
+    </ProgrammeAgendaProvider>
+  ) : (
+    page
   );
 }

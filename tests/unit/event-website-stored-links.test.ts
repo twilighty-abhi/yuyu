@@ -3,6 +3,8 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }), usePathname: () => "/acme/meetup" }));
+// The registration confirmation's agenda offer (components/agenda/AgendaKeepOffer.tsx) imports Server Actions.
+vi.mock("@/app/actions/agenda", () => ({ keepLocalAgendaStars: vi.fn() }));
 
 import { EventWebsiteShell } from "@/components/event/EventWebsiteShell";
 

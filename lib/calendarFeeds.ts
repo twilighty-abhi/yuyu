@@ -23,7 +23,9 @@ import { resolvePublicEventAccess } from "@/lib/publicEventAccess";
  * - Programme feed: the published sessions of an event an anonymous visitor
  *   can open (published, released, not invite-only), at their live times.
  * - Personal feed: the token owner's own confirmed registrations, linking to
- *   event pages and never to tickets.
+ *   event pages and never to tickets, and the published sessions they
+ *   starred for those registrations (personal agenda) at their live times,
+ *   linking to the session pages.
  *
  * No entry ever carries a ticket, check-in, certificate or other bearer link,
  * an attendee's name or email, or an answer.
@@ -39,6 +41,8 @@ export const PROGRAMME_FEED_LIMIT = 1000;
 /** Personal feed: registrations that ended up to a month ago, and later ones; at most this many. */
 export const PERSONAL_FEED_MONTHS_BACK = 1;
 export const PERSONAL_FEED_LIMIT = 500;
+/** Personal feed: at most this many starred sessions (personal agenda), newest stars kept past the cap. */
+export const PERSONAL_FEED_SESSION_LIMIT = 500;
 /** Suggested refresh for subscribers, in minutes. */
 export const FEED_REFRESH_MINUTES = 360;
 /** How often a personal feed fetch may update `lastUsedAt`. */
@@ -368,6 +372,72 @@ const personalEventWhere = {
 } satisfies Prisma.EventWhereInput;
 
 /**
+ * The feed owner's starred sessions (docs/FEATURES.md, "Personal agenda"):
+ * published sessions of live events the owner is confirmed for, from their
+ * own registrations (`RSVP.userId`), at their live times. Live times come
+ * from each event's whole published programme, as on the programme page.
+ */
+async function loadStarredSessionEntries(userId: string, since: Date, origin: string): Promise<CalendarEntry[]> {
+  const items = await prisma.agendaItem.findMany({
+    where: {
+      rsvp: { is: { userId, status: RsvpStatus.CONFIRMED } },
+      session: {
+        is: {
+          visibility: ContentVisibility.PUBLISHED,
+          event: { is: { status: EventStatus.PUBLISHED, page: { is: { isPublished: true } }, endDateTime: { gte: since } } },
+        },
+      },
+    },
+    select: { sessionId: true, session: { select: { eventId: true } } },
+    orderBy: [{ createdAt: "desc" }, { sessionId: "asc" }],
+    take: PERSONAL_FEED_SESSION_LIMIT,
+  });
+  if (items.length === 0) return [];
+  const starred = new Set(items.map((item) => item.sessionId));
+  const eventIds = [...new Set(items.map((item) => item.session.eventId))];
+  const events = await prisma.event.findMany({
+    where: { id: { in: eventIds } },
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      location: true,
+      isOnline: true,
+      organisation: { select: { slug: true } },
+      sessions: {
+        where: { visibility: ContentVisibility.PUBLISHED },
+        select: { id: true, slug: true, title: true, type: true, trackId: true, startDateTime: true, endDateTime: true, sortOrder: true, delayMinutes: true, createdAt: true, track: { select: { name: true } } },
+        orderBy: [{ startDateTime: "asc" }, { sortOrder: "asc" }],
+        take: PROGRAMME_FEED_LIMIT,
+      },
+    },
+  });
+  return events.flatMap((event) => {
+    // The guest's own feed shows the stored location, as their registration entry does.
+    const location = event.isOnline ? event.location.trim() || "Online" : event.location.trim() || null;
+    return effectiveEventProgram(event.sessions)
+      .filter((session) => starred.has(session.id))
+      .map((session): CalendarEntry => {
+        const url = absolute(origin, `/${event.organisation.slug}/${event.slug}/sessions/${session.slug}`);
+        return {
+          uid: calendarUid("session", session.id),
+          title: session.title,
+          start: session.effectiveStartDateTime,
+          end: session.effectiveEndDateTime,
+          location,
+          description: joinDescription(
+            [session.type, session.track.name].filter(Boolean).join(" · "),
+            `In your agenda for ${event.title}`,
+            url,
+          ),
+          url,
+          stamp: session.createdAt,
+        };
+      });
+  });
+}
+
+/**
  * The personal feed for a token, or null for a malformed, unknown, replaced
  * or turned-off link. Keyed on the token's digest only; the registrations are
  * the owner's own (`RSVP.userId`), never matched by email.
@@ -394,9 +464,8 @@ export async function loadPersonalFeed(token: string, origin: string, now: Date 
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: PERSONAL_FEED_LIMIT,
   });
-  // Roadmap 4.1 adds the owner's starred sessions here, with calendarUid("session", id).
-  const entries = rsvps
-    .flatMap((rsvp) => registrationEntry(rsvp, origin) ?? [])
+  const sessionEntries = await loadStarredSessionEntries(feed.userId, since, origin);
+  const entries = [...rsvps.flatMap((rsvp) => registrationEntry(rsvp, origin) ?? []), ...sessionEntries]
     .sort((a, b) => a.start.getTime() - b.start.getTime() || a.uid.localeCompare(b.uid));
   if (!feed.lastUsedAt || now.getTime() - feed.lastUsedAt.getTime() >= FEED_LAST_USED_INTERVAL_MS) {
     // At most one write an hour per feed; a lost race or a failure never fails the fetch.

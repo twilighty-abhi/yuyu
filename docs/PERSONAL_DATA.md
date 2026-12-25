@@ -3,8 +3,8 @@
 [Documentation index](README.md) · [Security](SECURITY.md) · [Roadmap 2027](ROADMAP_2027.md)
 
 Design contract for how Yuyu knows where personal data lives and what happens
-to it. Roadmap item 2.1; account deletion (2.2) and retention policies (2.3)
-build on it.
+to it. Roadmap item 2.1; account deletion (2.2, [Account deletion](ACCOUNT_DELETION.md))
+and retention policies (2.3) build on it.
 
 ## What it is
 
@@ -39,13 +39,13 @@ order, so a model added to the registry is covered without changing callers:
   which keeps the access rule, end check, locks and audit.
 - `anonymiseRegistrations(client, rsvpIds, now)` and
   `anonymiseBookings(client, bookingIds, now)`: keep each row for counts and
-  drop the person. Not called from any user action yet; account deletion and
-  retention policies will call them.
+  drop the person. Account deletion (`lib/core/accountDeletion.ts`) calls
+  them; retention policies will too.
 - `deleteForUser(client, { userId, email })`: the rows no foreign key reaches
   (keyed by email, or the user id inside a text column). Run it in the
   transaction that deletes the `User` row; the database then applies the
-  cascades and set-nulls the registry records. Not called from any user
-  action yet.
+  cascades and set-nulls the registry records. Called by account deletion
+  (`deleteAccountNow`).
 
 ## Adding or changing a model
 
@@ -112,7 +112,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Session` | excluded (secret) | cascade | – | expires |
 | `MobileSession` | excluded (credentials) | cascade | – | expires |
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `reset:` identifiers) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent |
@@ -134,7 +134,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `SubmissionLink` | excluded (digest) | anonymise | deleted | event lifetime |
 | `AttendanceCheck` | in `registrations` | anonymise | deleted | event lifetime |
 | `JudgeAssignment` | excluded | cascade | – | event lifetime |
-| `JudgeScore` | excluded | cascade (2.2 plans "Removed account") | – | event lifetime |
+| `JudgeScore` | excluded | cascade (results never count a deleted judge; see [Decisions](DECISIONS.md)) | – | event lifetime |
 | `JudgeReview` | excluded | cascade (see `JudgeScore`) | – | event lifetime |
 | `RsvpDeletionUndo` | excluded | cascade | – | expires |
 | `RsvpAnswer` | in `registrations` | anonymise | deleted | event lifetime |

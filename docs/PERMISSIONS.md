@@ -333,6 +333,7 @@ target rule or the helpers themselves, which need no permission.
 | `components/chrome/AppShell.tsx` | `events.manage`, `analytics.view`, `org.settings` | Event groups, Analytics and Settings menu items |
 | `components/members/MemberRoleActions.tsx` | `members.remove`, `members.roles` | Role and remove buttons |
 | `components/members/memberSummary.ts` | none | Display: the "admins" filter |
+| `lib/accountLifecycleMail.ts` | none | Recipient rule: a crew removal notice goes only to someone who is still an owner or admin |
 | `lib/appShell.ts` | `guests.manage` | Pending-approval counts |
 | `lib/core/feedbackSettings.ts` | `events.manage` | `feedbackAccessForUser`, web and mobile |
 | `lib/core/judging.ts` | `events.manage` | Owners/admins as eligible judges |

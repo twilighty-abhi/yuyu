@@ -1165,3 +1165,27 @@ if they really are invalid. A cleared image simply disappears from its page.
   roll-forward. Recorded opt-outs are never lost by a rollback. The previous
   release ignores `essentialNotice` (it sends every broadcast to everyone
   anyway) and the `eventId` in invitation payloads.
+
+### `20270202060000_account_deletion`
+
+- **What it adds.** Self-service account deletion and email change
+  ([Account deletion](ACCOUNT_DELETION.md)): nullable `User.deleteRequestedAt`,
+  `User.deleteScheduledAt` and `User.pendingEmail` (no defaults) and the index
+  `User_deleteScheduledAt_idx`. No enum values, no backfill. New outbox kinds
+  `account-deletion-scheduled`, `email-change-verification`,
+  `email-changed-notice` and `crew-removed-notice`, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`.
+- **Locks.** Each `ADD COLUMN` is a catalogue change under a brief ACCESS
+  EXCLUSIVE lock on `User` (no rewrite). `CREATE INDEX` takes a SHARE lock on
+  `User` for one pass over the table: sign-ups, profile and security changes
+  wait for it; reads (sign-in checks, sessions) continue. On a large instance,
+  run it in a quiet window.
+- **Configuration.** None. The links need `NEXT_PUBLIC_BASE_URL`, already
+  required. Deletions run in the existing outbox scheduler pass (the worker or
+  `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores the columns. While it runs, a
+  pending deletion does not run, an account pending deletion can sign in again
+  (its sessions were already revoked), a pending email change cannot be
+  confirmed, and its worker fails the new email kinds once; this release
+  requeues them after the roll-forward. Deletions due during the rollback run
+  on the first pass after the roll-forward.

@@ -121,7 +121,10 @@ An optional `X-Yuyu-Device-Token` header (contract 1.6.0) carries the
 below. Errors: `INVALID_REQUEST` with "Email or password is incorrect." for any bad
 credential or malformed body, `MFA_REQUIRED` only after a correct password,
 `EMAIL_VERIFICATION_REQUIRED` for an unverified password account,
-`RATE_LIMITED`.
+`INVALID_REQUEST` with "This account is scheduled for deletion. …" after a
+correct password and second factor when the account's deletion is pending
+([Account deletion](ACCOUNT_DELETION.md); an existing code, so released apps
+show the message), `RATE_LIMITED`.
 
 Success → `Session`:
 

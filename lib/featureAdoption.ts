@@ -121,7 +121,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
 
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, walletOrgs] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -132,6 +132,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.apiClient.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"], where: widerReads }).then((rows) => rows.length),
     prisma.apiClient.count({ where: { ...recentItem, ...widerReads } }),
+    // Guests who unsubscribed (docs/EMAIL_PREFERENCES.md): counts only, never the email keys.
+    prisma.emailPreference.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
   ]);
@@ -141,6 +144,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
+    { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
   ];
 

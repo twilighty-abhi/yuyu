@@ -104,7 +104,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   );
 
   const recentItem = { createdAt: { gte: recentSince } };
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, optOutOrgs, optOutRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -113,12 +113,16 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.webhookEndpoint.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.apiClient.count({ where: recentItem }),
+    // Guests who unsubscribed (docs/EMAIL_PREFERENCES.md): counts only, never the email keys.
+    prisma.emailPreference.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.emailPreference.count({ where: { optedOutAt: { gte: recentSince } } }),
   ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
     { key: "webhooks", label: "Webhooks", group: "Organisation", organisations: webhookOrgs, recent: webhookRecent },
     { key: "api", label: "API access", group: "Organisation", organisations: apiOrgs, recent: apiRecent },
+    { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
   ];
 
   return {

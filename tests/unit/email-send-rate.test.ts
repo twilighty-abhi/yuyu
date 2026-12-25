@@ -17,11 +17,14 @@ vi.mock("@/lib/db", () => ({
   prisma: {
     instanceSetting: { findUnique: mocks.instanceSetting },
     outboxMessage: { updateMany: mocks.updateMany, findMany: mocks.findMany, deleteMany: mocks.deleteMany },
+    event: { findFirst: async () => null },
     // Due non-account messages come from a raw ranking query (dueMessages); these tests serve every row through findMany.
     $queryRaw: async () => [],
   },
 }));
 vi.mock("@/lib/email", () => ({ sendEventInvitation: mocks.invite }));
+// Invitations are non-essential mail: no recipient here has opted out (docs/EMAIL_PREFERENCES.md).
+vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: async () => ({ optedOut: false, unsubscribe: null }) }));
 vi.mock("@/lib/opsAlerts", () => ({ reportOpsAlert: mocks.alert }));
 
 import {

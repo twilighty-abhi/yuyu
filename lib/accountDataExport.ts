@@ -2,6 +2,7 @@ import "server-only";
 
 import type { AttendanceResponse, EventPermission, MembershipRole, RsvpStatus, SubmissionStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
 
 /**
  * Per-collection safety cap. A personal export is the user's own data, so the
@@ -92,6 +93,17 @@ export type AccountExportSource = {
     createdAt: Date;
     event: { title: string; organisation: { name: string } } | null;
     series: { title: string; organisation: { name: string } } | null;
+  }>;
+  /**
+   * Email opt-outs recorded for the account's verified address
+   * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
+   * older callers keep working. The key itself is never exported.
+   */
+  emailPreferences?: Array<{
+    category: string;
+    optedOutAt: Date;
+    organisation: { name: string };
+    event: { title: string } | null;
   }>;
 };
 
@@ -235,12 +247,21 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
         addedAt: collaboration.createdAt.toISOString(),
       }];
     }),
+    // Which emails this address stopped: "event_messages" for an event (or
+    // every event when `event` is null) and "org_announcements".
+    emailPreferences: cap(source.emailPreferences ?? []).map((preference) => ({
+      organisation: preference.organisation.name,
+      event: preference.event?.title ?? null,
+      category: preference.category,
+      optedOutAt: preference.optedOutAt.toISOString(),
+    })),
     truncated: {
       memberships: source.memberships.length > ACCOUNT_EXPORT_LIMIT,
       registrations: source.registrations.length > ACCOUNT_EXPORT_LIMIT,
       feedback: source.feedback.length > ACCOUNT_EXPORT_LIMIT,
       eventCollaborations: source.collaborations.length > ACCOUNT_EXPORT_LIMIT,
       eventGroupBookings: (source.passBookings?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      emailPreferences: (source.emailPreferences?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }
@@ -278,7 +299,9 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
   if (!user) return null;
   // Booking contact emails are stored lower-cased (lib/core/groupPasses.ts).
   const contactEmail = user.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
-  const [signInProviders, memberships, registrations, feedback, collaborations, passBookings] = await Promise.all([
+  // Opt-outs are keyed by an HMAC of the address, so only the verified address finds them.
+  const preferenceKey = contactEmail && emailKeysConfigured() ? emailKey(contactEmail) : null;
+  const [signInProviders, memberships, registrations, feedback, collaborations, passBookings, emailPreferences] = await Promise.all([
     prisma.account.findMany({ where: { userId }, select: { provider: true }, take: 20 }),
     prisma.membership.findMany({
       where: { userId },
@@ -356,6 +379,14 @@ export async function loadAccountExportSource(userId: string): Promise<AccountEx
         },
       },
     }),
+    preferenceKey
+      ? prisma.emailPreference.findMany({
+          where: { emailKey: preferenceKey },
+          orderBy: { optedOutAt: "desc" },
+          take,
+          select: { category: true, optedOutAt: true, organisation: { select: { name: true } }, event: { select: { title: true } } },
+        })
+      : Promise.resolve([]),
   ]);
-  return { user, signInProviders, memberships, registrations, feedback, collaborations, passBookings };
+  return { user, signInProviders, memberships, registrations, feedback, collaborations, passBookings, emailPreferences };
 }

@@ -23,6 +23,7 @@ import { reportOpsAlert } from "@/lib/opsAlerts";
 import { isSmtpConnectionError, isSmtpErrorBeforeMessage } from "@/lib/email/sendRate";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
+import { deliveryPreference } from "@/lib/email/preferences";
 
 type OutboxClient = Prisma.TransactionClient | typeof prisma;
 
@@ -906,13 +907,21 @@ async function dueMessages(take: number) {
  * failed count the way requeueFailedOutboxMessages does.
  */
 export const OUTBOX_KINDS_ADDED_AFTER_1_0: readonly string[] = ["team-created", "team-member-added", "submission-received", "submission-link", "results-published", "attendance-check", "group-booking", "mfa-lockout-notice", "registration-sign-in", FEEDBACK_CERTIFICATE_OUTBOX_KIND, "email-template-test"];
+/**
+ * Kinds added after the 1.1 release (roadmap 2027, docs/ROADMAP_2027.md
+ * rule 5): a 1.1 worker fails them permanently in the same way, and this
+ * release requeues them once like the list above. Add each new roadmap kind
+ * here, with its category in lib/email/categories.ts. Never list a kind
+ * that already existed in 1.1.
+ */
+export const OUTBOX_KINDS_ADDED_AFTER_1_1: readonly string[] = [];
 const OLDER_RELEASE_REQUEUE_WINDOW_MS = 7 * 86_400_000;
 
 async function requeueKindsRejectedByOlderRelease() {
   await prisma.outboxMessage.updateMany({
     where: {
       status: OutboxStatus.FAILED,
-      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0] },
+      kind: { in: [...OUTBOX_KINDS_ADDED_AFTER_1_0, ...OUTBOX_KINDS_ADDED_AFTER_1_1] },
       attempts: 1,
       lastError: "PermanentOutboxError",
       createdAt: { gte: new Date(Date.now() - OLDER_RELEASE_REQUEUE_WINDOW_MS) },
@@ -1197,9 +1206,15 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         if (!payload) throw new PermanentOutboxError();
         const event = await prisma.event.findUnique({
           where: { id: payload.eventId },
-          select: { title: true, slug: true, resultsPublishedAt: true, organisation: { select: { slug: true } } },
+          select: { title: true, slug: true, resultsPublishedAt: true, organisationId: true, organisation: { select: { slug: true } } },
         });
         if (!event?.resultsPublishedAt) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        // The entrant opted out of this event's (or the organisation's) emails since: drop it.
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: event.organisationId, eventId: payload.eventId });
+        if (preference.optedOut) {
           await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
           continue;
         }
@@ -1210,6 +1225,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           recipientName: payload.recipientName,
           messageId: stableMessageId,
           organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "attendance-check") {
         const payload = asAttendanceCheckPayload(message.payload);
@@ -1220,7 +1236,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
             tokenHash: true,
             response: true,
             rsvp: { select: { status: true, eventId: true, guestName: true, user: { select: { name: true } } } },
-            event: { select: { title: true, status: true, startDateTime: true, timezone: true, location: true, isOnline: true, attendanceCheckReleaseOnDecline: true, organisation: { select: { name: true } } } },
+            event: { select: { title: true, status: true, startDateTime: true, timezone: true, location: true, isOnline: true, attendanceCheckReleaseOnDecline: true, organisationId: true, organisation: { select: { name: true } } } },
           },
         });
         // Rotated by a reminder, removed with the registration, already
@@ -1242,6 +1258,11 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: check.event.organisationId, eventId: check.rsvp.eventId });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
         await sendAttendanceCheckEmail({
           to: payload.to,
           eventTitle: check.event.title,
@@ -1255,6 +1276,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           releaseOnDecline: check.event.attendanceCheckReleaseOnDecline,
           messageId: stableMessageId,
           organisationId: message.organisationId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "password-reset") {
         const payload = asPasswordResetPayload(message.payload);
@@ -1287,7 +1309,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           failed += 1;
           continue;
         }
-        await sendEventInvitation({ ...payload, messageId: stableMessageId, organisationId: message.organisationId });
+        // The invitation names its event by slugs; the preference is per event id.
+        const invited = await prisma.event.findFirst({ where: { slug: payload.eventSlug, organisation: { slug: payload.orgSlug } }, select: { id: true, organisationId: true } });
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: invited?.organisationId ?? message.organisationId, eventId: invited?.id ?? null });
+        if (preference.optedOut) {
+          await prisma.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } });
+          continue;
+        }
+        await sendEventInvitation({ ...payload, messageId: stableMessageId, organisationId: message.organisationId, unsubscribe: preference.unsubscribe });
       } else if (message.kind === "collaborator-invite") {
         const payload = asCollaboratorInvitePayload(message.payload);
         if (!payload) throw new PermanentOutboxError();
@@ -1303,7 +1332,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         const [broadcast, rsvp] = await Promise.all([
           prisma.eventBroadcast.findUnique({
             where: { id: payload.broadcastId },
-            select: { subject: true, body: true, design: true, statuses: true, attendance: true, eventId: true, event: { select: broadcastEventSelect } },
+            select: { subject: true, body: true, design: true, statuses: true, attendance: true, eventId: true, event: { select: { ...broadcastEventSelect, organisationId: true } } },
           }),
           prisma.rSVP.findUnique({
             where: { id: payload.rsvpId },
@@ -1317,6 +1346,14 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         // Counted as skipped on the broadcast (a removed broadcast has no row to count on).
         if (!broadcast || !rsvp || rsvp.eventId !== broadcast.eventId || !rsvpMatchesBroadcastAudience(rsvp, broadcast) || !stillAddressedTo(rsvp, payload.to)) {
           await finishMessage(broadcast ? payload.broadcastId : null, "skipped", (client) =>
+            client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
+          continue;
+        }
+        // The recipient opted out of this event's (or the organisation's)
+        // emails, possibly while this broadcast was draining: skipped too.
+        const preference = await deliveryPreference({ kind: message.kind, to: payload.to, organisationId: broadcast.event.organisationId, eventId: broadcast.eventId });
+        if (preference.optedOut) {
+          await finishMessage(payload.broadcastId, "skipped", (client) =>
             client.outboxMessage.deleteMany({ where: { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime } }));
           continue;
         }
@@ -1344,6 +1381,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           design: isBroadcastDesign(broadcast.design) ? broadcast.design : undefined,
           brand: broadcastBrandFor(broadcast.event, payload.broadcastId),
           messageId: stableMessageId,
+          unsubscribe: preference.unsubscribe,
         });
       } else if (message.kind === "event-broadcast-test") {
         const payload = asEventBroadcastTestPayload(message.payload);

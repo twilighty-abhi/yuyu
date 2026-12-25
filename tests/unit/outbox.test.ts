@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   broadcast: vi.fn(),
   broadcastFind: vi.fn(),
   eventFind: vi.fn(),
+  eventFindFirst: vi.fn(),
   queryRaw: vi.fn(),
   broadcastTally: vi.fn(),
 }));
@@ -25,7 +26,7 @@ vi.mock("@/lib/db", () => {
     updateMany: mocks.updateMany,
     findMany: mocks.findMany,
     deleteMany: mocks.deleteMany,
-  }, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally }, event: { findUnique: mocks.eventFind }, $queryRaw: mocks.queryRaw,
+  }, rSVP: { findUnique: mocks.rsvpFind, findFirst: mocks.rsvpFindFirst }, eventBroadcast: { findUnique: mocks.broadcastFind, updateMany: mocks.broadcastTally }, event: { findUnique: mocks.eventFind, findFirst: mocks.eventFindFirst }, $queryRaw: mocks.queryRaw,
   // A broadcast recipient's message is finished in a transaction with its delivery count.
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(prisma) };
   return { prisma };
@@ -37,6 +38,8 @@ vi.mock("@/lib/email", () => ({
   sendCollaboratorInvitation: mocks.collaborator,
   sendEventBroadcast: mocks.broadcast,
 }));
+// Non-essential kinds ask for the recipient's email preferences at delivery (docs/EMAIL_PREFERENCES.md).
+vi.mock("@/lib/email/preferences", () => ({ deliveryPreference: async () => ({ optedOut: false, unsubscribe: null }) }));
 vi.mock("@/lib/email/passwordReset", () => ({ sendPasswordResetEmail: mocks.passwordReset }));
 vi.mock("@/lib/email/emailVerification", () => ({ sendEmailVerificationEmail: mocks.verification }));
 

@@ -173,6 +173,15 @@ One-off events can list their organising team. The design contract is [Event cre
 - Crew tickets cannot be cancelled by their holder or edited and removed from Guests · People, and crew never join teams.
 - Crew are never asked to confirm attendance and never enter hackathon projects. The mobile and machine APIs show crew tickets as ordinary confirmed registrations (the mobile `capacityUsed` still leaves them out); crew management is web-only.
 
+## Volunteer shifts
+
+Events with a crew can plan volunteer shifts. The design contract is [Volunteer shifts](VOLUNTEER_SHIFTS.md).
+
+- **Guests → Shifts** (organisation owners and admins, or the new `MANAGE_VOLUNTEERS` co-organiser grant): add, edit and delete shifts (title, role, place, start, end, people needed, details), put crew on them, and see the board by day and role with coverage ("4 of 6"), clash warnings for double-booked crew, meals per day and an hours report with a CSV (`/api/exports/events/:eventId/crew-hours`). Shift check-in and check-out, and an hours override, can also be recorded from the board.
+- **My shifts** on a crew ticket lists the holder's shifts. When an organiser turns on **Crew can sign up for open shifts** (off by default), crew can sign up for shifts that have not started and still need people, and withdraw from ones they signed up for before they start; sign-up is refused when a shift is full or overlaps one of their shifts.
+- **Crew shifts** at the check-in desk (events with shifts; `CHECK_IN`): scanning a crew ticket checks them in to their current shift (from an hour before it starts), or offers check-out when they are already on one. Entry check-in is unchanged.
+- **Send shift schedule** emails each crew member with upcoming shifts their list, and saving a shift with **Email the crew on this shift** ticked tells the people on it what changed. Both are sent only by hand and have organisation email templates (group **Crew**).
+
 ## Event groups
 
 Organisers can put several one-off events into an event group, such as the days and workshops of a conference. The design contract is [Event groups](EVENT_GROUPS.md). Until an owner or admin publishes a group, its public page and registration are visible only to them, as a preview.

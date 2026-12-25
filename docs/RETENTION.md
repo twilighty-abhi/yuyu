@@ -169,7 +169,7 @@ cascading): `noticeAt`, `noticeBatch` (indexed), `noticeDeliveredAt`,
 batch id and times only, classified not personal in the
 registry. The job's hand-over cursor is the nullable
 `OperationalHeartbeat.resumeAfter` (an organisation id). Migration
-`20270204120200_retention_policies`; see
+`20270204130100_retention_policies`; see
 [Production release](PRODUCTION_RELEASE.md).
 
 ## Tests

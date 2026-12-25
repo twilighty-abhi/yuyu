@@ -401,7 +401,7 @@ try {
     ...(calendarFeedConstraints.some((row) => row.conname === "PersonalCalendarFeed_userId_fkey" && row.confdeltype === "c") ? [] : ["PersonalCalendarFeed_userId_fkey:ON DELETE CASCADE"]),
     ...["PersonalCalendarFeed_userId_key", "PersonalCalendarFeed_tokenHash_key"].filter((name) => !calendarFeedIndexNames.has(name)),
   );
-  // Retention policies (20270204120200_retention_policies).
+  // Retention policies (20270204130100_retention_policies).
   const [retentionColumns, retentionTables, retentionConstraints, retentionIndexes] = await Promise.all([
     prisma.$queryRaw`
       SELECT table_name, column_name FROM information_schema.columns

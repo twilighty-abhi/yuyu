@@ -459,6 +459,91 @@ describe.sequential("wallet pass live updates", () => {
       expect(JSON.stringify(checked)).not.toContain(used.checkInToken);
     });
 
+    it("voids a deleted Google ticket without touching the event's shared class", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent({ page: { create: { isPublished: true, accentColor: "#7C3AED" } } });
+      const kept = await makeTicket(event);
+      const deleted = await makeTicket(event);
+      await ticket(kept.checkInToken, "google");
+      await ticket(deleted.checkInToken, "google");
+      await runWorker(fakeSenders());
+      await prisma.rSVP.delete({ where: { id: deleted.id } });
+      const senders = fakeSenders();
+      await runWorker(senders);
+      expect(senders.patches.filter((patch) => patch.id === `${ISSUER}.yuyu-live-e-${event.id}`)).toEqual([]);
+      const objectPatch = senders.patches.find((patch) => patch.id === `${ISSUER}.yuyu-live-ticket-${deleted.id}`);
+      expect(objectPatch?.body).toEqual({ state: "INACTIVE", barcode: null, textModulesData: [expect.objectContaining({ id: "about" })] });
+      expect(JSON.stringify(senders.patches)).not.toContain(deleted.checkInToken);
+      expect(senders.patches.some((patch) => patch.id.endsWith(kept.id))).toBe(false);
+    });
+
+    it("leaves Google alone for the rest of a run after a temporary failure", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent();
+      const first = await makeTicket(event);
+      const second = await makeTicket(event);
+      await ticket(first.checkInToken, "google");
+      await ticket(second.checkInToken, "google");
+      await runWorker(fakeSenders());
+      await prisma.event.update({ where: { id: event.id }, data: { location: "East Hall" } });
+      const senders = fakeSenders("sent", "retry");
+      await runWorker(senders);
+      const ours = senders.patches.filter((patch) => patch.id.includes(event.id) || patch.id.endsWith(first.id) || patch.id.endsWith(second.id));
+      expect(ours).toHaveLength(1);
+      for (const rsvp of [first, second]) {
+        expect(await walletRow(`ticket-${rsvp.id}`)).toMatchObject({ refreshAttempts: 1, refreshAt: expect.any(Date) });
+      }
+    });
+
+    it("paces Apple pushes and releases the rest for the next run without a failed attempt", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent();
+      const tokens: string[] = [];
+      const serialsOf: string[] = [];
+      for (let index = 0; index < 3; index += 1) {
+        const rsvp = await makeTicket(event);
+        const serial = `ticket-${rsvp.id}`;
+        const { token } = await appleDownload(rsvp.checkInToken);
+        const pushToken = `d${index}`.repeat(32);
+        expect((await register(serial, token, { pushToken }, `paced${sequence}x${index}`)).status).toBe(201);
+        tokens.push(pushToken);
+        serialsOf.push(serial);
+      }
+      await runWorker(fakeSenders());
+      await prisma.event.update({ where: { id: event.id }, data: { location: "West Hall" } });
+      const first = fakeSenders();
+      await runWalletUpdates({ applePusher: first.applePusher, googlePatcher: first.googlePatcher, batchSize: 200, pushDevicesPerRun: 2 });
+      const pushedFirst = first.pushes.flatMap((push) => push.tokens).filter((token) => tokens.includes(token));
+      expect(pushedFirst).toHaveLength(2);
+      const waiting = (await Promise.all(serialsOf.map(walletRow))).filter((row) => row!.deliveredVersion !== row!.contentVersion);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]).toMatchObject({ refreshAttempts: 0 });
+      expect(waiting[0]!.refreshAt!.getTime()).toBeLessThanOrEqual(Date.now());
+
+      const second = fakeSenders();
+      await runWalletUpdates({ applePusher: second.applePusher, googlePatcher: second.googlePatcher, batchSize: 200, pushDevicesPerRun: 2 });
+      const pushedSecond = second.pushes.flatMap((push) => push.tokens).filter((token) => tokens.includes(token));
+      expect(new Set([...pushedFirst, ...pushedSecond])).toEqual(new Set(tokens));
+      for (const serial of serialsOf) expect(await walletRow(serial)).toMatchObject({ refreshAt: null, refreshAttempts: 0 });
+    });
+
+    it("releases passes it has no time left for, without counting a failed attempt", async () => {
+      await runWorker(fakeSenders());
+      const event = await makeEvent();
+      const rsvp = await makeTicket(event);
+      await appleDownload(rsvp.checkInToken);
+      await runWorker(fakeSenders());
+      await prisma.event.update({ where: { id: event.id }, data: { location: "South Hall" } });
+      const senders = fakeSenders();
+      const result = await runWalletUpdates({ applePusher: senders.applePusher, googlePatcher: senders.googlePatcher, batchSize: 200, budgetMs: 0 });
+      expect(result.checked).toBe(0);
+      const row = (await walletRow(`ticket-${rsvp.id}`))!;
+      expect(row.refreshAttempts).toBe(0);
+      expect(row.refreshAt!.getTime()).toBeLessThanOrEqual(Date.now());
+      await runWorker(fakeSenders());
+      expect(await walletRow(`ticket-${rsvp.id}`)).toMatchObject({ refreshAt: null, refreshAttempts: 0 });
+    });
+
     it("forgets devices Apple reports gone, and retries when Apple is unavailable", async () => {
       const event = await makeEvent();
       const rsvp = await makeTicket(event);

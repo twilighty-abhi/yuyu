@@ -77,6 +77,34 @@ function googleAbout(content: WalletPassContent, options: GooglePassOptions): st
     : "Show the QR code at check-in. If the event changes, save the pass again from your ticket page.";
 }
 
+function showsBarcode(content: WalletPassContent, options: GooglePassOptions): boolean {
+  return (options.status ?? "active") === "active" && content.qrValue.length > 0;
+}
+
+/**
+ * The PATCH body for a live object. A usable ticket gets the whole object. A
+ * voided one (cancelled, deleted or used) gets only its state and the "About
+ * this pass" text, and its stored QR value is cleared (`barcode: null`), so
+ * the PATCH never sends the check-in value again and never overwrites the
+ * holder's details with a snapshot's blanks. `clearBarcode: false` is the
+ * fallback for a Google that refuses the null.
+ */
+export function buildGoogleObjectPatch(
+  content: WalletPassContent,
+  issuerId: string,
+  images: GooglePassImages,
+  status: WalletPassStatus,
+  options: { clearBarcode?: boolean } = {},
+): Record<string, unknown> {
+  const live: GooglePassOptions = { live: true, status };
+  if (status === "active") return buildGoogleObject(content, issuerId, images, live);
+  return {
+    state: googleObjectState(status),
+    ...(options.clearBarcode === false ? {} : { barcode: null }),
+    textModulesData: [{ id: "about", header: "About this pass", body: googleAbout(content, live) }],
+  };
+}
+
 export function buildGoogleObject(content: WalletPassContent, issuerId: string, images: GooglePassImages, options: GooglePassOptions = {}) {
   const colors = passColors(content.accentColor);
   return {
@@ -85,7 +113,8 @@ export function buildGoogleObject(content: WalletPassContent, issuerId: string, 
     state: googleObjectState(options.status),
     ticketHolderName: content.holderName,
     hexBackgroundColor: colors.background,
-    barcode: { type: "QR_CODE", value: content.qrValue },
+    // Only a usable ticket carries its QR value (and never an empty one).
+    ...(showsBarcode(content, options) ? { barcode: { type: "QR_CODE", value: content.qrValue } } : {}),
     ...(images.heroUrl ? { heroImage: image(images.heroUrl, content.title) } : {}),
     textModulesData: [
       ...(content.events.length > 0

@@ -7,7 +7,7 @@ vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { passStateVersion, passVersion, type WalletPassContent } from "@/lib/wallet/content";
 import { buildApplePassJson } from "@/lib/wallet/apple";
-import { buildGoogleObject, googleClassId, googleObjectId, googleObjectState } from "@/lib/wallet/google";
+import { buildGoogleObject, buildGoogleObjectPatch, googleClassId, googleObjectId, googleObjectState } from "@/lib/wallet/google";
 import { classifyApnsReply, isApnsPushTokenShape, sendWalletPushes } from "@/lib/wallet/apns";
 import { classifyGoogleStatus, clearGoogleTokenCache, GOOGLE_TOKEN_URL, GOOGLE_WALLET_API, patchGoogleWalletResource } from "@/lib/wallet/googleApi";
 import { appleWebServiceUrl, isWalletPassTokenShape, newWalletPassToken, nextChangedAt, snapshotContent, walletPassTokenHash } from "@/lib/wallet/live";
@@ -118,6 +118,36 @@ describe("Google live passes", () => {
     const object = buildGoogleObject(content(), "3388", { logoUrl: null, heroUrl: null }, { live: true, status: "cancelled" });
     expect(object).toMatchObject({ id: "3388.yuyu-live-ticket-rsvp_123", classId: "3388.yuyu-live-e-event_1", state: "INACTIVE" });
     expect(JSON.stringify(object.textModulesData)).toContain("no longer valid");
+  });
+
+  it("puts the QR value only on a usable ticket, and never an empty one", () => {
+    const images = { logoUrl: null, heroUrl: null };
+    expect(buildGoogleObject(content(), "3388", images, { live: true, status: "active" }).barcode).toEqual({ type: "QR_CODE", value: QR });
+    for (const status of ["cancelled", "checkedIn"] as const) {
+      const object = buildGoogleObject(content(), "3388", images, { live: true, status });
+      expect(object).not.toHaveProperty("barcode");
+      expect(JSON.stringify(object)).not.toContain(QR);
+    }
+    // Built from a deleted registration's snapshot: no QR value at all.
+    const snapshot = snapshotContent(
+      { serialNumber: "ticket-rsvp_123", organisationId: "org_1", classKey: "e-event_1", title: "Community Tech Meetup", startsAt: new Date("2030-03-14T10:00:00Z"), endsAt: new Date("2030-03-14T16:00:00Z"), timeZone: "UTC" },
+      "Riverside Makers",
+    );
+    expect(buildGoogleObject(snapshot, "3388", images, { live: true, status: "active" })).not.toHaveProperty("barcode");
+  });
+
+  it("patches a voided object with its state alone and clears its stored QR value", () => {
+    const images = { logoUrl: null, heroUrl: "https://events.example.test/hero.png" };
+    expect(buildGoogleObjectPatch(content(), "3388", images, "active")).toMatchObject({ state: "ACTIVE", ticketHolderName: "Ada Lovelace", barcode: { value: QR } });
+    for (const status of ["cancelled", "checkedIn"] as const) {
+      const patch = buildGoogleObjectPatch(content(), "3388", images, status);
+      expect(Object.keys(patch).sort()).toEqual(["barcode", "state", "textModulesData"]);
+      expect(patch.barcode).toBeNull();
+      expect(JSON.stringify(patch)).not.toContain(QR);
+      const fallback = buildGoogleObjectPatch(content(), "3388", images, status, { clearBarcode: false });
+      expect(Object.keys(fallback).sort()).toEqual(["state", "textModulesData"]);
+    }
+    expect(buildGoogleObjectPatch(content(), "3388", images, "checkedIn").state).toBe("COMPLETED");
   });
 });
 
@@ -307,5 +337,28 @@ describe("Google Wallet REST client", () => {
     await expect(run(200, 400)).resolves.toBe("rejected");
     await expect(run(200, 503)).resolves.toBe("retry");
     expect(classifyGoogleStatus(204)).toBe("ok");
+  });
+
+  it("remembers a failed token request for a minute instead of asking again for every pass", async () => {
+    const account = makeServiceAccountJson();
+    const google = { issuerId: "3388", clientEmail: account.clientEmail, privateKey: (JSON.parse(account.json) as { private_key: string }).private_key };
+    let tokenRequests = 0;
+    let patches = 0;
+    const fetchImpl = async (url: string) => {
+      if (url === GOOGLE_TOKEN_URL) {
+        tokenRequests += 1;
+        return new Response("", { status: 503 });
+      }
+      patches += 1;
+      return new Response("", { status: 200 });
+    };
+    for (let index = 0; index < 5; index += 1) {
+      await expect(patchGoogleWalletResource({ identity: google, resource: "eventTicketObject", id: `x${index}`, body: {}, fetchImpl })).resolves.toBe("retry");
+    }
+    expect(tokenRequests).toBe(1);
+    expect(patches).toBe(0);
+    clearGoogleTokenCache();
+    await patchGoogleWalletResource({ identity: google, resource: "eventTicketObject", id: "y", body: {}, fetchImpl });
+    expect(tokenRequests).toBe(2);
   });
 });

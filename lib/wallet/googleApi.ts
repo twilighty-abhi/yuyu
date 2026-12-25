@@ -31,7 +31,9 @@ export function classifyGoogleStatus(status: number): GooglePatchOutcome {
   return "rejected";
 }
 
-type CachedToken = { value: string; expiresAt: number };
+type CachedToken = { value: string; expiresAt: number } | { failure: "retry" | "rejected"; expiresAt: number };
+/** A failed token request is remembered this long, so an outage or a refused account costs one request, not one per pass. */
+const TOKEN_FAILURE_MS = 60_000;
 
 function tokenCache(): Map<string, CachedToken> {
   const store = globalThis as typeof globalThis & { [key: symbol]: Map<string, CachedToken> | undefined };
@@ -56,7 +58,18 @@ export class GoogleWalletApiError extends Error {
 export async function googleAccessToken(identity: GoogleWalletIdentity, fetchImpl: FetchLike = fetch, now = Date.now()): Promise<string> {
   const cacheKey = `${identity.clientEmail}\u0000${identity.issuerId}`;
   const cached = tokenCache().get(cacheKey);
-  if (cached && cached.expiresAt - 60_000 > now) return cached.value;
+  if (cached && "failure" in cached && cached.expiresAt > now) throw new GoogleWalletApiError(cached.failure);
+  if (cached && "value" in cached && cached.expiresAt - 60_000 > now) return cached.value;
+  try {
+    return await requestAccessToken(identity, fetchImpl, now, cacheKey);
+  } catch (error) {
+    const failure = error instanceof GoogleWalletApiError ? error.outcome : "retry";
+    tokenCache().set(cacheKey, { failure, expiresAt: now + TOKEN_FAILURE_MS });
+    throw new GoogleWalletApiError(failure);
+  }
+}
+
+async function requestAccessToken(identity: GoogleWalletIdentity, fetchImpl: FetchLike, now: number, cacheKey: string): Promise<string> {
   const key = await importPKCS8(identity.privateKey, "RS256");
   const issuedAt = Math.floor(now / 1000);
   const assertion = await new SignJWT({ scope: GOOGLE_WALLET_SCOPE })

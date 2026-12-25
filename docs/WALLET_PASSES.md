@@ -223,6 +223,24 @@ else in the table is noticed by the database triggers below.
   - Google: a PATCH of the class (once per class per pass of the worker) and
     of the object (`lib/wallet/googleApi.ts`), with a service-account access
     token (scope `wallet_object.issuer`). A 404 means nobody saved it yet.
+    Only a pass built from its ticket or group pass patches the class, which
+    every pass of the event, series or group shares; a pass built from a
+    deleted registration's snapshot patches only its own object. A voided
+    object is patched with its state and the "About this pass" text alone,
+    and its stored QR value is cleared (`barcode: null`; if Google refuses
+    that, the state is sent without it), so the check-in value is never sent
+    again. A failed token request is remembered for a minute.
+  - Each run stays well inside its five-minute lease: the 40-second budget is
+    checked before every pass, Google is left alone for the rest of a run
+    after its first temporary failure (the remaining passes are retried), and
+    passes a run didn't get to are released for the next run without
+    counting as a failed attempt.
+  - Apple pushes are paced at 120 devices per run (one run a minute). Every
+    pushed phone asks for its changed serials and downloads the pass at
+    once, and phones on one venue Wi-Fi or carrier network share an address,
+    so this keeps a venue under the web service's and the proxy's per-address
+    limits (300 requests a minute). A change to a large event therefore
+    reaches every phone over several minutes (about 1,200 devices in ten).
   - Network errors, 429 and 5xx are retried after 1 min, 5 min, 15 min, 1 h
     and 3 h (six attempts in all), then given up with one warning. A refused
     certificate, topic or Google permission raises one redacted alert

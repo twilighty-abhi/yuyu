@@ -6,7 +6,7 @@ import { INSTANCE_SETTINGS_ID } from "@/lib/instanceSettings";
 import { logOpsError } from "@/lib/opsAlerts";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { decryptWalletPushToken } from "@/lib/wallet/pushTokens";
-import { buildGoogleClass, buildGoogleObject, googleClassId, googleObjectId, type GoogleWalletIdentity } from "@/lib/wallet/google";
+import { buildGoogleClass, buildGoogleObjectPatch, googleClassId, googleObjectId, type GoogleWalletIdentity } from "@/lib/wallet/google";
 import { googlePassImages } from "@/lib/wallet/images";
 import { passStateVersion, type WalletPassContent, type WalletPassStatus } from "@/lib/wallet/content";
 import { nextChangedAt, snapshotContent, type WalletPassSnapshot } from "@/lib/wallet/live";
@@ -29,11 +29,25 @@ import { patchGoogleWalletResource, type GooglePatchOutcome } from "@/lib/wallet
  * PassKit web service) and a PATCH of the Google class and object. Failed
  * deliveries are retried with backoff; Apple's "gone" answers remove the
  * device registration. Nothing here logs a QR value, token or push token.
+ *
+ * A run stays well inside its lease: the time budget is checked before every
+ * pass, Google is left alone for the rest of a run after its first temporary
+ * failure, and Apple pushes are paced (WALLET_PUSH_DEVICES_PER_RUN), because
+ * every pushed phone calls the web service back at once and phones on one
+ * venue network share an address. Passes a run didn't get to are released
+ * for the next run without counting as a failed attempt.
  */
 
 const BATCH_SIZE = 50;
 const LEASE_MS = 5 * 60_000;
 export const WALLET_UPDATE_BUDGET_MS = 40_000;
+/**
+ * Devices pushed per run (the worker runs every minute). Each pushed device
+ * asks for its changed serials and downloads the pass, so this keeps a venue
+ * behind one address under the web service's and the proxy's per-address
+ * limits (300 requests a minute).
+ */
+export const WALLET_PUSH_DEVICES_PER_RUN = 120;
 export const WALLET_UPDATE_MAX_ATTEMPTS = 6;
 /** Nominal wait after failed attempt n (1-based): 1 m, 5 m, 15 m, 1 h, 3 h. */
 export const WALLET_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000] as const;
@@ -50,6 +64,7 @@ export type WalletUpdateOptions = {
   now?: () => Date;
   budgetMs?: number;
   batchSize?: number;
+  pushDevicesPerRun?: number;
   applePusher?: ApplePusher;
   googlePatcher?: GooglePatcher;
 };
@@ -99,6 +114,8 @@ type Plan = {
   deliver: boolean;
   retry: boolean;
   gave: boolean;
+  /** Not reached in this run (time budget or push pacing): released for the next run, not a failed attempt. */
+  deferred?: boolean;
 };
 
 /**
@@ -138,6 +155,11 @@ async function recordVersion(plan: Plan, now: Date) {
 /** Finish a row: clear the lease (unless a trigger marked it again meanwhile) or schedule a retry. */
 async function finish(plan: Plan, now: Date) {
   const { row } = plan;
+  // A pass Apple or Google asked to retry keeps its backoff even if the run then ran out of time.
+  if (plan.deferred && !plan.retry) {
+    await prisma.walletPass.updateMany({ where: { id: row.id, refreshAt: row.lease }, data: { refreshAt: now } });
+    return;
+  }
   const retry = plan.retry && row.refreshAttempts + 1 < WALLET_UPDATE_MAX_ATTEMPTS;
   if (plan.retry && !retry) plan.gave = true;
   const delivered = plan.content && !retry ? { deliveredVersion: plan.version } : {};
@@ -159,6 +181,10 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
   const clock = options.now ?? (() => new Date());
   const deadline = Date.now() + (options.budgetMs ?? WALLET_UPDATE_BUDGET_MS);
   const batchSize = options.batchSize ?? BATCH_SIZE;
+  const pushLimit = options.pushDevicesPerRun ?? WALLET_PUSH_DEVICES_PER_RUN;
+  let pushedDevices = 0;
+  let googlePaused = false;
+  const overBudget = () => Date.now() >= deadline;
   const applePusher = options.applePusher ?? defaultApplePusher;
   const googlePatcher = options.googlePatcher ?? defaultGooglePatcher;
 
@@ -191,6 +217,10 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
     if (rows.length === 0) break;
     const plans: Plan[] = [];
     for (const row of rows) {
+      if (overBudget()) {
+        plans.push({ row, content: null, status: "active", version: row.contentVersion, deliver: false, retry: false, gave: false, deferred: true });
+        continue;
+      }
       result.checked += 1;
       const state = await currentWalletPassState(row).catch(() => undefined);
       if (state === undefined) {
@@ -207,13 +237,27 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
       plans.push(plan);
     }
 
-    // Apple: one empty push to every registered device of each changed pass.
-    const toPush = plans.filter((plan) => plan.deliver);
+    // Apple: one empty push to every registered device of each changed pass,
+    // at most pushLimit devices per run; later passes wait for the next run.
+    let toPush = plans.filter((plan) => plan.deliver);
     if (toPush.length > 0 && available.apple) {
-      const registrations = await prisma.walletDeviceRegistration.findMany({
+      let registrations = await prisma.walletDeviceRegistration.findMany({
         where: { walletPassId: { in: toPush.map((plan) => plan.row.id) } },
         select: { id: true, walletPassId: true, pushTokenEncrypted: true },
       });
+      for (const plan of toPush) {
+        const devices = registrations.filter((registration) => registration.walletPassId === plan.row.id).length;
+        if (devices === 0) continue;
+        // The first pass of a run always goes, so a small limit can't hold a pass back for ever.
+        if (pushedDevices > 0 && pushedDevices + devices > pushLimit) {
+          plan.deliver = false;
+          plan.deferred = true;
+        } else {
+          pushedDevices += devices;
+        }
+      }
+      toPush = toPush.filter((plan) => !plan.deferred);
+      registrations = registrations.filter((registration) => toPush.some((plan) => plan.row.id === registration.walletPassId));
       if (registrations.length > 0) {
         if (applePush === undefined) applePush = await loadAppleWallet().then((wallet) => wallet.push).catch(() => null);
         if (!applePush) {
@@ -246,6 +290,9 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
     }
 
     // Google: patch each changed class once, then each object that was handed out.
+    // Only a pass built from its ticket or group pass patches the class: one
+    // built from a deleted registration's snapshot lacks the event's colour,
+    // venue and images, and the class is shared by every pass of the event.
     const toPatch = toPush.filter((plan) => plan.row.googleIssued && plan.content);
     if (toPatch.length > 0 && available.google) {
       if (google === undefined) google = await loadGoogleWallet().catch(() => null);
@@ -255,19 +302,37 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
       } else {
         const classOutcome = new Map<string, GooglePatchOutcome>();
         for (const plan of toPatch) {
+          if (overBudget()) {
+            plan.deferred = true;
+            continue;
+          }
+          // After a temporary failure, leave Google alone for the rest of this run.
+          if (googlePaused) {
+            plan.retry = true;
+            continue;
+          }
           const content = plan.content!;
           const images = googlePassImages(content);
+          const outcomes: GooglePatchOutcome[] = [];
           const classId = googleClassId(google.issuerId, content, true);
-          if (!classOutcome.has(classId)) {
-            classOutcome.set(classId, await googlePatcher({ identity: google, resource: "eventTicketClass", id: classId, body: buildGoogleClass(content, google.issuerId, images, { live: true }) }));
+          if (plan.row.rsvpId || plan.row.passId) {
+            if (!classOutcome.has(classId)) {
+              classOutcome.set(classId, await googlePatcher({ identity: google, resource: "eventTicketClass", id: classId, body: buildGoogleClass(content, google.issuerId, images, { live: true }) }));
+            }
+            outcomes.push(classOutcome.get(classId)!);
           }
-          const objectOutcome = await googlePatcher({
-            identity: google,
-            resource: "eventTicketObject",
-            id: googleObjectId(google.issuerId, content, true),
-            body: buildGoogleObject(content, google.issuerId, images, { live: true, status: plan.status }),
-          });
-          for (const outcome of [classOutcome.get(classId)!, objectOutcome]) {
+          const objectId = googleObjectId(google.issuerId, content, true);
+          let objectOutcome: GooglePatchOutcome = "retry";
+          if (!outcomes.includes("retry")) {
+            objectOutcome = await googlePatcher({ identity: google, resource: "eventTicketObject", id: objectId, body: buildGoogleObjectPatch(content, google.issuerId, images, plan.status) });
+            // A voided object whose QR value Google won't clear still has to leave the active list.
+            if (objectOutcome === "rejected" && plan.status !== "active") {
+              objectOutcome = await googlePatcher({ identity: google, resource: "eventTicketObject", id: objectId, body: buildGoogleObjectPatch(content, google.issuerId, images, plan.status, { clearBarcode: false }) });
+            }
+          }
+          outcomes.push(objectOutcome);
+          if (outcomes.includes("retry")) googlePaused = true;
+          for (const outcome of outcomes) {
             if (outcome === "retry") plan.retry = true;
             if (outcome === "rejected") {
               result.failed += 1;
@@ -286,7 +351,8 @@ export async function runWalletUpdates(options: WalletUpdateOptions = {}): Promi
         gaveUp += 1;
       }
     }
-    if (rows.length < batchSize || Date.now() >= deadline) break;
+    // Deferred rows are due again at once: claiming more now would only pick them up again.
+    if (rows.length < batchSize || overBudget() || pushedDevices >= pushLimit || plans.some((plan) => plan.deferred)) break;
   }
   if (gaveUp > 0) {
     logOpsError("[wallet] Gave up updating some wallet passes.", {

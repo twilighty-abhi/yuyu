@@ -189,7 +189,9 @@ judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`), machine
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address
-is a machine identity, and `RetentionState`, retention policy progress in ids
-and times), `RsvpStatusChange` (opaque ids only, see
+is a machine identity, `RetentionState`, retention policy progress in ids
+and times, `EmailProviderWebhook`, which provider webhooks are on, and
+`EmailFeedbackReceipt`, which message's bounce or complaint was counted),
+`RsvpStatusChange` (opaque ids only, see
 [Architecture](ARCHITECTURE.md)) and the daily count tables. The registry
 gives each one's reason.

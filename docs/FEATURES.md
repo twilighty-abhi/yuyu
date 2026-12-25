@@ -113,7 +113,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 
 ### Bounce and complaint handling
 
-[Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, part 1):
+[Bounce and complaint handling](EMAIL_BOUNCES.md) (roadmap 1.3, parts 1 and 3):
 
 - When the mail server refuses a recipient while Yuyu sends, the refusal is classified by its RFC 3463 enhanced status code (never its wording). A **hard bounce** (no such mailbox or domain, mailbox disabled) finishes the message at once, stops all non-essential mail to that address on the instance and counts as **bounced** on its broadcast. **Three soft bounces** (mailbox full) in seven days stop non-essential mail for seven days. Policy and spam refusals stay ordinary failures.
 - A **complaint** (bounce mailbox and provider webhooks, parts 2 and 3) stops one organisation's non-essential mail to that address and counts against the organisation.
@@ -122,6 +122,7 @@ Google OAuth users rely on the Google account's MFA policy; the application TOTP
 - Organisers see **Email bouncing** on the guest in Guests → People and correct the address with Edit; never the reason or the server's reply. A sent email's delivery line says how many bounced.
 - Super admin → **Email**: sent, bounce and complaint rates today and over seven days, the busiest organisations' rates, suppressions in force by reason, a lookup of one typed address (Remove, Suppress this address), and the thresholds of the daily operational alert (defaults 5% bounces, 0.3% complaints, after 100 emails in the day).
 - Suppressions are in the personal data export and survive account deletion; soft-bounce suppressions end after seven days.
+- **Provider webhooks** (part 3): an instance that sends through Amazon SES (via SNS), Postmark, SendGrid, Mailgun or Brevo can let the provider report bounces and spam complaints to `POST /api/email-events/:provider`. Each is optional, turned on by the super-admin on the Email page, and checked the provider's own way (SNS signature and topic, Basic password, ECDSA signature, HMAC, bearer token); unknown or turned-off providers answer 404. Every outgoing email carries a signed `X-Yuyu-Ref` header (also echoed in each turned-on provider's own field) naming its message, organisation and broadcast, bound to the recipient, so a late hard bounce moves one recipient from delivered to bounced on the right broadcast and a complaint counts against the right organisation; repeated reports count once.
 
 ### Registering children
 

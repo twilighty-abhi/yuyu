@@ -473,9 +473,8 @@ events, reusing `lib/walkInRules.ts` and `lib/core/walkInEntry.ts`.
 
 ### 5.2 Bulk badge pre-printing · L
 
-1. **Badge designs on the server.** `EventBadgeDesign` (one per event, the
-   existing design-file JSON validated by Zod). A design kept in a browser is
-   offered for saving on first open, so every desk shares one design.
+1. **Badge designs on the server.** Built (`feat/badge-designs-server`): see
+   "Shared badge designs" in [Features](FEATURES.md).
 2. **Print badges** page (owners, admins, `CHECK_IN`): filter (status, crew,
    checked in or not, team, list, "new since the last print run"), sort (first
    name, last name, team, registration number), sheet layouts (one per page,

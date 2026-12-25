@@ -154,7 +154,7 @@ export const helpSections = [
       { slug: "check-in/daily-check-in", title: "Separate check-in for each day", summary: "Check people in again on every day of a multi-day event." },
       { slug: "check-in/walk-ins", title: "Walk-ins at the door", summary: "Let pass holders in without registering, and keep places for the door." },
       { slug: "check-in/check-in-lists", title: "Custom check-in lists", summary: "Track swag, meals and workshops alongside entry." },
-      { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges and print one after each check-in." },
+      { slug: "check-in/badges", title: "Printing badges", summary: "Design name badges, share one design with every desk, and print one after each check-in." },
     ],
   },
   {

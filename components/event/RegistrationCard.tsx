@@ -14,6 +14,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader } from "@/components/ui
 import { accentStyle } from "@/lib/theme/accent";
 import { registrationActionLabel } from "@/lib/registrationLabel";
 import { useRegistrationDialog } from "@/components/event/useRegistrationDialog";
+import { FollowOrganisationButton, type FollowViewer } from "@/components/followers/FollowOrganisationButton";
 
 type RegistrationState = {
   cancelled: boolean;
@@ -88,6 +89,8 @@ export function RegistrationCard(props: {
   maxChildren?: number | null;
   /** The event id where the page counts visits, so the form counts its use too (docs/FEATURES.md, "Registration form"); null otherwise. */
   funnelEventId?: string | null;
+  /** Follow the organisation (docs/FOLLOWERS.md): the button by "Hosted by" and the tick box on the confirmation; null hides both. */
+  follow?: FollowViewer | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, eventTitle, organisation, registrationFields, confirmedCount, crewCount, capacity, state, accentColor, team } = props;
   const groupEntry = !state.cancelled && !state.open ? props.groupEntry ?? null : null;
@@ -180,6 +183,11 @@ export function RegistrationCard(props: {
         </span>
         <ArrowRight aria-hidden className="size-4 shrink-0 text-ink-muted" />
       </Link>
+      {props.follow ? (
+        <div className="mt-2">
+          <FollowOrganisationButton organisationSlug={organisation.slug} organisationName={organisation.name} source="event_page" viewer={props.follow} fullWidth />
+        </div>
+      ) : null}
 
       {primaryAction && !cardVisible ? (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/95 p-3 backdrop-blur-md md:hidden">
@@ -211,6 +219,7 @@ export function RegistrationCard(props: {
               team={team}
               maxChildren={props.maxChildren ?? null}
               funnelEventId={props.funnelEventId ?? null}
+              followOffer={props.follow ? { organisationSlug: organisation.slug, organisationName: organisation.name, signedIn: props.follow.signedIn, following: props.follow.following } : null}
               onRsvpSaved={({ ticketToken, status, teamMode }) => {
                 if (ticketToken) setSaved({ token: ticketToken, status });
                 // A new team leader needs the form's done message (the team page

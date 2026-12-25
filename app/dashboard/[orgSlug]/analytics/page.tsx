@@ -33,6 +33,8 @@ import { groupIdsOfEvents, loadOrgPageVisits } from "@/lib/pageAnalytics/read";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
 import { Callout, EmptyState, StatTile } from "@/components/ui/display";
 import { NavTabs } from "@/components/ui/tabs";
+import { FollowersCard } from "@/components/org-analytics/FollowersCard";
+import { loadFollowerGrowth } from "@/lib/core/followers";
 
 export const metadata: Metadata = { title: "Analytics", robots: { index: false, follow: false } };
 
@@ -64,12 +66,14 @@ export default async function OrgAnalyticsPage({ params, searchParams }: Props) 
   const { organisation, userId } = await requireOrgRole(orgSlug, "ADMIN");
   const now = new Date();
 
-  const [profile, orgTimeZone, tagOptions, groupOptions, countingOn] = await Promise.all([
+  const [profile, orgTimeZone, tagOptions, groupOptions, countingOn, followerGrowth] = await Promise.all([
     prisma.organisation.findUniqueOrThrow({ where: { id: organisation.id }, select: { logoUrl: true } }),
     loadOrgDefaultTimeZone(organisation.id),
     loadOrgTagOptions(organisation.id),
     loadOrgGroupOptions(organisation.id),
     isPageAnalyticsEnabled(),
+    // Followers (docs/FOLLOWERS.md): the whole organisation, independent of the filters.
+    loadFollowerGrowth(organisation.id, now),
   ]);
   const parsed = parseOrgAnalyticsFilters(query, { orgTimeZone, now });
   const notices = [...parsed.notices];
@@ -131,6 +135,8 @@ export default async function OrgAnalyticsPage({ params, searchParams }: Props) 
       ))}
 
       <NavTabs label="Analytics sections" items={VIEWS.map((view) => ({ href: orgAnalyticsHref(base, filters, { view }), label: VIEW_LABELS[view], active: view === filters.view }))} />
+
+      {filters.view === "overview" ? <FollowersCard growth={followerGrowth} /> : null}
 
       {!allowed ? (
         <Callout tone="warning" role="status">

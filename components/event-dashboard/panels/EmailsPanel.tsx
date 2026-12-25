@@ -10,6 +10,8 @@ import { DEFAULT_BROADCAST_DESIGN, isBroadcastDesign } from "@/lib/email/broadca
 import { AttendanceCheckCard } from "@/components/event-dashboard/emails/AttendanceCheckCard";
 import { loadAttendanceCheckCard } from "@/lib/eventDashboard/attendanceCheckCard";
 import { loadBroadcastReach } from "@/lib/eventDashboard/emailReach";
+import { canEmailFollowers, loadFollowerAnnouncementState } from "@/lib/core/followers";
+import { AnnounceToFollowersCard } from "@/components/followers/AnnounceToFollowersCard";
 
 export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   const { event, permissions, organisation, now, userId } = ctx;
@@ -31,6 +33,8 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
     event.eventGroupId ? Promise.resolve(null) : loadAttendanceCheckCard(event, now),
   ]);
   const reach = await loadBroadcastReach(event.id, records);
+  // "Tell your followers" (docs/FOLLOWERS.md): only for holders of `followers.email`.
+  const followers = (await canEmailFollowers(userId, organisation.id)) ? await loadFollowerAnnouncementState(organisation.id, event.id, now) : null;
   const brand = { accentColor: branding?.page?.accentColor ?? null, coverImageUrl: branding?.coverImageUrl ?? null };
   const statusCounts: Record<RsvpStatus, number> = {
     CONFIRMED: counts.confirmed,
@@ -40,6 +44,18 @@ export async function EmailsPanel({ ctx }: { ctx: EventDashboardContext }) {
   };
   return (
     <div className="flex flex-col gap-8">
+      {followers ? (
+        <AnnounceToFollowersCard
+          organisationSlug={organisation.slug}
+          eventId={event.id}
+          organisationName={organisation.name}
+          data={{
+            followers: followers.followers,
+            block: followers.notifiedAt ? null : followers.block,
+            sent: followers.notifiedAt ? { label: formatRelativeTime(followers.notifiedAt, event.timezone, now), count: followers.notifiedCount ?? 0 } : null,
+          }}
+        />
+      ) : null}
       {attendanceCheck ? <AttendanceCheckCard organisationSlug={organisation.slug} eventId={event.id} data={attendanceCheck} /> : null}
       <EventBroadcastPanel
         organisationSlug={organisation.slug}

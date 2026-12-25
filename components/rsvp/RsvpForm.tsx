@@ -1,5 +1,6 @@
 "use client";
 
+import { FollowAfterRegistration, type RegistrationFollowOffer } from "@/components/followers/FollowAfterRegistration";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useAuthSession } from "@/components/auth/useAuthSession";
 import Link from "next/link";
@@ -111,6 +112,11 @@ export function RsvpForm(props: {
    * never an organiser's preview, a team join link or a series date).
    */
   funnelEventId?: string | null;
+  /**
+   * "Hear about future events from <organisation>" on the confirmation
+   * (docs/FOLLOWERS.md); null hides it (previews, team join links, series dates).
+   */
+  followOffer?: RegistrationFollowOffer | null;
 }) {
   const { orgSlug, eventSlug, eventInstanceId, registrationFields, team, onRsvpSaved, refreshPageOnSave = false } = props;
   // Children: one-off individual events only (never teams or series dates).
@@ -254,6 +260,7 @@ export function RsvpForm(props: {
             We’ve emailed the next step to {guestEmail.trim()}. If it doesn’t arrive in a few minutes, check your spam folder.
           </p>
         )}
+        {props.followOffer ? <FollowAfterRegistration offer={props.followOffer} guestEmail={guestEmail} /> : null}
       </div>
     );
   }
@@ -306,6 +313,7 @@ export function RsvpForm(props: {
             ))}
           </ul>
         ) : null}
+        {props.followOffer ? <FollowAfterRegistration offer={props.followOffer} guestEmail={isGuest ? guestEmail : undefined} /> : null}
       </div>
     );
   }

@@ -7,6 +7,7 @@ import { Avatar, Callout, Chip, DateBlock } from "@/components/ui/display";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import type { TeamRegistrationConfig } from "@/components/rsvp/TeamRegistrationFields";
 import { RegistrationCard, type GroupEntry } from "./RegistrationCard";
+import type { FollowViewer } from "@/components/followers/FollowOrganisationButton";
 import { SectionNav } from "./SectionNav";
 
 type Props = {
@@ -73,6 +74,8 @@ type Props = {
    * is live (results published; gallery public after the window closed).
    */
   judging?: { resultsHref: string | null; projectsHref: string | null } | null;
+  /** The Follow button by "Hosted by" (docs/FOLLOWERS.md); null in an organiser's preview. */
+  follow?: FollowViewer | null;
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -215,6 +218,7 @@ export function EventWebsiteShell(p: Props) {
               maxChildren={p.maxChildren ?? null}
               funnelEventId={p.funnelEventId ?? null}
               groupEntry={p.groupEntry ?? null}
+              follow={p.follow ?? null}
             />
           </div>
         </aside>

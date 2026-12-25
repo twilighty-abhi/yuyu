@@ -4,7 +4,7 @@ import type { EventPrivacyType, EventStatus } from "@prisma/client";
 import { DotFace } from "@/components/brand/DotFace";
 import { DotColumns } from "@/components/dashboard/home/DotCharts";
 import { CopyEventLink } from "@/components/dashboard/home/CopyEventLink";
-import { PublishEventButton } from "@/components/event/PublishEventButton";
+import { PublishEventButton, type PublishFollowerOffer } from "@/components/event/PublishEventButton";
 import { Avatar, Chip } from "@/components/ui/display";
 import { formatDayLong, formatTimeRange } from "@/lib/format/datetime";
 import { cn } from "@/lib/cn";
@@ -18,7 +18,7 @@ const textLink = "inline-flex min-h-9 items-center gap-1 self-start text-sm font
 
 /* ---------- Readiness ---------- */
 
-export function ReadinessCard({ title, summary, complete, items, organisationSlug, eventSlug }: { title: string; summary: string; complete: boolean; items: ReadinessItem[]; organisationSlug: string; eventSlug: string }) {
+export function ReadinessCard({ title, summary, complete, items, organisationSlug, eventSlug, followerOffer = null }: { title: string; summary: string; complete: boolean; items: ReadinessItem[]; organisationSlug: string; eventSlug: string; followerOffer?: PublishFollowerOffer | null }) {
   return (
     <section aria-labelledby="overview-ready-title" className="flex flex-col gap-4 rounded-2xl bg-tint-peach p-5 sm:p-6 lg:flex-row lg:items-center">
       <div className="flex min-w-0 items-center gap-4 lg:w-[300px] lg:shrink-0">
@@ -40,7 +40,7 @@ export function ReadinessCard({ title, summary, complete, items, organisationSlu
               <span className="sr-only">{item.done ? "Done: " : "To do: "}</span>
               {item.label}
             </span>
-            {item.action?.kind === "publish" ? <PublishEventButton organisationSlug={organisationSlug} eventSlug={eventSlug} /> : null}
+            {item.action?.kind === "publish" ? <PublishEventButton organisationSlug={organisationSlug} eventSlug={eventSlug} followerOffer={followerOffer} /> : null}
             {item.action?.kind === "tab" ? (
               <OpenTabButton tab={item.action.tab} sub={item.action.sub} className="inline-flex min-h-9 shrink-0 items-center rounded-full px-2 text-[13px] font-bold text-ink underline-offset-4 hover:underline">
                 {item.action.label}

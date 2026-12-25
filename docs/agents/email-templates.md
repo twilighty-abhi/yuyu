@@ -23,7 +23,7 @@ kind. Anything it never designs uses Yuyu's built-in email.
 | Part | What it is | Has a subject | Required value |
 | --- | --- | --- | --- |
 | Layout (kind `layout`) | The frame around every email: `<html>`, header, footer, brand colour. | No | `{{content}}` |
-| Content template (one per kind, such as `registration-confirmed`) | The words and buttons of one email, placed where the layout has `{{content}}`. | Yes | The kind's link, see [the kinds](#7-the-kinds) |
+| Content template (one per kind, such as `registration-confirmed`) | The words and buttons of one email, placed where the layout has `{{content}}`. | Yes | The link the kind exists to deliver, if it has one; see [the kinds](#7-the-kinds) |
 | Complete content email | A content template that contains `<html>` or `<body>`. It is sent as it is, without the layout. | Yes | As above |
 
 - Only an organisation's owners and admins can save templates, in the app at

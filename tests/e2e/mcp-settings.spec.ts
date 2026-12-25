@@ -91,7 +91,8 @@ test("an owner turns AI assistants on, and an MCP client reads events only then"
   await page.getByRole("switch", { name: /Allow AI assistants/ }).click();
   await page.getByRole("checkbox", { name: /Events and programme/ }).click();
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "AI assistant settings saved." })).toBeAttached();
+  // The form's own live region (the toast has another).
+  await expect(page.getByRole("region", { name: "Access" }).getByRole("status")).toHaveText("AI assistant settings saved.");
   await expect.poll(async () => (await prisma.organisationMcpSettings.findUnique({ where: { organisationId } }))?.toolGroups).toEqual(["events"]);
 
   const client = await mcpClient(baseURL!, `${ipBase}.32`);

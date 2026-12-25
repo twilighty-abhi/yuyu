@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "id": "ses_example_opening",
+      "title": "Opening talk",
+      "slug": "opening-talk",
+      "descriptionHtml": "<p>Welcome and plan for the day.</p>",
+      "type": "Talk",
+      "track": { "id": "trk_example_main", "name": "Main hall" },
+      "startDateTime": "2030-03-01T09:00:00.000Z",
+      "endDateTime": "2030-03-01T09:30:00.000Z",
+      "delayMinutes": 10,
+      "effectiveStartDateTime": "2030-03-01T09:00:00.000Z",
+      "effectiveEndDateTime": "2030-03-01T09:30:00.000Z",
+      "speakerIds": ["spk_example_one"]
+    },
+    {
+      "id": "ses_example_workshop",
+      "title": "Hands-on workshop",
+      "slug": "hands-on-workshop",
+      "descriptionHtml": "",
+      "type": "Workshop",
+      "track": { "id": "trk_example_main", "name": "Main hall" },
+      "startDateTime": "2030-03-01T09:30:00.000Z",
+      "endDateTime": "2030-03-01T10:30:00.000Z",
+      "delayMinutes": 0,
+      "effectiveStartDateTime": "2030-03-01T09:40:00.000Z",
+      "effectiveEndDateTime": "2030-03-01T10:40:00.000Z",
+      "speakerIds": []
+    }
+  ],
+  "pagination": { "nextCursor": null }
+}

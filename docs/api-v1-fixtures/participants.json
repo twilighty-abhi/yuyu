@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "id": "rsvp_example_1",
+      "displayName": "Participant name",
+      "registeredAt": "2030-01-01T10:00:00.000Z",
+      "checkedInAt": "2030-01-01T10:15:00.000Z"
+    },
+    {
+      "id": "rsvp_example_2",
+      "displayName": "Another participant",
+      "registeredAt": "2029-12-30T08:00:00.000Z",
+      "checkedInAt": "2030-01-02T09:05:00.000Z",
+      "dayCheckIns": [
+        { "date": "2030-01-01", "checkedInAt": "2030-01-01T09:00:00.000Z" },
+        { "date": "2030-01-02", "checkedInAt": "2030-01-02T09:05:00.000Z" }
+      ]
+    },
+    {
+      "id": "rsvp_example_3",
+      "displayName": "Participant",
+      "registeredAt": "2029-12-29T08:00:00.000Z"
+    }
+  ],
+  "pagination": { "nextCursor": null }
+}

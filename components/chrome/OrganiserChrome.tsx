@@ -4,11 +4,7 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { EventContextHeader } from "./EventContextHeader";
 import { EventFooter } from "./SiteFooter";
-
-/** Venue check-in stations run as kiosks with no site chrome. */
-function isKioskPath(pathname: string) {
-  return /^\/[^/]+\/[^/]+\/check-in\/?$/.test(pathname);
-}
+import { isKioskPath } from "@/lib/kioskPath";
 
 export function OrganiserChrome({ organisation, children }: { organisation: { name: string; slug: string; logoUrl: string | null } | null; children: ReactNode }) {
   const pathname = usePathname() ?? "";

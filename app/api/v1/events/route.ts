@@ -21,5 +21,5 @@ export const GET = withApiMonitoring("GET /api/v1/events", async (request: Reque
       cursor,
     );
     return NextResponse.json(response, { headers: { "Cache-Control": "no-store" } });
-  }),
+  }, { limiter: "apiRead" }),
 );

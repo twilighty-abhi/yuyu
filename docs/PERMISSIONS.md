@@ -48,7 +48,7 @@ Grants and invites follow changes to the people behind them:
 | `MANAGE_REGISTRATIONS` | The guest list: approve, decline, give a waitlist place, add a guest, edit and remove (with undo) registrations, the attendee CSV, registration numbers in the header, Overview and Analytics |
 | `MANAGE_INVITATIONS` | The event's (or series') invite list: add and remove invited emails |
 | `CHECK_IN` | The check-in desk and page: scan, search, preview, check in, undo, offline roster and sync, badge (ID card) printing and saving the event's shared badge design; checking guests into and out of custom check-in lists. The desk reads the whole guest list: search covers every registration (any status, including pending and declined), and the offline roster holds every confirmed, waitlisted and pending registration with its registration answers, ticket link and pass scan code. Grant it only to people you would show the guest list |
-| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), and series schedule items. Despite the name, setting an event Live stays with owners and admins |
+| `PUBLISH_AND_SCHEDULE` | The programme: schedule tracks, sessions and live delays (standalone events), the "Now and next" screen notice, and series schedule items. Despite the name, setting an event Live stays with owners and admins, as do "Now and next" display links |
 | `JUDGE` | The hackathon judging workspace only ([Hackathon judging](HACKATHON.md)): reading and scoring the submissions the judge may see, with private reviews. Standalone events only. It satisfies no other check, and a non-member whose only grant is `JUDGE` is *judge-only*: the dashboard shows the judging workspace and nothing else (`isJudgeOnly`) |
 
 ## Event dashboard
@@ -125,6 +125,8 @@ Grants and invites follow changes to the people behind them:
 | Settings: embed snippets | none (public URLs); admin-only by product rule | Yes | — | — | — | — | — | — | — | — |
 | Settings: delete event | `deleteEvent`: admin | Yes | — | — | — | — | — | — | — | — |
 | Schedule page (`…/schedule`) | page and `saveSession`/track/delay actions: `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" notice | `setNowScreenNotice` (`lib/core/nowScreen.ts`): `PUBLISH_AND_SCHEDULE` | Yes | 404 | 404 | 404 | 404 | 404 | Yes | 404 | Yes |
+| Schedule page: "Now and next" display link (create, replace, turn off) | `createDisplayLink`/`revokeDisplayLink` (`lib/core/nowScreen.ts`): admin only, never a grant | Yes | 404 | 404 | 404 | 404 | 404 | — | 404 | — |
 | Check-in page (`…/check-in`) | page and check-in actions: `CHECK_IN` | Yes | 404 | 404 | 404 | 404 | Yes | 404 | 404 | Yes |
 | Judging tab: shown | page render; `canJudge` or `canManageJudging`, and the event uses judging (`eventUsesJudging`) | Yes | — | — | — | — | — | — | Yes | Yes |
 | Judging: workspace (submissions to judge, scores, private review, Score next project) | `lib/judgingAccess.ts` `resolveJudgeContext`, `lib/core/judging.ts` (`nextSubmissionForJudge` uses the list's visibility query): admin or `JUDGE`; conflict-of-interest entries hidden | Yes | — | — | — | — | — | — | Yes | Yes |
@@ -260,7 +262,7 @@ the real server checks for every role.
 | `org.transferOwnership` | Hand over ownership | Yes | — | — | Never | Reserved: ownership can't be handed over in the app yet |
 | `events.create` | Create events | Yes | Yes | — | Grantable | `createEvent`, `createEventSeries`, `uploadEventCoverImage`: `canCreateEvent`; `createEventGroupAction`: `canManageEvents`. Both check `events.manage` for now, because `canCreateEvent` also guards editing, cloning and deleting events |
 | `events.manage` | Manage every event | Yes | Yes | — | Grantable | `canManageEvents`; `canAccessEvent` and `eventCapabilities` (an owner/admin passes every grant check), the same owner/admin bypass in `guardEventPermission` (`lib/dashboardGuards.ts`), the event, check-in and series pages, the live door analytics route and the mobile event context (`lib/mobile/organiser.ts`, whose `isAdmin` flag feeds `eventPermissionsFor` in `lib/mobile/permissions.ts`); `requireOrgRole(ADMIN)` in the registration form, feedback form, certificate and door station actions; `feedbackAccessForUser` (`lib/core/feedbackSettings.ts`, `hasRoleAtLeast(ADMIN)`, also behind the mobile feedback route); walk-in settings `setEntryModeForUser` and `setStationWalkInsForUser` (`lib/core/walkInSettings.ts`); judging saved views (`resolveSavedViewAccess`, `lib/core/savedViews.ts`); `resolveJudgingOrganiser`, and owners/admins as eligible judges (`lib/core/judging.ts`, `lib/core/judgingOps.ts`); an event's shorter retention period (`updateEventRetentionAction`, `app/actions/retention.ts`: `canManageEvents`) |
-| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a non-draft status in `createEvent`/`updateEvent`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction`: `canManageEvents` |
+| `events.publish` | Publish events | Yes | Yes | — | Grantable | `publishEvent`, a non-draft status in `createEvent`/`updateEvent`, the registration window core: `canPublishEvents`; `setEventGroupPublishedAction`: `canManageEvents`; "Now and next" display links (`lib/core/nowScreen.ts`): `isOrgAdmin` |
 | `events.collaborators` | Manage co-organisers | Yes | Yes | — | Never | `app/actions/event-collaborators.ts`: `isOrgAdmin` |
 | `guests.manage` | Manage guests on every event | Yes | Yes | — | Grantable | `canAccessEvent`/`canManageRegistrationsFor` (`lib/eventAccess.ts`): `isOrgAdmin`, or the event grant; the attendee scope of the dashboard home (`loadAttendeeScope`, `lib/dashboardHome.ts`) and the pending-approval counts in the app shell (`lib/appShell.ts`) |
 | `guests.email` | Email guests | Yes | Yes | — | Grantable | `lib/core/broadcasts.ts`, `lib/core/attendanceCheck.ts`: `canManageEvents`; results email: `resolveJudgingOrganiser` |
@@ -311,6 +313,7 @@ target rule or the helpers themselves, which need no permission.
 | `app/dashboard/[orgSlug]/analytics/layout.tsx` | `analytics.view` | `guardOrgRole(ADMIN)` |
 | `app/dashboard/[orgSlug]/analytics/page.tsx` | `analytics.view` | `requireOrgRole(ADMIN)` |
 | `app/dashboard/[orgSlug]/event/[eventId]/check-in/page.tsx` | `events.manage` | Owner/admin bypass of the `CHECK_IN` grant |
+| `app/dashboard/[orgSlug]/event/[eventId]/schedule/page.tsx` | `events.publish` | "Now and next" display link controls (owners and admins only) |
 | `app/dashboard/[orgSlug]/groups/[groupId]/page.tsx` | `events.manage` | Event group page |
 | `app/dashboard/[orgSlug]/groups/page.tsx` | `events.manage` | Event groups list |
 | `app/dashboard/[orgSlug]/members/layout.tsx` | `org.view` | `guardOrgRole(MEMBER)` |
@@ -335,6 +338,7 @@ target rule or the helpers themselves, which need no permission.
 | `lib/core/feedbackSettings.ts` | `events.manage` | `feedbackAccessForUser`, web and mobile |
 | `lib/core/judging.ts` | `events.manage` | Owners/admins as eligible judges |
 | `lib/core/judgingOps.ts` | `events.manage` | Owners/admins as eligible judges |
+| `lib/core/nowScreen.ts` | `events.publish` | `createDisplayLink`, `revokeDisplayLink`: owners and admins only, never a grant |
 | `lib/core/savedViews.ts` | `events.manage` | Judging saved views |
 | `lib/core/walkInSettings.ts` | `events.manage` | `setEntryModeForUser`, `setStationWalkInsForUser` |
 | `lib/dashboardGuards.ts` | `events.manage`, `webhooks.manage` | `guardEventPermission` bypass, `guardWebhookEndpoint`; defines `guardOrgRole` |

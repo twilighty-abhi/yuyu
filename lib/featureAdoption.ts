@@ -35,6 +35,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "programme", label: "Programme sessions", group: "Organising", where: { sessions: { some: {} } } },
   { key: "coOrganisers", label: "Co-organisers", group: "Organising", where: { collaborators: { some: {} } } },
   { key: "crew", label: "Event crew", group: "Organising", where: { crewMembers: { some: {} } } },
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): at least one shift planned.
+  { key: "volunteerShifts", label: "Volunteer shifts", group: "Organising", where: { crewShifts: { some: {} } } },
   { key: "shortLink", label: "Short link", group: "Organising", where: { shortCode: { not: null } } },
   { key: "broadcasts", label: "Emails to guests", group: "Organising", where: { broadcasts: { some: {} } } },
   { key: "attendance", label: "Are you still coming?", group: "Organising", where: { attendanceChecks: { some: {} } } },

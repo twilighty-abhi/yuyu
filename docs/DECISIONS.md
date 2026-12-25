@@ -44,6 +44,68 @@ the recommended option). Decisions this work relies on:
   new permission, email kind or route; nothing for the super-admin Adoption
   page to count.
 
+## 2026-12-25: Volunteer shifts: an exact MANAGE_VOLUNTEERS grant, crew roster stays with the guest list, emails by hand only
+
+Roadmap item 6.1 ([Volunteer shifts](VOLUNTEER_SHIFTS.md)). The roadmap rules
+and its recommended answers were accepted by the owner on 2026-12-25
+("recommended option accepted by the owner"); this item needed no open
+question. Choices made here:
+
+- **`MANAGE_VOLUNTEERS` is exact and covers shifts only.** It manages the
+  shift board, assignments, shift check-in from the board, hours, the
+  sign-up switch, shift emails and the hours CSV. It does not add, edit or
+  remove crew members: that issues tickets, emails them, and can turn a
+  guest's registration into a crew ticket (freeing a place), which are
+  guest-list decisions, so Guests → Crew keeps `MANAGE_REGISTRATIONS`. Like
+  every grant, `MANAGE_REGISTRATIONS` does not imply it either. Volunteer
+  coordinators see crew names, emails and crew roles (to tell people apart
+  and contact them) and food preferences only as grouped meal counts.
+- **The desk's Crew shifts mode follows `CHECK_IN`**, the desk's own rule,
+  so door staff can check crew in to shifts without being able to change the
+  rota; the board's own check-in buttons follow `MANAGE_VOLUNTEERS`.
+- **Shift emails may be sent by `MANAGE_VOLUNTEERS`** although emailing
+  guests stays owner/admin only: both go only to the event's crew, carry no
+  free text, are sent only when someone presses **Send shift schedule** or
+  ticks **Email the crew on this shift** (rule 6: no automatic bulk sends),
+  and share a 20-an-hour limit (`crewShiftEmail`). A change to the people
+  needed, or to a shift that has ended, sends nothing.
+- **Organisers may over-assign and double-book; crew may not.** The board
+  warns (coverage "7 of 6", "Clash"), because organisers know when a short
+  overlap is fine. Crew signing themselves up are refused when a shift is
+  full or overlaps one of their shifts, under row locks, so concurrent
+  sign-ups cannot exceed the places. Crew can withdraw only from shifts they
+  signed up for, before they start; organiser assignments stay put.
+- **Shift sign-up is off by default per event**
+  (`Event.crewShiftSignupEnabled`), per rule 1.
+- **Cancelled assignments are kept** (status `CANCELLED`) so the board shows
+  who was taken off or withdrew; they never count. Reassigning revives the
+  row with its times cleared. An organiser's removal is recorded
+  (`removedByOrganiserAt`) and blocks signing back up from the crew ticket,
+  so a self-service sign-up never undoes the organiser's decision.
+- **Withdrawing does not need the sign-up switch.** Turning sign-up off
+  stops new sign-ups only; crew can still drop a shift they chose, before it
+  starts, as the help centre says.
+- **Send shift schedule is deduplicated.** Crew whose schedule from an
+  earlier press is still waiting in the outbox are skipped, and an event may
+  send it 3 times an hour whoever presses, so several coordinators or a
+  double click never email the crew twice.
+- **Hours.** Recorded hours are the organiser's override, else check-in to
+  check-out; a check-in without a check-out counts until the shift's
+  scheduled end. Scheduled hours are shown beside them. Volunteer
+  certificates with `{{hours}}` are left for later, as the roadmap says.
+- **Cross-event safety in the database.** `CrewShiftAssignment` carries
+  `eventId` in both composite foreign keys, so a shift and a crew member of
+  different events can never be paired, beyond the application's scoping.
+- **Web-only for now.** The mobile API leaves `MANAGE_VOLUNTEERS` out of
+  `GET /me` and treats a grant made only of it as no organiser access, like
+  `JUDGE`; shifts in the apps are a later mobile contract change.
+- **Outbox kinds.** `crew-shift-schedule` (in `BULK_OUTBOX_KINDS`) and
+  `crew-shift-change` fill `OUTBOX_KINDS_ADDED_AFTER_1_1` (rule 5; created
+  empty by email preferences, item 1.2). Both are `event_messages`: an
+  organiser sends them to the event's crew, so crew can unsubscribe like any
+  event audience, and an opted-out crew member is dropped at delivery. Payloads hold ids and the address; the crew ticket link
+  is read at delivery and never stored.
+
 ## 2026-12-25: Calendar feeds mirror the public pages, the personal feed is a digest-stored link, and a trigger owns SEQUENCE
 
 Roadmap item 3.2 ([Features](FEATURES.md#calendar-feeds)). Decisions this work relies on:

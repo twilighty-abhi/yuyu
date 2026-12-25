@@ -305,6 +305,8 @@ export const ORG_PERMISSIONS_COVERING_GRANT: Readonly<Record<EventPermission, re
   CHECK_IN: ["events.manage", "guests.manage"],
   PUBLISH_AND_SCHEDULE: ["events.manage"],
   JUDGE: ["events.manage"],
+  // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): the shift rota, not the guest list.
+  MANAGE_VOLUNTEERS: ["events.manage"],
 });
 
 /** Whether organisation permissions stand in for one co-organiser grant. */

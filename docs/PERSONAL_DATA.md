@@ -125,6 +125,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
 | `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | event lifetime |
+| `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |
 | `RSVP` | `registrations` | anonymise (upcoming cancelled first) | name, email, account, dedupe key | event lifetime |
 | `Team` | in `registrations` (name, role) | anonymise | kept | event lifetime |

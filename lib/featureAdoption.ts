@@ -138,6 +138,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     // Wallet passes (docs/WALLET_PASSES.md): a switch, so there is no "recent" count.
     prisma.organisation.count({ where: { walletPassesEnabled: true } }),
   ]);
+  // Bounce handling (docs/EMAIL_BOUNCES.md) is automatic: organisations whose
+  // email hard-bounced in the period, and how many bounces. Daily counts only.
+  const [bounceOrgs, bounceRecent] = await Promise.all([
+    prisma.emailDeliveryDay.groupBy({ by: ["organisationId"], where: { organisationId: { not: null }, hardBounces: { gt: 0 }, day: { gte: recentSince } } }).then((rows) => rows.length),
+    prisma.emailDeliveryDay.aggregate({ where: { organisationId: { not: null }, day: { gte: recentSince } }, _sum: { hardBounces: true } }).then((row) => row._sum.hardBounces ?? 0),
+  ]);
   const organisationRows: FeatureRow[] = [
     { key: "series", label: "Recurring series", group: "Organisation", organisations: seriesOrgs, recent: seriesRecent },
     { key: "eventGroups", label: "Event groups", group: "Organisation", organisations: groupOrgs, recent: groupRecent },
@@ -146,6 +152,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "apiWiderReads", label: "API: series, programme, teams or feedback", group: "Organisation", organisations: apiReadsOrgs, recent: apiReadsRecent },
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
+    { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
   ];
 
   return {

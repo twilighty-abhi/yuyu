@@ -11,7 +11,7 @@ import { MAX_CHECK_IN_DAYS, checkInDayForInstant, checkInDayFromDbDate, checkInD
  */
 
 /** Must match the `RsvpDayCheckIn_known_source` database constraint. */
-export const DAY_CHECK_IN_SOURCES = ["online", "offline-sync", "venue-station", "mobile-scan", "mobile-manual", "enable-backfill"] as const;
+export const DAY_CHECK_IN_SOURCES = ["online", "offline-sync", "venue-station", "mobile-scan", "mobile-manual", "enable-backfill", "api"] as const;
 
 export const dayCheckInSnapshotSchema = z
   .array(

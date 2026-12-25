@@ -46,6 +46,8 @@ export type Bucket =
   | "pagePrefetch"
   | "apiRead"
   | "apiWrite"
+  | "apiMutation"
+  | "apiConfirmationEmail"
   | "dataExport"
   | "orgAnalyticsExport"
   | "analyticsLive"
@@ -198,6 +200,14 @@ const limits: Record<Bucket, { max: number; windowMs: number }> = {
   pagePrefetch: { max: 1200, windowMs: 60_000 },
   apiRead: { max: 600, windowMs: 60_000 },
   apiWrite: { max: 60, windowMs: 60_000 },
+  // Core mutations made by a machine API client (lib/core/actor.ts), per
+  // client: the same size as `apiWrite`, checked again inside lib/core so a
+  // caller that skipped the route limit is still bounded.
+  apiMutation: { max: 60, windowMs: 60_000 },
+  // Registration confirmation emails a machine API client asked for with
+  // `notify` (off by default), per client and day: an integration can
+  // never turn Yuyu into a bulk mailer.
+  apiConfirmationEmail: { max: 200, windowMs: 24 * 60 * 60_000 },
   dataExport: { max: 5, windowMs: 60 * 60_000 },
   // Organisation analytics CSV per signed-in owner/admin: counts only, but each one reads every event in the window.
   orgAnalyticsExport: { max: 20, windowMs: 60 * 60_000 },

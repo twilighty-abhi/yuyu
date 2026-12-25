@@ -7,7 +7,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import type { ActionResult } from "@/app/actions/org";
 import { z } from "@/lib/zod";
 import { isActionRateLimited } from "@/lib/actionRateLimit";
-import { RegistrationMode, RsvpStatus } from "@prisma/client";
+import { Prisma, RegistrationMode, RsvpStatus } from "@prisma/client";
 import { promoteWaitlistedTx } from "@/lib/eventPlaces";
 import { dependentChildrenTx, memberName } from "@/lib/familyUnits";
 import { emitTeamWebhooks, promoteOldestWaitlistedUnit, settleTeamAfterMemberLeft, type RegistrationStatusWebhook } from "@/lib/teamUnits";
@@ -101,25 +101,7 @@ export async function cancelRsvpForUser(
 
   const rsvp = await prisma.rSVP.findUnique({
     where: { checkInToken: checkInToken.trim() },
-    include: {
-      event: {
-        select: {
-          id: true,
-          slug: true,
-          title: true,
-          privacyType: true,
-          organisation: { select: { id: true, slug: true } },
-        },
-      },
-      eventInstance: {
-        select: {
-          id: true,
-          series: {
-            select: { title: true, privacyType: true, organisation: { select: { id: true, slug: true } } },
-          },
-        },
-      },
-    },
+    include: cancellableRsvpInclude,
   });
 
   if (!rsvp) {
@@ -141,6 +123,66 @@ export async function cancelRsvpForUser(
   // A sponsor staff pass belongs to the sponsor's staff list (docs/SPONSOR_PORTAL.md).
   if (rsvp.sponsorId) return { ok: false, error: STAFF_PASS_CANCEL_ERROR };
 
+  const cancelled = await cancelLoadedRsvp(rsvp, { withChildren, historyReason: options.historyReason ?? "guest-cancel", byOrganiser: false });
+  if (!cancelled.ok) return cancelled;
+
+  await recordAuditEvent({
+    action: "RSVP_CANCELLED",
+    actorUserId: session?.user?.id ?? null,
+    organisationId: rsvp.event?.organisation.id ?? rsvp.eventInstance?.series.organisation.id,
+    targetType: "RSVP",
+    targetId: rsvp.id,
+  });
+
+  // Revalidate public pages
+  const orgSlug =
+    rsvp.event?.organisation.slug ??
+    rsvp.eventInstance?.series.organisation.slug;
+  if (orgSlug && options.revalidate !== false) {
+    revalidatePath(`/${orgSlug}`);
+    if (rsvp.event) {
+      revalidatePath(`/${orgSlug}/${rsvp.event.slug}`);
+    }
+  }
+
+  return cancelled;
+}
+
+const CHECKED_IN_ORGANISER = "This person has already checked in, so their registration can't be cancelled.";
+
+export const cancellableRsvpInclude = {
+  event: {
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      privacyType: true,
+      organisation: { select: { id: true, slug: true } },
+    },
+  },
+  eventInstance: {
+    select: {
+      id: true,
+      series: {
+        select: { title: true, privacyType: true, organisation: { select: { id: true, slug: true } } },
+      },
+    },
+  },
+} satisfies Prisma.RSVPInclude;
+
+export type CancellableRsvp = Prisma.RSVPGetPayload<{ include: typeof cancellableRsvpInclude }>;
+
+/**
+ * The cancellation itself, shared by the guest's own cancellation and the
+ * organiser-side one (`cancelRegistrationForActor` in lib/core/rsvpAdmin.ts): under the event (or occurrence) row lock it re-reads
+ * the registration, refuses what may not be cancelled, deletes it (and the
+ * confirmed family), frees the places to the waitlist, then emits the
+ * webhooks after commit. The caller authorised the request and audits it.
+ */
+export async function cancelLoadedRsvp(
+  rsvp: CancellableRsvp,
+  params: { withChildren: boolean | undefined; historyReason: "guest-cancel" | "attendance-decline" | "pass-cancel"; byOrganiser: boolean },
+): Promise<ActionResult<{ cancelled: true; children?: number }>> {
   const cancellation = await prisma.$transaction(async (tx): Promise<
     | { error: string; code?: "HAS_CHILDREN" }
     | { error: null; snapshot: RsvpWebhookSnapshot; previousStatus: RsvpStatus; promotedIds: string[]; promotedWebhooks: RegistrationStatusWebhook[]; removedChildren: Array<{ snapshot: RsvpWebhookSnapshot; previousStatus: RsvpStatus }> }
@@ -150,10 +192,10 @@ export async function cancelRsvpForUser(
     } else if (rsvp.eventInstanceId) {
       await tx.$queryRaw`SELECT "id" FROM "EventInstance" WHERE "id" = ${rsvp.eventInstanceId} FOR UPDATE`;
     }
-    await setRsvpChangeReason(tx, options.historyReason ?? "guest-cancel");
+    await setRsvpChangeReason(tx, params.historyReason);
     const current = await tx.rSVP.findUnique({ where: { id: rsvp.id } });
     if (!current) return { error: "RSVP not found." };
-    if (current.checkedInAt) return { error: "Cannot cancel — you have already checked in." };
+    if (current.checkedInAt) return { error: params.byOrganiser ? CHECKED_IN_ORGANISER : "Cannot cancel — you have already checked in." };
     // The organiser declined this registration. Deleting it would erase the
     // decision and free the person's key for a new registration, so it stays;
     // organisers remove it from Guests (lib/core/rsvpAdmin.ts) if they want.
@@ -166,7 +208,7 @@ export async function cancelRsvpForUser(
     // A parent's registration: the children registered with it go too.
     const children = await dependentChildrenTx(tx, current.id);
     if (children.length > 0) {
-      if (!withChildren) return { error: familyCancelMessage(children.map(memberName)), code: "HAS_CHILDREN" as const };
+      if (!params.withChildren) return { error: familyCancelMessage(children.map(memberName)), code: "HAS_CHILDREN" as const };
       const checkedIn = children.find((child) => child.checkedInAt);
       if (checkedIn) return { error: `${memberName(checkedIn)} has already checked in, so this family can't be cancelled here. Ask the organisers.` };
       for (const child of children) {
@@ -226,25 +268,6 @@ export async function cancelRsvpForUser(
     emitWebhookEvent({ type: "registration.status_changed", rsvpId: promotedId, status: RsvpStatus.CONFIRMED, previousStatus: RsvpStatus.WAITLISTED });
   }
   emitTeamWebhooks(cancellation.promotedWebhooks ?? []);
-
-  await recordAuditEvent({
-    action: "RSVP_CANCELLED",
-    actorUserId: session?.user?.id ?? null,
-    organisationId: rsvp.event?.organisation.id ?? rsvp.eventInstance?.series.organisation.id,
-    targetType: "RSVP",
-    targetId: rsvp.id,
-  });
-
-  // Revalidate public pages
-  const orgSlug =
-    rsvp.event?.organisation.slug ??
-    rsvp.eventInstance?.series.organisation.slug;
-  if (orgSlug && options.revalidate !== false) {
-    revalidatePath(`/${orgSlug}`);
-    if (rsvp.event) {
-      revalidatePath(`/${orgSlug}/${rsvp.event.slug}`);
-    }
-  }
 
   return { ok: true, data: { cancelled: true, ...(cancellation.removedChildren.length > 0 ? { children: cancellation.removedChildren.length } : {}) } };
 }

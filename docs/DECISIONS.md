@@ -387,6 +387,102 @@ questions take the recommended option). The work relies on these choices:
   `scripts/check-migration-order.mjs`; the migration is
   `20270208030000_sponsor_staff_passes` instead (renamed from `20270206040000`, then `20270206200000` and `20270207200000`, so it sorts after the migrations that landed on the base branch first, including `20270208020000_email_bounce_mailbox`).
 
+## 2026-12-25: Core mutations take an actor; API clients are scoped, draft-only for events, and quiet by default
+
+Roadmap item 7.1, first writes step (`lib/core/actor.ts`). Before the machine
+API can write, the mutations it will call must accept something other than a
+signed-in user. Choices the plan left open or that the code forced:
+
+- **One `CoreActor` type: a user, or an API client bound to one
+  organisation.** Every mutation the write routes need (organiser-side
+  registration through `reserveRsvp`, cancel, approve, reject, promote from
+  the waitlist, check in by registration id and undo, create and edit a
+  draft event, publish) now has a `...ForActor(actor, input)` version. The
+  existing `...ForUser(actorUserId, input)` functions are thin wrappers that
+  refuse a missing user exactly as before, so the web, the dashboard and the
+  mobile API keep their behaviour; create, edit and publish moved from
+  `app/actions/event.ts` into `lib/core/events.ts` for the same reason.
+- **API clients are authorised by organisation plus one explicit scope,
+  never by membership or role.** The organisation comes only from the
+  credential; another organisation's slug answers like an unknown one, and
+  every event and registration is looked up inside the client's own
+  organisation. The scopes are `registrations:write`,
+  `registrations:manage`, `checkins:write`, `events:write` and
+  `events:publish` (`API_WRITE_SCOPES`). They are deliberately **not
+  grantable yet**: they are not in `API_SCOPES`, so the settings page cannot
+  offer them and stored clients cannot hold them until the write routes ship
+  and move each one into `API_SCOPES` with its route.
+- **Audited as `actorApiClientId`, rate limited per client.** Every API-client
+  change writes the same audit action a user's would, with
+  `actorApiClientId` set and `actorUserId` null (the existing
+  `AuditEvent_single_actor` CHECK keeps it to one); the super-admin audit
+  tables show the client's name. Check-ins, which users record only in the
+  door log, are also audited for API clients (`CHECK_IN_RECORDED`,
+  `CHECK_IN_UNDONE`) so an organisation's audit log shows what an
+  integration did. Each core mutation counts against the client's
+  `apiMutation` bucket (60 a minute, the same as the route limit, checked
+  again so a caller that skipped the route is still bounded), with no
+  address key. Webhooks fire exactly as for a user, after commit.
+- **The door log names the client** (`CheckInEvent.actorApiClientId`, source
+  `api`, migration `20270208040000_api_client_actor`) rather than writing an
+  API check-in as `online` with no actor. Deleting a client clears the actor
+  and keeps the row, like a deleted account. The door-operations card does
+  not label API check-ins yet (they count with the desk); the write routes
+  will add that when API check-ins can happen.
+- **API-triggered guest emails are off unless asked, and capped.** Owner
+  decision (machine API: API-triggered confirmation emails default off and
+  are capped per client). This covers every core change an API client makes
+  that would email the guest: registering, approving, declining and
+  promoting from the waitlist. `notify: true` queues the email a user's
+  change would send (a confirmation with the ticket link, a waitlist notice
+  or a decline), at most 200 a day per client across all of them
+  (`apiConfirmationEmail`). One email is reserved from the allowance before
+  the change, so concurrent requests cannot overshoot the cap, and given
+  back when nothing was sent (refused, duplicate, no room, no address);
+  over the cap the change is refused with `CONFIRMATION_EMAIL_LIMIT` rather
+  than made silently without email. A user's add, approve, decline and
+  promote always email the guest, as before.
+- **The machine API never receives a ticket or pass code.** Owner decision
+  (open question 8). An API client's check-in result has `checkInQrToken`
+  null, set in the core so no route can pass it on by mistake.
+- **"Cancel" for an API client is the guest's cancellation on their behalf,
+  by registration id** (`cancelRegistrationForActor` in
+  `lib/core/rsvpAdmin.ts`), not the Guests "Remove": it frees the place to
+  the waitlist, keeps declined and checked-in registrations, needs
+  `withChildren` for a parent, keeps an event-group main entry an activity
+  still needs, and refuses crew tickets. Remove keeps a five-minute Undo
+  owned by the deleting account, which an API client is not. The status
+  history records it as `guest-cancel` (the reason list is a database CHECK
+  and trigger; adding a value is a separate migration) and the audit log
+  names who did it.
+- **API clients create and edit drafts only.** Recommended option accepted
+  by the owner (the plan: create and edit draft events; publishing needs
+  `events:publish`). A non-draft status, or an edit to an event that is no
+  longer a draft (re-checked under the Event row lock), is refused with
+  `DRAFT_ONLY`; publishing is `publishEventForActor`, which keeps the one
+  transaction that sets `Event.status` and `EventPage.isPublished` together.
+  An API client skips the "verify your email" check, because its credential
+  was issued by an owner.
+- **Publishing never emails followers for an API client.** The follower
+  announcement (roadmap 3.3, `notifyFollowers`) moved with publish into
+  `publishEventForActor`; for a user it behaves exactly as in the action
+  before. An API client asking for it is refused before the event changes:
+  the organiser chooses each announcement (owner decision, open question 1)
+  under `followers.email`, which is a person's permission, not a scope.
+- **The organiser-side registration ignores open/closed, like a manual
+  add.** The API registers as the organisation, so it may add someone to a
+  draft or closed event, as an owner can from Guests; capacity, waitlist,
+  approval, duplicate and event-group (`PASS_REQUIRED`) rules all hold under
+  the Event row lock.
+
+Recorded per the shared roadmap context: the other open questions take the
+recommended option accepted by the owner; none of them changes this item.
+No personal data is added (`CheckInEvent.actorApiClientId` names a machine
+client, not a person) and no email kind is added. Revisit when the write
+routes ship (they add the routes, the idempotency keys and the OpenAPI
+contract) or when custom roles (6.3) want API clients to hold role-based
+permissions instead of scopes.
+
 ## 2026-12-25: Following an organisation: the organiser chooses each announcement, counts only, unsubscribing ends the follow
 
 Roadmap item 3.3 ([Followers](FOLLOWERS.md)).

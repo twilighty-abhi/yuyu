@@ -34,6 +34,7 @@ import {
   loadSpeakerProposals,
 } from "@/lib/personalData/exportLoaders";
 import { bookingConsentRetention, groupAnswerRetention, passGuardianRetention } from "@/lib/personalData/groupRetention";
+import { markIntegrationRowsDirty } from "@/lib/integrations/dirty";
 import {
   eventAnswersRetention,
   eventInviteRetention,
@@ -644,6 +645,42 @@ export const personalDataRegistry = {
     retention: { action: "keep", reason: "Kept until its owner turns the link off, replaces it or deletes the account." },
   },
   EventGroupTrafficSource: { personal: false, reason: "Daily counts per referring site or campaign." },
+  IntegrationConnection: {
+    personal: true,
+    about: "An outside account a member connected for the organisation (docs/INTEGRATIONS.md).",
+    fields: ["connectedByUserId", "accountLabel", "credentialsEncrypted"],
+    exportForUser: { excluded: "Organisation settings; the credentials are secrets." },
+    deleteForUser: {
+      action: "set-null",
+      from: "User",
+      note: "The connection belongs to the organisation and stays; who connected it is cleared. The account label (often the outside account's address) is kept on purpose: the stored sign-in still acts as that outside account, so owners and admins need it to know what they would disconnect and where to revoke access. Disconnecting deletes the label with the connection.",
+    },
+    anonymise: NOT_FROM_REGISTRATION,
+    retention: ORGANISATION_LIFETIME,
+  },
+  IntegrationSync: actorLink(
+    "The member who set up an integration sync.",
+    ["createdByUserId"],
+    "Organisation settings: which columns of an event are copied, never a value.",
+    "The sync stays; its creator is cleared.",
+  ),
+  IntegrationSyncRow: {
+    personal: true,
+    about: "Which outside row holds a registration; no personal values.",
+    fields: ["rsvpId", "externalId"],
+    exportForUser: { excluded: "A mapping to the organisation's outside copy; holds no values." },
+    deleteForUser: { action: "none", reason: "The person's registrations are anonymised (RSVP rule), and that marks these rows so the next sync rewrites the outside copy." },
+    anonymise: {
+      target: "registration",
+      run: (client, ids) => markIntegrationRowsDirty(client, ids),
+      note: "Marked for the next sync, which writes the anonymised registration over the outside row. Copies already taken from the outside service are beyond Yuyu.",
+    },
+    retention: {
+      action: "anonymised",
+      note: "Holds no values. When a retention policy anonymises the guests, the registration's anonymise rule marks these rows and the next sync writes the anonymised values over the outside copy; a deleted registration's row is deleted outside and here by the next sync.",
+    },
+  },
+  IntegrationQuotaWindow: { personal: false, reason: "Request counts per provider or connection in the current minute." },
   WalletPass: {
     personal: true,
     about: "A live wallet pass's delivery state: which ticket or group pass it is, the event's title and dates, and what devices were last told.",

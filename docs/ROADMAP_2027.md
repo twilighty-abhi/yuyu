@@ -195,16 +195,12 @@ complaints, `expiresAt` for soft bounces, `source`, `createdAt`.
 
 ### 2.1 Personal data registry · M
 
-**Scope.** `lib/personalData/registry.ts` lists every Prisma model as
-`personal` or `not personal`. Each personal model declares handlers:
-`exportForUser`, `deleteForUser`, `anonymise` (keep the row for counts, drop the
-person), and `retention` (what the organisation's policy removes). A unit test
-reads the Prisma DMMF and fails when a model is not classified, so every later
-phase must answer the question. The personal export (`lib/accountDataExport.ts`)
-and the event-group personal-data removal (`lib/core/groupPersonalData.ts`) move
-onto the registry.
-
-**Branch** `feat/personal-data-registry`.
+**Shipped** (`feat/personal-data-registry`): see
+[Personal data registry](PERSONAL_DATA.md) and [Features](FEATURES.md).
+Every later item adds its models to `lib/personalData/registry.ts`; 2.2 and
+2.3 call `anonymiseRegistrations`, `anonymiseBookings` and `deleteForUser`
+from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
+`eventGroup`.
 
 ### 2.2 Self-service account deletion · L
 

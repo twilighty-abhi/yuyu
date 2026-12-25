@@ -1,20 +1,39 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, type SyntheticEvent } from "react";
-import { funnelStorageKey, funnelTransition, parseFunnelState, type FunnelAction, type FunnelState } from "@/components/analytics/formFunnel";
-import { wrapperKeyToRef } from "@/lib/formAnalytics/normalize";
+import {
+  childWrapperKey,
+  funnelRef,
+  funnelStorageKey,
+  funnelTransition,
+  parseFunnelState,
+  splitWrapperKey,
+  type FunnelAction,
+  type FunnelState,
+  type FunnelTargetKind,
+} from "@/components/analytics/formFunnel";
 
 /*
  * Counts how a live event's registration form is used (docs/FEATURES.md,
+ * "Registration form"), or an event group's (docs/EVENT_GROUPS.md,
  * "Registration form"): opened, started, which questions needed a fix, and
  * where a visitor who left stopped. Only `data-question-key` attributes are
  * read, never a field's value, a key press or a timing, and only question
- * keys and fixed built-in codes are sent. Pass no event id (organisers
+ * keys and fixed built-in codes are sent. Pass no target (organisers
  * previewing, team join and series pages) and nothing at all happens.
  * Visitors with Global Privacy Control or Do Not Track are not counted.
+ *
+ * In a group form, each child's part is marked with `data-funnel-child`:
+ * every built-in wrapper inside it (name, age, events) is reported as the one
+ * shared "b:children", and a group question asked of a child keeps its key.
  */
 
 const START_TARGETS = 'button, [role="radio"], [role="checkbox"], [role="switch"], [role="option"], select, input[type="checkbox"], input[type="radio"]';
+/** Marks one child's part of an event group form. */
+const CHILD_SECTION = "[data-funnel-child]";
+
+/** An event group's form: steps are sent with `g` instead of `e`. */
+export type FormFunnelTarget = { kind: "group"; id: string };
 
 /** When sessionStorage is unavailable: this page's memory, so a step is still sent once. */
 const fallback = new Map<string, string>();
@@ -47,6 +66,13 @@ function send(body: Record<string, unknown>) {
   void fetch("/api/form-events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true, credentials: "omit" }).catch(() => undefined);
 }
 
+/** The wrapper a stored key names, for comparing positions: a child's one inside a child's part. */
+function findWrapper(root: HTMLElement, stored: string) {
+  const { key, child } = splitWrapperKey(stored);
+  const selector = `[data-question-key="${CSS.escape(key)}"]`;
+  return root.querySelector(child ? `${CHILD_SECTION} ${selector}` : selector);
+}
+
 export type FormFunnel = {
   /** Spread on the form's root element. */
   rootProps: {
@@ -57,13 +83,24 @@ export type FormFunnel = {
   };
   /** True when this form's registration requests should carry `funnel: true`. */
   tracked: () => boolean;
-  /** Register was pressed and the form's own checks flagged these `data-question-key` values. */
+  /**
+   * Register was pressed and the form's own checks flagged these
+   * `data-question-key` values; a wrapper in a child's part goes through
+   * `childWrapperKey` (components/analytics/formFunnel.ts).
+   */
   blocked: (wrapperKeys: Array<string | null | undefined>) => void;
   /** A registration request from this form succeeded. */
   registered: () => void;
 };
 
-export function useFormFunnel(eventId: string | null | undefined, questionKeys: readonly string[]): FormFunnel {
+/**
+ * `target`: an event id (the event page's form), an event group's target, or
+ * nothing, to count nothing.
+ */
+export function useFormFunnel(target: string | FormFunnelTarget | null | undefined, questionKeys: readonly string[]): FormFunnel {
+  // Primitives only, so a target object made on every render changes nothing.
+  const id = typeof target === "string" ? target : (target?.id ?? null);
+  const kind: FunnelTargetKind = typeof target === "object" && target ? target.kind : "event";
   const keys = useMemo(() => new Set(questionKeys), [questionKeys]);
   const keysRef = useRef(keys);
   useEffect(() => {
@@ -72,26 +109,26 @@ export function useFormFunnel(eventId: string | null | undefined, questionKeys: 
 
   const dispatch = useCallback(
     (action: FunnelAction) => {
-      if (!eventId || optedOut()) return;
-      const key = funnelStorageKey(eventId, new Date().toISOString().slice(0, 10));
+      if (!id || optedOut()) return;
+      const key = funnelStorageKey(id, new Date().toISOString().slice(0, 10), kind);
       const state = readState(key);
       const next = funnelTransition(state, action);
       if (next.state !== state) writeState(key, next.state);
-      for (const message of next.send) send({ e: eventId, ...message });
+      for (const message of next.send) send(kind === "group" ? { g: id, ...message } : { e: id, ...message });
     },
-    [eventId],
+    [id, kind],
   );
 
   /** The touched questions as references, for a "left the form" report. */
   const leave = useCallback(() => {
-    if (!eventId || optedOut()) return;
-    const touched = readState(funnelStorageKey(eventId, new Date().toISOString().slice(0, 10))).t;
-    const toRef = (value: string | undefined) => wrapperKeyToRef(value, keysRef.current) ?? undefined;
+    if (!id || optedOut()) return;
+    const touched = readState(funnelStorageKey(id, new Date().toISOString().slice(0, 10), kind)).t;
+    const toRef = (value: string | undefined) => funnelRef(value, keysRef.current) ?? undefined;
     dispatch({ type: "leave", refs: { l: toRef(touched?.l), x: toRef(touched?.x) } });
-  }, [dispatch, eventId]);
+  }, [dispatch, id, kind]);
 
   useEffect(() => {
-    if (!eventId) return;
+    if (!id) return;
     // Restart-safe: the stored flags, not a ref, decide whether "open" is sent.
     dispatch({ type: "open" });
     const onVisibility = () => {
@@ -105,7 +142,7 @@ export function useFormFunnel(eventId: string | null | undefined, questionKeys: 
       // The form unmounts when its dialog closes: that is leaving too.
       leave();
     };
-  }, [dispatch, eventId, leave]);
+  }, [dispatch, id, leave]);
 
   const touch = useCallback(
     (event: SyntheticEvent) => {
@@ -114,22 +151,25 @@ export function useFormFunnel(eventId: string | null | undefined, questionKeys: 
       // A control in a portal (a select's list) is not inside the form's markup.
       if (!target || typeof target.closest !== "function" || !root.contains(target)) return;
       const wrapper = target.closest("[data-question-key]");
-      const wrapperKey = wrapper && root.contains(wrapper) ? wrapper.getAttribute("data-question-key") : null;
-      if (!wrapperKey || !eventId) return;
+      const raw = wrapper && root.contains(wrapper) ? wrapper.getAttribute("data-question-key") : null;
+      if (!wrapper || !raw || !id) return;
+      // Inside a child's part: stored so it can never be read as the contact's own wrapper.
+      const section = wrapper.closest(CHILD_SECTION);
+      const wrapperKey = section && root.contains(section) ? childWrapperKey(raw) : raw;
       // Furthest in the order the visitor sees now, so conditional questions and reordering are handled.
-      const current = readState(funnelStorageKey(eventId, new Date().toISOString().slice(0, 10))).t?.x;
+      const current = readState(funnelStorageKey(id, new Date().toISOString().slice(0, 10), kind)).t?.x;
       let furthest = true;
       if (current && current !== wrapperKey) {
-        const previous = root.querySelector(`[data-question-key="${CSS.escape(current)}"]`);
-        if (previous) furthest = Boolean(previous.compareDocumentPosition(wrapper!) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const previous = findWrapper(root, current);
+        if (previous) furthest = Boolean(previous.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING);
       }
       dispatch({ type: "touch", wrapperKey, furthest });
     },
-    [dispatch, eventId],
+    [dispatch, id, kind],
   );
 
   const rootProps = useMemo<FormFunnel["rootProps"]>(() => {
-    if (!eventId) return {};
+    if (!id) return {};
     const answered = (event: SyntheticEvent) => {
       dispatch({ type: "start" });
       touch(event);
@@ -144,13 +184,13 @@ export function useFormFunnel(eventId: string | null | undefined, questionKeys: 
         touch(event);
       },
     };
-  }, [dispatch, eventId, touch]);
+  }, [dispatch, id, touch]);
 
   return {
     rootProps,
-    tracked: () => Boolean(eventId) && !optedOut(),
+    tracked: () => Boolean(id) && !optedOut(),
     blocked: (wrapperKeys) => {
-      const refs = wrapperKeys.map((key) => wrapperKeyToRef(key, keysRef.current)).filter((ref): ref is string => Boolean(ref));
+      const refs = wrapperKeys.map((key) => funnelRef(key, keysRef.current)).filter((ref): ref is string => Boolean(ref));
       dispatch({ type: "blocked", refs });
     },
     registered: () => dispatch({ type: "registered" }),

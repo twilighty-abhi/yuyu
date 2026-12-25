@@ -1,12 +1,13 @@
 import { cn } from "@/lib/cn";
 import { isPageAnalyticsEnabled } from "@/lib/pageAnalytics/record";
-import { loadEventFormFunnel, type FormFunnel, type FormFunnelStep } from "@/lib/formAnalytics/read";
+import { loadEventFormFunnel, loadGroupFormFunnel, type FormFunnel, type FormFunnelStep } from "@/lib/formAnalytics/read";
 
 /*
  * "Registration form" (docs/FEATURES.md): how the registration form on the
  * public event page is used, counted per browser tab without cookies and
  * without answers. A server component; FormFunnelCard takes counts in and
- * gives markup out, so organisation analytics can reuse it with a range.
+ * gives markup out, so organisation analytics can reuse it with a range, and
+ * an event group's dashboard page shows its group form (docs/EVENT_GROUPS.md).
  */
 
 const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
@@ -26,7 +27,16 @@ function dayLabel(day: string) {
   return `${Number(date)} ${months[Number(month) - 1]}`;
 }
 
-export function FormFunnelCard({ funnel, scope, countingOff }: { funnel: FormFunnel; scope: "event" | "organisation"; countingOff: boolean }) {
+export type FormFunnelScope = "event" | "group" | "organisation";
+
+function caption(scope: FormFunnelScope) {
+  if (scope === "event") return "How the registration form on this event's public page is used";
+  if (scope === "group") return "How the registration form on this group's public page is used";
+  return "How the registration forms on these events' public pages are used";
+}
+
+export function FormFunnelCard({ funnel, scope, countingOff }: { funnel: FormFunnel; scope: FormFunnelScope; countingOff: boolean }) {
+  const group = scope === "group";
   const first = Math.max(1, ...funnel.steps.map((step) => step.value));
   const largestDay = Math.max(1, ...funnel.days.map((day) => day.started));
   const refusedParts = [
@@ -36,12 +46,12 @@ export function FormFunnelCard({ funnel, scope, countingOff }: { funnel: FormFun
     funnel.refused.other ? `${format(funnel.refused.other)} other` : null,
   ].filter(Boolean);
   const stats = [
-    { label: "Completed after starting", value: funnel.completionRate == null ? "—" : `${funnel.completionRate}%`, detail: "Registered out of started" },
+    { label: "Completed after starting", value: funnel.completionRate == null ? "—" : `${funnel.completionRate}%`, detail: group ? "Booked out of started" : "Registered out of started" },
     { label: "Left without registering", value: format(funnel.abandoned), detail: "Started, then left the form" },
     { label: "Needed a fix", value: format(funnel.blocked), detail: "Pressed Register with an answer to fix" },
     { label: "Refused", value: format(funnel.refused.total), detail: refusedParts.length ? refusedParts.join(", ") : "Nothing refused" },
-    { label: "Already registered", value: format(funnel.existing), detail: "Sent the form again" },
-    { label: "Registered on a phone", value: funnel.mobileShare == null ? "—" : `${funnel.mobileShare}%`, detail: "Of new registrations" },
+    { label: "Already registered", value: format(funnel.existing), detail: group ? "Sent with an email that already has a booking" : "Sent the form again" },
+    { label: "Registered on a phone", value: funnel.mobileShare == null ? "—" : `${funnel.mobileShare}%`, detail: group ? "Of new bookings" : "Of new registrations" },
   ];
   const titleId = `${scope}-form-funnel-title`;
   return (
@@ -51,8 +61,8 @@ export function FormFunnelCard({ funnel, scope, countingOff }: { funnel: FormFun
           Registration form
         </h2>
         <p className="text-caption text-ink-muted">
-          How {scope === "event" ? "the registration form on this event's public page" : "the registration forms on these events' public pages"} is used, counted per browser tab (not per person) and without cookies.
-          Answers are never recorded. People who turned on Do Not Track, and organisers who can edit the event, are not counted. UTC days, updated every minute.
+          {caption(scope)}, counted per browser tab (not per person) and without cookies. Answers are never recorded. People who turned on Do Not Track, and organisers who can{" "}
+          {group ? "manage the group" : "edit the event"}, are not counted. {group ? "Each booking counts once, however many people or events it holds. " : null}UTC days, updated every minute.
         </p>
         {countingOff ? <p className="mt-1 text-caption font-semibold text-ink-secondary">Counting is turned off on this Yuyu site, so these are the numbers from before.</p> : null}
       </div>
@@ -153,4 +163,10 @@ export function FormFunnelCard({ funnel, scope, countingOff }: { funnel: FormFun
 export async function EventFormFunnelCard({ eventId, now }: { eventId: string; now: Date }) {
   const [funnel, countingOn] = await Promise.all([loadEventFormFunnel(eventId, now), isPageAnalyticsEnabled()]);
   return funnel ? <FormFunnelCard funnel={funnel} scope="event" countingOff={!countingOn} /> : null;
+}
+
+/** The event group dashboard page's card: all time, chart over the last 30 days. Nothing before anything was counted. */
+export async function GroupFormFunnelCard({ groupId, now }: { groupId: string; now: Date }) {
+  const [funnel, countingOn] = await Promise.all([loadGroupFormFunnel(groupId, now), isPageAnalyticsEnabled()]);
+  return funnel ? <FormFunnelCard funnel={funnel} scope="group" countingOff={!countingOn} /> : null;
 }

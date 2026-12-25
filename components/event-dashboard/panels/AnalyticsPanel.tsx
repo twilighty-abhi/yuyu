@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { EventReportDownloadButton } from "@/components/reports/EventReportDownloadButton";
 import { EmptyState } from "@/components/ui/display";
 import type { EventDashboardContext } from "@/lib/eventDashboard/context";
@@ -172,8 +173,29 @@ export async function AnalyticsPanel({ ctx }: { ctx: EventDashboardContext }) {
       <StatusHistorySection ctx={ctx} />
       {visits ? <PageVisitsCard visits={visits} scope="event" countingOff={!countingOn} /> : null}
       <EmailReachCard ctx={ctx} />
-      <EventFormFunnelCard eventId={event.id} now={now} />
-      <EventFieldDropOffCard eventId={event.id} now={now} />
+      {event.eventGroupId ? (
+        // A grouped event registers only through its group's form, counted for the whole group (docs/EVENT_GROUPS.md).
+        <section aria-labelledby="event-form-group-note-title" className="flex flex-col gap-1 rounded-xl border border-line bg-canvas p-5 sm:p-6">
+          <h2 id="event-form-group-note-title" className="text-h4 text-ink">
+            Registration form
+          </h2>
+          <p className="text-body-ui text-ink-secondary">
+            People register for this event through its event group&apos;s form, so form numbers are counted for the whole group.{" "}
+            {permissions.isAdmin ? (
+              <Link href={`/dashboard/${ctx.organisation.slug}/groups/${event.eventGroupId}`} className="font-semibold underline underline-offset-4">
+                See them on the group&apos;s page
+              </Link>
+            ) : (
+              "Owners and admins can see them on the group's page."
+            )}
+          </p>
+        </section>
+      ) : (
+        <>
+          <EventFormFunnelCard eventId={event.id} now={now} />
+          <EventFieldDropOffCard eventId={event.id} now={now} />
+        </>
+      )}
     </div>
   );
 }

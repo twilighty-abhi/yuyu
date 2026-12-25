@@ -1,4 +1,4 @@
-import { DROP_OFF_MIN, loadEventFieldDropOff, loadEventFormFunnel, type FieldDropOff } from "@/lib/formAnalytics/read";
+import { DROP_OFF_MIN, loadEventFieldDropOff, loadEventFormFunnel, loadGroupFieldDropOff, loadGroupFormFunnel, type FieldDropOff } from "@/lib/formAnalytics/read";
 
 /*
  * "Where people stop" (docs/FEATURES.md, "Registration form"): for people
@@ -10,7 +10,7 @@ import { DROP_OFF_MIN, loadEventFieldDropOff, loadEventFormFunnel, type FieldDro
 
 const card = "flex flex-col gap-4 rounded-xl border border-line bg-canvas p-5 sm:p-6";
 
-export function FieldDropOffCard({ rows, abandoned, blocked }: { rows: FieldDropOff[]; abandoned: number; blocked: number }) {
+export function FieldDropOffCard({ rows, abandoned, blocked, scope = "event" }: { rows: FieldDropOff[]; abandoned: number; blocked: number; scope?: "event" | "group" }) {
   const enough = (abandoned >= DROP_OFF_MIN || blocked >= DROP_OFF_MIN) && rows.length > 0;
   return (
     <section aria-labelledby="form-drop-off-title" className={card}>
@@ -20,6 +20,7 @@ export function FieldDropOffCard({ rows, abandoned, blocked }: { rows: FieldDrop
         </h2>
         <p className="text-caption text-ink-muted">
           For people who started the registration form and left without registering: the question they were on when they left. Also the questions that asked for a fix when Register was pressed.
+          {scope === "group" ? " Each child's name, age and events count together under Children." : null}
         </p>
       </div>
       {!enough ? (
@@ -69,4 +70,12 @@ export async function EventFieldDropOffCard({ eventId, now }: { eventId: string;
   if (!funnel || funnel.started === 0) return null;
   const rows = await loadEventFieldDropOff(eventId, funnel.abandoned);
   return <FieldDropOffCard rows={rows} abandoned={funnel.abandoned} blocked={funnel.blocked} />;
+}
+
+/** The event group dashboard page's card, shown once someone has started the group's form. */
+export async function GroupFieldDropOffCard({ groupId, now }: { groupId: string; now: Date }) {
+  const funnel = await loadGroupFormFunnel(groupId, now);
+  if (!funnel || funnel.started === 0) return null;
+  const rows = await loadGroupFieldDropOff(groupId, funnel.abandoned);
+  return <FieldDropOffCard rows={rows} abandoned={funnel.abandoned} blocked={funnel.blocked} scope="group" />;
 }

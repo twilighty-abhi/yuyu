@@ -4,6 +4,73 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Email preferences: one-click stops the event, enforcement at delivery, an encrypted token
+
+Roadmap item 1.2, part 1 ([Email preferences](EMAIL_PREFERENCES.md)). None of
+the ten open questions in the roadmap applies to this part (the owner's
+2026-12-25 answers, recommended options accepted, concern later items). The
+choices below were made while building it, where the roadmap left them open,
+and are flagged for the owner in the pull request:
+
+- **One-click unsubscribe stops the event the email is about**, not the whole
+  organisation. A guest who leaves
+  one event's emails keeps getting the next event they sign up for; the
+  preferences page (part 2) offers the organisation-wide choice. Invitations
+  follow the same rule as the other event messages, so the category stays
+  one rule rather than one per kind.
+- **Invitations to private events are `event_messages`**, not essential: they
+  are sent by an organiser to a list, unsolicited, which is exactly the mail
+  one-click unsubscribe exists for.
+- **Cancellations and moves go out as an organiser-marked essential notice.**
+  The roadmap's category table makes "event cancelled or moved" essential, and
+  Yuyu has no system email for either: organisers announce them with a
+  broadcast. So the confirmation step lets the organiser mark a broadcast as
+  an essential notice (only for a cancellation or a change of date, time or
+  venue). It is stored on `EventBroadcast.essentialNotice`, audited, shown on
+  the confirmation step and in the history, and delivered as essential mail
+  without unsubscribe headers or links. This follows the roadmap's table
+  (owner-approved plan) rather than adding a new rule. The risk is an
+  organiser marking ordinary news; the audit row records every use, and the
+  help article tells guests what the mark is for.
+- **Opted-out guests are left out of "Are you still coming?" when it is
+  queued**, not only at delivery, so they never count as asked or remindable;
+  the confirmation step and result say how many.
+- **An invitation finds its event by id.** Slugs can change after an
+  invitation is queued; an invitation whose event cannot be found is dropped
+  rather than sent with an organisation-wide unsubscribe link.
+- **Enforcement at delivery, not at enqueue**, as the roadmap says: an
+  opt-out made while a large broadcast drains (at 20 emails a minute by
+  default) stops the rest of it. A skipped broadcast recipient counts in
+  `skippedCount`; other event messages are dropped like any message that no
+  longer applies (neither sent nor failed).
+- **The token is encrypted (AES-256-GCM), not only signed.** The roadmap asks
+  for a signed token that reveals nothing; authenticated encryption gives
+  both, so not even the organisation and event ids or the email key are
+  readable. It is versioned (`u1.`) and never expires; no row is stored per
+  email.
+- **The email key keeps plus tags and dots.** The address is trimmed, NFC
+  normalised and lower-cased only. Folding `name+tag@` or Gmail dots (as the
+  rate limits do) would let one person's opt-out silence a different mailbox
+  on providers that treat them as separate.
+- **No audit row for an unsubscribe.** The actor is anonymous and the row
+  would only tie an organisation to an email key.
+- **The one-click limit is wide and survives a Redis outage** (120 a minute
+  per address, counted in memory when Redis is down, in the route and in the
+  proxy's global API bucket for this path), because mail providers post from
+  shared servers and a refused unsubscribe is lost: providers do not retry.
+  The token is the authorisation.
+- **The personal export lists opt-outs of the verified address only**, since an
+  unverified address may belong to someone else. Opt-outs survive account
+  deletion (roadmap). In the personal data registry `EmailPreference` owns the
+  `emailPreferences` export section, and account deletion does nothing to it
+  (`action: "none"`).
+- **`OUTBOX_KINDS_ADDED_AFTER_1_1` is created here, empty** (roadmap rule 5):
+  this part adds no email kind, and later roadmap kinds go in it.
+
+Revisit the one-click scope if mailbox providers start treating event-scoped
+unsubscribes as ignored; changing it means organisation-wide tokens for some
+kinds, not a migration.
+
 ## 2026-12-25: "Now and next" screen: tracks are the rooms, display links are owner/admin only
 
 Roadmap item 4.3 ([Features](FEATURES.md#now-and-next-screen)). Choices

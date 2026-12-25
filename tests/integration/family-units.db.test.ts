@@ -204,7 +204,7 @@ describe.sequential("families move as one unit", () => {
     const family = await register(event, "attend", ["Kid J"]);
     const single = await register(event, "single");
     expect(await setAttendanceReleaseOnDeclineForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id, releaseOnDecline: true })).toMatchObject({ ok: true });
-    expect(await sendAttendanceChecksForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id })).toEqual({ ok: true, data: { queued: 2 } });
+    expect(await sendAttendanceChecksForUser(organiserId, { organisationSlug: orgSlug, eventId: event.id })).toEqual({ ok: true, data: { queued: 2, skipped: 0 } });
     expect(await prisma.attendanceCheck.count({ where: { rsvpId: family.children[0]!.id } })).toBe(0);
     const message = await prisma.outboxMessage.findFirstOrThrow({ where: { kind: "attendance-check", payload: { path: ["rsvpId"], equals: family.parent.id } } });
     const token = (message.payload as { token: string }).token;

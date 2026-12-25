@@ -84,6 +84,13 @@ and [Features](FEATURES.md#organisations-and-permissions); choices in
 
 ### 1.2 Unsubscribe and email preferences · L
 
+**Status: part 1 built** (`feat/email-preferences`): categories, `EmailPreference`,
+the email key, the token, the headers, `POST /api/email/unsubscribe`,
+enforcement at delivery and `{{unsubscribeUrl}}` are described in
+[Email preferences](EMAIL_PREFERENCES.md). Part 2 (`feat/email-preferences-ui`)
+is the preferences page, Account → Email preferences, the skipped count on the
+broadcast confirmation and the organiser's marker and CSV column.
+
 **Problem.** Guests can't stop event or organisation emails, and Gmail and
 Yahoo require one-click unsubscribe for bulk senders. Follower emails (3.3) and
 push (5.4) need the same preference model.

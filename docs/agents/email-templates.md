@@ -207,7 +207,7 @@ The check is not enough here; read your draft for it
 
 <!-- BEGIN:generated:kinds -->
 
-22 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
+23 content kinds and the layout (`layout`). "Opt-out" kinds can be unsubscribed from and offer `{{unsubscribeUrl}}`.
 
 | Kind | Label | Group | Required value | Opt-out | Default subject |
 | --- | --- | --- | --- | --- | --- |
@@ -229,6 +229,7 @@ The check is not enough here; read your draft for it
 | `feedback-certificate` | Certificate link | Hackathons and certificates | `{{certificateUrl}}` | no | `Your certificate · {{event}}` |
 | `sponsor-portal-invite` | Sponsor portal link | Sponsors | `{{portalUrl}}` | no | `Your sponsor portal for {{event}}` |
 | `sponsor-share-kit` | Sponsor share kit | Sponsors | `{{kitLink}}` | no | `Your share kit for {{event}}` |
+| `sponsor-staff-pass` | Sponsor staff pass | Sponsors | `{{ticketUrl}}` | no | `Your staff pass for {{event}}` |
 | `follower-confirm` | Confirm following | Followers | `{{confirmUrl}}` | no | `Confirm you want news from {{organisation}}` |
 | `follower-new-event` | New event for followers | Followers | `{{eventUrl}}` | yes | `New event from {{organisation}}: {{event}}` |
 | `crew-shift-schedule` | Shift schedule | Crew | `{{shifts}}` | yes | `Your shifts for {{event}}` |
@@ -582,6 +583,27 @@ Sent to a sponsor's contacts when an organiser emails them the sponsor's share k
 | `{{squareImageUrl}}` | url | Downloads the 1080 × 1080 image | `https://events.example.org/api/share-kit/sponsor/sample?format=square&download=1` |
 | `{{storyImageUrl}}` | url | Downloads the 1080 × 1920 image | `https://events.example.org/api/share-kit/sponsor/sample?format=story&download=1` |
 | `{{landscapeImageUrl}}` | url | Downloads the 1200 × 627 image | `https://events.example.org/api/share-kit/sponsor/sample?format=landscape&download=1` |
+
+#### `sponsor-staff-pass`: Sponsor staff pass
+
+Sent to a person a sponsor named as their staff in the sponsor portal. Carries their staff pass, a ticket that does not take a guest place.
+
+- Required: `{{ticketUrl}}`
+- Default subject: `Your staff pass for {{event}}`
+- Opt-out: no, `{{unsubscribeUrl}}` is not available
+- Also available: the common values
+
+| Value | Type | What it holds | Sample |
+| --- | --- | --- | --- |
+| `{{event}}` | text | The event's title | `Community Tech Meetup` |
+| `{{sponsor}}` | text | The sponsor's name as the event page shows it | `Acme Robotics` |
+| `{{startsAt}}` | text | Start date and time in the event's time zone | `Sat, Mar 14, 2026, 10:00 AM GMT` |
+| `{{endsAt}}` | text | End date and time in the event's time zone | `Sat, Mar 14, 2026, 4:00 PM GMT` |
+| `{{location}}` | text | The venue, or “Online”; empty when not set | `Riverside Library, Hall B` |
+| `{{eventDetails}}` | html (block) | A ready-made box with start, end and location | a block built by Yuyu |
+| `{{calendarUrl}}` | url | Adds the event to Google Calendar (an .ics invite is attached as well) | `https://calendar.google.com/calendar/render?action=TEMPLATE&text=Community+Tech+Meetup` |
+| `{{ticketUrl}}` | secretUrl (private) | The recipient's private ticket and QR code. Only for a link (href) or shown as text | `https://events.example.org/ticket/sample-ticket` |
+| `{{walletButtons}}` | html (block) | Add to Apple Wallet and Save to Google Wallet buttons for the ticket; empty when this site hasn't set up wallet passes | a block built by Yuyu |
 
 ### Crew
 

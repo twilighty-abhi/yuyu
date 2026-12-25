@@ -6,8 +6,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 /**
  * Settings → Integrations in the browser (docs/INTEGRATIONS.md). Google Sheets
  * sync is off on this server (its instance switch defaults to off; see
- * google-sheets-sync.spec.ts) and Notion has no adapter here, so both services
- * show "Not available on this server"; the spec seeds a connection row directly (its credentials are
+ * google-sheets-sync.spec.ts), so it shows "Not available on this server", and
+ * Notion offers its connect page (checked up to the point where Notion would
+ * be contacted); the spec seeds a Google Sheets connection row directly (its credentials are
  * a placeholder the page never decrypts) and drives the rest of the screen:
  * adding a sync behind the outside-retention acknowledgement, Resync,
  * stopping it and disconnecting. A member never reaches the page.
@@ -93,7 +94,9 @@ test("an admin adds a sync behind the acknowledgement, resyncs, stops it and dis
   await expect(page).toHaveURL(new RegExp(`/dashboard/${orgSlug}/settings/integrations$`));
 
   await expect(page.getByText("Copied data leaves Yuyu")).toBeVisible();
-  await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(2);
+  // Notion is always offered (internal integration tokens need nothing from the instance).
+  await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Connect Notion" })).toHaveAttribute("href", `/dashboard/${orgSlug}/settings/integrations/notion`);
   const connection = page.getByTestId("integration-connection").filter({ hasText: "sheets@example.test" });
   await expect(connection).toContainText("Connected by Integrations admin");
   // The stored credentials never reach the page.
@@ -145,8 +148,48 @@ test("an admin adds a sync behind the acknowledgement, resyncs, stops it and dis
   await expect.poll(() => prisma.integrationConnection.count({ where: { id: connectionId } })).toBe(0);
 });
 
+test("an admin opens Connect Notion: the page link is checked before Notion is contacted", async ({ page }) => {
+  await signIn(page, adminEmail, `${ipBase}.23`);
+  await page.goto(`/dashboard/${orgSlug}/settings/integrations`);
+  await page.getByRole("link", { name: "Connect Notion" }).click();
+  await expect(page).toHaveURL(new RegExp(`/dashboard/${orgSlug}/settings/integrations/notion$`));
+  await expect(page.getByRole("heading", { name: "Connect Notion", exact: true })).toBeVisible();
+  // No Notion app is saved on this server, so only the token form is offered.
+  await expect(page.getByRole("button", { name: "Connect with Notion" })).toHaveCount(0);
+  const submit = page.getByRole("button", { name: "Connect with token" });
+  await hydrated(submit);
+  await expect(submit).toBeDisabled();
+  await page.getByRole("textbox", { name: /Notion page link/ }).fill("https://example.test/not-a-notion-page");
+  await page.getByLabel(/Internal integration secret/).fill("ntn_fictional0000000000000000000000");
+  await submit.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Paste the link of a Notion page" })).toBeVisible();
+  // The token field is cleared after every attempt.
+  await expect(page.getByLabel(/Internal integration secret/)).toHaveValue("");
+  expect(await prisma.integrationConnection.count({ where: { organisationId, provider: "NOTION" } })).toBe(0);
+
+  // An error code from the OAuth callback shows only its fixed message.
+  await page.goto(`/dashboard/${orgSlug}/settings/integrations/notion?error=denied`);
+  await expect(page.getByRole("alert").filter({ hasText: "Notion access was not granted" })).toBeVisible();
+  await page.goto(`/dashboard/${orgSlug}/settings/integrations/notion?error=%3Cb%3Eforged%3C%2Fb%3E`);
+  await expect(page.locator("body")).not.toContainText("forged");
+});
+
+test("the Notion callback without its state cookie connects nothing", async ({ page }) => {
+  await signIn(page, adminEmail, `${ipBase}.24`);
+  const response = await page.request.get("/api/integrations/notion/callback?code=fictional-code&state=fictional-state", { maxRedirects: 0 });
+  expect(response.status()).toBe(303);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+  // The one-use state cookie is cleared whatever happens.
+  expect(response.headers()["set-cookie"] ?? "").toMatch(/yuyu\.notion-oauth\.v1=;/);
+  expect(new URL(response.headers().location!).pathname).toBe("/dashboard");
+  expect(await prisma.integrationConnection.count({ where: { organisationId, provider: "NOTION" } })).toBe(0);
+});
+
 test("a member does not reach the integrations settings", async ({ page }) => {
   await signIn(page, memberEmail, `${ipBase}.22`);
   await page.goto(`/dashboard/${orgSlug}/settings/integrations`);
   await expect(page).not.toHaveURL(/\/settings\/integrations$/);
+  await page.goto(`/dashboard/${orgSlug}/settings/integrations/notion`);
+  await expect(page).not.toHaveURL(/\/settings\/integrations\/notion/);
 });

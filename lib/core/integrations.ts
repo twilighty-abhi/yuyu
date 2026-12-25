@@ -44,10 +44,10 @@ const updateColumnsSchema = z.object({ organisationSlug, syncId: id, columns: co
 const syncSchema = z.object({ organisationSlug, syncId: id }).strict();
 const connectionSchema = z.object({ organisationSlug, connectionId: id }).strict();
 
-type Access = { ok: false; error: string } | { ok: true; userId: string; organisation: { id: string; slug: string } };
+export type IntegrationAccess = { ok: false; error: string } | { ok: true; userId: string; organisation: { id: string; slug: string } };
 
-/** `integrations.manage` in the organisation, plus the shared rate limit; also used by the provider connect routes. */
-export async function requireIntegrationAdmin(userId: string | null, slug: string): Promise<Access> {
+/** `integrations.manage` in the organisation, and the shared rate limit. Provider connect flows use it too. */
+export async function requireIntegrationAdmin(userId: string | null, slug: string): Promise<IntegrationAccess> {
   if (!userId) return { ok: false, error: "You must be signed in." };
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   const membership = organisation

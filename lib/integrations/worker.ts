@@ -5,7 +5,14 @@ import { prisma } from "@/lib/db";
 import { recordAuditEvent } from "@/lib/audit";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
-import { describeIntegrationFailure, IntegrationProviderError, type IntegrationAdapter, type IntegrationColumn } from "@/lib/integrations/adapter";
+import {
+  describeIntegrationFailure,
+  INTEGRATION_TARGET_STATE_MAX,
+  IntegrationPartialWriteError,
+  IntegrationProviderError,
+  type IntegrationAdapter,
+  type IntegrationColumn,
+} from "@/lib/integrations/adapter";
 import { availableIntegrationProviders, integrationAdapterFor } from "@/lib/integrations/adapters";
 import { groupSyncAnswers, syncColumnHeaders, syncRowValues, type SyncRegistration } from "@/lib/integrations/columns";
 import {
@@ -30,7 +37,11 @@ import { takeIntegrationQuota } from "@/lib/integrations/quota";
  * Within a sync, a pass: creates the target on the first run; on Resync
  * rewrites the header and marks every registration; deletes the rows of
  * deleted registrations; then writes dirty rows in batches until nothing is
- * left, the quota is spent or the pass's time budget runs out.
+ * left, the quota is spent or the pass's time budget runs out. An adapter
+ * that needs more requests than the worker took for a call takes them
+ * itself (`takeQuota`), and one that fails part-way reports the rows it
+ * wrote (`IntegrationPartialWriteError`), which are saved before the
+ * failure is handled by its kind.
  */
 
 export const INTEGRATION_PASS_BUDGET_MS = 40_000;
@@ -157,6 +168,7 @@ async function loadSync(id: string) {
       organisationId: true,
       eventId: true,
       targetId: true,
+      targetState: true,
       columns: true,
       resyncRequestedAt: true,
       consecutiveFailures: true,
@@ -332,6 +344,13 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
   const batchSize = Math.max(1, Math.min(MAX_ROWS_PER_BATCH, rowsPerRequest * 10));
   const timeLeft = () => remaining() >= 1_000;
   let refreshedThisPass = false;
+  // What the adapter keeps about its target between passes; saved whenever it returns a new value.
+  let targetState = sync.targetState;
+  const keepTargetState = (value: string | null | undefined) => {
+    if (value === undefined) return {};
+    targetState = value !== null && value.length <= INTEGRATION_TARGET_STATE_MAX ? value : null;
+    return { targetState };
+  };
 
   try {
     const fresh = await freshCredentials(adapter, sync, credentials, take, signal);
@@ -343,18 +362,26 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     if (!targetId || sync.resyncRequestedAt) {
       ensureTime();
       await take(1);
-      const target = await adapter.ensureTarget({ credentials, signal: signal(), targetId, title: `${sync.event.title} registrations`.slice(0, 200), columns });
+      const target = await adapter.ensureTarget({ credentials, signal: signal(), takeQuota: take, targetId, title: `${sync.event.title} registrations`.slice(0, 200), columns });
       targetId = target.targetId;
       await prisma.integrationSync.updateMany({
         where: leaseWhere(claim),
-        data: { targetId: target.targetId.slice(0, 512), targetLabel: target.targetLabel.slice(0, 200), targetUrl: target.targetUrl?.slice(0, 2048) ?? null },
+        data: {
+          targetId: target.targetId.slice(0, 512),
+          targetLabel: target.targetLabel.slice(0, 200),
+          targetUrl: target.targetUrl?.slice(0, 2048) ?? null,
+          ...keepTargetState(target.targetState),
+        },
       });
     }
-    const context = { credentials, signal: signal(), targetId, columns };
+    const context = () => ({ credentials, signal: signal(), takeQuota: take, targetId, columns, targetState });
     if (sync.resyncRequestedAt || !sync.targetId) {
       ensureTime();
       await take(1);
-      const { externalIdsValid } = await adapter.prepareTarget({ ...context, signal: signal(), reset: Boolean(sync.resyncRequestedAt && sync.targetId) });
+      const prepared = await adapter.prepareTarget({ ...context(), reset: Boolean(sync.resyncRequestedAt && sync.targetId) });
+      const { externalIdsValid } = prepared;
+      const stateChange = keepTargetState(prepared.targetState);
+      if ("targetState" in stateChange) await prisma.integrationSync.updateMany({ where: leaseWhere(claim), data: stateChange });
       await markWholeEvent(sync.id, sync.eventId, externalIdsValid);
       // Rows of deleted registrations were cleared with the rest when ids are no longer valid.
       if (!externalIdsValid) await prisma.integrationSyncRow.deleteMany({ where: { syncId: sync.id, rsvpId: null } });
@@ -375,7 +402,7 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
       if (withExternal.length > 0) {
         const allowed = await takeRows(withExternal.length);
         const sending = withExternal.slice(0, allowed);
-        await adapter.deleteRows({ ...context, signal: signal(), externalIds: sending.map((row) => externalIdOf(row)!) });
+        await adapter.deleteRows({ ...context(), externalIds: sending.map((row) => externalIdOf(row)!) });
         // Rows never written outside go with the first batch; the rest wait for quota.
         batch = [...gone.filter((row) => !externalIdOf(row)), ...sending];
       }
@@ -404,7 +431,16 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
         break;
       }
       const writes = ready.slice(0, await takeRows(ready.length));
-      const written = await adapter.upsertRows({ ...context, signal: signal(), rows: writes });
+      let written: Array<{ rowKey: string; externalId: string }>;
+      let failure: { error: unknown } | null = null;
+      try {
+        written = await adapter.upsertRows({ ...context(), rows: writes });
+      } catch (error) {
+        if (!(error instanceof IntegrationPartialWriteError)) throw error;
+        // Keep the rows already written, then handle the failure by its kind.
+        written = error.written;
+        failure = { error: error.failure };
+      }
       const versions = new Map(dirty.map((row) => [row.id, row.version]));
       const results = written.filter((result) => versions.has(result.rowKey) && typeof result.externalId === "string" && result.externalId.length > 0 && result.externalId.length <= 512);
       if (results.length > 0) {
@@ -420,6 +456,7 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
           WHERE r."id" = v."id"`;
       }
       outcome.written += results.length;
+      if (failure) throw failure.error;
       if (results.length < writes.length) {
         // The adapter skipped rows it was given: stop here rather than loop on them.
         throw new IntegrationProviderError("transient", "Some rows were not written; Yuyu will try again");
@@ -444,6 +481,8 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     }
     const failure = describeIntegrationFailure(error);
     const now = new Date();
+    // Rows written or deleted before the failure: the sync is not stuck, so the failure streak starts again.
+    const progressed = outcome.written + outcome.deleted > 0;
     if (failure.kind === "token_rejected") {
       // An access token rejected before its stated expiry is renewed on the
       // next pass; rejected again right after renewing, the grant is gone.
@@ -454,8 +493,8 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
         } catch (expireError) {
           if (!(expireError instanceof IntegrationCredentialsUnreadableError)) throw expireError;
         }
-        await release({ nextAttemptAt: now, ...(outcome.written + outcome.deleted > 0 ? { lastSyncedAt: now } : {}) });
-        return { ...outcome, result: outcome.written + outcome.deleted > 0 ? "partial" : "skipped" };
+        await release({ nextAttemptAt: now, ...(progressed ? { lastSyncedAt: now, lastError: null, consecutiveFailures: 0 } : {}) });
+        return { ...outcome, result: progressed ? "partial" : "skipped" };
       }
       failure.kind = "auth";
     }
@@ -467,7 +506,7 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
       case "rate_limited": {
         const wait = Math.min(Math.max(failure.retryAfterMs ?? 60_000, 1_000), 60 * 60_000);
         await prisma.integrationConnection.updateMany({ where: { id: sync.connection.id }, data: { backoffUntil: new Date(now.getTime() + wait) } });
-        await release({ nextAttemptAt: new Date(now.getTime() + wait) });
+        await release({ nextAttemptAt: new Date(now.getTime() + wait), ...(progressed ? { lastSyncedAt: now, lastError: null, consecutiveFailures: 0 } : {}) });
         break;
       }
       case "target_missing": {
@@ -476,7 +515,7 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
         break;
       }
       case "transient": {
-        const failures = sync.consecutiveFailures + 1;
+        const failures = progressed ? 1 : sync.consecutiveFailures + 1;
         const stop = failures >= INTEGRATION_MAX_CONSECUTIVE_FAILURES;
         const updated = await release({
           consecutiveFailures: failures,

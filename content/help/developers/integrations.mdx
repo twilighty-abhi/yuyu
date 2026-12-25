@@ -16,7 +16,7 @@ A sync copies guests' details out of Yuyu. Yuyu deletes a removed guest's row on
 
 Open your organisation's dashboard, choose **Settings**, then choose **Manage integrations** in the **Integrations** section. The **Services** list shows Google Sheets and Notion.
 
-Choose **Connect Google Sheets** or **Connect Notion** and sign in to the service. If a service shows **Not available on this server**, the person who runs your Yuyu server hasn't set it up yet. An organisation can connect up to 10 accounts.
+Choose **Connect Google Sheets** or **Connect Notion** and sign in to the service (Notion also accepts a token, see below). If a service shows **Not available on this server**, the person who runs your Yuyu server hasn't set it up yet. An organisation can connect up to 10 accounts.
 
 Yuyu asks for as little access as it can. With Google, it can only open the spreadsheets it creates for you, never the rest of your Drive.
 
@@ -41,6 +41,26 @@ Each sync gets its own new spreadsheet in that Google account's Drive, named aft
 - If the spreadsheet is deleted or moved out of reach, the sync shows **Stopped**. **Resync** creates a new spreadsheet.
 - **Disconnect** removes Yuyu's access to that Google account for this server. Any other connection to the same Google account on this server, in your organisation or another, then shows **Reconnect needed**, and signing in to Yuyu with Google asks for permission again.
 
+
+## Connect Notion
+
+Yuyu creates one Notion database for each event you sync, inside a Notion page you choose, with one page per registration.
+
+<Steps>
+
+1. In Notion, open the page that should hold the databases (or create one, for example "Event registrations"), choose **Share**, then **Copy link**.
+2. In Yuyu, choose **Connect Notion** and paste the link under **Notion page link**.
+3. Connect in one of two ways:
+   - **Connect with Notion**: sign in to Notion and, in its page picker, choose the page you named (or a page that contains it). This button only appears when the person who runs your Yuyu server has set up a Notion app.
+   - **Internal integration token**: in Notion, open **Settings → Connections → Develop or manage integrations**, create an internal integration with the **Read content**, **Update content** and **Insert content** capabilities, and copy its **Internal Integration Secret**. Then open your page, choose **•••** → **Connections** and add the integration. Paste the secret in Yuyu and choose **Connect with token**.
+
+</Steps>
+
+Connecting needs a recent sign-in. Yuyu checks that it can open the page before saving anything, and never shows the token again.
+
+In each database, the first column you tick (usually Name) is the page title and every other column is plain text. You can add your own properties next to them (a status, a checkbox, notes): Yuyu never removes or changes those, even when you change the columns or choose **Resync**. If one of yours has the name of a column you tick later, Yuyu renames yours (for example to "Status (2)") and adds its own. When a guest cancels or is removed, their page is moved to Notion's trash rather than deleted for good. If someone deletes the whole database, the sync stops; **Resync** creates a new one in the same page.
+
+To use another page for new databases, choose **Connect again** on the account and paste a new link; leave the link empty to keep the current page.
 
 ## Add a sync
 
@@ -94,7 +114,7 @@ Services limit how many requests Yuyu may make each minute, so very large events
 
 ## Disconnect
 
-**Disconnect** revokes Yuyu's access at the service, deletes the stored sign-in and stops every sync of that account. Spreadsheets and databases already created stay in your account. If the service doesn't confirm the revocation, Yuyu still deletes its copy of the sign-in and asks you to remove its access in your account settings there too.
+**Disconnect** revokes Yuyu's access at the service, deletes the stored sign-in and stops every sync of that account. Spreadsheets and databases already created stay in your account. If the service doesn't confirm the revocation, Yuyu still deletes its copy of the sign-in and asks you to remove its access in your account settings there too. A Notion internal integration token can't be revoked from Yuyu: after disconnecting, delete the integration or remove it from your page in Notion.
 
 ## Good to know
 

@@ -136,6 +136,8 @@ const attendeeIncludeBase = {
   pass: { select: passDetailsSelect },
   // A parent's children registered with them on this event (docs/FEATURES.md, "Registering children").
   childRsvps: { select: { id: true, guestName: true, status: true, attendeeKey: true }, orderBy: { attendeeKey: "asc" } },
+  // A sponsor staff pass (docs/SPONSOR_PORTAL.md): the sponsor's name only.
+  sponsor: { select: { name: true } },
 } satisfies Prisma.RSVPInclude;
 
 /** Per-day entry check-ins (docs/DAILY_CHECK_IN.md), loaded only for events that use them. */
@@ -198,6 +200,8 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
     emailUnsubscribed: options.unsubscribed?.has(normaliseEmailAddress(rsvp.user?.email ?? rsvp.guestEmail ?? "")) ?? false,
     /** An event crew ticket: managed in Guests → Crew, never edited or removed here. */
     isCrew: rsvp.isCrew,
+    /** A sponsor staff pass: the sponsor's name. Managed in Event page → Sponsors, never edited or removed here. */
+    staffSponsor: rsvp.sponsor?.name ?? null,
     /** Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry"). */
     isWalkIn: rsvp.isWalkIn,
     /** Mail to this address bounces (docs/EMAIL_BOUNCES.md): a yes or no only, never why or the server's reply. */

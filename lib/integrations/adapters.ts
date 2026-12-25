@@ -4,16 +4,19 @@ import type { IntegrationProvider } from "@prisma/client";
 import type { IntegrationAdapter } from "@/lib/integrations/adapter";
 import { INTEGRATION_PROVIDERS } from "@/lib/integrations/providers";
 import { googleSheetsAdapter } from "@/lib/integrations/google/sheets";
+import { notionAdapter } from "@/lib/integrations/notion/adapter";
 
 /*
- * Which provider adapters this build ships (roadmap 7.2). Google Sheets is
- * here (lib/integrations/google/sheets.ts, available once a super admin turns
- * it on); the Notion adapter adds itself in its own pull request. A provider
- * without an adapter, or whose adapter says the instance is not configured,
- * shows "Not available on this server" and no connection to it can be made.
+ * Which provider adapters this build ships (roadmap 7.2): Google Sheets
+ * (lib/integrations/google/sheets.ts) and Notion
+ * (lib/integrations/notion/adapter.ts), each available once a super admin
+ * sets it up. A provider without an adapter, or whose adapter says the
+ * instance is not configured, shows "Not available on this server" and no
+ * connection to it can be made.
  */
 const BUILT_IN_ADAPTERS: Partial<Record<IntegrationProvider, IntegrationAdapter>> = {
   GOOGLE_SHEETS: googleSheetsAdapter,
+  NOTION: notionAdapter,
 };
 
 const OVERRIDES_KEY = Symbol.for("yuyu.integrations.adapterOverrides");

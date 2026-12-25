@@ -110,8 +110,8 @@ test("an admin is sent to Google's consent screen for drive.file only, and a wro
   await page.goto(`/dashboard/${orgSlug}/settings/integrations`);
   const connect = page.getByRole("link", { name: "Connect Google Sheets" });
   await expect(connect).toBeVisible();
-  // Notion has no adapter in this build yet.
-  await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(1);
+  // Notion is always offered too, so no service says it is not available.
+  await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(0);
 
   const consent = await consentUrl(page, connect);
   expect(consent.pathname).toBe("/o/oauth2/v2/auth");
@@ -167,7 +167,8 @@ test("switching Google Sheets sync off hides Connect", async ({ browser }) => {
     const page = await newPage(browser);
     await signIn(page, adminEmail);
     await page.goto(`/dashboard/${orgSlug}/settings/integrations`);
-    await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(2);
+    // Only Google Sheets: Notion is always offered.
+    await expect(page.getByText("Not available on this server", { exact: true })).toHaveCount(1);
     await expect(page.getByRole("link", { name: "Connect Google Sheets" })).toHaveCount(0);
     const start = await page.request.get(`/api/integrations/google-sheets/start?organisation=${orgSlug}`, { maxRedirects: 0 });
     expect(start.headers().location).toContain("google=unavailable");

@@ -163,6 +163,7 @@ describe("integration adapters and errors", () => {
       if (builtIn) expect(builtIn.provider).toBe(provider);
     }
     expect(integrationAdapterFor("GOOGLE_SHEETS")?.provider).toBe("GOOGLE_SHEETS");
+    expect(integrationAdapterFor("NOTION")?.provider).toBe("NOTION");
     expect(isIntegrationProvider("NOTION")).toBe(true);
     expect(isIntegrationProvider("DROPBOX")).toBe(false);
     const builtInNotion = integrationAdapterFor("NOTION");
@@ -170,6 +171,7 @@ describe("integration adapters and errors", () => {
     setIntegrationAdapterForTests("NOTION", fake.adapter);
     expect(integrationAdapterFor("NOTION")).toBe(fake.adapter);
     setIntegrationAdapterForTests("NOTION", null);
+    // Removing the override falls back to the adapter this build ships.
     expect(integrationAdapterFor("NOTION")).toBe(builtInNotion);
   });
 

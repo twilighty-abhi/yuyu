@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { PageHeader } from "@/components/ui/display";
 import { EmailTemplateEditor } from "@/components/email-templates/EmailTemplateEditor";
 import { EMAIL_LAYOUT, EMAIL_LAYOUT_KIND, emailTemplateKind, isEmailTemplateId } from "@/lib/emailTemplates/catalog";
@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: "Edit email template", description: "
 export default async function EmailTemplateEditorPage({ params }: { params: Promise<{ orgSlug: string; kind: string }> }) {
   const { orgSlug, kind } = await params;
   // Owners and admins only; members and co-organisers are redirected away.
-  const { organisation } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation } = await requireOrgPermission(orgSlug, "emailTemplates.manage");
   if (!isEmailTemplateId(kind)) notFound();
 
   const [stored, layout] = await Promise.all([

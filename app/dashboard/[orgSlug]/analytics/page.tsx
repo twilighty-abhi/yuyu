@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BarChart3 } from "lucide-react";
 import { prisma } from "@/lib/db";
-import { requireOrgRole } from "@/lib/permissions";
+import { requireOrgPermission } from "@/lib/permissions";
 import { checkRateLimitById } from "@/lib/rateLimit";
 import { databaseKnowsTimeZone, loadOrgDefaultTimeZone, loadOrgGroupOptions, loadOrgTagOptions, OrgAnalyticsTimeoutError, resolveGroupFilter, withAnalyticsSnapshot } from "@/lib/orgAnalytics";
 import { loadOrgAnalyticsView, type OrgAnalyticsViewData } from "@/lib/orgAnalytics/load";
@@ -61,7 +61,7 @@ function noticeText(notice: OrgAnalyticsNotice, orgTimeZone: string) {
 export default async function OrgAnalyticsPage({ params, searchParams }: Props) {
   const { orgSlug } = await params;
   const query = await searchParams;
-  const { organisation, userId } = await requireOrgRole(orgSlug, "ADMIN");
+  const { organisation, userId } = await requireOrgPermission(orgSlug, "analytics.view");
   const now = new Date();
 
   const [profile, orgTimeZone, tagOptions, groupOptions, countingOn] = await Promise.all([

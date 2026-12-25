@@ -88,6 +88,7 @@ export function GuestsPeople({
   teamMode = false,
   canUndoCheckIn = true,
   canShareAttendanceLink = false,
+  canExport = false,
   savedViews,
   groupChoiceQuestions = [],
 }: {
@@ -106,6 +107,8 @@ export function GuestsPeople({
   canUndoCheckIn?: boolean;
   /** Owners and admins of a one-off event that has not started: "Share attendance link" (re-checked on the server). */
   canShareAttendanceLink?: boolean;
+  /** `exports.attendees` or the event's MANAGE_REGISTRATIONS grant: the CSV and email downloads (re-checked by each route). */
+  canExport?: boolean;
   /** Saved views for this list (event dashboard only); omitted on a series date. */
   savedViews?: SavedViewDto[];
   /** Events in an event group: the group's choice questions, for the answer filter. */
@@ -203,8 +206,8 @@ export function GuestsPeople({
   // Both exports carry the list's current filters and search, so they hold
   // every matching registration, not only the rows loaded here.
   const viewQuery = attendeeViewSearchParams(view);
-  const emailExportHref = eventId ? `/api/exports/events/${eventId}/attendee-emails${viewQuery ? `?${viewQuery}` : ""}` : null;
-  const csvExportHref = eventId ? `/api/exports/events/${eventId}/attendees${viewQuery ? `?${viewQuery}` : ""}` : null;
+  const emailExportHref = eventId && canExport ? `/api/exports/events/${eventId}/attendee-emails${viewQuery ? `?${viewQuery}` : ""}` : null;
+  const csvExportHref = eventId && canExport ? `/api/exports/events/${eventId}/attendees${viewQuery ? `?${viewQuery}` : ""}` : null;
 
   function run<R extends ActionResult>(guest: AttendeeRow, action: () => Promise<R>, success: string | ((res: R & { ok: true }) => string)) {
     setBusyId(guest.id);
@@ -265,24 +268,29 @@ export function GuestsPeople({
                 teamMode={teamMode}
               />
             ) : null}
-            {emailExportHref && matching > 0 ? (
-              <Button asChild variant="secondary" startIcon={<AtSign />}>
-                <a href={emailExportHref} title="Export emails for every guest matching these filters">Export emails</a>
-              </Button>
-            ) : (
-              <Button variant="secondary" startIcon={<AtSign />} disabled title="No guests match these filters">
-                Export emails
-              </Button>
-            )}
-            {csvExportHref && matching > 0 ? (
-              <Button asChild variant="secondary" startIcon={<Download />}>
-                <a href={csvExportHref} title="Export every guest matching these filters, with their answers">Export CSV</a>
-              </Button>
-            ) : (
-              <Button variant="secondary" startIcon={<Download />} disabled title="No guests match these filters">
-                Export CSV
-              </Button>
-            )}
+            {/* Downloads need exports.attendees or the event's MANAGE_REGISTRATIONS grant, not only the guest list. */}
+            {canExport ? (
+              <>
+                {emailExportHref && matching > 0 ? (
+                  <Button asChild variant="secondary" startIcon={<AtSign />}>
+                    <a href={emailExportHref} title="Export emails for every guest matching these filters">Export emails</a>
+                  </Button>
+                ) : (
+                  <Button variant="secondary" startIcon={<AtSign />} disabled title="No guests match these filters">
+                    Export emails
+                  </Button>
+                )}
+                {csvExportHref && matching > 0 ? (
+                  <Button asChild variant="secondary" startIcon={<Download />}>
+                    <a href={csvExportHref} title="Export every guest matching these filters, with their answers">Export CSV</a>
+                  </Button>
+                ) : (
+                  <Button variant="secondary" startIcon={<Download />} disabled title="No guests match these filters">
+                    Export CSV
+                  </Button>
+                )}
+              </>
+            ) : null}
             <Button variant="primary" startIcon={<Plus />} onClick={() => setManualRsvpOpen(true)}>
               Add guest
             </Button>

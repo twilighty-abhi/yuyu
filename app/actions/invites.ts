@@ -76,6 +76,7 @@ export async function addEventInvite(input: unknown): Promise<ActionResult> {
         organisationName: org.name,
         orgSlug: org.slug,
         eventSlug: event.slug,
+        eventId: event.id,
         expiresAt: event.endDateTime.toISOString(),
       });
       return created;

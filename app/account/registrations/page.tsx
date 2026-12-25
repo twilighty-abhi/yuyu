@@ -3,6 +3,8 @@ import { requireAuth } from "@/lib/permissions";
 import { accountPageParam, accountSectionHref, loadAccountRegistrations, type AccountPages } from "@/lib/accountRegistrations";
 import { AccountSection, CertificateList, RegistrationList, SectionPager } from "@/components/account/registrations/RegistrationSections";
 import { DataExportCard } from "@/components/account/DataExportCard";
+import { CalendarFeedCard } from "@/components/account/CalendarFeedCard";
+import { loadPersonalCalendarFeedStatus } from "@/lib/core/calendarFeeds";
 
 export const metadata: Metadata = {
   title: "Your registrations",
@@ -26,7 +28,10 @@ export default async function AccountRegistrationsPage({ searchParams }: Props) 
     past: accountPageParam(sp.past),
     certificates: accountPageParam(sp.certificates),
   };
-  const { upcoming, past, certificates, pagination } = await loadAccountRegistrations(session.user.id, new Date(), requested);
+  const [{ upcoming, past, certificates, pagination }, calendarFeed] = await Promise.all([
+    loadAccountRegistrations(session.user.id, new Date(), requested),
+    loadPersonalCalendarFeedStatus(session.user.id),
+  ]);
   // Links use the pages actually shown (a page past the end is clamped).
   const pages: AccountPages = {
     upcoming: pagination.upcoming.page,
@@ -45,6 +50,8 @@ export default async function AccountRegistrationsPage({ searchParams }: Props) 
           footer={<SectionPager label="Upcoming pages" pagination={pagination.upcoming} hrefFor={(page) => accountSectionHref(pages, "upcoming", page)} />}
         />
       </AccountSection>
+
+      <CalendarFeedCard status={calendarFeed} />
 
       <AccountSection id="past" title="Past" description="Events you registered for that have already ended, most recent first.">
         <RegistrationList

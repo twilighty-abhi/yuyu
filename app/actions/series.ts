@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { buildRecurrenceIcs, materializeInstances } from "@/lib/recurrence";
-import { canCreateEvent, canManageEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
+import { canCreateEvents, canManageEvents, canPublishEvents, getMembership, isUserEmailVerified } from "@/lib/permissions";
 import { slugifyTitle, withSlugSuffix } from "@/lib/slug";
 import {
   createSeriesSchema,
@@ -60,11 +60,15 @@ export async function createEventSeries(
   if (!org) return { ok: false, error: "Organisation not found." };
 
   const membership = await getMembership(session.user.id, org.id);
-  if (!canCreateEvent(membership)) {
+  if (!canCreateEvents(membership)) {
     return {
       ok: false,
-      error: "Only owners and admins can create event series.",
+      error: "You do not have permission to create event series.",
     };
+  }
+  // A series created Live or Offline is published: that needs events.publish too.
+  if ((data.status ?? EventStatus.DRAFT) !== EventStatus.DRAFT && !canPublishEvents(membership)) {
+    return { ok: false, error: "You do not have permission to publish events. Create the series as a draft." };
   }
 
   const baseSlug = slugifyTitle(data.title);
@@ -180,16 +184,25 @@ export async function updateEventSeriesMeta(
     where: { id: data.eventSeriesId, organisationId: org.id },
   });
   if (!series) return { ok: false, error: "Series not found." };
+  // Changing whether the series is Live or Offline is publishing (events.publish).
+  if (data.status !== series.status && !canPublishEvents(membership)) {
+    return { ok: false, error: "You do not have permission to publish events." };
+  }
 
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "EventSeries" WHERE "id" = ${series.id} FOR UPDATE`;
+    // Re-checked under the lock: a publish that landed after the read above
+    // must not be undone by someone without events.publish.
+    const locked = await tx.eventSeries.findUnique({ where: { id: series.id }, select: { status: true } });
+    if (!locked) return "missing" as const;
+    if (data.status !== locked.status && !canPublishEvents(membership)) return "visibility" as const;
     if (data.capacity != null) {
       const counts = await tx.rSVP.groupBy({
         by: ["eventInstanceId"],
         where: { eventInstance: { eventSeriesId: series.id }, status: RsvpStatus.CONFIRMED },
         _count: { _all: true },
       });
-      if (counts.some((row) => row._count._all > data.capacity!)) return false;
+      if (counts.some((row) => row._count._all > data.capacity!)) return "capacity" as const;
     }
     await tx.eventSeries.update({
       where: { id: series.id },
@@ -202,9 +215,11 @@ export async function updateEventSeriesMeta(
         privacyType: data.privacyType,
       },
     });
-    return true;
+    return "saved" as const;
   });
-  if (!saved) return { ok: false, error: "Capacity cannot be lower than confirmed attendance for an occurrence." };
+  if (saved === "missing") return { ok: false, error: "Series not found." };
+  if (saved === "visibility") return { ok: false, error: "You do not have permission to publish events." };
+  if (saved === "capacity") return { ok: false, error: "Capacity cannot be lower than confirmed attendance for an occurrence." };
 
   await recordAuditEvent({
     action: "EVENT_SERIES_UPDATED",

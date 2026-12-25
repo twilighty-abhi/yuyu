@@ -188,7 +188,8 @@ function SidebarContents({
   const slug = currentOrganisationSlug(pathname);
   const current = slug ? organisations.find((organisation) => organisation.slug === slug) ?? null : null;
   const base = current ? `/dashboard/${current.slug}` : "";
-  const isAdmin = current?.role === "OWNER" || current?.role === "ADMIN";
+  // Menu items follow the person's organisation permissions (lib/appShell.ts); every page re-checks.
+  const nav = current?.nav ?? { eventGroups: false, analytics: false, settings: false };
   const isMember = current && current.role !== "COLLABORATOR";
   const onEventsPage = Boolean(current) && (pathname === base || pathname.startsWith(`${base}/event/`));
 
@@ -228,7 +229,7 @@ function SidebarContents({
                     <OrgLogo name={current.name} src={current.logoUrl} size="md" className="-mt-3 border-2 border-canvas" />
                     <span className="min-w-0 flex-1 pt-1">
                       <span className="block truncate text-[15px] font-semibold text-ink" title={current.name}>{current.name}</span>
-                      <span className="block text-caption text-ink-muted">{roleLabel[current.role]}</span>
+                      <span className="block truncate text-caption text-ink-muted">{current.customRoleName ?? roleLabel[current.role]}</span>
                     </span>
                     <ChevronsUpDown aria-hidden className="mt-1 size-4 shrink-0 text-ink-muted" />
                     <span className="sr-only">Switch organisation</span>
@@ -264,16 +265,16 @@ function SidebarContents({
             {isMember ? (
               <NavItem href={`${base}#series`} icon={<Repeat />} active={pathname.startsWith(`${base}/series/`)} collapsed={collapsed} onNavigate={onNavigate}>Series</NavItem>
             ) : null}
-            {isAdmin ? (
+            {nav.eventGroups ? (
               <NavItem href={`${base}/groups`} icon={<Layers />} active={pathname.startsWith(`${base}/groups`)} collapsed={collapsed} onNavigate={onNavigate}>Event groups</NavItem>
             ) : null}
-            {isAdmin ? (
+            {nav.analytics ? (
               <NavItem href={`${base}/analytics`} icon={<BarChart3 />} active={pathname.startsWith(`${base}/analytics`)} collapsed={collapsed} onNavigate={onNavigate}>Analytics</NavItem>
             ) : null}
             {isMember ? (
               <NavItem href={`${base}/members`} icon={<Users />} active={pathname.startsWith(`${base}/members`)} collapsed={collapsed} onNavigate={onNavigate}>Members</NavItem>
             ) : null}
-            {isAdmin ? (
+            {nav.settings ? (
               // API access lives inside Settings (owners only), not in the menu.
               <NavItem href={`${base}/settings`} icon={<Settings />} active={pathname.startsWith(`${base}/settings`)} collapsed={collapsed} onNavigate={onNavigate}>Settings</NavItem>
             ) : null}

@@ -92,6 +92,30 @@ describe("email construction", () => {
     expect(message.html).toContain("calendar.google.com/calendar/render?action=TEMPLATE");
     expect(message.text).toContain("Starts: Tue, Jan 1, 2030, 3:30 PM GMT+5:30");
     expect(message.text).toContain("Add to Google Calendar: https://calendar.google.com/calendar/render?action=TEMPLATE");
+    // No stable UID given (an older caller): the message ID is the fallback.
+    expect(message.icalEvent.content).toContain("UID:stable@outbox.invalid");
+    expect(message.icalEvent.content).not.toContain("SEQUENCE:");
+  });
+
+  it("gives the invite the event's stable UID and sequence, so calendar apps update one entry", async () => {
+    await sendRSVPConfirmation({
+      to: "person@example.test",
+      eventTitle: "Planning",
+      status: RsvpStatus.CONFIRMED,
+      messageId: "<stable@outbox.invalid>",
+      calendarEvent: {
+        startDateTime: new Date("2030-01-01T10:00:00.000Z"),
+        endDateTime: new Date("2030-01-01T11:00:00.000Z"),
+        timezone: "Asia/Kolkata",
+        uid: "yuyu-event-evt_1",
+        sequence: 3,
+      },
+    });
+
+    const content = mocks.sendMail.mock.calls[0]?.[0].icalEvent.content as string;
+    expect(content).toContain("UID:yuyu-event-evt_1");
+    expect(content).toContain("SEQUENCE:3");
+    expect(content).not.toContain("outbox.invalid");
   });
 
   it("words a crew ticket for the organising team and keeps escaping", async () => {

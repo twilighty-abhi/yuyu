@@ -47,7 +47,7 @@ async function requireEmailTemplateAdmin(slug: string, bucket: Bucket): Promise<
   const organisation = await prisma.organisation.findUnique({ where: { slug }, select: { id: true, slug: true } });
   if (!organisation) return { error: "Organisation not found." };
   const membership = await getMembership(session.user.id, organisation.id);
-  if (!canManageEmailTemplates(membership)) return { error: "Only organisation owners and admins can change email templates." };
+  if (!canManageEmailTemplates(membership)) return { error: "You do not have permission to change email templates." };
   if (await isActionRateLimited(bucket, session.user.id)) return { error: RATE_LIMITED[bucket] };
   return { userId: session.user.id, organisation };
 }

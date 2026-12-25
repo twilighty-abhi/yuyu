@@ -43,6 +43,7 @@ ${HEAD}
     </div>
     <div style="background-color: #f4f4f2; padding: 16px; text-align: center; font-size: 12px; color: #79747e; border-top: 1px solid #e0e0e0;">
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -66,6 +67,7 @@ ${HEAD}
     </div>
     <div style="padding: 18px 32px; font-size: 12px; line-height: 1.6; color: #79747e; border-top: 1px solid #ecebe8;">
       Sent by <a href="{{organisationUrl}}" style="color: #79747e;">{{organisation}}</a> through {{platformName}}.
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #79747e; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -89,6 +91,7 @@ ${HEAD}
     </div>
     <div style="margin-top: 32px; padding-top: 16px; border-top: 1px solid #e7e6e2; font-size: 12px; line-height: 1.6; color: #8a8990;">
       {{organisation}} · sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8a8990; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -112,6 +115,7 @@ ${HEAD}
     <div style="text-align: center; padding: 20px 12px; font-size: 12px; line-height: 1.6; color: #7c7f8a;">
       <a href="{{organisationUrl}}" style="color: #7c7f8a;">{{organisation}}</a><br>
       {{platformFooter}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #7c7f8a; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -136,6 +140,7 @@ ${HEAD}
     <p style="margin: 28px 0 0; font-family: ${SERIF}; font-size: 16px; font-style: italic; color: #5c564c;">— {{organisation}}</p>
     <div style="margin-top: 28px; padding-top: 16px; border-top: 1px solid #e9e1d3; font-size: 12px; line-height: 1.6; color: #8b8273; text-align: center;">
       Sent through {{platformName}}
+      {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #8b8273; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
     </div>
   </div>
 </body>
@@ -166,6 +171,7 @@ ${HEAD}
           <tr>
             <td style="padding: 16px 28px; background-color: #fafafa; border-top: 1px solid #eeeeee; font-family: ${SANS}; font-size: 12px; line-height: 1.6; color: #888888;">
               {{organisation}} · {{platformFooter}}
+              {{#if unsubscribeUrl}}<br><a href="{{unsubscribeUrl}}" style="color: #888888; text-decoration: underline;">Unsubscribe or change your email preferences</a>{{/if}}
             </td>
           </tr>
         </table>

@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "@/lib/zod";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { getMembership, isOrgAdmin } from "@/lib/permissions";
+import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { recordAuditEvent } from "@/lib/audit";
 import { createEventCollaboratorToken, hashEventCollaboratorToken } from "@/lib/eventCollaboratorToken";
 import { enqueueCollaboratorInvite } from "@/lib/outbox";
@@ -34,11 +34,12 @@ const inviteSchema = targetFields
   .refine(judgeOnlyOnEvents);
 
 
+/** `events.collaborators` (owners and admins; never grantable to a custom role). */
 async function requireAdmin(orgSlug: string, userId: string) {
   const org = await prisma.organisation.findUnique({ where: { slug: orgSlug } });
   if (!org) return null;
   const membership = await getMembership(userId, org.id);
-  return membership && isOrgAdmin(membership.role) ? org : null;
+  return hasOrgPermission(membership, "events.collaborators") ? org : null;
 }
 
 type TargetInput = { eventId?: string; eventSeriesId?: string };

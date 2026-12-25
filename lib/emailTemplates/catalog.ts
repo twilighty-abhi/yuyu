@@ -69,6 +69,12 @@ export type EmailTemplateKindDef = {
   required: string[];
   /** The subject Yuyu uses, written in the template language. */
   defaultSubject: string;
+  /**
+   * Recipients can unsubscribe from this email (docs/EMAIL_PREFERENCES.md):
+   * it offers `{{unsubscribeUrl}}`, and the sender adds Yuyu's own
+   * unsubscribe line when the design leaves it out.
+   */
+  optOut?: true;
 };
 
 export type EmailLayoutDef = {
@@ -92,6 +98,19 @@ export const COMMON_VARIABLES: TemplateVariableDef[] = [
   { name: "accentColor", label: "Brand colour", description: "The brand colour chosen for your layout (for style attributes)", type: "color", sample: DEFAULT_TEMPLATE_ACCENT },
   { name: "accentTextColor", label: "Text on brand colour", description: "Black or white, whichever reads better on the brand colour (for button text)", type: "color", sample: "#ffffff" },
 ];
+
+/**
+ * The recipient's email preferences page (docs/EMAIL_PREFERENCES.md), for
+ * emails people can unsubscribe from. Private: it changes that person's
+ * preferences, so it may only be a whole link or visible text.
+ */
+export const UNSUBSCRIBE_URL_VARIABLE: TemplateVariableDef = {
+  name: "unsubscribeUrl",
+  label: "Unsubscribe link",
+  description: "Where the recipient stops these emails or changes their email preferences. Private. Empty for emails people can't unsubscribe from (tickets, account emails); if you leave it out, Yuyu adds its own unsubscribe line",
+  type: "secretUrl",
+  sample: `${SAMPLE_BASE}/email/preferences/sample-unsubscribe-link`,
+};
 
 const event: TemplateVariableDef = { name: "event", label: "Event title", description: "The event's title", type: "text", sample: SAMPLE_EVENT };
 const teamName: TemplateVariableDef = { name: "teamName", label: "Team name", description: "The team the registration belongs to; empty for individual registrations", type: "text", sample: "Night Owls" };
@@ -144,6 +163,7 @@ export const EMAIL_LAYOUT: EmailLayoutDef = {
     { name: "platformName", label: "Platform name", description: "The name of this Yuyu site", type: "text", sample: "Yuyu Events" },
     { name: "platformHeader", label: "Platform header", description: "This site's logo header, exactly as Yuyu's own emails show it", type: "html", sample: "" },
     { name: "platformFooter", label: "Platform footer", description: "This site's standard footer lines", type: "html", sample: "This email was sent by Yuyu Events.<br>Yuyu is free software under the GNU AGPL v3.0 only." },
+    UNSUBSCRIBE_URL_VARIABLE,
   ],
 };
 
@@ -209,7 +229,8 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     description: "Sent when an organiser invites an email address to a private event.",
     required: ["eventUrl"],
     defaultSubject: "You’re invited: {{event}}",
-    variables: [event, eventUrl],
+    optOut: true,
+    variables: [event, eventUrl, UNSUBSCRIBE_URL_VARIABLE],
   },
   {
     id: "attendance-check",
@@ -227,7 +248,9 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
       { name: "attendUrl", label: "Answer page link", description: "The page where the recipient answers or changes their answer. Private", type: "secretUrl", sample: `${SAMPLE_BASE}/attend/sample` },
       { name: "isReminder", label: "Is a reminder", description: "On when this is a reminder to someone who has not answered", type: "flag", sample: false },
       { name: "releaseOnDecline", label: "No frees the place", description: "On when answering No gives the place to someone else", type: "flag", sample: true },
+      UNSUBSCRIBE_URL_VARIABLE,
     ],
+    optOut: true,
   },
   {
     id: "team-created",
@@ -306,7 +329,8 @@ export const EMAIL_TEMPLATE_KINDS: readonly EmailTemplateKindDef[] = [
     description: "Sent to entrants when hackathon results are published, if the event emails results.",
     required: ["resultsUrl"],
     defaultSubject: "Results are out · {{event}}",
-    variables: [event, { name: "resultsUrl", label: "Results link", description: "The public results page", type: "url", sample: `${SAMPLE_BASE}/riverside-makers/community-tech-meetup/results` }],
+    optOut: true,
+    variables: [event, { name: "resultsUrl", label: "Results link", description: "The public results page", type: "url", sample: `${SAMPLE_BASE}/riverside-makers/community-tech-meetup/results` }, UNSUBSCRIBE_URL_VARIABLE],
   },
   {
     id: "feedback-certificate",
@@ -363,6 +387,11 @@ export function variablesFor(id: EmailTemplateId): TemplateVariableDef[] {
   const own = emailTemplateKind(id).variables;
   const names = new Set(own.map((variable) => variable.name));
   return [...own, ...COMMON_VARIABLES.filter((variable) => !names.has(variable.name))];
+}
+
+/** Whether recipients can unsubscribe from this email (the layout offers the link for those that can). */
+export function offersUnsubscribe(id: EmailTemplateId): boolean {
+  return id === EMAIL_LAYOUT_KIND || emailTemplateKind(id).optOut === true;
 }
 
 export function requiredFor(id: EmailTemplateId): string[] {

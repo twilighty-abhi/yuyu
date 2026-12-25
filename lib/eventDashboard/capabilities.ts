@@ -1,5 +1,6 @@
 import { EventPermission, type MembershipRole } from "@prisma/client";
 import { judgingPermissionsFor } from "@/lib/judgingPermissions";
+import { orgPermissionsCoverGrant, orgPermissionsForRole, type OrgPermission } from "@/lib/permissionCatalogue";
 
 /*
  * The single source of truth for what the event and series dashboards show.
@@ -11,7 +12,7 @@ import { judgingPermissionsFor } from "@/lib/judgingPermissions";
  */
 
 export type EventCapabilities = {
-  /** Organisation OWNER/ADMIN. */
+  /** Holds `events.manage` (owners, admins, or a custom role with it): every co-organiser grant on every event. */
   isAdmin: boolean;
   /** Guest list, approvals, manual add/edit/remove, and registration numbers (`MANAGE_REGISTRATIONS`). */
   canManageRegistrations: boolean;
@@ -47,8 +48,10 @@ export type EventCapabilities = {
   canManageFeedback: boolean;
   /** Feedback responses and the feedback CSV. */
   canViewFeedbackResponses: boolean;
-  /** Post-event PDF reports. */
+  /** Post-event PDF reports (`analytics.view`). */
   canDownloadReports: boolean;
+  /** "Compared with your other events" on the Analytics tab: organisation-wide numbers (`analytics.view`). */
+  canCompareEvents: boolean;
   /** Change the event address (`updateEventSlug`). */
   canChangeEventAddress: boolean;
   canCloneEvent: boolean;
@@ -81,30 +84,48 @@ export type SeriesCapabilities = {
   canDownloadReports: boolean;
 };
 
-function access(role: MembershipRole | null | undefined, grant: readonly EventPermission[] | null | undefined) {
-  const isAdmin = role === "OWNER" || role === "ADMIN";
-  const has = (permission: EventPermission) => isAdmin || Boolean(grant?.includes(permission));
-  return { isAdmin, has };
+/**
+ * The viewer's organisation side: a built-in role (shorthand for its fixed
+ * set), the permission set from `orgPermissionsFor(membership)` (custom
+ * roles), or null/undefined for a collaborator who is not a member.
+ */
+export type OrgViewer = MembershipRole | ReadonlySet<OrgPermission> | null | undefined;
+
+function orgSide(viewer: OrgViewer): { held: ReadonlySet<OrgPermission>; isMember: boolean } {
+  if (viewer == null) return { held: new Set<OrgPermission>(), isMember: false };
+  if (typeof viewer === "string") return { held: orgPermissionsForRole(viewer), isMember: true };
+  return { held: viewer, isMember: viewer.has("org.view") };
+}
+
+function access(viewer: OrgViewer, grant: readonly EventPermission[] | null | undefined) {
+  const { held, isMember } = orgSide(viewer);
+  const isAdmin = held.has("events.manage");
+  // An organisation permission stands in for a grant on every event (ORG_PERMISSIONS_COVERING_GRANT).
+  const has = (permission: EventPermission) => orgPermissionsCoverGrant(held, permission) || Boolean(grant?.includes(permission));
+  const org = (permission: OrgPermission) => held.has(permission);
+  return { isAdmin, isMember, has, org };
 }
 
 /**
- * `role` is the viewer's organisation role (null for a collaborator who is not
- * a member); `grant` is their `EventCollaborator.permissions` for this event.
- * A grant never implies another, and organisation-level operations stay with
- * owners and admins whatever the grant.
+ * `viewer` is the viewer's organisation role or permission set (null for a
+ * collaborator who is not a member); `grant` is their
+ * `EventCollaborator.permissions` for this event. A grant never implies
+ * another, and organisation-level operations need their organisation
+ * permission whatever the grant.
  */
 export function eventCapabilities(
-  role: MembershipRole | null | undefined,
+  viewer: OrgViewer,
   grant: readonly EventPermission[] | null | undefined,
 ): EventCapabilities {
-  const { isAdmin, has } = access(role, grant);
+  const { isAdmin, isMember, has, org } = access(viewer, grant);
   const registrations = has(EventPermission.MANAGE_REGISTRATIONS);
   // JUDGE never satisfies `has` for any other permission (grants are exact).
-  const judging = judgingPermissionsFor(isAdmin, role != null, grant ?? []);
+  const judging = judgingPermissionsFor(isAdmin, isMember, grant ?? []);
   return {
     isAdmin,
     canManageRegistrations: registrations,
-    canExportAttendees: registrations,
+    // The CSV needs exports.attendees, or the real grant on this event.
+    canExportAttendees: org("exports.attendees") || Boolean(grant?.includes(EventPermission.MANAGE_REGISTRATIONS)),
     canViewAnalytics: registrations,
     canManageInvitations: has(EventPermission.MANAGE_INVITATIONS),
     canCheckIn: has(EventPermission.CHECK_IN),
@@ -115,17 +136,19 @@ export function eventCapabilities(
     canEditEventDetails: isAdmin,
     canEditRegistrationForm: isAdmin,
     canManageSchedule: has(EventPermission.PUBLISH_AND_SCHEDULE),
-    canPublish: isAdmin,
+    canPublish: org("events.publish"),
     canManageShortLink: isAdmin,
-    canSendEmails: isAdmin,
+    canSendEmails: org("guests.email"),
     canManageFeedback: isAdmin,
     canViewFeedbackResponses: isAdmin,
-    canDownloadReports: isAdmin,
+    canDownloadReports: org("analytics.view"),
+    canCompareEvents: org("analytics.view"),
     canChangeEventAddress: isAdmin,
-    canCloneEvent: isAdmin,
+    // A clone is a new event, so it also needs events.create.
+    canCloneEvent: isAdmin && org("events.create"),
     canEmbedEvent: isAdmin,
     canDeleteEvent: isAdmin,
-    canManageCollaborators: isAdmin,
+    canManageCollaborators: org("events.collaborators"),
     canJudge: judging.canJudge,
     canManageSponsors: has(EventPermission.MANAGE_SPONSORS),
     canManageJudging: judging.canManageJudging,
@@ -135,16 +158,16 @@ export function eventCapabilities(
 
 /** The same rules for a recurring series, where `grant` is the series-level collaborator grant. */
 export function seriesCapabilities(
-  role: MembershipRole | null | undefined,
+  viewer: OrgViewer,
   grant: readonly EventPermission[] | null | undefined,
 ): SeriesCapabilities {
-  const { isAdmin, has } = access(role, grant);
+  const { isAdmin, has, org } = access(viewer, grant);
   return {
     isAdmin,
     canEditSeries: isAdmin,
     canManageInvitations: has(EventPermission.MANAGE_INVITATIONS),
     canManageSchedule: has(EventPermission.PUBLISH_AND_SCHEDULE),
     canManageRegistrations: has(EventPermission.MANAGE_REGISTRATIONS),
-    canDownloadReports: isAdmin,
+    canDownloadReports: org("analytics.view"),
   };
 }

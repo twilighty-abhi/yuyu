@@ -14,7 +14,7 @@
 --
 -- Rollback: the previous release's Prisma client cannot read MANAGE_SPONSORS,
 -- so remove the grant before an image-only rollback once one has been saved
--- (docs/PRODUCTION_RELEASE.md, "20270204020000_sponsor_portal"). The tables
+-- (docs/PRODUCTION_RELEASE.md, "20270204120200_sponsor_portal"). The tables
 -- are ignored by the previous release.
 
 -- CreateEnum

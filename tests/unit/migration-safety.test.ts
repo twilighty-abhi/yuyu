@@ -196,6 +196,26 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('"OrganisationEmailTemplate_updatedByUserId_fkey" FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
   });
 
+  it("adds custom roles as new tables and nullable member-only columns", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204100000_custom_roles/migration.sql"), "utf8");
+    const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+    expect(code).not.toMatch(/\b(DROP|RENAME|INSERT)\b/i);
+    expect(code).not.toMatch(/^\s*(UPDATE|DELETE)\s/im);
+    expect(code).not.toMatch(/CREATE TYPE|ALTER TYPE/);
+    // The only changes to existing tables: one nullable column each, and their constraints.
+    expect(code).toContain('ALTER TABLE "Membership" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).toContain('ALTER TABLE "OrganisationInvite" ADD COLUMN "customRoleId" TEXT;');
+    expect(code).not.toMatch(/ALTER TABLE "(User|Organisation|Event|RSVP)"/);
+    expect(code).toContain(`ADD CONSTRAINT "Membership_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('VALIDATE CONSTRAINT "Membership_custom_role_member_only";');
+    expect(code).toContain(`ADD CONSTRAINT "OrganisationInvite_custom_role_member_only" CHECK ("customRoleId" IS NULL OR "role" = 'MEMBER') NOT VALID;`);
+    expect(code).toContain('"Membership_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationInvite_customRoleId_fkey" FOREIGN KEY ("customRoleId") REFERENCES "OrganisationRole"("id") ON DELETE SET NULL');
+    expect(code).toContain('"OrganisationRole_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('"CollaboratorPreset_organisationId_fkey" FOREIGN KEY ("organisationId") REFERENCES "Organisation"("id") ON DELETE CASCADE');
+    expect(code).toContain('CREATE UNIQUE INDEX "OrganisationRole_organisationId_active_name_key" ON "OrganisationRole"("organisationId", lower("name")) WHERE "archivedAt" IS NULL;');
+  });
+
   it("adds the large-event indexes with CREATE INDEX only", () => {
     const sql = readFileSync(resolve(root, "prisma/migrations/20261026000000_large_event_indexes/migration.sql"), "utf8");
     const statements = sql
@@ -268,5 +288,44 @@ describe("production migration safety contracts", () => {
     expect(sql).toContain('FOREIGN KEY ("updatedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
     const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
     for (const name of ["EventBadgeDesign", "EventBadgeDesign_design_object", "EventBadgeDesign_design_size", "EventBadgeDesign_version_positive", "EventBadgeDesign_eventId_key"]) expect(script).toContain(`"${name}"`);
+  });
+
+  it("adds bulk badge print runs as two new tables that cascade with their event and registrations", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120100_badge_print_runs/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/ALTER TABLE "(?!BadgePrint"|BadgePrintItem")/);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('CREATE TABLE "BadgePrint"');
+    expect(sql).toContain('CREATE TABLE "BadgePrintItem"');
+    expect(sql).toContain('"BadgePrint_badge_count_range" CHECK ("badgeCount" BETWEEN 1 AND 5000)');
+    expect(sql).toContain(`"BadgePrint_known_layout" CHECK ("layout" IN ('single', 'a4', 'letter'))`);
+    expect(sql).toContain(`"BadgePrint_known_sort" CHECK ("sort" IN ('firstName', 'lastName', 'team', 'registration'))`);
+    expect(sql).toContain('"BadgePrintItem_position_range" CHECK ("position" BETWEEN 0 AND 4999)');
+    expect(sql).toContain('CREATE UNIQUE INDEX "BadgePrintItem_badgePrintId_rsvpId_key" ON "BadgePrintItem"("badgePrintId", "rsvpId")');
+    expect(sql).toContain('FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("printedByUserId") REFERENCES "User"("id") ON DELETE SET NULL');
+    expect(sql).toContain('FOREIGN KEY ("badgePrintId") REFERENCES "BadgePrint"("id") ON DELETE CASCADE');
+    expect(sql).toContain('FOREIGN KEY ("rsvpId") REFERENCES "RSVP"("id") ON DELETE CASCADE');
+    // No ticket token is ever stored with a print run.
+    expect(sql.replace(/^--.*$/gm, "")).not.toMatch(/token/i);
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["BadgePrint", "BadgePrintItem", "BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range", "BadgePrintItem_badgePrintId_rsvpId_key"]) expect(script).toContain(`"${name}"`);
+  });
+
+  it("adds calendar feeds as one Event column, its trigger and one new table, nothing destructive", () => {
+    const sql = readFileSync(resolve(root, "prisma/migrations/20270204120000_calendar_feeds/migration.sql"), "utf8");
+    expect(sql).not.toMatch(/\bDROP\b/i);
+    expect(sql).not.toMatch(/^\s*(UPDATE|DELETE FROM|INSERT INTO)\b/m);
+    expect(sql).not.toMatch(/\bCREATE TYPE\b/);
+    expect(sql).toContain('ALTER TABLE "Event" ADD COLUMN "calendarSequence" INTEGER NOT NULL DEFAULT 0;');
+    expect(sql).toContain('CREATE TABLE "PersonalCalendarFeed"');
+    expect(sql).toContain(`"PersonalCalendarFeed_token_hash_shape" CHECK ("tokenHash" ~ '^[0-9a-f]{64}$')`);
+    expect(sql).toContain('CREATE UNIQUE INDEX "PersonalCalendarFeed_tokenHash_key"');
+    expect(sql).toContain('FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE');
+    expect(sql).toContain('CREATE TRIGGER "Event_calendar_sequence"');
+    expect(sql).toContain("BEFORE UPDATE ON \"Event\"");
+    const script = readFileSync(resolve(root, "scripts/verify-production-schema.mjs"), "utf8");
+    for (const name of ["Event_calendar_sequence", "PersonalCalendarFeed", "PersonalCalendarFeed_token_hash_shape", "PersonalCalendarFeed_tokenHash_key"]) expect(script).toContain(`'${name}'`);
   });
 });

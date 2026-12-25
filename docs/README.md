@@ -16,6 +16,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Sponsor portal](SPONSOR_PORTAL.md) | Design contract for the sponsor portal: sponsor contacts and their private links, profile changes that wait for approval, the deliverables checklist and private files, share kit emails, and the `MANAGE_SPONSORS` grant |
 | [Wallet passes](WALLET_PASSES.md) | Design contract for Apple and Google Wallet passes: who gets one, the wallet routes, the write-only instance settings, how passes are signed, privacy, venue coordinates |
 | [Hackathon submissions, judging, and results](HACKATHON.md) | Design contract for hackathon events: project submissions and links, judges and conflicts of interest, the rubric and result score, awards, and published results |
+| [Unsubscribe and email preferences](EMAIL_PREFERENCES.md) | Design contract for email categories, opt-outs keyed by an HMAC of the address, the never-expiring unsubscribe token, RFC 8058 one-click headers and endpoint, and enforcement at delivery |
 | [Personal data registry](PERSONAL_DATA.md) | Design contract for where personal data lives: every model classified, what the export, account deletion, anonymising and retention do, and the schema check |
 | [Architecture](ARCHITECTURE.md) | System boundaries, request flows, data model, and background work |
 | [Local development](DEVELOPMENT.md) | Installation, database setup, and everyday commands |

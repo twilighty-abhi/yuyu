@@ -15,7 +15,6 @@ vi.mock("@/lib/db", () => ({ prisma: {
 } }));
 vi.mock("@/lib/permissions", () => ({
   getMembership: mocks.membership,
-  isOrgAdmin: (role: string) => role === "OWNER" || role === "ADMIN",
 }));
 
 import { canAccessEvent, canViewEventDashboard } from "@/lib/eventAccess";

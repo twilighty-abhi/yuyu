@@ -9,6 +9,7 @@ import { childTicketsBlock, eventDetailsBlock, joinNames, passesBlock, walletBut
 import { getOrganisationWalletAvailability, type WalletAvailability } from "@/lib/wallet/settings";
 import type { EmailTemplateKindId } from "@/lib/emailTemplates/catalog";
 import { DEFAULT_BROADCAST_DESIGN, inlineBroadcastStyles, isBroadcastDesign, renderBroadcastDesign, type BroadcastBrand, type BroadcastDesignId } from "./broadcastDesigns";
+import { unsubscribeFooterText, withUnsubscribeFooter, type UnsubscribeLinks } from "./unsubscribeLinks";
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]!);
@@ -69,6 +70,9 @@ export async function sendRSVPConfirmation(params: {
     endDateTime: Date;
     timezone: string;
     location?: string | null;
+    /** The stable calendarUid of the event or series date; older callers fall back to the message ID. */
+    uid?: string;
+    sequence?: number;
   };
   messageId?: string;
   recipientName?: string;
@@ -271,7 +275,7 @@ export async function sendRSVPConfirmation(params: {
         content: createCalendarInvite({
           ...params.calendarEvent,
           title: params.eventTitle,
-          uid: params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
+          uid: params.calendarEvent.uid ?? params.messageId?.replace(/[<>]/g, "") ?? `yuyu-${Date.now()}@calendar.yuyu.invalid`,
         }),
         method: "PUBLISH",
       }
@@ -366,6 +370,8 @@ export async function sendEventInvitation(params: {
   eventSlug: string;
   messageId?: string;
   organisationId?: string | null;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); an invitation is non-essential mail. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const eventUrl = `${getBaseUrl()}/${encodeURIComponent(params.orgSlug)}/${encodeURIComponent(params.eventSlug)}`;
@@ -390,14 +396,15 @@ export async function sendEventInvitation(params: {
       </div>
     </body></html>`;
 
-  const designed = await organisationEmail(params.organisationId, "event-invite", { ...greetingValues(null), event: params.eventTitle, eventUrl });
+  const designed = await organisationEmail(params.organisationId, "event-invite", { ...greetingValues(null), event: params.eventTitle, eventUrl, unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? { subject, text, html }, params.unsubscribe);
 
   if (!transporter) {
     console.log("[EMAIL MOCK] event invitation queued");
     return;
   }
 
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...email, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 export function teamEmailShell(title: string, bodyHtml: string) {
@@ -643,6 +650,8 @@ export async function sendResultsPublishedEmail(params: {
   recipientName?: string;
   messageId?: string;
   organisationId?: string | null;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); a results announcement is non-essential mail. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
   const resultsUrl = `${getBaseUrl()}${params.resultsPath}`;
@@ -653,12 +662,13 @@ export async function sendResultsPublishedEmail(params: {
           <p>${salutation.html}<br><br>The organisers of <strong>${escapeHtml(params.eventTitle)}</strong> have published the results. Thank you for taking part.</p>
           ${teamButton(resultsUrl, "See the results")}`);
   const text = `${subject}\n\n${salutation.text}\n\nThe organisers of "${params.eventTitle}" have published the results. Thank you for taking part.\n\n${resultsUrl}\n\nBest regards,\n${emailSenderName()}`;
-  const designed = await organisationEmail(params.organisationId, "results-published", { ...greetingValues(params.recipientName), event: params.eventTitle, resultsUrl });
+  const designed = await organisationEmail(params.organisationId, "results-published", { ...greetingValues(params.recipientName), event: params.eventTitle, resultsUrl, unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? { subject, text, html }, params.unsubscribe);
   if (!transporter) {
     console.log("[EMAIL MOCK] results announcement queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...(designed ?? { subject, text, html }) });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, ...email, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 /** Content of the "Are you still coming?" email; exported for the dashboard preview and unit tests. */
@@ -749,15 +759,20 @@ function attendanceCheckTemplateValues(params: AttendanceCheckEmailParams) {
   };
 }
 
-/** Sends one attendance confirmation question. The link is a bearer capability; never log it. */
-export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string; organisationId?: string | null }): Promise<void> {
+/**
+ * Sends one attendance confirmation question. The link is a bearer capability;
+ * never log it. Non-essential mail: it carries the recipient's unsubscribe
+ * links when given (docs/EMAIL_PREFERENCES.md).
+ */
+export async function sendAttendanceCheckEmail(params: AttendanceCheckEmailParams & { to: string; messageId?: string; organisationId?: string | null; unsubscribe?: UnsubscribeLinks | null }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
-  const email = (await organisationEmail(params.organisationId, "attendance-check", attendanceCheckTemplateValues(params))) ?? buildAttendanceCheckEmail(params);
+  const designed = await organisationEmail(params.organisationId, "attendance-check", { ...attendanceCheckTemplateValues(params), unsubscribeUrl: params.unsubscribe?.preferencesUrl });
+  const email = withUnsubscribeFooter(designed ?? buildAttendanceCheckEmail(params), params.unsubscribe);
   if (!transporter) {
     console.log("[EMAIL MOCK] attendance confirmation queued");
     return;
   }
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject: email.subject, text: email.text, html: email.html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject: email.subject, text: email.text, html: email.html, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 export async function sendCollaboratorInvitation(params: { to: string; eventTitle: string; inviteUrl: string; messageId?: string }) {
@@ -838,6 +853,8 @@ export function buildBroadcastEmail(params: {
   brand?: BroadcastBrand;
   /** Only the dashboard preview sets this (to ""), so site images load relative to the page. */
   imageBaseUrl?: string;
+  /** The recipient's preferences page (docs/EMAIL_PREFERENCES.md): a footer link in every design. */
+  unsubscribeUrl?: string | null;
 }) {
   const subject = headerText(params.subject) || headerText(params.eventTitle) || "Event update";
   const design = isBroadcastDesign(params.design) ? params.design : DEFAULT_BROADCAST_DESIGN;
@@ -850,8 +867,10 @@ export function buildBroadcastEmail(params: {
     // Recipients need an absolute public address; without one, site images are left out.
     baseUrl: params.imageBaseUrl ?? (process.env.NEXT_PUBLIC_BASE_URL?.trim().replace(/\/$/, "") || null),
     platformName: emailSenderName(),
+    unsubscribeUrl: params.unsubscribeUrl ?? null,
   });
-  const text = `${params.bodyText.replace(/\r\n?/g, "\n").trim()}\n\n—\nYou are receiving this because you registered for "${params.eventTitle}" with ${params.organisationName}.`;
+  const unsubscribe = params.unsubscribeUrl ? `\n${unsubscribeFooterText(params.unsubscribeUrl)}` : "";
+  const text = `${params.bodyText.replace(/\r\n?/g, "\n").trim()}\n\n—\nYou are receiving this because you registered for "${params.eventTitle}" with ${params.organisationName}.${unsubscribe}`;
   return { subject, html, text };
 }
 
@@ -866,16 +885,18 @@ export async function sendEventBroadcast(params: {
   design?: BroadcastDesignId;
   brand?: BroadcastBrand;
   messageId?: string;
+  /** Unsubscribe links for this recipient (docs/EMAIL_PREFERENCES.md); test sends to the organiser have none. */
+  unsubscribe?: UnsubscribeLinks | null;
 }): Promise<void> {
   const { transporter, from } = await getEmailTransport();
-  const { subject, html, text } = buildBroadcastEmail(params);
+  const { subject, html, text } = withUnsubscribeFooter(buildBroadcastEmail({ ...params, unsubscribeUrl: params.unsubscribe?.preferencesUrl }), params.unsubscribe);
 
   if (!transporter) {
     console.log("[EMAIL MOCK] event broadcast queued");
     return;
   }
 
-  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html });
+  await transporter.sendMail({ messageId: params.messageId, from, to: params.to, subject, text, html, ...(params.unsubscribe ? { headers: params.unsubscribe.headers } : {}) });
 }
 
 export type GroupBookingEmailPass = {

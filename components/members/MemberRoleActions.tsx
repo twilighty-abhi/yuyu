@@ -7,9 +7,12 @@ import { updateMemberRole, removeMember } from "@/app/actions/membership";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Chip } from "@/components/ui/display";
 import { Dropdown } from "@/components/ui/field";
 import { ROLE_LABELS } from "@/components/members/memberSummary";
+import { PermissionDiff } from "@/components/members/PermissionDiff";
+import { diffOrgPermissions, orgPermissionsFor } from "@/lib/permissionCatalogue";
 
 /** The remove dialog names how many co-organiser roles end with the membership. */
 export function removeMessage(coOrganiserRoles: number) {
@@ -21,61 +24,104 @@ export function removeMessage(coOrganiserRoles: number) {
 
 const ROLE_TONES = { OWNER: "ink", ADMIN: "warning", MEMBER: "neutral" } as const satisfies Record<MembershipRole, string>;
 
+/** A custom role the owner may assign (Settings → Roles). */
+export type AssignableRole = { id: string; name: string; permissions: string[] };
+
+type Choice = { role: "ADMIN" | "MEMBER"; customRoleId: string | null };
+
+const CUSTOM_PREFIX = "custom:";
+
+function choiceValue(choice: Choice) {
+  return choice.role === "ADMIN" ? "ADMIN" : choice.customRoleId ? `${CUSTOM_PREFIX}${choice.customRoleId}` : "MEMBER";
+}
+
+function parseChoice(value: string): Choice {
+  if (value === "ADMIN") return { role: "ADMIN", customRoleId: null };
+  if (value.startsWith(CUSTOM_PREFIX)) return { role: "MEMBER", customRoleId: value.slice(CUSTOM_PREFIX.length) };
+  return { role: "MEMBER", customRoleId: null };
+}
+
+/** The permissions a choice gives, for the confirmation diff (the server decides the real ones). */
+function permissionsOf(choice: Choice, customRoles: readonly AssignableRole[]) {
+  const custom = choice.customRoleId ? customRoles.find((candidate) => candidate.id === choice.customRoleId) : null;
+  return orgPermissionsFor({
+    role: choice.role,
+    organisationId: "this",
+    customRole: custom ? { organisationId: "this", permissions: custom.permissions, archivedAt: null } : null,
+  });
+}
+
 export function MemberRoleActions(props: {
   organisationSlug: string;
   targetUserId: string;
   role: MembershipRole;
-  actorRole: MembershipRole;
+  /** The member's active custom role, if any. */
+  customRole?: { id: string; name: string } | null;
+  /** The viewer may change roles (`members.roles`, the owner). */
+  canEditRoles: boolean;
+  /** The viewer may remove this person (lib/memberRemoval.ts, decided on the server). */
+  canRemove: boolean;
+  /** Active custom roles; passed only to viewers who may change roles. */
+  customRoles?: AssignableRole[];
   /** Used to label the role select and removal dialog for this row. */
   memberName?: string;
   /** Co-organiser grants on this organisation's events and series; removal ends them. */
   coOrganiserRoles?: number;
 }) {
-  const { organisationSlug, targetUserId, role, actorRole, memberName, coOrganiserRoles = 0 } = props;
+  const { organisationSlug, targetUserId, role, customRole = null, customRoles = [], memberName, coOrganiserRoles = 0 } = props;
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [proposed, setProposed] = useState<Choice | null>(null);
 
-  const canEditRoles = actorRole === "OWNER" && role !== "OWNER";
-  const canRemove =
-    (actorRole === "OWNER" && role !== "OWNER") ||
-    (actorRole === "ADMIN" && role === "MEMBER");
+  const canEditRoles = props.canEditRoles && role !== "OWNER";
+  const canRemove = props.canRemove && role !== "OWNER";
+  const label = role === "MEMBER" && customRole ? customRole.name : ROLE_LABELS[role];
+  const chip = (
+    <span title={label} className="inline-flex max-w-[220px]">
+      <Chip size="sm" tone={ROLE_TONES[role]} className="max-w-full truncate">
+        {label}
+      </Chip>
+    </span>
+  );
 
-  if (!canEditRoles && !canRemove) {
-    return <Chip size="sm" tone={ROLE_TONES[role]}>{ROLE_LABELS[role]}</Chip>;
-  }
+  if (!canEditRoles && !canRemove) return chip;
+
+  const current: Choice = { role: role === "ADMIN" ? "ADMIN" : "MEMBER", customRoleId: role === "MEMBER" ? (customRole?.id ?? null) : null };
+  const diff = proposed ? diffOrgPermissions(permissionsOf(current, customRoles), permissionsOf(proposed, customRoles)) : null;
+  const proposedName = !proposed
+    ? ""
+    : proposed.role === "ADMIN"
+      ? "an admin"
+      : proposed.customRoleId
+        ? (customRoles.find((candidate) => candidate.id === proposed.customRoleId)?.name ?? "a member")
+        : "a member";
+  const who = memberName ?? "This person";
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       {canEditRoles ? (
         <Dropdown
           aria-label={memberName ? `Role for ${memberName}` : "Role"}
-          value={role}
+          value={choiceValue(current)}
           disabled={pending}
-          className="w-auto min-w-[120px] py-2 text-sm"
+          className="w-auto min-w-[120px] max-w-[240px] py-2 text-sm"
           onChange={(e) => {
-            const next = e.target.value as "ADMIN" | "MEMBER";
-            startTransition(async () => {
-              const res = await updateMemberRole({
-                organisationSlug,
-                targetUserId,
-                role: next,
-              });
-              if (!res.ok) {
-                showToast(res.error, "error");
-                return;
-              }
-              showToast("Role updated", "success");
-              router.refresh();
-            });
+            const next = parseChoice(e.target.value);
+            if (choiceValue(next) !== choiceValue(current)) setProposed(next);
           }}
         >
           <option value="ADMIN">Admin</option>
           <option value="MEMBER">Member</option>
+          {customRoles.map((candidate) => (
+            <option key={candidate.id} value={`${CUSTOM_PREFIX}${candidate.id}`}>
+              Member: {candidate.name}
+            </option>
+          ))}
         </Dropdown>
       ) : (
-        <Chip size="sm" tone={ROLE_TONES[role]}>{ROLE_LABELS[role]}</Chip>
+        chip
       )}
       {canRemove ? (
         <Button size="sm" variant="dangerQuiet" disabled={pending} onClick={() => setConfirmRemove(true)}>
@@ -83,6 +129,30 @@ export function MemberRoleActions(props: {
           {memberName ? <span className="sr-only"> {memberName}</span> : null}
         </Button>
       ) : null}
+      <ConfirmDialog
+        open={Boolean(proposed)}
+        title={`Make ${memberName ?? "this person"} ${proposedName}?`}
+        message="The change applies straight away, on every event."
+        confirmLabel="Change role"
+        destructive={false}
+        loading={pending}
+        onCancel={() => setProposed(null)}
+        onConfirm={() => {
+          if (!proposed) return;
+          startTransition(async () => {
+            const res = await updateMemberRole({ organisationSlug, targetUserId, role: proposed.role, customRoleId: proposed.customRoleId });
+            if (!res.ok) {
+              showToast(res.error, "error");
+              return;
+            }
+            setProposed(null);
+            showToast("Role updated", "success");
+            router.refresh();
+          });
+        }}
+      >
+        {diff ? <PermissionDiff gained={diff.gained} lost={diff.lost} who={who} /> : null}
+      </ConfirmDialog>
       <ConfirmationDialog
         open={confirmRemove}
         title={memberName ? `Remove ${memberName}?` : "Remove organisation member?"}

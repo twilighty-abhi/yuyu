@@ -137,11 +137,13 @@ so no file (an SVG, say) is ever rendered as a page of the site.
 | `sponsor-share-kit` | `sponsor-share-kit` (required `kitLink`) | When an organiser presses **Email share kit**, one message per contact | The kit can still be served and the contact still belongs to the sponsor at the same address; public links only |
 
 Neither is automatic or bulk (rule 6 of the roadmap). Both are in
-`OUTBOX_KINDS_ADDED_AFTER_1_0`, so a previous release that fails them during
+`OUTBOX_KINDS_ADDED_AFTER_1_1`, so a previous release that fails them during
 a rolling update has them requeued once. Organisations can design both
 (`docs/EMAIL_TEMPLATES.md`); the Standard presets keep the built-in wording.
-Email categories (roadmap 1.2) are not built yet; when they are, both are
-transactional messages an organiser sent to named business contacts.
+Both are in the `essential` email category ([Email
+preferences](EMAIL_PREFERENCES.md)): messages an organiser sent to named
+business contacts, so they carry no unsubscribe link (see
+[Decisions](DECISIONS.md)).
 
 ## Mobile and machine APIs
 

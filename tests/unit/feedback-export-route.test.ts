@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   fields: vi.fn(),
   responses: vi.fn(),
   membership: vi.fn(),
-  isAdmin: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -17,7 +16,10 @@ vi.mock("@/lib/db", () => ({ prisma: {
   eventFeedbackAnswer: { findMany: mocks.fields },
   eventFeedbackResponse: { findMany: mocks.responses },
 } }));
-vi.mock("@/lib/permissions", () => ({ getMembership: mocks.membership, isOrgAdmin: mocks.isAdmin }));
+vi.mock("@/lib/permissions", async () => {
+  const catalogue = await import("@/lib/permissionCatalogue");
+  return { getMembership: mocks.membership, hasOrgPermission: catalogue.hasOrgPermission, orgPermissionsFor: catalogue.orgPermissionsFor, orgPermissionsCoverGrant: catalogue.orgPermissionsCoverGrant };
+});
 
 import { GET } from "@/app/api/exports/events/[eventId]/feedback/route";
 
@@ -34,7 +36,7 @@ describe("full feedback CSV export route", () => {
       feedbackForm: { id: "form_1", fields: [{ key: "rating", label: "Rating" }] },
     });
     mocks.membership.mockResolvedValue({ role: "ADMIN" });
-    mocks.isAdmin.mockReturnValue(true);
+    mocks.membership.mockResolvedValue({ role: "ADMIN" });
     mocks.fields.mockResolvedValue([{ fieldKey: "rating", fieldLabel: "Rating" }, { fieldKey: "comment", fieldLabel: "Comment" }]);
     mocks.responses
       .mockResolvedValueOnce([{
@@ -50,7 +52,6 @@ describe("full feedback CSV export route", () => {
 
   it("does not disclose feedback to a non-admin member", async () => {
     mocks.membership.mockResolvedValue({ role: "MEMBER" });
-    mocks.isAdmin.mockReturnValue(false);
 
     const response = await GET(new Request("https://events.example.test/api/exports/events/event_1/feedback"), routeContext);
 

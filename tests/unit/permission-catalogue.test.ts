@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import type { Membership, MembershipRole } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
@@ -86,6 +86,14 @@ describe("organisation permission catalogue", () => {
       expect(hasOrgPermission(null, permission)).toBe(false);
       expect(hasOrgPermission(undefined, permission)).toBe(false);
     }
+  });
+
+  it("returns a plain boolean, so a refusal does not narrow the membership away", () => {
+    const load = (role: MembershipRole | null): Membership | null => (role ? membership(role) : null);
+    const member = load("MEMBER");
+    // With a type predicate, `member` would be `null` here and `.role` a compile error.
+    if (!hasOrgPermission(member, "org.settings")) expect(member?.role).toBe("MEMBER");
+    else throw new Error("a member must not hold org.settings");
   });
 
   it("fails closed for a role this release does not know", () => {
@@ -183,6 +191,73 @@ describe("docs/PERMISSIONS.md", () => {
       expect([owner, admin, member], permission).toEqual([cell("OWNER"), cell("ADMIN"), cell("MEMBER")]);
       expect(custom, permission).toBe(isGrantableOrgPermission(permission) ? "Grantable" : "Never");
       expect(checkedBy, permission).not.toBe("");
+    }
+  });
+});
+
+describe("direct organisation role checks are all listed (docs/PERMISSIONS.md)", () => {
+  const root = resolve(__dirname, "../..");
+  const doc = readFileSync(join(root, "docs/PERMISSIONS.md"), "utf8");
+  const start = doc.indexOf("## Direct organisation role checks");
+  const end = doc.indexOf("\n## ", start + 1);
+  const section = doc.slice(start, end === -1 ? undefined : end);
+  const listed = new Map(
+    section
+      .split("\n")
+      .filter((line) => /^\| `[^`]+` \|/.test(line))
+      .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
+      .map(([file, permissions, what]) => [file.replace(/`/g, ""), { permissions, what }] as const),
+  );
+
+  // A direct test of the organisation role instead of hasOrgPermission.
+  const DIRECT_CHECK = [
+    /\bisOrgAdmin\(/,
+    /\brequireOrgRole\(/,
+    /\bguardOrgRole\(/,
+    /\bhasRoleAtLeast\(/,
+    /[!=]==\s*["'](?:OWNER|ADMIN)["']/,
+    /["'](?:OWNER|ADMIN)["']\s*[!=]==/,
+    /\bin:\s*\[\s*["'](?:OWNER|ADMIN)["']/,
+  ];
+
+  function sourceFiles(dir: string): string[] {
+    return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) return entry.name === "node_modules" ? [] : sourceFiles(path);
+      return /\.(ts|tsx)$/.test(entry.name) && !/\.d\.ts$/.test(entry.name) ? [path] : [];
+    });
+  }
+
+  const found = ["app", "components", "lib"]
+    .flatMap(sourceFiles)
+    .filter((path) => path !== join("lib", "permissionCatalogue.ts"))
+    .filter((path) => {
+      const source = readFileSync(join(root, path), "utf8");
+      return DIRECT_CHECK.some((pattern) => pattern.test(source));
+    })
+    .map((path) => relative(".", path).split("\\").join("/"))
+    .sort();
+
+  it("has the section", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(section).toContain("| File | Permission | What it checks |");
+    expect(found.length).toBeGreaterThan(0);
+  });
+
+  it("lists every file that checks the role directly", () => {
+    expect(found.filter((file) => !listed.has(file))).toEqual([]);
+  });
+
+  it("lists no file that has stopped checking the role directly", () => {
+    expect([...listed.keys()].filter((file) => !found.includes(file))).toEqual([]);
+  });
+
+  it("names a catalogue permission (or none) and a reason for every file", () => {
+    for (const [file, { permissions, what }] of listed) {
+      expect(what, file).toBeTruthy();
+      if (permissions === "none") continue;
+      const ids = permissions.split(",").map((id) => id.trim().replace(/`/g, ""));
+      for (const id of ids) expect(isOrgPermission(id), `${file}: ${id}`).toBe(true);
     }
   });
 });

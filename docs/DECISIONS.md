@@ -28,9 +28,20 @@ made while building it:
   exception is API access: it used the role-change helper
   (`canManageMembers`), so it now calls `canManageApiAccess` (same answer,
   owner only), keeping `api.manage` meaningful when the two diverge. Checks
-  that still call `isOrgAdmin` or `requireOrgRole` directly are listed per
-  permission in [Permissions](PERMISSIONS.md#organisation-permission-catalogue)
-  and move to `hasOrgPermission` with custom roles.
+  that still test the role directly are listed per permission in
+  [Permissions](PERMISSIONS.md#organisation-permission-catalogue), and every
+  such file in
+  [Direct organisation role checks](PERMISSIONS.md#direct-organisation-role-checks),
+  which a unit test keeps complete; they move to `hasOrgPermission` with
+  custom roles.
+- The overview's "Invite people" shortcut still uses `canManageMembers`
+  (owner only) although admins may invite from the Members page. Changing
+  it would change what admins see, and this item changes no behaviour, so it
+  is recorded under `members.roles` and moves to `members.invite` with
+  custom roles.
+- `hasOrgPermission` returns a plain boolean, not a type predicate, so a
+  refusal does not narrow the membership to "none" for the common
+  "member sees it read-only" pattern.
 - Where one helper guards more than its name says, its wrapper checks the
   stronger permission: `canCreateEvent` also guards editing, cloning and
   deleting events, so it checks `events.manage`, and a future role holding

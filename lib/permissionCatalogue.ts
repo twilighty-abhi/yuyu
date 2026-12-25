@@ -223,11 +223,12 @@ export function orgPermissionsForRole(role: MembershipRole): ReadonlySet<OrgPerm
  * non-member, including a co-organiser who is not a member) holds none.
  * Read the membership from the database for every request, never from a
  * session token, so a role change applies at once.
+ *
+ * A plain boolean rather than a type predicate: a predicate would also
+ * narrow the false branch to "no membership", which breaks the common
+ * "member sees it read-only, outsider gets not found" pattern.
  */
-export function hasOrgPermission<M extends { role: MembershipRole }>(
-  membership: M | null | undefined,
-  permission: OrgPermission,
-): membership is M {
+export function hasOrgPermission(membership: { role: MembershipRole } | null | undefined, permission: OrgPermission): boolean {
   if (!membership) return false;
   return orgPermissionsForRole(membership.role).has(permission);
 }

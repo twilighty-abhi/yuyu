@@ -62,7 +62,7 @@ export function canManageEvents(m: Membership | null): boolean {
  * custom roles.
  */
 export function canCreateEvent(m: Membership | null): m is Membership {
-  return hasOrgPermission(m, "events.manage");
+  return m != null && hasOrgPermission(m, "events.manage");
 }
 
 /** Publish, set PUBLISHED/HIDDEN on create or update — `events.publish` (OWNER or ADMIN). */

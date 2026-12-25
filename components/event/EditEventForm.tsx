@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, useTransition, type ReactNode } from "react";
+import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { EventPrivacyType, EventStatus } from "@prisma/client";
 import type { EventClientDto } from "@/lib/eventDto";
@@ -19,6 +19,7 @@ import { ImageUploadPicker } from "@/components/forms/ImageUploadPicker";
 import { useToast } from "@/components/feedback/ToastProvider";
 import { useUnsavedChangesGuard } from "@/components/forms/useUnsavedChangesGuard";
 import { zonedDatetimeLocalValue, zonedInputToIso } from "@/lib/timeZone";
+import { coordinateFormValues, splitCoordinatePair } from "@/lib/venueCoordinates";
 import { UnsavedChangesBar } from "@/components/event-dashboard/event-page/UnsavedChangesBar";
 
 const timezones = [
@@ -120,6 +121,9 @@ export function EditEventForm(props: {
     setFormKey((key) => key + 1);
   }
 
+  const latitudeRef = useRef<HTMLInputElement>(null);
+  const longitudeRef = useRef<HTMLInputElement>(null);
+
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -199,8 +203,7 @@ export function EditEventForm(props: {
         timezone,
         location: String(fd.get("location") ?? ""),
         mapLinkUrl: String(fd.get("mapLinkUrl") ?? ""),
-        latitude: String(fd.get("latitude") ?? ""),
-        longitude: String(fd.get("longitude") ?? ""),
+        ...coordinateFormValues(String(fd.get("latitude") ?? ""), String(fd.get("longitude") ?? "")),
         isOnline: fd.get("isOnline") === "on",
         capacity: capacityRaw,
         registrationClosesAt,
@@ -369,14 +372,31 @@ export function EditEventForm(props: {
             <p className="text-caption text-ink-muted">
               {isOnlinePreview
                 ? "Available only for physical events."
-                : "With these, a ticket saved to Apple Wallet appears on the lock screen near the venue. In most map apps, press and hold the venue to copy them."}
+                : "With these, a ticket saved to Apple Wallet appears on the lock screen near the venue. In most map apps, press and hold the venue to copy them; paste both numbers into Latitude and they are split into the two fields."}
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Latitude" optional>
-                <Input name="latitude" inputMode="decimal" autoComplete="off" placeholder="51.5072" defaultValue={event.latitude ?? ""} />
+                <Input
+                  ref={latitudeRef}
+                  name="latitude"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="51.5072"
+                  defaultValue={event.latitude ?? ""}
+                  onPaste={(pasteEvent) => {
+                    const pair = splitCoordinatePair(pasteEvent.clipboardData.getData("text"));
+                    if (!pair || !latitudeRef.current || !longitudeRef.current) return;
+                    pasteEvent.preventDefault();
+                    latitudeRef.current.value = pair.latitude;
+                    longitudeRef.current.value = pair.longitude;
+                    // Tell the form (and its unsaved-changes guard) that both fields changed.
+                    latitudeRef.current.dispatchEvent(new Event("input", { bubbles: true }));
+                    longitudeRef.current.dispatchEvent(new Event("input", { bubbles: true }));
+                  }}
+                />
               </Field>
               <Field label="Longitude" optional>
-                <Input name="longitude" inputMode="decimal" autoComplete="off" placeholder="-0.1276" defaultValue={event.longitude ?? ""} />
+                <Input ref={longitudeRef} name="longitude" inputMode="decimal" autoComplete="off" placeholder="-0.1276" defaultValue={event.longitude ?? ""} />
               </Field>
             </div>
           </fieldset>

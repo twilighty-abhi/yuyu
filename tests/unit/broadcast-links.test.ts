@@ -56,7 +56,7 @@ describe("broadcast campaign tags", () => {
 });
 
 function reach(overrides: Partial<BroadcastReach> = {}): BroadcastReach {
-  return { campaign: "b-x", tracked: true, recipients: 10, delivered: 8, failed: 1, skipped: 1, waiting: 0, visits: 4, registrations: 2, ...overrides };
+  return { campaign: "b-x", tracked: true, recipients: 10, delivered: 8, failed: 1, skipped: 1, bounced: 0, waiting: 0, visits: 4, registrations: 2, ...overrides };
 }
 
 describe("broadcast reach wording", () => {
@@ -84,6 +84,6 @@ describe("broadcast reach wording", () => {
 
   it("adds delivery up over tracked emails only, and visits over all", () => {
     const totals = sumReach([reach(), reach({ tracked: false, recipients: 50, delivered: 0, failed: 0, skipped: 0, visits: 1, registrations: 0 })]);
-    expect(totals).toEqual({ emails: 2, tracked: 1, recipients: 60, trackedRecipients: 10, delivered: 8, failed: 1, skipped: 1, visits: 5, registrations: 2 });
+    expect(totals).toEqual({ emails: 2, tracked: 1, recipients: 60, trackedRecipients: 10, delivered: 8, failed: 1, skipped: 1, bounced: 0, visits: 5, registrations: 2 });
   });
 });

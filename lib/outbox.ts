@@ -26,6 +26,10 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
 import { markOrganisationsServed } from "@/lib/deliveryTurn";
 import { deliveryPreference } from "@/lib/email/preferences";
 import { isAnonymisedEmail } from "@/lib/personalData/placeholder";
+import { classifySmtpRejection, HARD_BOUNCE_LAST_ERROR_PREFIX, hardBounceLastError } from "@/lib/email/bounceClassification";
+import { emailKey, emailKeysConfigured } from "@/lib/email/emailKey";
+import { recordHardBounce, recordSoftBounce } from "@/lib/core/emailSuppressions";
+import { addDeliveryCounts, checkEmailRateAlerts, createDeliveryTally } from "@/lib/email/deliveryStats";
 import { asRetentionNoticePayload, RETENTION_NOTICE_OUTBOX_KIND, sendRetentionNoticeEmail, type RetentionNoticePayload } from "@/lib/email/retentionNotice";
 import { isRetentionNoticeCurrent, markRetentionNoticeDelivered } from "@/lib/retention/notices";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND, deliverCrewShiftEmail } from "@/lib/crewShiftEmails";
@@ -808,15 +812,17 @@ function asCollaboratorInvitePayload(value: Prisma.JsonValue): CollaboratorInvit
 
 /**
  * Which of a broadcast's delivery counts a finished message adds to
- * (EventBroadcast.deliveredCount, failedCount, skippedCount).
+ * (EventBroadcast.deliveredCount, failedCount, skippedCount, bouncedCount).
  */
-type BroadcastTally = "delivered" | "failed" | "skipped";
+type BroadcastTally = "delivered" | "failed" | "skipped" | "bounced";
 
 const BROADCAST_TALLY: Record<BroadcastTally, (id: string) => Prisma.EventBroadcastUpdateManyArgs> = {
   // Null counts mark a broadcast sent before delivery was counted: left alone.
   delivered: (id) => ({ where: { id, deliveredCount: { not: null } }, data: { deliveredCount: { increment: 1 } } }),
   failed: (id) => ({ where: { id, failedCount: { not: null } }, data: { failedCount: { increment: 1 } } }),
   skipped: (id) => ({ where: { id, skippedCount: { not: null } }, data: { skippedCount: { increment: 1 } } }),
+  // A hard bounce (docs/EMAIL_BOUNCES.md), counted only beside tracked counts.
+  bounced: (id) => ({ where: { id, deliveredCount: { not: null } }, data: { bouncedCount: { increment: 1 } } }),
 };
 
 /**
@@ -854,6 +860,9 @@ function broadcastIdOf(message: { kind: string; payload: Prisma.JsonValue }): st
  * statement, takes each requeued broadcast recipient back out of its
  * broadcast's failed count, so the retry's outcome is counted once rather than
  * on top of the earlier failure. Returns how many messages were requeued.
+ * Hard bounces (docs/EMAIL_BOUNCES.md) stay failed: the mailbox does not
+ * exist, so a retry would only bounce again, and they count as bounced, not
+ * failed, on their broadcast.
  */
 export async function requeueFailedOutboxMessages(since: Date): Promise<number> {
   const rows = await prisma.$queryRaw<{ count: number }[]>`
@@ -861,6 +870,7 @@ export async function requeueFailedOutboxMessages(since: Date): Promise<number> 
       UPDATE "OutboxMessage"
       SET "status" = 'PENDING', "availableAt" = ${sqlUtcTimestamp(new Date())}, "attempts" = 0, "lockedAt" = NULL, "lastError" = NULL
       WHERE "status" = 'FAILED' AND "createdAt" >= ${sqlUtcTimestamp(since)}
+        AND ("lastError" IS NULL OR "lastError" NOT LIKE ${`${HARD_BOUNCE_LAST_ERROR_PREFIX} (%`})
       RETURNING "kind", "payload"
     ), "perBroadcast" AS (
       SELECT "payload"->>'broadcastId' AS "id", count(*)::int AS "n"
@@ -1001,7 +1011,57 @@ export type OutboxBatchOptions = {
   reserve?: () => Promise<boolean>;
 };
 
-export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; due: number; stopped: "budget" | "connection" | null }> {
+/**
+ * Finishes a message the mail server refused as a hard bounce
+ * (docs/EMAIL_BOUNCES.md): in one transaction it is marked failed with the
+ * status code only (or deleted, if it carries a link that must not be kept),
+ * the address gets an instance-wide HARD_BOUNCE suppression, and, when this
+ * worker still held the claim, the broadcast's bounced count and the day's
+ * hard-bounce count go up by one. Never retried: the mailbox does not exist.
+ */
+async function finishHardBounce(message: { id: string; kind: string; payload: Prisma.JsonValue; organisationId: string | null }, claimTime: Date, to: string, status: string) {
+  // Without MFA_ENCRYPTION_KEY (development only) no suppression can be keyed; the message still finishes as bounced.
+  const key = emailKeysConfigured() ? emailKey(to) : null;
+  const broadcastId = broadcastIdOf(message);
+  const capability = containsCapability(message.kind, message.payload);
+  await prisma.$transaction(async (tx) => {
+    const where = { id: message.id, status: OutboxStatus.PROCESSING, lockedAt: claimTime };
+    const done = capability
+      ? await tx.outboxMessage.deleteMany({ where })
+      : await tx.outboxMessage.updateMany({ where, data: { status: OutboxStatus.FAILED, lockedAt: null, lastError: hardBounceLastError(status) } });
+    if (key) await recordHardBounce(tx, { emailKey: key, source: "SMTP" });
+    if (done.count !== 1) return;
+    if (broadcastId) await tx.eventBroadcast.updateMany(BROADCAST_TALLY.bounced(broadcastId));
+    await addDeliveryCounts(tx, { organisationId: message.organisationId, counts: { hardBounces: 1 } });
+  });
+}
+
+/**
+ * Counts a soft bounce (mailbox full or not taking mail; docs/EMAIL_BOUNCES.md)
+ * once per message; the message itself is retried as before. Best effort: a
+ * failure here never changes how the message is handled.
+ */
+async function countSoftBounce(message: { id: string; organisationId: string | null }, to: string) {
+  if (!emailKeysConfigured()) return;
+  try {
+    await recordSoftBounce({ emailKey: emailKey(to), source: "SMTP", organisationId: message.organisationId, outboxMessageId: message.id });
+  } catch {
+    console.warn("[outbox] a soft bounce could not be recorded");
+  }
+}
+
+/** Writes the batch's sent count and raises any bounce or complaint alert now due. Never throws. */
+async function finishDeliveryCounts(tally: ReturnType<typeof createDeliveryTally>, bouncesRecorded: boolean) {
+  if (tally.total === 0 && !bouncesRecorded) return;
+  try {
+    await tally.flush();
+    await checkEmailRateAlerts();
+  } catch {
+    console.warn("[outbox] daily delivery counts could not be saved");
+  }
+}
+
+export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBatchOptions = {}): Promise<{ sent: number; failed: number; bounced: number; due: number; stopped: "budget" | "connection" | null }> {
   // A worker may be interrupted after claiming a message. Return a stale claim
   // to the retry queue before processing new work so messages cannot be lost.
   await prisma.outboxMessage.updateMany({
@@ -1020,7 +1080,10 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
 
   let sent = 0;
   let failed = 0;
+  let bounced = 0;
   let stopped: "budget" | "connection" | null = null;
+  // Messages handed to the mail server, written to the day's counts once at the end.
+  const tally = createDeliveryTally();
   for (const message of messages) {
     const claimTime = new Date();
     const claim = await prisma.outboxMessage.updateMany({
@@ -1552,6 +1615,7 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         }));
       }
       sent += 1;
+      tally.sent(message.organisationId);
     } catch (error) {
       if (isSmtpConnectionError(error) && isSmtpErrorBeforeMessage(error)) {
         // A login, or a connection that never got as far as this message, says
@@ -1573,6 +1637,20 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
         stopped = "connection";
         break;
       }
+      // A refusal about this recipient's mailbox (docs/EMAIL_BOUNCES.md). A
+      // hard bounce finishes the message now instead of retrying it for hours;
+      // a soft bounce is counted and then retried like any failure. Neither is
+      // an operational problem, so neither raises an alert of its own (the
+      // daily bounce rate does).
+      const bounce = classifySmtpRejection(error);
+      const recipient = recipientOf(message.payload);
+      if (bounce?.kind === "hard" && typeof recipient === "string") {
+        await finishHardBounce(message, claimTime, recipient, bounce.status);
+        tally.sent(message.organisationId);
+        bounced += 1;
+        continue;
+      }
+      if (bounce?.kind === "soft" && typeof recipient === "string") await countSoftBounce(message, recipient);
       // Everything else uses an attempt with the normal backoff. That includes a
       // connection lost or refused (421) while this message was being sent: the
       // message itself may be the cause, or the server may have accepted it
@@ -1597,13 +1675,15 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
           },
         }));
       }
-      reportOpsAlert({
-        level: terminal ? "error" : "warning",
-        source: "email",
-        title: terminal ? "Email delivery failed permanently" : "Email delivery failed; will retry",
-        error,
-        context: { kind: message.kind, attempt: attempts },
-      });
+      if (!bounce) {
+        reportOpsAlert({
+          level: terminal ? "error" : "warning",
+          source: "email",
+          title: terminal ? "Email delivery failed permanently" : "Email delivery failed; will retry",
+          error,
+          context: { kind: message.kind, attempt: attempts },
+        });
+      }
       failed += 1;
       if (connectionLost) {
         stopped = "connection";
@@ -1611,5 +1691,6 @@ export async function deliverOutboxBatchWithCount(limit = 20, options: OutboxBat
       }
     }
   }
-  return { sent, failed, due: messages.length, stopped };
+  await finishDeliveryCounts(tally, bounced > 0);
+  return { sent, failed, bounced, due: messages.length, stopped };
 }

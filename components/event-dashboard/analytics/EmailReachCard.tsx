@@ -30,6 +30,7 @@ export async function EmailReachCard({ ctx }: { ctx: EventDashboardContext }) {
     { label: "Sign-ups from emails", value: count(totals.registrations) },
   ];
   const problems = [
+    totals.bounced > 0 ? `${count(totals.bounced)} bounced (the address does not take mail)` : null,
     totals.failed > 0 ? `${count(totals.failed)} failed` : null,
     totals.skipped > 0 ? `${count(totals.skipped)} skipped (no longer in the audience)` : null,
   ].filter(Boolean);

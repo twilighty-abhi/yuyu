@@ -5,7 +5,11 @@ import { prisma } from "@/lib/db";
 import { EMAIL_SERIES, loadDailyEmail, loadTopOrganisationsByBroadcasts } from "@/lib/superAdminData";
 import { fillDailySeries, formatShare, outboxByKind, sumPoints, windowStart } from "@/lib/superAdminInsights";
 import { SparklineCard } from "@/components/super-admin/Sparkline";
-import { AdminPanel, NameCell } from "@/components/super-admin/AdminPanel";
+import { AdminPanel, MetricRows, NameCell } from "@/components/super-admin/AdminPanel";
+import { EmailAlertThresholdsForm, EmailSuppressionLookup } from "@/components/super-admin/EmailBounceControls";
+import { loadBounceInsights } from "@/lib/email/bounceInsights";
+import { DEFAULT_BOUNCE_ALERT_BASIS_POINTS, DEFAULT_COMPLAINT_ALERT_BASIS_POINTS, EMAIL_RATE_ALERT_MIN_SENT, formatBasisPoints, formatRate, overThreshold } from "@/lib/email/deliveryRates";
+import { HARD_BOUNCE_LAST_ERROR_PREFIX } from "@/lib/email/bounceClassification";
 import { Chip, EmptyState, PageHeader, StatTile } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 
@@ -26,7 +30,7 @@ export default async function SuperAdminEmailPage() {
   await requireSuperAdminMfa();
   const now = new Date();
   const since = windowStart(WINDOW_DAYS, now);
-  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters] = await Promise.all([
+  const [kindGroups, dailyRows, stuckPending, stuckProcessing, broadcasts, broadcastsCount, topBroadcasters, bounces, hardBouncedMessages] = await Promise.all([
     prisma.outboxMessage.groupBy({ by: ["kind", "status"], _count: { _all: true } }),
     loadDailyEmail(since),
     prisma.outboxMessage.count({ where: { status: OutboxStatus.PENDING, availableAt: { lt: new Date(now.getTime() - STUCK_AFTER_MS) } } }),
@@ -48,7 +52,15 @@ export default async function SuperAdminEmailPage() {
     }),
     prisma.eventBroadcast.count({ where: { createdAt: { gte: windowStart(BROADCAST_WINDOW_DAYS, now) } } }),
     loadTopOrganisationsByBroadcasts(windowStart(BROADCAST_WINDOW_DAYS, now)).catch(() => []),
+    // Counts only (docs/EMAIL_BOUNCES.md): no address, key or bounce message is loaded.
+    loadBounceInsights(now),
+    prisma.outboxMessage.count({ where: { status: OutboxStatus.FAILED, lastError: { startsWith: `${HARD_BOUNCE_LAST_ERROR_PREFIX} (` } } }),
   ]);
+  const { thresholds } = bounces;
+  const rateCell = (counted: number, sent: number, threshold: number) => {
+    const text = formatRate(counted, sent);
+    return sent >= EMAIL_RATE_ALERT_MIN_SENT && overThreshold(counted, sent, threshold) ? <Chip size="sm" tone="danger">{text}</Chip> : text;
+  };
 
   const kinds = outboxByKind(kindGroups.map((group) => ({ kind: group.kind, status: group.status, count: group._count._all })));
   const daily = fillDailySeries(dailyRows, EMAIL_SERIES, WINDOW_DAYS, now);
@@ -65,7 +77,7 @@ export default async function SuperAdminEmailPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatTile className="rounded-2xl" label="Queued now" value={totals.pending.toLocaleString()} />
         <StatTile className="rounded-2xl" label="Waiting over 15 min" value={(stuckPending + stuckProcessing).toLocaleString()} tone={stuckPending + stuckProcessing > 0 ? "attention" : "default"} hint={stuckProcessing > 0 ? `${stuckProcessing} locked by a worker` : undefined} />
-        <StatTile className="rounded-2xl" label="Failed" value={totals.failed.toLocaleString()} tone={totals.failed > 0 ? "attention" : "default"} hint={`${formatShare(totals.failed, totals.total)} of all messages`} />
+        <StatTile className="rounded-2xl" label="Failed" value={totals.failed.toLocaleString()} tone={totals.failed > 0 ? "attention" : "default"} hint={hardBouncedMessages > 0 ? `${formatShare(totals.failed, totals.total)} of all messages; ${hardBouncedMessages.toLocaleString()} hard bounced` : `${formatShare(totals.failed, totals.total)} of all messages`} />
         <StatTile className="rounded-2xl" label="Delivered (retained)" value={totals.sent.toLocaleString()} hint="Link-bearing messages are deleted after delivery" />
       </div>
 
@@ -73,6 +85,72 @@ export default async function SuperAdminEmailPage() {
         {EMAIL_SERIES.map((name) => (
           <SparklineCard key={name} title={seriesLabels[name]} subtitle={`Last ${WINDOW_DAYS} days`} total={sumPoints(daily[name])} points={daily[name]} />
         ))}
+      </div>
+
+      <AdminPanel
+        title="Bounces and complaints"
+        description={`Counted per UTC day. The bounce rate is hard bounces per email sent; the complaint rate is spam complaints per email sent. Rates above the thresholds (${formatBasisPoints(thresholds.bounceBasisPoints)} and ${formatBasisPoints(thresholds.complaintBasisPoints)}) are marked once at least ${EMAIL_RATE_ALERT_MIN_SENT} emails went out.`}
+      >
+        <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <StatTile className="rounded-2xl" label="Sent today" value={bounces.today.sent.toLocaleString()} hint={`${bounces.lastWeek.sent.toLocaleString()} in 7 days`} />
+            <StatTile className="rounded-2xl" label="Bounce rate today" value={formatRate(bounces.today.hardBounces, bounces.today.sent)} tone={bounces.today.sent >= EMAIL_RATE_ALERT_MIN_SENT && overThreshold(bounces.today.hardBounces, bounces.today.sent, thresholds.bounceBasisPoints) ? "attention" : "default"} hint={`${bounces.today.hardBounces.toLocaleString()} hard, ${bounces.today.softBounces.toLocaleString()} soft`} />
+            <StatTile className="rounded-2xl" label="Complaint rate today" value={formatRate(bounces.today.complaints, bounces.today.sent)} tone={bounces.today.sent >= EMAIL_RATE_ALERT_MIN_SENT && overThreshold(bounces.today.complaints, bounces.today.sent, thresholds.complaintBasisPoints) ? "attention" : "default"} hint={`${bounces.today.complaints.toLocaleString()} complaint${bounces.today.complaints === 1 ? "" : "s"}`} />
+            <StatTile className="rounded-2xl" label="Bounce rate, 7 days" value={formatRate(bounces.lastWeek.hardBounces, bounces.lastWeek.sent)} hint={`Complaints ${formatRate(bounces.lastWeek.complaints, bounces.lastWeek.sent)}`} />
+          </div>
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+            {bounces.organisations.length === 0 ? (
+              <EmptyState mood="sleepy">No organisation email in the last 7 days.</EmptyState>
+            ) : (
+              <Table label="Bounce and complaint rates by organisation, last 7 days">
+                <THead>
+                  <tr>
+                    <TH>Organisation</TH>
+                    <TH className="text-right">Sent</TH>
+                    <TH className="text-right">Bounce rate</TH>
+                    <TH className="text-right">Complaint rate</TH>
+                  </tr>
+                </THead>
+                <TBody>
+                  {bounces.organisations.map((org) => (
+                    <TR key={org.id}>
+                      <TD><NameCell href={`/super-admin/orgs/${org.id}`} name={org.name} sub={`/${org.slug}`} /></TD>
+                      <TD className="text-right tabular-nums">{org.sent.toLocaleString()}</TD>
+                      <TD className="text-right tabular-nums">{rateCell(org.hardBounces, org.sent, thresholds.bounceBasisPoints)}</TD>
+                      <TD className="text-right tabular-nums">{rateCell(org.complaints, org.sent, thresholds.complaintBasisPoints)}</TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+            <MetricRows
+              rows={[
+                { label: "Hard bounces (no more non-essential email)", value: bounces.suppressions.HARD_BOUNCE.toLocaleString() },
+                { label: "Soft bounces (suppressed for 7 days)", value: bounces.suppressions.SOFT_BOUNCE.toLocaleString() },
+                { label: "Complaints (per organisation)", value: bounces.suppressions.COMPLAINT.toLocaleString() },
+                { label: "Suppressed by a super-admin", value: bounces.suppressions.MANUAL.toLocaleString() },
+              ]}
+            />
+          </div>
+        </div>
+      </AdminPanel>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <AdminPanel title="Look up an address" description="Type an address to see whether Yuyu has stopped sending it non-essential email, and why. Addresses are never listed; bounce messages are not stored.">
+          <EmailSuppressionLookup />
+        </AdminPanel>
+        <AdminPanel title="Operational alert" description="Sent through the alerts webhook in Settings.">
+          <EmailAlertThresholdsForm
+            initial={{
+              bounceBasisPoints: thresholds.bounceBasisPoints,
+              complaintBasisPoints: thresholds.complaintBasisPoints,
+              bounceIsDefault: thresholds.source.bounce === "default",
+              complaintIsDefault: thresholds.source.complaint === "default",
+              defaults: { bounce: DEFAULT_BOUNCE_ALERT_BASIS_POINTS, complaint: DEFAULT_COMPLAINT_ALERT_BASIS_POINTS },
+              minimumSent: EMAIL_RATE_ALERT_MIN_SENT,
+            }}
+          />
+        </AdminPanel>
       </div>
 
       <AdminPanel title="By message type" description="Every message still in the outbox, grouped by kind. Messages that carry a ticket, reset, or invite link are deleted once delivered, so delivered counts are a lower bound.">

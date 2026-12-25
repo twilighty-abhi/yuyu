@@ -4,6 +4,54 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
+
+Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The
+roadmap plan ("OAuth with an instance Notion app, or an internal integration
+token pasted by the owner"; "a removed registration … archives its page")
+was accepted by the owner on 2026-12-25 with the rest of the roadmap
+("recommended option accepted by the owner"), as was the owner decision on
+open question 8 (no ticket, check-in, certificate or other bearer links leave
+Yuyu), which this provider keeps: it writes only the framework's columns.
+Choices made here:
+
+- **The organiser names a parent page; Yuyu creates the database.** Notion's
+  API cannot create a database at the top of a workspace, and the framework
+  creates each sync's target on the first pass. Naming the page once, when
+  connecting, keeps **Add sync** the same for every provider. Choosing an
+  existing database (typed properties, someone else's schema) is left out
+  of this version.
+- **Notion is always offered.** An internal integration token needs nothing
+  from the instance, so Notion does not show **Not available on this
+  server**; the instance's Notion app only adds **Connect with Notion**. An
+  organisation that never connects sees no change.
+- **The Notion app lives in Super admin → Settings only**, write-only and
+  encrypted like the wallet keys, with no environment fallback: it is a new
+  setting, so there is no legacy variable to honour.
+- **The OAuth callback is bound to the member and the sign-in that started
+  it** through a signed, path-scoped, 10-minute state cookie, instead of
+  asking for a second recent sign-in at the callback: Notion's page picker
+  can take minutes, and the sign-in was checked when connecting started. A
+  grant that cannot open the named page is revoked at once rather than kept.
+- **A removed registration's page is archived**, as the roadmap says, not
+  deleted for good: Notion's API only archives (moves to the trash), and the
+  workspace can restore a page removed by mistake until Notion empties its
+  trash. Yuyu never edits an archived page again.
+- **Every column is plain text and the first column is the title.** Values
+  are already plain text (lib/integrations/columns.ts); writing them as text
+  objects means nothing is read as a mention, link or equation, and Notion
+  requires exactly one title property. Typed properties are left for later.
+- **Pages are rewritten in place on Resync.** Clearing a database would cost
+  one archive request per page; stored page ids stay valid instead, and a
+  page deleted or trashed in Notion is written anew. Pages added by hand in
+  Notion are not removed.
+- **Internal tokens cannot be revoked through the API**, so disconnecting
+  one reports that revocation was not confirmed and the screen asks the
+  organiser to remove the integration in Notion.
+
+Revisit these together with docs/INTEGRATIONS.md#notion; the bearer-link line
+only with open question 8.
+
 ## 2026-12-25: Integrations framework: explicit columns, no bearer links, marks from the webhook commit points, quotas in PostgreSQL
 
 Roadmap item 7.2, first PR ([Integrations](INTEGRATIONS.md)). The plan in the

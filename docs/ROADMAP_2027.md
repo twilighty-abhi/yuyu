@@ -597,11 +597,11 @@ Ticket links are not returned (open question 8).
 [Integrations](INTEGRATIONS.md) and [Features](FEATURES.md). Settings →
 Integrations, the four tables, encrypted credentials, dirty marking, the
 worker with turn-taking and quotas, Resync, disconnect and the audit and
-outside-retention warnings are in place; the Google Sheets and Notion adapters
-plug into `lib/integrations/adapters.ts` through the interface in
-`lib/integrations/adapter.ts` and save connections with
-`saveIntegrationConnection`. The bullets below remain the plan for those two
-PRs.
+outside-retention warnings are in place. **Notion shipped**
+(`feat/sync-notion`): see [Integrations](INTEGRATIONS.md#notion). The Google
+Sheets adapter plugs into `lib/integrations/adapters.ts` through the
+interface in `lib/integrations/adapter.ts` and saves connections with
+`saveIntegrationConnection`. The bullets below remain the plan for that PR.
 
 - Settings → **Integrations** (owners and admins).
 - `IntegrationConnection`: organisation, provider, account label, encrypted

@@ -1256,6 +1256,29 @@ if they really are invalid. A cleared image simply disappears from its page.
   connected accounts' encrypted credentials and every sync; outside copies are
   untouched, and grants at the providers stay until revoked there).
 
+### `20270206180100_notion_integration`
+
+- **What it adds.** Notion sync ([Integrations](INTEGRATIONS.md#notion);
+  roadmap 7.2): the nullable columns `InstanceSetting.notionClientId` and
+  `InstanceSetting.notionClientSecretEncrypted` (the instance's Notion app,
+  set in **Super admin → Settings → Notion app**). No default, no backfill,
+  no enum value, no other table. `npm run db:verify` checks both columns.
+- **Locks.** `ADD COLUMN` without a default changes only the catalogue: a
+  brief ACCESS EXCLUSIVE lock on the one-row `InstanceSetting` table, which
+  waits behind any open transaction on it. Migrate with the usual lock
+  timeout.
+- **Rollback.** An image-only rollback is safe: the previous release ignores
+  the columns. Notion connections stay in `IntegrationConnection` and their
+  syncs wait (the previous release has no Notion adapter) until the
+  roll-forward. To remove the schema:
+  `ALTER TABLE "InstanceSetting" DROP COLUMN "notionClientId", DROP COLUMN "notionClientSecretEncrypted";`
+  (this forgets the Notion app; connections made with it keep their tokens
+  but can no longer be refreshed or revoked from Yuyu).
+- **Outbound network.** Syncing to Notion needs outbound HTTPS from the app
+  to `api.notion.com`. For **Connect with Notion**, register
+  `NEXT_PUBLIC_BASE_URL/api/integrations/notion/callback` as the redirect URI
+  of the Notion integration.
+
 ### `20270201141800_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1

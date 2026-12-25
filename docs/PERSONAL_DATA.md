@@ -189,7 +189,8 @@ registration is deleted the next sync deletes its outside row, and when one
 is anonymised the next sync overwrites it; the outside copy is otherwise the
 organisation's responsibility, and the settings screen says so. A
 connection's account label (what the provider calls the account, often an
-address) stays when the member who connected it deletes their Yuyu account:
+address; for Notion, the workspace name and the chosen page's title) stays
+when the member who connected it deletes their Yuyu account:
 the stored sign-in still acts as that outside account, and owners and admins
 need the label to know which access they would disconnect or revoke.
 Disconnecting deletes it with the connection.

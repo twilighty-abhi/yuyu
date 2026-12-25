@@ -408,15 +408,82 @@ describe.sequential("Google Sheets sync", () => {
     const sync = await prisma.integrationSync.findFirstOrThrow({ where: { connectionId: connection.id } });
     expect(google.rows(sync.targetId!)).toHaveLength(1);
 
-    // The person removes Yuyu's access at Google: the connection needs connecting again.
+    // The person removes Yuyu's access at Google: the rejected token is
+    // renewed once, the refresh is refused, and the connection needs connecting again.
     google.accessTokens.clear();
     google.refreshTokens.clear();
     await register("Grace Example");
+    await syncNow();
+    expect((await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connection.id } })).status).toBe("ACTIVE");
     await syncNow();
     const after = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connection.id } });
     expect(after.status).toBe("NEEDS_RECONNECT");
     expect(after.lastError).toMatch(/connect the account again/);
     expect(await prisma.auditEvent.count({ where: { action: "INTEGRATION_CONNECTION_NEEDS_RECONNECT", targetId: connection.id } })).toBe(1);
+  });
+
+  it("renews an access token Google rejects before its stated expiry instead of asking to reconnect", async () => {
+    await connectThroughGoogle(adminId, "organiser@example.test");
+    const connection = await prisma.integrationConnection.findFirstOrThrow({ where: { organisationId: orgId } });
+    const original = decryptIntegrationCredentials(orgId, connection.credentialsEncrypted);
+    await register("Ada Example");
+    as(adminId);
+    const created = await createIntegrationSyncAction({ organisationSlug: orgSlug, connectionId: connection.id, eventId, columns: ["name"], acknowledgeOutsideRetention: true });
+    const syncId = created.ok ? created.data!.syncId : "";
+
+    // Google drops the access token early; the refresh token still works.
+    google.accessTokens.clear();
+    await syncNow();
+    const waiting = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connection.id } });
+    expect(waiting.status).toBe("ACTIVE");
+    expect(waiting.credentialsExpireAt!.getTime()).toBeLessThan(Date.now());
+    expect(decryptIntegrationCredentials(orgId, waiting.credentialsEncrypted).refreshToken).toBe(original.refreshToken);
+
+    await syncNow();
+    const renewed = await prisma.integrationConnection.findUniqueOrThrow({ where: { id: connection.id } });
+    expect(renewed.status).toBe("ACTIVE");
+    expect(decryptIntegrationCredentials(orgId, renewed.credentialsEncrypted).accessToken).not.toBe(original.accessToken);
+    const sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    expect(sync.status).toBe("ACTIVE");
+    expect(google.rows(sync.targetId!).map((row) => row[1])).toEqual(["Ada Example"]);
+    expect(await prisma.auditEvent.count({ where: { action: "INTEGRATION_CONNECTION_NEEDS_RECONNECT", targetId: connection.id } })).toBe(0);
+  });
+
+  it("deletes the row of a registration removed after a write that failed part-way", async () => {
+    await connectThroughGoogle(adminId, "organiser@example.test");
+    const connection = await prisma.integrationConnection.findFirstOrThrow({ where: { organisationId: orgId } });
+    // More than one batchUpdate's worth of rows (50), so a pass writes in two requests.
+    await prisma.rSVP.createMany({
+      data: Array.from({ length: 60 }, (_, index) => {
+        const email = `bulk-${index}-${suffix}@example.test`;
+        return { eventId, guestName: `Guest ${index}`, guestEmail: email, attendeeKey: `guest:${email}` };
+      }),
+    });
+    as(adminId);
+    const created = await createIntegrationSyncAction({ organisationSlug: orgSlug, connectionId: connection.id, eventId, columns: ["name"], acknowledgeOutsideRetention: true });
+    const syncId = created.ok ? created.data!.syncId : "";
+
+    // The first row request lands; the second fails.
+    let rowWrites = 0;
+    google.failNext((request) => request.url.includes(":batchUpdate") && request.body.includes("appendCells") && ++rowWrites === 2, 503, { error: { status: "UNAVAILABLE" } });
+    await syncNow();
+    const sync = await prisma.integrationSync.findUniqueOrThrow({ where: { id: syncId } });
+    const written = google.rows(sync.targetId!);
+    expect(written.length).toBeGreaterThan(0);
+    expect(written.length).toBeLessThan(60);
+    // No row id was stored for the rows that did land.
+    expect(await prisma.integrationSyncRow.count({ where: { syncId, externalId: { not: null } } })).toBe(0);
+
+    // One of the rows already in the sheet loses its registration before the next pass.
+    const landedKey = written[0]![0]!;
+    const landed = await prisma.integrationSyncRow.findUniqueOrThrow({ where: { id: landedKey } });
+    await prisma.rSVP.delete({ where: { id: landed.rsvpId! } });
+    await syncNow();
+    const after = google.rows(sync.targetId!);
+    expect(after.map((row) => row[0])).not.toContain(landedKey);
+    expect(after).toHaveLength(59);
+    expect(new Set(after.map((row) => row[0])).size).toBe(59);
+    expect(await prisma.integrationSyncRow.count({ where: { syncId } })).toBe(59);
   });
 
   it("stops a sync whose spreadsheet was deleted, and Resync starts a new spreadsheet", async () => {

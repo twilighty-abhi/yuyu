@@ -90,7 +90,8 @@ describe("planning sheet writes", () => {
 describe("Google error classification", () => {
   it("maps statuses to the framework's kinds without Google's text", async () => {
     const cases: Array<[Response, string]> = [
-      [response(401, { error: { status: "UNAUTHENTICATED", message: "secret detail" } }), "auth"],
+      // A rejected access token is renewed first; only a refused refresh asks to reconnect.
+      [response(401, { error: { status: "UNAUTHENTICATED", message: "secret detail" } }), "token_rejected"],
       [response(429, { error: { status: "RESOURCE_EXHAUSTED" } }, { "Retry-After": "30" }), "rate_limited"],
       [response(403, { error: { errors: [{ reason: "userRateLimitExceeded" }] } }), "rate_limited"],
       [response(403, { error: { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED" }] } }), "transient"],
@@ -107,6 +108,17 @@ describe("Google error classification", () => {
       expect(error.message).not.toContain("secret detail");
     }
     expect((await sheetsApiError(response(429, {}, { "Retry-After": "30" }))).retryAfterMs).toBe(30_000);
+  });
+
+  it("never reports a refused new spreadsheet as a deleted one", async () => {
+    const refused = await sheetsApiError(response(403, { error: { status: "PERMISSION_DENIED", message: "The user's Drive storage quota has been exceeded." } }), { creating: true });
+    expect(refused.kind).toBe("transient");
+    expect(refused.message).toMatch(/refused to create a spreadsheet/);
+    expect((await sheetsApiError(response(404, { error: { status: "NOT_FOUND" } }), { creating: true })).kind).toBe("transient");
+    // Rate limits, a disabled API and a missing scope keep their meaning.
+    expect((await sheetsApiError(response(403, { error: { errors: [{ reason: "rateLimitExceeded" }] } }), { creating: true })).kind).toBe("rate_limited");
+    expect((await sheetsApiError(response(403, { error: { details: [{ reason: "SERVICE_DISABLED" }] } }), { creating: true })).message).toMatch(/not enabled/);
+    expect((await sheetsApiError(response(403, { error: { details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }] } }), { creating: true })).kind).toBe("auth");
   });
 
   it("reads Retry-After as seconds or a date", () => {
@@ -292,13 +304,20 @@ describe("Google Sheets adapter against an in-memory Google", () => {
     expect(google.requests.length).toBe(before);
   });
 
-  it("reports a revoked token as auth and a rate limit with its wait", async () => {
+  it("reports a rejected token for renewal and a rate limit with its wait", async () => {
     const credentials = google.connect("organiser@example.test");
     const target = await googleSheetsAdapter.ensureTarget({ ...context(credentials), targetId: null, title: "Event", columns });
     google.failNext((request) => request.url.includes(":getByDataFilter"), 429, { error: { status: "RESOURCE_EXHAUSTED" } }, { headers: { "Retry-After": "7" } });
     await expect(googleSheetsAdapter.upsertRows({ ...context(credentials), targetId: target.targetId, columns, rows: [{ rowKey: "isr_a", externalId: null, values: {} }] })).rejects.toMatchObject({ kind: "rate_limited", retryAfterMs: 7000 });
     google.accessTokens.clear();
-    await expect(googleSheetsAdapter.upsertRows({ ...context(credentials), targetId: target.targetId, columns, rows: [{ rowKey: "isr_a", externalId: null, values: {} }] })).rejects.toMatchObject({ kind: "auth" });
+    await expect(googleSheetsAdapter.upsertRows({ ...context(credentials), targetId: target.targetId, columns, rows: [{ rowKey: "isr_a", externalId: null, values: {} }] })).rejects.toMatchObject({ kind: "token_rejected" });
+  });
+
+  it("does not say a spreadsheet was deleted when Google refuses to create one", async () => {
+    const credentials = google.connect("organiser@example.test");
+    google.failNext((request) => request.method === "POST" && new URL(request.url).pathname === "/v4/spreadsheets", 403, { error: { status: "PERMISSION_DENIED", message: "storage quota" } });
+    await expect(googleSheetsAdapter.ensureTarget({ ...context(credentials), targetId: null, title: "Event", columns })).rejects.toMatchObject({ kind: "transient" });
+    expect(googleSheetsAdapter.externalIdIsRowKey).toBe(true);
   });
 
   it("links to the start route with the organisation and the connection to replace", () => {

@@ -192,16 +192,19 @@ async function markNeedsReconnect(connection: { id: string }, organisationId: st
   }
 }
 
-/** Refresh the access token under a short lease on the connection, so replicas do not refresh at once. */
+/**
+ * Refresh the access token under a short lease on the connection, so replicas
+ * do not refresh at once. `refreshed` says whether this call renewed it.
+ */
 async function freshCredentials(
   adapter: IntegrationAdapter,
   sync: LoadedSync,
   credentials: IntegrationCredentials,
   take: (units: number) => Promise<void>,
   signal: () => AbortSignal,
-) {
+): Promise<{ credentials: IntegrationCredentials; refreshed: boolean }> {
   const now = new Date();
-  if (!adapter.needsRefresh?.(credentials, now) || !adapter.refreshCredentials) return credentials;
+  if (!adapter.needsRefresh?.(credentials, now) || !adapter.refreshCredentials) return { credentials, refreshed: false };
   const lease = await prisma.integrationConnection.updateMany({
     where: { id: sync.connection.id, OR: [{ refreshingUntil: null }, { refreshingUntil: { lt: now } }] },
     data: { refreshingUntil: new Date(now.getTime() + REFRESH_LEASE_MS) },
@@ -212,6 +215,7 @@ async function freshCredentials(
     const current = await prisma.integrationConnection.findUnique({ where: { id: sync.connection.id }, select: { credentialsEncrypted: true } });
     if (!current) throw new PassStop("busy");
     let latest = decryptIntegrationCredentials(sync.organisationId, current.credentialsEncrypted);
+    let refreshed = false;
     if (adapter.needsRefresh(latest, new Date())) {
       await take(1);
       latest = await adapter.refreshCredentials({ credentials: latest, signal: signal() });
@@ -219,11 +223,29 @@ async function freshCredentials(
         where: { id: sync.connection.id },
         data: { credentialsEncrypted: encryptIntegrationCredentials(sync.organisationId, latest), credentialsExpireAt: credentialsExpiry(latest) },
       });
+      refreshed = true;
     }
-    return latest;
+    return { credentials: latest, refreshed };
   } finally {
     await prisma.integrationConnection.updateMany({ where: { id: sync.connection.id }, data: { refreshingUntil: null } }).catch(() => undefined);
   }
+}
+
+/**
+ * The provider rejected `rejected`'s access token early: store it as expired,
+ * so the next pass renews it from the refresh token. Skipped when another
+ * worker has already replaced the stored credentials.
+ */
+async function expireAccessToken(sync: LoadedSync, rejected: IntegrationCredentials) {
+  const current = await prisma.integrationConnection.findUnique({ where: { id: sync.connection.id }, select: { credentialsEncrypted: true } });
+  if (!current) return;
+  const stored = decryptIntegrationCredentials(sync.organisationId, current.credentialsEncrypted);
+  if (stored.accessToken !== rejected.accessToken) return;
+  const expired = new Date(0);
+  await prisma.integrationConnection.updateMany({
+    where: { id: sync.connection.id, credentialsEncrypted: current.credentialsEncrypted },
+    data: { credentialsEncrypted: encryptIntegrationCredentials(sync.organisationId, { ...stored, expiresAt: expired.toISOString() }), credentialsExpireAt: expired },
+  });
 }
 
 /** Every registration of the event gets a dirty row; with `keepExternalIds` false, stored row ids are forgotten. */
@@ -309,9 +331,12 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
   const columns: IntegrationColumn[] = sync.columns.map((key, index) => ({ key, header: headers[index]! }));
   const batchSize = Math.max(1, Math.min(MAX_ROWS_PER_BATCH, rowsPerRequest * 10));
   const timeLeft = () => remaining() >= 1_000;
+  let refreshedThisPass = false;
 
   try {
-    credentials = await freshCredentials(adapter, sync, credentials, take, signal);
+    const fresh = await freshCredentials(adapter, sync, credentials, take, signal);
+    credentials = fresh.credentials;
+    refreshedThisPass = fresh.refreshed;
 
     // First pass, or Resync: make sure the target exists and the header is right.
     let targetId = sync.targetId;
@@ -342,14 +367,17 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     while (timeLeft() && outcome.deleted + outcome.written < INTEGRATION_ROWS_PER_SYNC_PASS) {
       const gone = await prisma.integrationSyncRow.findMany({ where: { syncId: sync.id, rsvpId: null }, select: { id: true, externalId: true }, orderBy: { id: "asc" }, take: batchSize });
       if (gone.length === 0) break;
-      const withExternal = gone.filter((row) => row.externalId);
+      // When the row key is the provider's id, every gone row is sent: a write
+      // cut off part-way may have landed without its id being stored.
+      const externalIdOf = (row: { id: string; externalId: string | null }) => (adapter.externalIdIsRowKey ? row.id : row.externalId);
+      const withExternal = gone.filter((row) => externalIdOf(row));
       let batch = gone;
       if (withExternal.length > 0) {
         const allowed = await takeRows(withExternal.length);
         const sending = withExternal.slice(0, allowed);
-        await adapter.deleteRows({ ...context, signal: signal(), externalIds: sending.map((row) => row.externalId!) });
+        await adapter.deleteRows({ ...context, signal: signal(), externalIds: sending.map((row) => externalIdOf(row)!) });
         // Rows never written outside go with the first batch; the rest wait for quota.
-        batch = [...gone.filter((row) => !row.externalId), ...sending];
+        batch = [...gone.filter((row) => !externalIdOf(row)), ...sending];
       }
       await prisma.integrationSyncRow.deleteMany({ where: { id: { in: batch.map((row) => row.id) }, rsvpId: null } });
       outcome.deleted += batch.length;
@@ -416,6 +444,21 @@ async function processSync(claim: ClaimedSync, deadline: number): Promise<SyncPa
     }
     const failure = describeIntegrationFailure(error);
     const now = new Date();
+    if (failure.kind === "token_rejected") {
+      // An access token rejected before its stated expiry is renewed on the
+      // next pass; rejected again right after renewing, the grant is gone.
+      const renewable = Boolean(adapter.refreshCredentials && adapter.needsRefresh?.({ ...credentials, expiresAt: new Date(0).toISOString() }, now));
+      if (!refreshedThisPass && renewable) {
+        try {
+          await expireAccessToken(sync, credentials);
+        } catch (expireError) {
+          if (!(expireError instanceof IntegrationCredentialsUnreadableError)) throw expireError;
+        }
+        await release({ nextAttemptAt: now, ...(outcome.written + outcome.deleted > 0 ? { lastSyncedAt: now } : {}) });
+        return { ...outcome, result: outcome.written + outcome.deleted > 0 ? "partial" : "skipped" };
+      }
+      failure.kind = "auth";
+    }
     switch (failure.kind) {
       case "auth":
         await markNeedsReconnect(sync.connection, sync.organisationId, failure.message);

@@ -14,8 +14,11 @@ import { googleNeedsRefresh, refreshGoogleCredentials, revokeGoogleGrant } from 
  * - Row 1 is the header, frozen and bold.
  * - Column A, hidden, holds the row's key: the IntegrationSyncRow id, an
  *   opaque random id that is neither a registration id nor a user id. Rows
- *   are found by that key on every write, so sorting, filtering or inserting
- *   rows by hand never makes Yuyu overwrite the wrong registration.
+ *   are found by that key at the start of every write, so sorting, filtering
+ *   or inserting rows by hand between passes does not make Yuyu overwrite
+ *   the wrong registration. (A write reads the keys and then writes by row
+ *   index in a second request, so a hand edit in the second between the two
+ *   can still land on the wrong row; Resync rewrites the tab.)
  * - Values are written with `stringValue` (literal text, never a formula),
  *   through the Sheets REST API `batchUpdate` only.
  *
@@ -76,8 +79,8 @@ function checkedId(targetId: string) {
   return encodeURIComponent(targetId);
 }
 
-async function sheetsJson<T>(response: Response): Promise<T> {
-  if (!response.ok) throw await sheetsApiError(response);
+async function sheetsJson<T>(response: Response, options: { creating?: boolean } = {}): Promise<T> {
+  if (!response.ok) throw await sheetsApiError(response, options);
   try {
     return (await response.json()) as T;
   } catch {
@@ -239,6 +242,7 @@ async function createSpreadsheet(context: IntegrationCallContext, title: string,
       }),
       signal: context.signal,
     }),
+    { creating: true },
   );
   const spreadsheetId = created.spreadsheetId ?? "";
   if (!SPREADSHEET_ID.test(spreadsheetId)) throw new IntegrationProviderError("transient", "Google Sheets sent an unexpected answer; Yuyu will try again");
@@ -260,6 +264,8 @@ export const googleSheetsAdapter: IntegrationAdapter = {
     return `${GOOGLE_SHEETS_START_PATH}?${params.toString()}`;
   },
   quota: GOOGLE_SHEETS_QUOTA,
+  // The key in column A is the IntegrationSyncRow id: known before any write.
+  externalIdIsRowKey: true,
   needsRefresh: googleNeedsRefresh,
   async refreshCredentials({ credentials, signal }) {
     return refreshGoogleCredentials(await configOrThrow(), credentials, signal);

@@ -95,14 +95,25 @@ const API_DISABLED_REASONS = new Set(["SERVICE_DISABLED", "accessNotConfigured",
 
 export const TARGET_MISSING_MESSAGE = "The spreadsheet was deleted or Yuyu lost access to it. Choose Resync to start a new spreadsheet.";
 export const RECONNECT_MESSAGE = "Google refused Yuyu's access; connect the account again";
+export const TOKEN_REJECTED_MESSAGE = "Google refused Yuyu's access token; Yuyu will renew it and try again";
+export const CREATE_REFUSED_MESSAGE =
+  "Google refused to create a spreadsheet in the connected account (its Drive may be full, or the account's administrator may block this app); Yuyu will try again";
 export const API_DISABLED_MESSAGE = "The Google Sheets API is not enabled for this server's Google client; ask the server's administrator";
 
-/** Map a failed Sheets API response to the framework's error kinds, with a UI-safe message. */
-export async function sheetsApiError(response: Response): Promise<IntegrationProviderError> {
+/**
+ * Map a failed Sheets API response to the framework's error kinds, with a
+ * UI-safe message. `creating` is set for the request that creates a new
+ * spreadsheet: there is no existing file to have lost, so a refusal is not
+ * `target_missing`.
+ */
+export async function sheetsApiError(response: Response, options: { creating?: boolean } = {}): Promise<IntegrationProviderError> {
   const info = await readGoogleError(response);
   const reasons = new Set(info.reasons);
   const has = (set: Set<string>) => [...reasons].some((reason) => set.has(reason)) || set.has(info.code);
-  if (info.status === 401) return new IntegrationProviderError("auth", RECONNECT_MESSAGE);
+  // Google can reject an access token before the expiry it stated (clock
+  // skew, early invalidation) while the refresh token still works: the
+  // worker renews it, and asks to reconnect only if renewing fails.
+  if (info.status === 401) return new IntegrationProviderError("token_rejected", TOKEN_REJECTED_MESSAGE);
   if (info.status === 429 || (info.status === 403 && has(RATE_LIMIT_REASONS))) {
     return new IntegrationProviderError("rate_limited", "Google asked Yuyu to slow down; the sync continues shortly", retryAfterMs(response));
   }
@@ -110,9 +121,12 @@ export async function sheetsApiError(response: Response): Promise<IntegrationPro
     if (has(API_DISABLED_REASONS)) return new IntegrationProviderError("transient", API_DISABLED_MESSAGE);
     // The grant lacks drive.file (the scope was removed at Google).
     if (reasons.has("ACCESS_TOKEN_SCOPE_INSUFFICIENT")) return new IntegrationProviderError("auth", RECONNECT_MESSAGE);
+    // Creating a file: a full Drive or a Workspace policy, not a lost spreadsheet.
+    if (options.creating) return new IntegrationProviderError("transient", CREATE_REFUSED_MESSAGE);
     // The file is no longer shared with this account, or it was removed from the app's files.
     return new IntegrationProviderError("target_missing", TARGET_MISSING_MESSAGE);
   }
+  if (info.status === 404 && options.creating) return new IntegrationProviderError("transient", CREATE_REFUSED_MESSAGE);
   if (info.status === 404) return new IntegrationProviderError("target_missing", TARGET_MISSING_MESSAGE);
   if (info.status === 400 && /no grid with id/i.test(info.message)) {
     return new IntegrationProviderError("target_missing", "The Registrations tab was deleted. Choose Resync to start a new spreadsheet.");

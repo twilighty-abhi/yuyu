@@ -64,6 +64,13 @@ export type IntegrationAdapter = {
    * `rowsPerRequest` is how many rows one write or delete request carries.
    */
   quota: { perConnection: number; perInstance: number; rowsPerRequest: number };
+  /**
+   * Whether the provider's row id is the `rowKey` itself (Google Sheets keeps
+   * the key in a hidden column). The worker then sends every deleted
+   * registration's key to `deleteRows`, even when no id was stored because
+   * a write was cut off part-way, so no row is left behind.
+   */
+  externalIdIsRowKey?: boolean;
   /** Whether the access token must be refreshed before use (expired or about to). */
   needsRefresh?(credentials: IntegrationCredentials, now: Date): boolean;
   /** New credentials from the refresh token. Throw an `auth` error when the grant is gone. */
@@ -91,6 +98,12 @@ export type IntegrationAdapter = {
 export type IntegrationErrorKind =
   /** The provider refused the credentials: the connection needs connecting again. */
   | "auth"
+  /**
+   * The provider rejected the access token before its stated expiry, while
+   * the refresh token may still be good: the worker renews the token on the
+   * next pass, and treats a second rejection right after renewing as `auth`.
+   */
+  | "token_rejected"
   /** Too many requests: wait `retryAfterMs` (or a minute) before calling again for this connection. */
   | "rate_limited"
   /** The target was deleted, or access to it was removed: the sync stops until Resync. */

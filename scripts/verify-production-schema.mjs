@@ -335,7 +335,7 @@ try {
     ...["deliveredCount", "failedCount", "skippedCount"].filter((column) => !broadcastCountColumnNames.has(column)).map((column) => `EventBroadcast.${column}`),
     ...(broadcastCountConstraints.length > 0 ? [] : ["EventBroadcast_delivery_counts_shape"]),
   );
-  // Machine API check-in feed (20270205160500_check_in_recorded_at): the column and its database-side default.
+  // Machine API check-in feed (20270206190500_check_in_recorded_at): the column and its database-side default.
   const checkInRecordedAt = await prisma.$queryRaw`
     SELECT column_default FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'CheckInEvent' AND column_name = 'recordedAt'
@@ -360,6 +360,37 @@ try {
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_eventId_fkey" && row.confdeltype === "c") ? [] : ["EventBadgeDesign_eventId_fkey:ON DELETE CASCADE"]),
     ...(badgeDesignConstraints.some((row) => row.conname === "EventBadgeDesign_updatedByUserId_fkey" && row.confdeltype === "n") ? [] : ["EventBadgeDesign_updatedByUserId_fkey:ON DELETE SET NULL"]),
     ...(badgeDesignIndexes.length > 0 ? [] : ["EventBadgeDesign_eventId_key"]),
+  );
+  // Integrations framework (20270206180000_integrations_framework).
+  const integrationTableNames = ["IntegrationConnection", "IntegrationSync", "IntegrationSyncRow", "IntegrationQuotaWindow"];
+  const integrationCheckNames = [
+    "IntegrationConnection_account_label_length",
+    "IntegrationConnection_last_error_length",
+    "IntegrationSync_columns_count",
+    "IntegrationSync_last_error_length",
+    "IntegrationSync_failures_nonnegative",
+    "IntegrationSyncRow_version_positive",
+    "IntegrationQuotaWindow_used_nonnegative",
+  ];
+  const [integrationTables, integrationConstraints, integrationIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(${integrationTableNames})`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname = ANY(${[...integrationCheckNames, "IntegrationSyncRow_rsvpId_fkey", "IntegrationSyncRow_syncId_fkey", "IntegrationSync_eventId_fkey"]})
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('IntegrationSyncRow_syncId_rsvpId_key', 'IntegrationSyncRow_rsvpId_idx')`,
+  ]);
+  const integrationTableSet = new Set(integrationTables.map((row) => row.table_name));
+  const integrationConstraintNames = new Set(integrationConstraints.map((row) => row.conname));
+  const integrationIndexNames = new Set(integrationIndexes.map((row) => row.indexname));
+  missing.push(
+    ...integrationTableNames.filter((name) => !integrationTableSet.has(name)),
+    ...integrationCheckNames.filter((name) => !integrationConstraintNames.has(name)),
+    // A deleted registration keeps its row (rsvpId NULL) so the worker can delete the outside copy.
+    ...(integrationConstraints.some((row) => row.conname === "IntegrationSyncRow_rsvpId_fkey" && row.confdeltype === "n") ? [] : ["IntegrationSyncRow_rsvpId_fkey:ON DELETE SET NULL"]),
+    ...(integrationConstraints.some((row) => row.conname === "IntegrationSyncRow_syncId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSyncRow_syncId_fkey:ON DELETE CASCADE"]),
+    ...(integrationConstraints.some((row) => row.conname === "IntegrationSync_eventId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSync_eventId_fkey:ON DELETE CASCADE"]),
+    ...["IntegrationSyncRow_syncId_rsvpId_key", "IntegrationSyncRow_rsvpId_idx"].filter((name) => !integrationIndexNames.has(name)),
   );
   // Wallet pass live updates (20270205153140_wallet_pass_updates): the switch,
   // the three tables, the source foreign keys (cleared, never cascaded, so a

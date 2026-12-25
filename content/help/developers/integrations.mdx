@@ -1,0 +1,82 @@
+Integrations keep a copy of an event's registrations in another service, so your team can sort, filter and share them there. Yuyu creates a spreadsheet or Notion database for the event and keeps it up to date: new registrations appear as rows, status changes and check-ins update them, and cancelled or removed registrations disappear.
+
+<Callout kind="permission">
+
+Organisation owners and admins. Members and co-organisers can't see or change integrations, whatever event permissions they have.
+
+</Callout>
+
+<Callout kind="warning">
+
+A sync copies guests' details out of Yuyu. Yuyu deletes a removed guest's row on the next sync, but its retention settings and account deletion can't reach copies, downloads or version history in the other service. Copy only the columns your team needs.
+
+</Callout>
+
+## Connect an account
+
+Open your organisation's dashboard, choose **Settings**, then choose **Manage integrations** in the **Integrations** section. The **Services** list shows Google Sheets and Notion.
+
+Choose **Connect Google Sheets** or **Connect Notion** and sign in to the service. If a service shows **Not available on this server**, the person who runs your Yuyu server hasn't set it up yet. An organisation can connect up to 10 accounts.
+
+Yuyu asks for as little access as it can. With Google, it can only open the spreadsheets it creates for you or that you pick, never the rest of your Drive.
+
+## Add a sync
+
+<Steps>
+
+1. Under **Connected accounts**, choose **Add sync** on the account to use.
+2. Choose the **Event**.
+3. Tick each column to copy. Nothing is ticked to start with.
+4. Read the note about data leaving Yuyu and tick **I understand that guests' details … are outside Yuyu's retention and deletion**.
+5. Choose **Start syncing**.
+
+</Steps>
+
+Adding a sync needs a recent sign-in, because it decides where your guests' details go. If you signed in more than 10 minutes ago, Yuyu asks you to **Sign in again** first. The first copy starts within a minute; a large event takes a few minutes to fill.
+
+An event can have up to 3 syncs and an organisation up to 50. Cancelled events can't be synced.
+
+## Columns
+
+| Column | What it holds |
+| --- | --- |
+| Name | The guest's name. |
+| Email | The guest's email address. |
+| Status | Confirmed, Waitlisted, Pending approval, Declined, or Crew. |
+| Registered at | When they registered, in the event's time zone. |
+| Checked in at | When they were checked in at the entrance, or empty. |
+| Team, Team role | On team events: the team's name, and Leader, Member or Solo. |
+| Each registration question | What the guest answered. |
+
+Ticket, check-in, certificate and pass links are never copied, whatever you tick: anyone holding one could use it.
+
+## How syncing works
+
+Yuyu checks for changes every minute and copies only what changed: a new registration, an approval, a promotion from the waitlist, a check-in, an edit to a guest's details or answers, a team move. When a guest cancels or an organiser removes them, the next sync deletes their row.
+
+Each sync shows its state:
+
+- **Up to date**: everything is copied.
+- **Syncing**: changes are waiting, or a resync is under way.
+- **Waiting**: the service isn't available on this server right now. Changes are kept and copied when it comes back.
+- **Stopped**: the spreadsheet or database was deleted or Yuyu lost access to it, or the service kept failing. The reason is shown underneath.
+- **Reconnect needed**: the service no longer accepts the account's sign-in. Choose **Connect again**.
+
+Services limit how many requests Yuyu may make each minute, so very large events fill up over a few minutes rather than at once.
+
+## Resync, edit columns, stop syncing
+
+- **Resync** rewrites the whole spreadsheet or database from Yuyu on the next sync. Use it after renaming a question, after someone edited the copy by hand, or to start a stopped sync again.
+- **Edit columns** changes what is copied, then rewrites everything. Adding a column needs a recent sign-in.
+- **Stop syncing** ends the sync. What was already copied stays in the service until you delete it there.
+
+## Disconnect
+
+**Disconnect** revokes Yuyu's access at the service, deletes the stored sign-in and stops every sync of that account. Spreadsheets and databases already created stay in your account. If the service doesn't confirm the revocation, Yuyu still deletes its copy of the sign-in and asks you to remove its access in your account settings there too.
+
+## Good to know
+
+- Connecting, disconnecting, adding a sync and changing its columns are recorded in Yuyu's audit trail with the column names, never the values.
+- Rows follow Yuyu: edits made by hand in the copy are overwritten the next time that guest changes, and by **Resync**.
+- When a guest's details are removed from Yuyu, for example when they delete their account, the next sync overwrites their row with the anonymised registration.
+- Recurring series dates can't be synced yet; each one-off event can.

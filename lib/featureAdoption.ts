@@ -145,7 +145,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
   const recentItem = { createdAt: { gte: recentSince } };
   const widerReads = { scopes: { some: { scope: { in: API_WIDER_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
   const peopleReads = { scopes: { some: { scope: { in: API_PEOPLE_READ_SCOPES } } } } satisfies Prisma.ApiClientWhereInput;
-  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, retentionOrgs, retentionRecent] = await Promise.all([
+  const [seriesOrgs, seriesRecent, groupOrgs, groupRecent, webhookOrgs, webhookRecent, apiOrgs, apiRecent, apiReadsOrgs, apiReadsRecent, optOutOrgs, optOutRecent, walletOrgs, liveWalletOrgs, liveWalletRecent, apiPeopleOrgs, apiPeopleRecent, integrationOrgs, integrationRecent, retentionOrgs, retentionRecent] = await Promise.all([
     prisma.eventSeries.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
     prisma.eventSeries.count({ where: recentItem }),
     prisma.eventGroup.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
@@ -166,6 +166,9 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     prisma.walletPass.count({ where: recentItem }),
     prisma.apiClient.groupBy({ by: ["organisationId"], where: peopleReads }).then((rows) => rows.length),
     prisma.apiClient.count({ where: { ...recentItem, ...peopleReads } }),
+    // Integrations (docs/INTEGRATIONS.md): organisations with a connected account; "recent" counts new syncs.
+    prisma.integrationConnection.groupBy({ by: ["organisationId"] }).then((rows) => rows.length),
+    prisma.integrationSync.count({ where: recentItem }),
     // Retention policies (docs/RETENTION.md): organisations with a period of their own; recent = organisations
     // whose retention policy removed guests' details lately (no time is kept for when a policy was chosen).
     prisma.organisation.count({ where: { OR: [{ retentionGuestMonths: { not: null } }, { retentionAnswerMonths: { not: null } }, { retentionFeedbackTextMonths: { not: null } }] } }),
@@ -186,6 +189,7 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "emailOptOuts", label: "Guests unsubscribed from emails", group: "Organisation", organisations: optOutOrgs, recent: optOutRecent },
     { key: "walletPasses", label: "Wallet passes", group: "Organisation", organisations: walletOrgs, recent: null },
     { key: "walletLiveUpdates", label: "Wallet passes kept up to date", group: "Organisation", organisations: liveWalletOrgs, recent: liveWalletRecent },
+    { key: "integrations", label: "Google Sheets and Notion sync", group: "Organisation", organisations: integrationOrgs, recent: integrationRecent },
     { key: "emailBounces", label: "Email that bounced (hard bounces)", group: "Organisation", organisations: bounceOrgs, recent: bounceRecent },
     { key: "apiPeopleReads", label: "API: registrations, contact details, answers or check-ins", group: "Organisation", organisations: apiPeopleOrgs, recent: apiPeopleRecent },
     { key: "retention", label: "Retention policy", group: "Organisation", organisations: retentionOrgs, recent: retentionRecent, recentLabel: "removing details" },

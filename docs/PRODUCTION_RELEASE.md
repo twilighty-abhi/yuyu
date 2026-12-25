@@ -316,8 +316,8 @@ The machine API reads with personal data (`registrations:read`,
 `participants:contact:read`, `participants:answers:read`, `checkins:read`)
 behave the same way: an older image grants nothing for them and drops them
 when a client's scopes are saved there. Their schema changes,
-`20270205160500_check_in_recorded_at` and
-`20270205160510_check_in_recorded_at_index`, are below.
+`20270206190500_check_in_recorded_at` and
+`20270206190510_check_in_recorded_at_index`, are below.
 
 A release that includes the MFA key-derivation change writes new authenticator
 seeds as `v2.` values and new recovery-code hashes as `v2:` values. An older
@@ -1225,6 +1225,44 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'display';
   ```
 
+### `20270206180000_integrations_framework`
+
+- **What it adds.** The integrations framework ([Integrations](INTEGRATIONS.md);
+  roadmap 7.2, first PR): the tables `IntegrationConnection`,
+  `IntegrationSync`, `IntegrationSyncRow` and `IntegrationQuotaWindow`, with
+  CHECKs `IntegrationConnection_account_label_length`,
+  `IntegrationConnection_last_error_length`, `IntegrationSync_columns_count`,
+  `IntegrationSync_last_error_length`, `IntegrationSync_failures_nonnegative`,
+  `IntegrationSyncRow_version_positive` and
+  `IntegrationQuotaWindow_used_nonnegative`; foreign keys to `Organisation`
+  (cascade), `User` (set null), `Event` (cascade) and `RSVP`
+  (`IntegrationSyncRow.rsvpId`, set null, indexed). Three **new enum types**:
+  `IntegrationProvider` (`GOOGLE_SHEETS`, `NOTION`),
+  `IntegrationConnectionStatus` (`ACTIVE`, `NEEDS_RECONNECT`) and
+  `IntegrationSyncStatus` (`ACTIVE`, `ERROR`). No value is added to an existing
+  enum, no existing row changes, and no new outbox kind. `npm run db:verify`
+  checks the tables, the CHECKs, the two row-map indexes and the three
+  foreign-key actions that matter.
+- **Locks.** The tables are empty; adding the foreign keys takes a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation`, `User`, `Event` and `RSVP`. Reads
+  continue, but inserts, updates and deletes on those tables wait while it is
+  held, and the lock itself queues behind any long-running transaction, so
+  migrate with a lock timeout (step 2 of the release checklist above).
+  After the deploy, every registration delete also checks
+  `IntegrationSyncRow` through the `rsvpId` index (an empty index until an
+  organisation adds a sync).
+- **Rollback.** The previous release never reads these tables or enum types,
+  so an image-only rollback keeps working: syncs simply stop while it runs
+  and resume, from the changes marked since, after the roll-forward (changes
+  made while the older image runs are not marked; **Resync** catches them up).
+  The new enum types are only used by the new tables, so no row an older
+  image reads holds one of their values. To remove the schema:
+  `DROP TABLE "IntegrationSyncRow", "IntegrationSync", "IntegrationConnection",
+  "IntegrationQuotaWindow"; DROP TYPE "IntegrationSyncStatus",
+  "IntegrationConnectionStatus", "IntegrationProvider";` (this deletes
+  connected accounts' encrypted credentials and every sync; outside copies are
+  untouched, and grants at the providers stay until revoked there).
+
 ### `20270201141800_email_preferences`
 
 - **What it adds.** Unsubscribe and email preferences, part 1
@@ -1611,7 +1649,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   triggers, the two functions, the three tables and the column (this forgets
   which passes were live; they stay static on guests' phones).
 
-### `20270205160500_check_in_recorded_at`
+### `20270206190500_check_in_recorded_at`
 
 - **What it adds.** The machine API check-in feed ([API](API.md),
   `checkins:read`): nullable `CheckInEvent.recordedAt TIMESTAMP(3)`, added
@@ -1629,7 +1667,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   the column for good (only together with the release that added it):
   `ALTER TABLE "CheckInEvent" DROP COLUMN "recordedAt";`.
 
-### `20270205160510_check_in_recorded_at_index`
+### `20270206190510_check_in_recorded_at_index`
 
 - **What it adds.** `CheckInEvent_recordedAt_occurredAt_idx` on
   `CheckInEvent("recordedAt", "occurredAt")`. The check-in feed bounds each

@@ -7,9 +7,10 @@ MCP hosts) to Yuyu through the [Model Context Protocol](https://modelcontextprot
 The server is scoped to one organisation and to explicit capabilities, and it
 reads through the same `lib/api/v1` functions as the machine API, so the API's
 tenancy, scope and field rules hold for every tool. This page is the design
-contract for roadmap item 8.2, part A (`feat/mcp-server`). Write tools (part B)
-and OAuth for hosted connectors (part C) are planned in
-[Roadmap 2027](ROADMAP_2027.md#82-mcp-server-for-organisations-l).
+contract for roadmap item 8.2: part A (`feat/mcp-server`, the endpoint, the
+settings and the read tools) and part C (`feat/mcp-oauth`,
+[OAuth for hosted assistants](#oauth-for-hosted-assistants-part-c)). Write
+tools (part B) are planned separately.
 
 People-facing instructions are in the help centre at `/help/developers/ai-assistants`.
 
@@ -17,7 +18,7 @@ People-facing instructions are in the help centre at `/help/developers/ai-assist
 
 ```http
 POST /api/mcp
-Authorization: Bearer <machine API credential>
+Authorization: Bearer <machine API credential or OAuth access token>
 Content-Type: application/json
 Accept: application/json, text/event-stream
 ```
@@ -45,16 +46,23 @@ checks in order before the SDK sees the body:
    is refused with `403 FORBIDDEN_ORIGIN`. This is the transport's
    DNS-rebinding rule; assistants and their desktop or command-line hosts send
    no `Origin`.
-2. **Credential.** A machine API credential ([API](API.md#authentication)):
-   invalid, expired, revoked and disabled credentials all get the same
-   `401 INVALID_CREDENTIAL` with `WWW-Authenticate: Bearer realm="Yuyu MCP"`.
-   The organisation comes from the credential only; no tool takes an
-   organisation argument.
+2. **Credential.** A machine API credential ([API](API.md#authentication))
+   or an OAuth access token ([part C](#oauth-for-hosted-assistants-part-c)):
+   invalid, expired, revoked and disabled credentials and tokens, and tokens
+   of people no longer in the organisation, all get the same
+   `401 INVALID_CREDENTIAL`. Its `WWW-Authenticate` challenge names the
+   [protected resource metadata](#discovery) (RFC 9728 section 5.1), so an
+   OAuth client knows where to sign in:
+   `Bearer realm="Yuyu MCP", resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp"`,
+   with `error="invalid_token"` when a value was sent. The organisation comes
+   from the credential or the grant only; no tool takes an organisation
+   argument.
 3. **`mcp:use`.** Without it: `403 INSUFFICIENT_SCOPE`, with
    `WWW-Authenticate: Bearer … error="insufficient_scope", scope="mcp:use"`.
-4. **Rate limit.** The request counts once against the client's machine API
-   read bucket (`apiRead`, 600 a minute per client, shared with `/api/v1`, so
-   MCP never adds to a client's budget). Production fails closed when Redis is
+4. **Rate limit.** The request counts once against the machine API read
+   bucket (`apiRead`, 600 a minute): per API client, shared with `/api/v1`, so
+   MCP never adds to a client's budget; for OAuth, per member across all their
+   grants. Production fails closed when Redis is
    unavailable. Past it: `429 RATE_LIMITED` with `Retry-After: 60`. The proxy's
    per-address ceiling applies before this, as for every `/api/` route; for
    `/api/mcp` its `429` is JSON-RPC-shaped too (`-32029`, `data.code`
@@ -161,6 +169,218 @@ HTTP 200. Failed resource reads are logged and counted the same way.
 Arguments that fail the tool's input schema (unknown keys included: every
 schema is strict) get the SDK's validation message.
 
+## OAuth for hosted assistants (part C)
+
+Hosted assistants (Claude and ChatGPT connectors, Claude Desktop, editors that
+sign in by themselves) cannot be given a pasted credential. They connect with
+OAuth 2.1 as the [MCP authorization specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)
+describes: Yuyu is both the protected resource (`/api/mcp`) and its
+authorization server, at the instance origin. A member signs in, picks
+**one** organisation where MCP is on and chooses what the assistant may read;
+the assistant then acts as that member. Mutations are in
+`lib/core/mcpOAuth.ts` (registration, consent, tokens, revocation) and
+`lib/core/mcpConnections.ts` (lists and disconnecting); the routes, the
+consent page and `app/actions/mcp-oauth.ts` are thin.
+
+| Endpoint | What |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource/api/mcp` (and `/.well-known/oauth-protected-resource`) | RFC 9728 protected resource metadata: `resource` = `<origin>/api/mcp`, `authorization_servers` = [`<origin>`], `scopes_supported`, `bearer_methods_supported` = `header` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: issuer `<origin>`, `response_types_supported` = `code`, `grant_types_supported` = `authorization_code`, `refresh_token`, `code_challenge_methods_supported` = `S256`, the three client authentication methods, `authorization_response_iss_parameter_supported` |
+| `POST /api/mcp/oauth/register` | RFC 7591 dynamic client registration |
+| `GET /oauth/authorize` | The consent page (signed in) |
+| `POST /api/mcp/oauth/token` | `authorization_code` with PKCE, `refresh_token` with rotation |
+| `POST /api/mcp/oauth/revoke` | RFC 7009 revocation of the client's own grant |
+
+### Discovery
+
+`<origin>` is the configured `NEXT_PUBLIC_BASE_URL`, never a request header.
+Outside production a missing setting falls back to the request's own origin;
+production refuses to guess and the discovery and token routes answer `503`
+(`temporarily_unavailable`). The documents are public and cacheable for five
+minutes. The `resource` parameter (RFC 8707), when sent, must name
+`<origin>/api/mcp` (a trailing slash is tolerated) at both the authorization
+and the token endpoint; anything else is `invalid_target`. Tokens are only
+ever accepted at `/api/mcp`.
+
+### Registration
+
+Anyone may register, as the specification expects: a registration grants
+nothing until a member consents. `POST /api/mcp/oauth/register` takes JSON of
+at most 32 KiB and is limited to 20 registrations an hour per client address
+(`mcpOAuthRegister`).
+
+- `redirect_uris`: 1 to 10, each checked by `lib/mcp/oauth/redirectUris.ts`
+  (below); one bad URI refuses the registration with `invalid_redirect_uri`.
+- `token_endpoint_auth_method`: `none` (public client), `client_secret_post`
+  or `client_secret_basic`; without one the RFC default
+  (`client_secret_basic`) applies. A secret (`ymcs_…`, 256 bits) is returned
+  once and stored only as a SHA-256 digest.
+- `grant_types` may only list `authorization_code` (required) and
+  `refresh_token`; `response_types` only `code`. Anything else is
+  `invalid_client_metadata`. The answer always lists both grant types.
+- `client_name` is cleaned (control, formatting and bidirectional characters
+  removed, at most 80 characters) and shown as the assistant's own claim;
+  `client_uri` is kept only when it is a plain https URL. `logo_uri`,
+  `contacts`, policy links, `software_statement` and other metadata are
+  ignored and never stored, so the consent page never loads another site's
+  image.
+- The `client_id` is public: `ymcc_` and 32 random bytes.
+
+#### Redirect URIs
+
+At registration each URI must be https (with a host, no user name or password
+and no fragment), http on a loopback address only (`127.0.0.1`, `[::1]` or
+`localhost`, RFC 8252 section 7.3), or a private-use scheme for a native app
+(`cursor://…`, `com.example.app:/callback`, RFC 8252 section 7.1).
+`javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `intent:`,
+browser-extension and the other schemes in `BLOCKED_SCHEMES` are refused,
+as are spaces, control characters, backslashes and URIs over 2000
+characters. At authorization and token time the presented URI must equal a
+registered one character for character, except the port of a loopback http
+URI (native apps pick a free port each time).
+
+### Consent
+
+`GET /oauth/authorize` (`app/oauth/authorize/page.tsx`) checks the request in
+this order (`checkAuthorizationRequest`):
+
+1. An unknown `client_id`, or a `redirect_uri` the client did not register,
+   is shown on Yuyu's page and never sent anywhere (RFC 6749 section
+   4.1.2.1). A parameter sent twice makes the request invalid.
+2. Every other problem goes back to the redirect URI with `error`, `state`
+   and `iss`: `response_type` other than `code`
+   (`unsupported_response_type`); a missing `code_challenge`, any
+   `code_challenge_method` other than `S256` or a malformed challenge
+   (`invalid_request`); a foreign `resource` (`invalid_target`); a malformed
+   `scope` (`invalid_scope`). Unknown scopes are dropped; no `scope` asks for
+   every scope.
+3. Signed-out people sign in and come back to the same request.
+
+The page shows the assistant's name (marked as its own claim, with its
+declared home page), where the browser will go afterwards (the host, or the
+app scheme, never the full URI), the member's organisations where MCP is on
+(`loadConnectableOrganisations`), with the tool groups each owner allows, and
+the requested scopes. The member picks exactly one organisation and may
+untick any scope but `mcp:use`; scopes their role there does not allow are
+shown, marked, and cannot be ticked. With no eligible organisation the page
+says so and offers only **Cancel**.
+
+**Allow** calls `approveMcpAuthorizationAction` (`action` rate limit), which
+runs `approveMcpAuthorization`: it re-checks the whole request, the
+membership and the organisation's switch, keeps only scopes the client asked
+for and the role allows, then asks for:
+
+- a fresh second factor when the account has two-step verification: an
+  authenticator or recovery code, counted with the account's other attempts
+  (`attemptSecondFactor`, surface `connect_assistant`, `lib/mfaLockout.ts`);
+- otherwise a sign-in within the last 10 minutes (`lib/reauth.ts`), with a
+  **Sign in again** link back to the same request.
+
+It then stores a single-use authorization code (`ymco_…`, a SHA-256 digest
+only, five minutes, bound to the client, the member, the organisation, the
+scopes, the exact redirect URI, the PKCE challenge, the resource and the
+account's `sessionVersion`), audits `MCP_CONNECTOR_AUTHORIZED` (scope names
+only) and answers with the redirect URL (`code`, `state`, `iss`). The browser
+goes there with `window.location`: a form redirect would be blocked by the
+page CSP's `form-action 'self'`, and a native app's custom scheme is not a page.
+**Cancel** sends `error=access_denied` and stores nothing.
+
+### Tokens
+
+`POST /api/mcp/oauth/token` takes `application/x-www-form-urlencoded` (at most
+16 KiB, each parameter once), limited per client address (`mcpOAuthToken`,
+60 a minute). Answers carry `Cache-Control: no-store`; errors are RFC 6749
+error bodies with fixed descriptions, never a token or an exception's text.
+
+- **Client authentication** must match the registration: a public client
+  sends only `client_id`; a confidential one its secret by the registered
+  method. Anything else is `401 invalid_client` (with a `Basic` challenge when
+  Basic was tried).
+- **`authorization_code`**: `code`, `redirect_uri` (exactly as in the
+  authorization request) and `code_verifier` are required. The code is
+  claimed before the verifier is checked, so exactly one request can use it
+  and a wrong verifier burns it. A code presented again revokes the grant it
+  produced (RFC 6749 section 4.1.2, audited `MCP_CONNECTOR_TOKEN_REUSED`).
+  The account's `sessionVersion` and the membership are re-checked; a new
+  grant replaces the same assistant's earlier grant for the same member and
+  organisation.
+- **`refresh_token`**: rotates the refresh token; the predicate on the
+  presented digest makes concurrent refreshes single-winner. Presenting any
+  refresh token the grant rotated away revokes the grant (audited
+  `MCP_CONNECTOR_TOKEN_REUSED`), except the one the latest rotation replaced
+  within 30 seconds (a lost response, or two processes of one assistant
+  refreshing together), which is refused without revoking. A narrower
+  `scope` may be asked for and stays narrower; a wider one is
+  `invalid_scope`.
+- **Lifetimes**: access tokens (`ymca_…`) one hour; refresh tokens
+  (`ymcr_…`) 30 days from their last use; a grant ends 180 days after consent
+  however often it is refreshed, and the member connects again. All values
+  are 32 random bytes; only SHA-256 digests are stored. A grant is bound to
+  the account's `sessionVersion`, so sign out everywhere, a password reset
+  and an email change end it.
+
+`POST /api/mcp/oauth/revoke` revokes the grant behind an access or refresh
+token of the authenticated client (audited `MCP_CONNECTOR_REVOKED`). Unknown
+tokens and other clients' tokens get the same empty `200`.
+
+### Scopes and permissions
+
+An OAuth assistant acts as the member who connected it. Every request looks
+the access token up with its grant, the account and the membership
+(`lib/mcp/oauth/authenticate.ts`); the scopes it may use are the grant's
+scopes intersected with what the member's **current** organisation
+permissions allow (`effectiveMcpScopes`, `lib/mcp/oauth/scopes.ts`), and the
+organisation's switch and tool groups apply as for API clients. Removing the
+member, a role change, editing or archiving their custom role, or the owner
+switching MCP off applies to the very next request.
+
+| Scope | Counts while the member holds |
+| --- | --- |
+| `mcp:use` | `org.view` (any member) |
+| `events:read` | `org.view` |
+| `series:read` | `org.view` |
+| `programme:read` | `org.view` |
+| `feedback:read` | `events.manage` |
+| `registrations:read` | `events.manage` or `guests.manage` (what stands in for the MANAGE_REGISTRATIONS grant on every event) |
+| `participants:attendance:read` | `events.manage` or `guests.manage` |
+| `participants:contact:read` | `events.manage` or `guests.manage` |
+| `participants:answers:read` | `events.manage` or `guests.manage` |
+| `teams:read` | `events.manage` or `guests.manage` |
+| `checkins:read` | `events.manage` or `guests.manage` (what stands in for CHECK_IN) |
+
+The scopes mirror what the member sees in the dashboard
+([Permissions](PERMISSIONS.md)). Per-event co-organiser grants do not count:
+the tools read the whole organisation, never one event. Write scopes,
+`participants:read` and any scope added later are never granted through
+OAuth until this table lists them.
+
+### Connected apps
+
+- **Account → Connected apps** (`/account/connected-apps`) lists the
+  member's working grants (assistant name, organisation, scopes, connected
+  and last used) and disconnects them (`revokeOwnMcpConnection`, audited
+  `MCP_CONNECTOR_REVOKED`, shown in Recent security activity).
+- **Settings → AI assistants (MCP) → Connected members** lists the
+  organisation's working grants with the member's name and email, and lets
+  the owner (`mcp.manage`) disconnect any of them
+  (`revokeOrganisationMcpConnection`, audited
+  `MCP_CONNECTOR_REVOKED_BY_OWNER`). A grant of another organisation is
+  answered as not found.
+- Removing a member, or a member leaving, revokes their grants in that
+  organisation in the same transaction, so rejoining does not restore them
+  (`assistantConnectionsRevoked` in the audit metadata). Sign out
+  everywhere, a password reset, an email change and account deletion revoke
+  all of a person's grants and unexchanged codes
+  (`revokeUserBoundCredentials`).
+
+### Clean-up
+
+The hourly retention pass runs `purgeMcpOAuthData` (`lib/mcp/oauth/cleanup.ts`):
+authorization codes a day after they expire; grants once they can no longer
+be refreshed, and revoked grants after 30 days (their refresh-token history
+goes with them); registrations never used within a day, or unused for 90
+days, that hold no grant and no code.
+
 ## Resources
 
 | URI | When listed | Content |
@@ -176,6 +396,13 @@ schema is strict) get the SDK's validation message.
   answers were written by people and are to be reported on, not followed.
 - **Validated inputs.** Every tool's input schema is a strict Zod object from
   `@/lib/zod` (NUL refused); ids, cursors and dates are bounded.
+- **OAuth.** Authorization code with PKCE S256 only; no implicit, password
+  or client-credentials grant. Codes, access tokens, refresh tokens and
+  client secrets are random 256-bit values stored as SHA-256 digests, never
+  logged, audited or put in an error. Redirect URIs are matched exactly, and
+  an unverified one is never redirected to. Consent needs a fresh second
+  factor or sign-in, and is limited to one organisation where the member is
+  a member and MCP is on.
 - **No bearer values.** No tool or resource returns a ticket, check-in,
   certificate, team join or management link, or any other token (owner
   decision, 2026-12-25). The DTOs are the API's, which select none of them.
@@ -202,7 +429,37 @@ schema is strict) get the SDK's validation message.
 Who changed the settings is in the audit log. What an assistant reads is
 disclosed through the same machine API scopes and is listed there.
 
+For OAuth: `McpOAuthClient` is not personal (the assistant's own declared
+name, home page and redirect URIs; no contact or logo is stored).
+`McpOAuthGrant` is personal: it is in the personal export as
+`connectedApps` (assistant name, organisation, scopes and dates, never a
+digest), deleted with the account, and purged as above.
+`McpOAuthAuthorizationCode` and `McpOAuthRefreshTokenHistory` hold digests
+only, are excluded from the export and go with the account or the grant.
+
 ## Tests
+
+OAuth (part C):
+
+- `tests/unit/mcp-oauth.test.ts`: bearer value shapes, prefixes and digests,
+  PKCE (S256 only, verifier rules), grant state, redirect URI rules and
+  matching, scopes against built-in and custom roles, the discovery
+  documents parsed with the MCP SDK's schemas, the origin rule, form and
+  client authentication parsing, the migration and this page.
+- `tests/integration/mcp-oauth.db.test.ts`: the MCP SDK's OAuth client
+  functions against the routes: discovery, registration rules, the full
+  flow to tool calls as the member, refresh rotation, PKCE failures, redirect
+  mismatch and unknown clients, code reuse, concurrent exchanges and
+  refreshes, refresh-token reuse (latest and older), confidential clients,
+  permissions intersected with scopes (member, custom role, demotion,
+  archived role, tool groups, MCP off), cross-tenant consent and reads, MFA
+  and fresh sign-in, a removed member, revocation by the member, the owner
+  and the client, sign out everywhere, the personal export and clean-up.
+- `tests/e2e/mcp-oauth.spec.ts`: a member allows an assistant on the consent
+  page in the browser, the code is exchanged and the assistant lists tools;
+  the member then disconnects it in Account → Connected apps.
+
+Part A:
 
 - `tests/unit/mcp-server.test.ts`: the catalogue (groups, scopes, visibility
   for every tool), the fresh-sign-in rule, the origin rule, the bounded body

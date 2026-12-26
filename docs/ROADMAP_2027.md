@@ -18,7 +18,7 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
 | 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |
-| 8 | AI assistants | 8.1 Agent reference for email templates · 8.2 MCP server for organisations | 1.2, 7.1 |
+| 8 | AI assistants | 8.2 part B: MCP write tools (8.1 and 8.2 parts A and C shipped: [Features](FEATURES.md#administration-and-operations)) | 1.2, 7.1 |
 
 Phases 1 and 2 come first because every later feature sends email, holds
 personal data or adds a permission, and they make those three things uniform.
@@ -574,103 +574,29 @@ Disconnect. Picking an existing spreadsheet is not included.
 
 Added by the owner on 2026-12-25.
 
-### 8.1 Agent reference for building email templates · S
+**Shipped:** 8.1, the agent reference for email templates
+([Agent references](agents/README.md), [Features](FEATURES.md)), and 8.2
+parts A and C, the MCP server with read tools and OAuth for hosted assistants
+([MCP](MCP.md), [Features](FEATURES.md)). One part is left:
 
-**Status: built** (`feat/agent-email-template-guide`): [Agent references](agents/README.md),
-[email templates](agents/email-templates.md), `npm run docs:agents` and
-`npm run email-template:check`.
+### 8.2 part B: MCP write tools · M
 
-**Problem.** `docs/EMAIL_TEMPLATES.md` explains the organisation email
-templates to people. AI agents (coding agents working on Yuyu, and assistants
-connected through MCP in 8.2) need a precise, self-contained reference so the
-templates they draft pass `checkEmailTemplate` and render well in mail clients.
+**Goal.** Write tools over the 7.1 write core, under the same rules as part A
+([MCP](MCP.md)): `create_registration`, `cancel_registration`,
+`approve_registration`, `reject_registration`, `promote_from_waitlist`,
+`check_in`, `undo_check_in`, `create_draft_event`, `update_draft_event`,
+`publish_event`, plus email templates: `list_email_template_kinds`,
+`get_email_template`, `validate_email_template` (runs `checkEmailTemplate`, no
+side effects) and `save_email_template_draft` (saves, never activates; an
+owner or admin activates it in the app). Write tools are annotated
+`destructiveHint` where they change state, take an idempotency key, are
+audited with the API client as actor and are rate limited like API writes.
+For assistants connected through OAuth (part C), each write scope needs a row
+in the OAuth scope table (`lib/mcp/oauth/scopes.ts`) naming the permission it
+needs, and the write must run as the member (a user actor), not as an API
+client; until then OAuth grants never include a write scope.
 
-**Scope.**
-- `docs/agents/email-templates.md`, written for agents: the template syntax and
-  blocks (`lib/emailTemplates/blocks.ts`, `engine.ts`), every kind with its
-  values, samples and required value (from `catalog.ts`), what the sanitiser
-  keeps and strips (`sanitize.ts`), `secretUrl` values and why they must stay
-  links, `{{unsubscribeUrl}}` and the footer fallback (1.2), the layout and
-  content split, mail-client rules (table layout, inline styles, 600 px width,
-  images with `alt`, dark mode, plain-text part), one worked example per kind
-  family, a pre-flight checklist, and how to validate a draft.
-- Tables of kinds and values are generated from the catalogue by a script, and a
-  unit test fails when the guide and `catalog.ts` disagree, so it cannot drift.
-- `docs/agents/README.md` as the index for future agent references, linked from
-  `AGENTS.md` and `docs/README.md`. 8.2 serves the guide as an MCP resource.
-
-**Branch** `feat/agent-email-template-guide`.
-
-### 8.2 MCP server for organisations · L
-
-**Built (part A, `feat/mcp-server`):** the endpoint, the owner settings with
-tool groups, authentication part A (`mcp:use`), the read tools (plus
-`list_series` and `list_registration_fields`), both resources, rate limits and
-the security rules below ([MCP](MCP.md)). Parts B (write tools) and C (OAuth)
-are still planned.
-
-**Goal.** An organisation can connect AI assistants (Claude, ChatGPT, IDE
-agents) to Yuyu through the Model Context Protocol, scoped to that one
-organisation and to explicit capabilities, using the same core as the machine
-API (7.1) so every rule still holds.
-
-**Endpoint.** `POST /api/mcp` (Streamable HTTP transport, stateless, JSON
-responses; no server-sent sessions needed in v1) built with the official
-`@modelcontextprotocol/sdk`. The organisation always comes from the
-credential, never from a tool argument.
-
-**Per organisation.** Settings → **AI assistants (MCP)**, owners only: off by
-default; when on, the owner picks which tool groups are allowed. Disabling it
-refuses every MCP call at once. The page shows the server URL, setup steps for
-common clients and recent use (counts only).
-
-**Authentication, part A.** A machine API credential (7.1) whose client has the
-new `mcp:use` scope plus the scopes of the tools it calls. Tools are listed
-only when the credential has their scope and the organisation allows their
-group, so an assistant never sees tools it cannot call.
-
-**Tools, part A (read).** `list_events`, `get_event`, `list_series_dates`,
-`get_programme`, `list_teams`, `get_feedback_summary`, `list_registrations`,
-`get_registration_counts`, `list_check_ins`, each a thin wrapper over the
-`lib/api/v1` read functions with the same DTOs (never tokens or ticket links),
-annotated `readOnlyHint`. Pagination uses the API cursors. **Resources**: the
-8.1 email template guide and the organisation's event list. Errors use MCP
-tool errors with the API's codes, never stack traces.
-
-**Tools, part B (write).** Over the 7.1 write core: `create_registration`,
-`cancel_registration`, `approve_registration`, `reject_registration`,
-`promote_from_waitlist`, `check_in`, `undo_check_in`, `create_draft_event`,
-`update_draft_event`, `publish_event`, plus email templates:
-`list_email_template_kinds`, `get_email_template`, `validate_email_template`
-(runs `checkEmailTemplate`, no side effects) and `save_email_template_draft`
-(saves, never activates; an owner or admin activates it in the app). Write
-tools are annotated `destructiveHint` where they change state, take an
-idempotency key, are audited with the API client as actor and are rate limited
-like API writes.
-
-**Authentication, part C (OAuth for connectors).** Hosted assistants connect
-with OAuth 2.1 instead of a pasted credential: protected resource metadata
-(RFC 9728), authorization server metadata (RFC 8414), dynamic client
-registration (RFC 7591) with redirect URI validation, authorization code with
-PKCE (S256 only), short-lived access tokens and rotating refresh tokens stored
-as digests. The consent screen makes the member pick **one** organisation where
-MCP is on and shows the scopes; MFA is required when the account has it. The
-assistant then acts as that member: every call is checked against the member's
-current permissions (catalogue, custom roles) intersected with the granted
-scopes, so removing a member or a role takes effect at once. Account →
-**Connected apps** lists and revokes grants; the organisation's MCP page lists
-connected members and lets the owner revoke them. Registered clients are
-cleaned up when unused.
-
-**Security.** Tool descriptions and results are data, never instructions to
-the server; inputs are Zod-validated; no tool returns bearer values; personal
-data tools need the same scopes as the API (`participants:contact:read`, …);
-the personal data registry covers grants and registered clients; cross-tenant
-and wrong-scope tests for every tool; the MCP endpoint has the API's
-rate limits and fail-closed Redis behaviour.
-
-**PRs.** `feat/mcp-server` (endpoint, settings, part A),
-`feat/mcp-write-tools` (part B), `feat/mcp-oauth` (part C).
+**Branch** `feat/mcp-write-tools`.
 
 ---
 

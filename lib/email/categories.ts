@@ -47,6 +47,10 @@ export const OUTBOX_KIND_CATEGORIES = {
   "submission-received": "essential",
   "submission-link": "essential",
   "proposal-received": "essential",
+  // Call-for-speakers decisions (Send decisions): the answer to the person's own proposal.
+  "proposal-accepted": "essential",
+  "proposal-waitlisted": "essential",
+  "proposal-rejected": "essential",
   "feedback-certificate": "essential",
   // The confirmation link for a follow the person asked for (double opt-in).
   "follower-confirm": "essential",

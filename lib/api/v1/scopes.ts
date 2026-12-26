@@ -24,6 +24,7 @@ export const API_SCOPES = [
   "checkins:write",
   "events:write",
   "events:publish",
+  "mcp:use",
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
@@ -52,6 +53,7 @@ export const API_SCOPE_DESCRIPTIONS: Record<ApiScope, string> = {
   "checkins:write": "Changes data: check people in and undo check-ins.",
   "events:write": "Changes data: create draft events and edit drafts.",
   "events:publish": "Changes data: publish events, which puts them live.",
+  "mcp:use": "Connect an AI assistant through MCP. It can use only the tools your other scopes and the AI assistants settings allow.",
 };
 
 /*

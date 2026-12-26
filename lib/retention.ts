@@ -4,6 +4,7 @@ import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@pr
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
+import { mcpUsageCutoff } from "@/lib/mcp/usage";
 import { SEND_RECORD_KEEP_DAYS } from "@/lib/core/bounceMailboxReports";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +44,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
   const walletBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, apiIdempotencyKeys] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, apiIdempotencyKeys, mcpUsageDays] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -86,6 +87,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     prisma.organisationFollower.deleteMany({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } }),
     // Machine API idempotency keys (docs/API.md#idempotency): 24 hours after the first request.
     prisma.apiIdempotencyKey.deleteMany({ where: { expiresAt: { lt: now } } }),
+    // Daily MCP call counts (docs/MCP.md): the settings page shows 30 days; kept 90.
+    prisma.mcpUsageDay.deleteMany({ where: { day: { lt: mcpUsageCutoff(now) } } }),
   ]);
   // Ended bounce records (never fails the pass).
   const bounceRecords = await purgeExpiredBounceRecords(now).catch(() => {
@@ -112,6 +115,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
     apiIdempotencyKeys: apiIdempotencyKeys.count,
+    mcpUsageDays: mcpUsageDays.count,
     orphanUploads,
   };
 }

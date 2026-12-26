@@ -119,13 +119,14 @@ try {
         'Membership_custom_role_member_only', 'OrganisationInvite_custom_role_member_only',
         'SpeakerCall_max_proposals_range', 'SpeakerCall_window_order',
         'SpeakerProposal_submitter_shape', 'SpeakerProposal_manage_token_hash_shape',
-        'ProposalReview_score_range'
+        'ProposalReview_score_range',
+        'SpeakerProposal_response_token_hash_shape', 'SpeakerProposal_decision_pending_only'
       )
     `,
     prisma.$queryRaw`
       SELECT indexname
       FROM pg_indexes
-      WHERE schemaname = 'public' AND indexname IN ('Asset_key_key', 'RSVP_event_attendee_unique', 'RSVP_instance_attendee_unique', 'ApiClient_organisationId_status_idx', 'ApiCredential_apiClientId_revokedAt_idx', 'Team_eventId_nameKey_key', 'Team_joinToken_key', 'Team_manageTokenHash_key', 'TeamJoinRequest_one_pending_per_team_rsvp', 'Submission_teamId_key', 'Submission_rsvpId_key', 'SubmissionLink_tokenHash_key', 'JudgeScore_submissionId_judgeUserId_criterionId_key', 'JudgeReview_submissionId_judgeUserId_key', 'JudgeAssignment_judgeUserId_submissionId_key', 'EventAwardWinner_awardId_place_key', 'EventAwardWinner_awardId_submissionId_key', 'CheckInList_eventId_active_name_key', 'CheckInListRecord_listId_rsvpId_key', 'SavedView_eventId_surface_idx', 'RSVP_eventId_createdAt_id_idx', 'RSVP_eventId_checkedInAt_id_idx', 'Team_eventId_createdAt_id_idx', 'Submission_eventId_createdAt_id_idx', 'Submission_eventId_status_submittedAt_id_idx', 'EventInvite_eventId_createdAt_id_idx', 'AttendanceCheck_rsvpId_key', 'AttendanceCheck_tokenHash_key', 'AttendanceCheck_eventId_response_idx', 'OrganisationEmailTemplate_organisationId_kind_key', 'SpeakerCall_eventId_key', 'SpeakerProposal_manageTokenHash_key', 'ProposalReview_proposalId_reviewerUserId_key')
+      WHERE schemaname = 'public' AND indexname IN ('Asset_key_key', 'RSVP_event_attendee_unique', 'RSVP_instance_attendee_unique', 'ApiClient_organisationId_status_idx', 'ApiCredential_apiClientId_revokedAt_idx', 'Team_eventId_nameKey_key', 'Team_joinToken_key', 'Team_manageTokenHash_key', 'TeamJoinRequest_one_pending_per_team_rsvp', 'Submission_teamId_key', 'Submission_rsvpId_key', 'SubmissionLink_tokenHash_key', 'JudgeScore_submissionId_judgeUserId_criterionId_key', 'JudgeReview_submissionId_judgeUserId_key', 'JudgeAssignment_judgeUserId_submissionId_key', 'EventAwardWinner_awardId_place_key', 'EventAwardWinner_awardId_submissionId_key', 'CheckInList_eventId_active_name_key', 'CheckInListRecord_listId_rsvpId_key', 'SavedView_eventId_surface_idx', 'RSVP_eventId_createdAt_id_idx', 'RSVP_eventId_checkedInAt_id_idx', 'Team_eventId_createdAt_id_idx', 'Submission_eventId_createdAt_id_idx', 'Submission_eventId_status_submittedAt_id_idx', 'EventInvite_eventId_createdAt_id_idx', 'AttendanceCheck_rsvpId_key', 'AttendanceCheck_tokenHash_key', 'AttendanceCheck_eventId_response_idx', 'OrganisationEmailTemplate_organisationId_kind_key', 'SpeakerCall_eventId_key', 'SpeakerProposal_manageTokenHash_key', 'ProposalReview_proposalId_reviewerUserId_key', 'SpeakerProposal_responseTokenHash_key')
     `,
     prisma.$queryRaw`
       SELECT trigger_name
@@ -172,8 +173,8 @@ try {
     ...["secretHash", "revokedAt", "expiresAt", "lastUsedAt"].filter((column) => !apiCredentialColumnNames.has(column)),
     ...["EventCollaborator", "EventCollaboratorInvite", "EventScheduleItem", "EventPage", "EventPageSection", "EventHighlight", "EventVenue", "EventVenueRoom", "EventSession", "EventSpeaker", "EventSessionSpeaker", "EventSponsor", "EventFaq", "EventResource", "Team", "TeamSeekerProfile", "TeamJoinRequest", "Submission", "SubmissionLink", "JudgingCriterion", "JudgeAssignment", "JudgeScore", "JudgeReview", "EventAward", "EventAwardWinner", "CheckInList", "CheckInListRecord", "CheckInListEvent", "SavedView", "AttendanceCheck", "EventCrewMember", "EventCrewJoinLink", "EventGroup", "EventGroupField", "RsvpDayCheckIn", "MobileRefreshTokenHistory", "OrganisationEmailTemplate", "OrganisationRole", "CollaboratorPreset", "SpeakerCall", "SpeakerCallFormat", "SpeakerCallField", "SpeakerProposal", "ProposalSpeaker", "ProposalAnswer", "ProposalReview"].filter((table) => !featureTableNames.has(table)),
     // Call for speakers (20270205020000_speaker_call).
-    ...["SpeakerCall_max_proposals_range", "SpeakerCall_window_order", "SpeakerProposal_submitter_shape", "SpeakerProposal_manage_token_hash_shape", "ProposalReview_score_range"].filter((name) => !constraintNames.has(name)),
-    ...["SpeakerCall_eventId_key", "SpeakerProposal_manageTokenHash_key", "ProposalReview_proposalId_reviewerUserId_key"].filter((name) => !indexNames.has(name)),
+    ...["SpeakerCall_max_proposals_range", "SpeakerCall_window_order", "SpeakerProposal_submitter_shape", "SpeakerProposal_manage_token_hash_shape", "ProposalReview_score_range", "SpeakerProposal_response_token_hash_shape", "SpeakerProposal_decision_pending_only"].filter((name) => !constraintNames.has(name)),
+    ...["SpeakerCall_eventId_key", "SpeakerProposal_manageTokenHash_key", "ProposalReview_proposalId_reviewerUserId_key", "SpeakerProposal_responseTokenHash_key"].filter((name) => !indexNames.has(name)),
     ...["registrationClosesAt", "registrationLeadMinutes", "checkInStationPinHash", "checkInStationPinEncrypted", "checkInStationSecretVersion", "registrationMode", "teamMinSize", "teamMaxSize", "soloPolicy", "submissionsEnabled", "submissionsOpenAt", "submissionsCloseAt", "judgingStatus", "judgesSeeAll", "projectGalleryPublic", "resultsPublishedAt", "resultsAnnouncedAt", "reviewsPerProject", "scoreNormalization", "emailEntrantsOnResults", "emailSubmissionReceipts", "attendanceCheckReleaseOnDecline", "eventGroupId", "groupRole", "dailyCheckIn", "checkInDayStartMinute", "entryMode", "walkInPlaces", "stationCanAdmitWalkIns", "stationCanOverrideCapacity"].filter((column) => !eventColumnNames.has(column)),
     ...["isPublished"].filter((column) => !eventPageColumnNames.has(column)),
     // Share kits (20270201120500_share_kits).
@@ -384,7 +385,7 @@ try {
       .filter((name) => !apiActorConstraints.some((row) => row.conname === name && String(row.definition).includes("'api'")))
       .map((name) => `${name}:api`),
   );
-  // Machine API idempotency keys (20270208181600_api_idempotency_keys).
+  // Machine API idempotency keys (20270209070000_api_idempotency_keys).
   const [idempotencyTables, idempotencyConstraints, idempotencyIndexes] = await Promise.all([
     prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ApiIdempotencyKey'`,
     prisma.$queryRaw`

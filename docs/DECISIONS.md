@@ -89,6 +89,66 @@ account, expires). No email kind, permission or enum value is added. Revisit
 when the MCP server (8.2) wraps these writes, or if an integrator needs ticket
 links (a separate `tickets:issue` scope, which the owner declined).
 
+## 2026-12-25: MCP server part A: an API client surface, owner-switched, read tools only, one request per call
+
+Roadmap item 8.2, first pull request (`feat/mcp-server`; [MCP](MCP.md)). It
+relies on two owner decisions: the machine API and MCP never return ticket,
+check-in, certificate or other bearer links (confirmed by the owner,
+2026-12-25), and MCP is off by default per organisation and owner-controlled
+(recommended option accepted by the owner, 2026-12-25). Choices made where the
+plan left room:
+
+- **MCP is a machine API client surface.** Part A authenticates with an
+  existing API credential plus `mcp:use`; each tool needs the same scope as
+  the REST read it wraps, and returns the same DTO from the same
+  `lib/api/v1` function. A second set of rules for assistants would drift;
+  reusing the API's keeps one place to audit what leaves Yuyu, and the
+  personal data registry's disclosures cover MCP without a new channel.
+  `mcp:use` grants nothing on `/api/v1`, and no REST scope grants MCP.
+- **Three tool groups, owner-chosen, off by default.** `events` (no
+  registrant data), `registrations` and `check_ins` (personal data). Tools are
+  listed only when both the group and the scope allow them, so an assistant
+  never sees a tool it cannot call. Settings are read on every request, so
+  switching off is immediate. The permission is a new owner-only catalogue
+  entry, `mcp.manage`, like `api.manage`: it lets software read guests' data.
+- **A fresh sign-in to widen access, never to narrow it.** Turning MCP on or
+  adding a group while it is on needs a sign-in within 10 minutes; switching
+  off or removing a group never does, so an owner can always stop assistants
+  at once. Saves lock the organisation row so the rule is judged against the
+  settings actually replaced.
+- **Stateless JSON responses, one message per request.** No sessions, no
+  server-sent stream: `GET` and `DELETE` answer 405. JSON-RPC batches are
+  refused (they left the protocol in 2025-06-18), so each request is one
+  counted call and the rate limit cannot be multiplied by batching. Requests
+  count against the client's existing `apiRead` bucket, shared with `/api/v1`.
+- **The reserved migration prefix was not used.** The orchestrator reserved
+  `20270206020000`, but `feat/roadmap-2027` already held migrations up to
+  `20270208180000` when this merged, and `scripts/check-migration-order.mjs`
+  (run in CI against the base branch) refuses a new migration that sorts
+  before the newest one. The migration is `20270208190000_mcp_server` instead.
+- **Two tools beyond the plan's list.** `list_series` (to find a series id for
+  `list_series_dates`) and `list_registration_fields` (to read answers by
+  question key) wrap existing API reads under existing scopes; without them
+  the planned tools are hard to use. `get_programme` returns the first page
+  of sessions and speakers, or one `part` page by page, so both cursors stay
+  the API's.
+- **`get_registration_counts` needs `registrations:read`**, not
+  `events:read`: counts by status and checked in are about registrants, even
+  when aggregated. Capacity is reported as the organiser's number, never as
+  "places left", which depends on teams, crew and passes and stays the
+  dashboard's. It has no REST route yet.
+- **Origin check.** A browser `Origin` other than the instance's own is
+  refused, as the Streamable HTTP transport requires against DNS rebinding.
+  Assistants and their desktop or command-line hosts send none.
+- **Errors never carry exception text.** The SDK copies a thrown error's
+  message into the tool result, so every tool catches and answers the API's
+  code with a fixed message.
+- **Usage as daily counts per tool**, kept 90 days, so the settings page can
+  show recent use without recording what assistants asked or read.
+
+Revisit when part C adds OAuth: grants will act as a member, so the tool list
+will also intersect the member's current permissions.
+
 ## 2026-12-25: Google Sheets sync: drive.file only, an instance switch, a spreadsheet per sync, rows found by a hidden key
 
 Roadmap item 7.2, second PR ([Integrations](INTEGRATIONS.md#google-sheets)).
@@ -336,6 +396,75 @@ Choices made while building it, where the roadmap or the code left them open:
 To revisit: a provider that rewrites the envelope sender (some hosted SMTP
 services do) gets no VERP tag back, so its bounces are not matched; use its
 webhooks (part 3) instead.
+
+## 2026-12-25: Proposal decisions: private until sent, final once sent, a separate acceptance link, draft speakers and sessions
+
+Roadmap item 4.4, third pull request (`feat/proposal-decisions`; [Call for
+speakers](SPEAKER_CALL.md#decisions)). It relies on the owner's acceptance of
+the recommended options (recommended option accepted by the owner,
+2026-12-25), in particular rule 6 (no automatic bulk sends: decisions go out
+only when an organiser presses **Send decisions**). Open question 5
+(confirmed speakers get tickets outside capacity, like crew) belongs to the
+speaker portal (4.5) and is not built here: confirming creates a programme
+speaker, not a registration. Choices made where the plan left room:
+
+- **A decision is a separate, private column; `status` is what the speaker
+  was told.** The plan has organisers "set decisions, then press Send
+  decisions". Writing the decision straight into `status` would show it on
+  the speaker's page, in their export and to reviewers before any email,
+  and would change what the speaker may do (edit, withdraw) in a way that
+  gives the decision away. So `SpeakerProposal.decision` holds the unsent
+  decision and **Send decisions** copies it into `status`. A CHECK keeps a
+  decision only on a proposal still waiting for one.
+- **Reviews stay open until the decision is sent.** Reviews freeze when the
+  status leaves `SUBMITTED`, as part 2 built it; an unsent decision doesn't
+  freeze them, so reviewers learn nothing from a closed form.
+- **Sending checks the decisions the organiser saw.** Two organisers can
+  decide at once; the button sends exactly the decisions it showed or
+  nothing ("The decisions changed"). It carries a fingerprint of the pending
+  `id:decision` pairs, compared under the call lock, so a flipped or swapped
+  decision is caught even when the total stays the same. Nobody emails a
+  decision they didn't see, and two presses send once.
+- **A sent acceptance or rejection is final; a waitlist is not.** Taking
+  back an emailed acceptance or rejection would mean a second, contradicting
+  email; organisers who must do that write to the speaker themselves. A
+  waitlisted proposal moves on to accepted or not selected with a new email,
+  which is what a waiting list is for.
+- **Decision emails are essential, not bulk.** They answer the person's own
+  proposal (like a registration status email), so no unsubscribe. They are
+  left out of `BULK_OUTBOX_KINDS` because bulk kinds must be opt-out-able
+  (the email-categories rule); a call's decisions are hundreds of emails at
+  most.
+- **The acceptance carries a new link, not the manage link.** The manage
+  token is stored only as a digest, so it can't be emailed again; replacing
+  it would break the link in the receipt. An acceptance of a proposal sent
+  by email gets a fresh 256-bit token (digest in `responseTokenHash`), and
+  `/proposal/{token}` accepts either digest. A signed-in speaker's
+  acceptance links to the call page, as their receipt does.
+- **Confirming creates one draft programme speaker for the submitter.**
+  Named as on the proposal, hidden until an organiser completes and
+  publishes it. A submitter who confirms several accepted talks in one call
+  (same account or same address) keeps one programme speaker with several
+  sessions, so the programme never lists them twice. The draft is organiser
+  content: it stays after the submitter deletes their account (the proposal
+  and its link to it go), like any speaker an organiser entered.
+  Co-speakers have no account link and may have no address, so organisers
+  add them by hand. Answers close when the event ends.
+- **Nobody decides on a proposal they are a speaker on.** The review rule
+  carries over; another organiser decides. An organiser running a call
+  alone can still add themselves to the programme by hand.
+- **The Unscheduled tray is for call organisers, and placing creates a
+  draft session.** Proposals belong to the call (`events.manage`); a
+  co-organiser with only the schedule grant sees the schedule without the
+  tray. The session takes the title, the public abstract (never notes for
+  reviewers or answers) and the format, and stays a draft until an organiser
+  publishes it, like the speaker.
+- **The migration is named `20270209060000_proposal_decisions`, not with
+  the reserved `20270203060000` prefix.** The reserved prefix sorts before
+  `20270205020000_speaker_call`, which creates the table this migration
+  alters, so a fresh database would fail; the migration order check also
+  requires new migrations to sort last.
+
 ## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
 
 Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The

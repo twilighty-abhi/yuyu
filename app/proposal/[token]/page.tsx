@@ -50,7 +50,7 @@ export default async function ProposalManagePage({ params }: Props) {
           {call.phase === "closed" ? " The call is closed, so the proposal can no longer be edited." : ""}
         </p>
       </div>
-      <ProposalCard handle={{ kind: "token", token }} proposal={toProposalCardData(proposal, event.timezone)} formats={managed.formats} fields={managed.fields} canEdit={managed.canEdit} canWithdraw={managed.canWithdraw} />
+      <ProposalCard handle={{ kind: "token", token }} proposal={toProposalCardData(proposal, event.timezone)} formats={managed.formats} fields={managed.fields} canEdit={managed.canEdit} canWithdraw={managed.canWithdraw} canRespond={managed.canRespond} />
     </div>
   );
 }

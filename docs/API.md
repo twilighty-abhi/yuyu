@@ -38,6 +38,7 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `checkins:write` | Check registrations in and undo check-ins |
 | `events:write` | Create draft events and edit drafts |
 | `events:publish` | Publish an event |
+| `mcp:use` | Connect an AI assistant to `POST /api/mcp` ([MCP](MCP.md)). Grants no `/api/v1` route and no data by itself: each MCP tool also needs its own scope above, and the organisation's owner must turn MCP on and allow the tool's group |
 
 `participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 
@@ -308,3 +309,7 @@ Writes use the same error envelope, with an optional `fieldErrors` object (field
 | 422 | `IDEMPOTENCY_KEY_REUSED` | The key was used for a different request |
 | 429 | `CONFIRMATION_EMAIL_LIMIT` | The client's email cap is reached; nothing changed. `Retry-After` gives the seconds until the cap's window ends |
 | 503 | `BUSY` | The change raced another one (the event's places were busy, its check-in settings changed, or someone else changed the registration first). Nothing was saved and the key is not used up: retry the same request with the same key after `Retry-After` (1 second) |
+
+## AI assistants (MCP)
+
+A credential whose client has `mcp:use` can connect AI assistants to the organisation's MCP server at `POST /api/mcp`. The MCP tools are thin wrappers over the reads on this page, with the same scopes, DTOs, cursors and tenant rules, and share the client's per-minute read limit. The organisation's owner turns MCP on and chooses the allowed tool groups under **Settings → AI assistants (MCP)**. `get_registration_counts` (counts by status, `registrations:read`) has no REST route yet. See [MCP](MCP.md).

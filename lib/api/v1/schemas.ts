@@ -490,3 +490,24 @@ export const registrationWriteResponseSchema = z.object({ data: registrationWrit
 export const registrationCancelResponseSchema = z.object({ data: registrationCancelDtoSchema }).strict();
 export const checkInWriteResponseSchema = z.object({ data: checkInWriteDtoSchema }).strict();
 export const checkInUndoResponseSchema = z.object({ data: checkInUndoDtoSchema }).strict();
+
+/*
+ * Registration counts (registrations:read). Served to AI assistants through
+ * MCP (docs/MCP.md, get_registration_counts); counts only, never a name.
+ */
+
+export const registrationCountsDtoSchema = z.object({
+  /** The event's capacity as set by the organiser, or null for no limit. */
+  capacity: z.number().int().nullable(),
+  /** Registrations by status. Crew are confirmed registrations and counted in `confirmed`. */
+  confirmed: z.number().int().min(0),
+  waitlisted: z.number().int().min(0),
+  pendingApproval: z.number().int().min(0),
+  rejected: z.number().int().min(0),
+  /** Confirmed crew registrations (docs/CREW.md); they never count against capacity. */
+  crew: z.number().int().min(0),
+  /** Confirmed registrations checked in at least once. */
+  checkedIn: z.number().int().min(0),
+}).strict();
+
+export const registrationCountsResponseSchema = z.object({ data: registrationCountsDtoSchema }).strict();

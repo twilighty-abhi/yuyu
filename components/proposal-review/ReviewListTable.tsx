@@ -1,7 +1,8 @@
 import Link from "next/link";
-import type { ProposalLevel, ProposalRecommendation, SpeakerProposalStatus } from "@prisma/client";
+import type { ProposalDecision, ProposalLevel, ProposalRecommendation, SpeakerProposalStatus } from "@prisma/client";
 import { Chip } from "@/components/ui/display";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { PENDING_DECISION_LABELS } from "@/lib/proposalDecisions";
 import { RECOMMENDATION_LABELS, formatAverage, type ReviewSummary } from "@/lib/proposalReview";
 import { PROPOSAL_LEVEL_LABELS, PROPOSAL_STATUS_LABELS } from "@/lib/speakerCall";
 
@@ -18,6 +19,8 @@ export type ReviewListTableRow = {
   myRecommendation: ProposalRecommendation | null;
   summary: ReviewSummary | null;
   isOwn: boolean;
+  /** Organisers only: a decision set but not sent yet. */
+  pendingDecision?: ProposalDecision | null;
 };
 
 const STATUS_TONE: Partial<Record<SpeakerProposalStatus, "success" | "warning" | "outline" | "neutral">> = {
@@ -60,6 +63,7 @@ export function ReviewListTable({ rows, organiser }: { rows: ReviewListTableRow[
             </TD>
             <TD>
               <Chip size="sm" tone={STATUS_TONE[row.status] ?? "neutral"}>{PROPOSAL_STATUS_LABELS[row.status]}</Chip>
+              {row.pendingDecision ? <p className="mt-1 text-caption text-warning-fg">{PENDING_DECISION_LABELS[row.pendingDecision]}, not sent</p> : null}
             </TD>
             <TD>
               {row.myScore != null ? (

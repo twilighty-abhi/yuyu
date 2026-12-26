@@ -55,6 +55,8 @@ export const EVENT_FEATURES: EventFeature[] = [
   { key: "speakerCall", label: "Call for speakers", group: "Organising", where: { speakerCall: { is: { status: { not: "DRAFT" } } } } },
   // Proposal review (docs/SPEAKER_CALL.md): at least one review written on the call's proposals.
   { key: "proposalReview", label: "Proposal review", group: "Organising", where: { speakerCall: { is: { proposals: { some: { reviews: { some: {} } } } } } } },
+  // Proposal decisions (docs/SPEAKER_CALL.md): an organiser sent at least one decision with Send decisions.
+  { key: "proposalDecisions", label: "Proposal decisions", group: "Organising", where: { speakerCall: { is: { proposals: { some: { decisionSentAt: { not: null } } } } } } },
   // Sponsor portal (docs/SPONSOR_PORTAL.md): a sponsor contact was invited to the portal.
   { key: "sponsorPortal", label: "Sponsor portal", group: "Organising", where: { sponsors: { some: { contacts: { some: { invitedAt: { not: null } } } } } } },
   // Sponsor staff passes (docs/SPONSOR_PORTAL.md, "Staff passes"): a sponsor named someone for a staff pass.
@@ -259,6 +261,12 @@ export async function loadFeatureAdoption(now = new Date()): Promise<AdoptionDat
     { key: "customRoles", label: "Custom roles", group: "Organisation", organisations: customRoleOrgs, recent: customRoleRecent },
     { key: "coOrganiserPresets", label: "Co-organiser presets", group: "Organisation", organisations: presetOrgs, recent: presetRecent },
   );
+  // AI assistants (docs/MCP.md): organisations with MCP turned on, and MCP calls in the period. Daily counts only.
+  const [mcpOrgs, mcpRecentCalls] = await Promise.all([
+    prisma.organisationMcpSettings.count({ where: { enabled: true } }),
+    prisma.mcpUsageDay.aggregate({ where: { day: { gte: recentSince } }, _sum: { calls: true } }).then((row) => row._sum.calls ?? 0),
+  ]);
+  organisationRows.push({ key: "mcp", label: "AI assistants (MCP)", group: "Organisation", organisations: mcpOrgs, recent: mcpRecentCalls, recentLabel: "calls" });
 
   const [pendingDeletions, deletedRecently, emailChangesRecently, guestLinksSent, guestRemovals] = await Promise.all([
     prisma.user.count({ where: { deleteScheduledAt: { not: null } } }),

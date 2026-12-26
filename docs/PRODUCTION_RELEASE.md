@@ -1563,6 +1563,49 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'proposal';
   ```
 
+### `20270209060000_proposal_decisions`
+
+- **What it adds.** [Call for speakers](SPEAKER_CALL.md#decisions), part 3:
+  a new enum type `ProposalDecision` (`ACCEPTED`, `WAITLISTED`, `REJECTED`)
+  and four nullable columns on `SpeakerProposal`: `decision`,
+  `decisionSentAt`, `respondedAt` and `responseTokenHash` (unique index
+  `SpeakerProposal_responseTokenHash_key`, CHECK
+  `SpeakerProposal_response_token_hash_shape`), plus CHECK
+  `SpeakerProposal_decision_pending_only` (a decision only while the status
+  is `SUBMITTED` or `WAITLISTED`). It also swaps the unique index
+  `SpeakerProposal_eventSpeakerId_key` for the plain index
+  `SpeakerProposal_eventSpeakerId_idx`: one submitter's confirmed proposals
+  in a call now share one programme speaker. No backfill; no existing row
+  changes. The release also adds the outbox kinds `proposal-accepted`,
+  `proposal-waitlisted` and `proposal-rejected` (essential, listed in
+  `OUTBOX_KINDS_ADDED_AFTER_1_1`). `npm run db:verify` checks the two CHECKs
+  and the index.
+- **Locks.** `ADD COLUMN` without a default is a catalogue change (a brief
+  ACCESS EXCLUSIVE lock on `SpeakerProposal` only). Both CHECKs are added
+  `NOT VALID` and then validated (SHARE UPDATE EXCLUSIVE: reads and writes
+  go on). The unique index is built in the migration transaction (SHARE
+  lock on `SpeakerProposal`, so proposal writes wait while it builds; the
+  table holds hundreds of rows per call, so milliseconds); the plain
+  `eventSpeakerId` index is built the same way before the unique one is
+  dropped. No registration, check-in or event table is touched.
+- **Ordering.** Named to sort after every migration on the integration
+  branch and the open pull requests when it was written
+  (`scripts/check-migration-order.mjs`); it depends only on
+  `20270205020000_speaker_call`.
+- **Rollback.** No existing enum gains a value: the `SpeakerProposalStatus`
+  values this release starts writing (`ACCEPTED`, `WAITLISTED`, `REJECTED`,
+  `CONFIRMED`, `DECLINED`) already exist since `20270205020000_speaker_call`,
+  and the previous release's Prisma client never selects the new columns.
+  An image-only rollback therefore keeps working: proposals show their
+  status, an unsent decision waits unseen, the acceptance link
+  (`responseTokenHash`) is not recognised (the speaker's original manage
+  link still works, and signed-in speakers find the proposal on the call
+  page, though the older release has no Confirm button), and a queued
+  decision email fails once in the older worker and is requeued after the
+  roll-forward (within seven days). The columns, enum and constraints can
+  stay. Don't recreate the unique `eventSpeakerId` index once two proposals
+  share a speaker; the older release never relies on it.
+
 ### `20270204100000_custom_roles`
 
 - **What it adds.** [Custom roles](PERMISSIONS.md#custom-roles): the tables
@@ -2091,3 +2134,26 @@ if they really are invalid. A cleared image simply disappears from its page.
   rolling back for good:
   `DROP TABLE "EmailSendRecord", "EmailBounceMailboxState";` and
   `ALTER TABLE "InstanceSetting" DROP CONSTRAINT "InstanceSetting_bounce_imap_port", DROP CONSTRAINT "InstanceSetting_bounce_mailbox_complete", DROP COLUMN "bounceMailboxEnabled", DROP COLUMN "bounceMailboxAddress", DROP COLUMN "bounceImapHost", DROP COLUMN "bounceImapPort", DROP COLUMN "bounceImapSecure", DROP COLUMN "bounceImapUser", DROP COLUMN "bounceImapPasswordEncrypted", DROP COLUMN "bounceImapFolder", DROP COLUMN "bounceMailboxDeleteReports";`.
+
+### `20270208190000_mcp_server`
+
+- **What it adds.** The [MCP server](MCP.md) for AI assistants (roadmap 8.2,
+  part A): the table `OrganisationMcpSettings` (organisation id as primary
+  key, `enabled` default false, `toolGroups` text array with a CHECK of at
+  most 16 entries) and the table `McpUsageDay` (organisation, UTC day, tool
+  name, call count; primary key on the three, CHECKs on the tool name's shape
+  and a non-negative count, an index on `day`), both with `ON DELETE CASCADE`
+  foreign keys to `Organisation`. No enum values, no backfill, no change to an
+  existing table. MCP stays off for every organisation until its owner turns
+  it on.
+- **Locks.** The tables are empty; the two foreign keys take a brief SHARE
+  ROW EXCLUSIVE lock on `Organisation` for the catalogue change only.
+- **Configuration.** None. The standalone build ships
+  `docs/agents/email-templates.md` for the MCP guide resource
+  (`outputFileTracingIncludes` in `next.config.ts`); a custom image that
+  copies only `.next/standalone` keeps it.
+- **Rollback.** No enum values, so an image-only rollback keeps working: the
+  previous release has no `/api/mcp` route and ignores both tables (MCP calls
+  then answer 404). The `mcp:use` scope stays on API clients and grants
+  nothing on the previous release. To remove the feature's data:
+  `DROP TABLE "McpUsageDay"; DROP TABLE "OrganisationMcpSettings";`.

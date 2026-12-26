@@ -26,6 +26,7 @@ import {
   type CallPhase,
   type ProposalContentInput,
 } from "@/lib/speakerCall";
+import { canRespondToProposal } from "@/lib/proposalDecisions";
 import { generateProposalManageToken, hashProposalManageToken, isProposalTokenShape } from "@/lib/speakerCallTokens";
 
 /*
@@ -722,6 +723,8 @@ export type ManagedProposal = {
   fields: Array<ReturnType<typeof toFieldDefinition>>;
   canEdit: boolean;
   canWithdraw: boolean;
+  /** Accepted and emailed, not answered yet, event not over: Confirm and Decline (part 3). */
+  canRespond: boolean;
 };
 
 const managedInclude = {
@@ -733,7 +736,7 @@ const managedInclude = {
       opensAt: true,
       closesAt: true,
       ...publicCallInclude,
-      event: { select: { id: true, title: true, slug: true, timezone: true, organisationId: true, page: { select: { accentColor: true } }, organisation: { select: { slug: true, name: true } } } },
+      event: { select: { id: true, title: true, slug: true, timezone: true, endDateTime: true, organisationId: true, page: { select: { accentColor: true } }, organisation: { select: { slug: true, name: true } } } },
     },
   },
 } satisfies Prisma.SpeakerProposalSelect;
@@ -756,13 +759,24 @@ function toManaged(row: ManagedRow, now: Date): ManagedProposal {
     canEdit: editable && phase === "open",
     // Withdrawing is the speaker's right until a decision, even after the call closes.
     canWithdraw: row.status === "SUBMITTED",
+    canRespond: canRespondToProposal(row.status, row.call.event.endDateTime, now),
   };
+}
+
+/**
+ * Where a proposal link's digest may be: the manage link from the receipt,
+ * or the link in the acceptance email (lib/core/proposalDecisions.ts). Both
+ * are 256-bit tokens stored only as SHA-256 digests and open the same page.
+ */
+export function proposalTokenWhere(rawToken: string): Prisma.SpeakerProposalWhereInput {
+  const hash = hashProposalManageToken(rawToken);
+  return { OR: [{ manageTokenHash: hash }, { responseTokenHash: hash }] };
 }
 
 /** The proposal behind a manage link, or null for an unknown, malformed or replaced link. */
 export async function loadProposalByManageToken(rawToken: unknown, now: Date = new Date()): Promise<ManagedProposal | null> {
   if (!isProposalTokenShape(rawToken)) return null;
-  const row = await prisma.speakerProposal.findUnique({ where: { manageTokenHash: hashProposalManageToken(rawToken) }, select: managedInclude });
+  const row = await prisma.speakerProposal.findFirst({ where: proposalTokenWhere(rawToken), select: managedInclude });
   return row ? toManaged(row, now) : null;
 }
 
@@ -772,12 +786,13 @@ export async function loadOwnProposal(userId: string, proposalId: string, now: D
   return row ? toManaged(row, now) : null;
 }
 
-type ProposalHandle = { kind: "token"; token: unknown } | { kind: "own"; userId: string; proposalId: unknown };
+export type ProposalHandle = { kind: "token"; token: unknown } | { kind: "own"; userId: string; proposalId: unknown };
 
-async function resolveHandle(handle: ProposalHandle): Promise<{ id: string; organisationId: string; eventId: string; actorUserId: string | null } | null> {
+/** The proposal behind a speaker's link or own account, with its tenant, or null. */
+export async function resolveProposalHandle(handle: ProposalHandle): Promise<{ id: string; organisationId: string; eventId: string; actorUserId: string | null } | null> {
   if (handle.kind === "token") {
     if (!isProposalTokenShape(handle.token)) return null;
-    const row = await prisma.speakerProposal.findUnique({ where: { manageTokenHash: hashProposalManageToken(handle.token) }, select: { id: true, call: { select: { event: { select: { id: true, organisationId: true } } } } } });
+    const row = await prisma.speakerProposal.findFirst({ where: proposalTokenWhere(handle.token), select: { id: true, call: { select: { event: { select: { id: true, organisationId: true } } } } } });
     return row ? { id: row.id, organisationId: row.call.event.organisationId, eventId: row.call.event.id, actorUserId: null } : null;
   }
   const proposalId = id.safeParse(handle.proposalId);
@@ -792,7 +807,7 @@ const NOT_FOUND = "This proposal was not found.";
 export async function updateSpeakerProposal(handle: ProposalHandle, input: unknown, opts: { now?: Date } = {}): Promise<ActionResult> {
   const parsed = proposalContentSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the form and try again." };
-  const target = await resolveHandle(handle);
+  const target = await resolveProposalHandle(handle);
   if (!target) return { ok: false, error: NOT_FOUND };
   const now = opts.now ?? new Date();
   try {
@@ -817,7 +832,7 @@ export async function updateSpeakerProposal(handle: ProposalHandle, input: unkno
 
 /** Withdraws a submitted proposal (any time before a decision). It then no longer counts against the per-person limit. */
 export async function withdrawSpeakerProposal(handle: ProposalHandle, opts: { now?: Date } = {}): Promise<ActionResult> {
-  const target = await resolveHandle(handle);
+  const target = await resolveProposalHandle(handle);
   if (!target) return { ok: false, error: NOT_FOUND };
   const now = opts.now ?? new Date();
   try {
@@ -825,7 +840,8 @@ export async function withdrawSpeakerProposal(handle: ProposalHandle, opts: { no
       const current = await tx.speakerProposal.findUnique({ where: { id: target.id }, select: { callId: true } });
       if (!current) throw new CallRefusal(NOT_FOUND);
       await lockCallById(tx, current.callId);
-      const updated = await tx.speakerProposal.updateMany({ where: { id: target.id, status: "SUBMITTED" }, data: { status: "WITHDRAWN", withdrawnAt: now } });
+      // An unsent decision goes with it (the speaker never saw it).
+      const updated = await tx.speakerProposal.updateMany({ where: { id: target.id, status: "SUBMITTED" }, data: { status: "WITHDRAWN", withdrawnAt: now, decision: null } });
       if (updated.count !== 1) throw new CallRefusal(PROPOSAL_LOCKED);
     });
     await recordAuditEvent({ action: SPEAKER_CALL_AUDIT.proposalWithdrawn, actorUserId: target.actorUserId, organisationId: target.organisationId, targetType: "SpeakerProposal", targetId: target.id, metadata: { eventId: target.eventId, via: handle.kind === "token" ? "link" : "account" } });

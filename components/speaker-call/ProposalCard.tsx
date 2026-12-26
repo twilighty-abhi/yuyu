@@ -2,14 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Undo2 } from "lucide-react";
+import { Check, Pencil, Undo2, X } from "lucide-react";
 import type { SpeakerProposalStatus } from "@prisma/client";
+import { respondToProposalAction } from "@/app/actions/proposal-decisions";
 import { withdrawProposalAction } from "@/app/actions/speaker-proposals";
 import { ConfirmationDialog } from "@/components/feedback/ConfirmationDialog";
 import { useToast } from "@/components/feedback/ToastProvider";
 import type { RegistrationFieldDefinition } from "@/components/rsvp/registrationTypes";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/display";
+import { Callout, Chip } from "@/components/ui/display";
+import { SPEAKER_STATUS_NOTES } from "@/lib/proposalDecisions";
 import { PROPOSAL_LEVEL_LABELS, PROPOSAL_STATUS_LABELS } from "@/lib/speakerCall";
 import { ProposalForm, type ProposalFormat, type ProposalInitial } from "./ProposalForm";
 
@@ -29,15 +31,28 @@ type Props = {
   fields: RegistrationFieldDefinition[];
   canEdit: boolean;
   canWithdraw: boolean;
+  /** Accepted and emailed, not answered yet: Confirm and Decline (docs/SPEAKER_CALL.md, "Decisions"). */
+  canRespond?: boolean;
 };
 
 /** One proposal as its speaker sees it, with Edit and Withdraw (docs/SPEAKER_CALL.md). */
-export function ProposalCard({ handle, proposal, formats, fields, canEdit, canWithdraw }: Props) {
+export function ProposalCard({ handle, proposal, formats, fields, canEdit, canWithdraw, canRespond = false }: Props) {
   const router = useRouter();
   const { showToast } = useToast();
   const [pending, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [confirmDecline, setConfirmDecline] = useState(false);
+
+  const respond = (response: "CONFIRM" | "DECLINE") => {
+    setConfirmDecline(false);
+    startTransition(async () => {
+      const result = await respondToProposalAction(handle.kind === "token" ? { token: handle.token, response } : { proposalId: proposal.id, response });
+      if (!result.ok) { showToast(result.error, "error"); return; }
+      showToast(response === "CONFIRM" ? "Thank you. You're confirmed." : "The organisers know you can't speak.", "success");
+      router.refresh();
+    });
+  };
 
   const withdraw = () => {
     setConfirm(false);
@@ -68,6 +83,17 @@ export function ProposalCard({ handle, proposal, formats, fields, canEdit, canWi
         </div>
         <Chip size="sm" tone={proposal.status === "WITHDRAWN" ? "outline" : "neutral"}>{PROPOSAL_STATUS_LABELS[proposal.status]}</Chip>
       </div>
+      {SPEAKER_STATUS_NOTES[proposal.status] && !editing ? (
+        <Callout tone={proposal.status === "ACCEPTED" || proposal.status === "CONFIRMED" ? "success" : "info"}>
+          {proposal.status === "ACCEPTED" && !canRespond ? "The organisers accepted this proposal." : SPEAKER_STATUS_NOTES[proposal.status]}
+        </Callout>
+      ) : null}
+      {canRespond && !editing ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Your answer">
+          <Button size="sm" startIcon={<Check />} loading={pending} onClick={() => respond("CONFIRM")}>Confirm I&apos;ll speak</Button>
+          <Button size="sm" variant="dangerQuiet" startIcon={<X />} disabled={pending} onClick={() => setConfirmDecline(true)}>I can&apos;t speak</Button>
+        </div>
+      ) : null}
       {editing ? (
         <ProposalForm
           mode={handle.kind === "token" ? { kind: "token", token: handle.token } : { kind: "own", proposalId: proposal.id }}
@@ -105,6 +131,15 @@ export function ProposalCard({ handle, proposal, formats, fields, canEdit, canWi
           ) : null}
         </>
       )}
+      <ConfirmationDialog
+        open={confirmDecline}
+        title="Decline this invitation to speak?"
+        message="The organisers will know you can't speak. You can't undo this from here."
+        confirmLabel="I can't speak"
+        loading={pending}
+        onCancel={() => setConfirmDecline(false)}
+        onConfirm={() => respond("DECLINE")}
+      />
       <ConfirmationDialog
         open={confirm}
         title="Withdraw this proposal?"

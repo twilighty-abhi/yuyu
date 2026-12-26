@@ -64,6 +64,19 @@ export function getApiMonitorSnapshot(): {
   };
 }
 
+/**
+ * Counts a failure a route answered without an HTTP 5xx or an exception,
+ * such as an MCP tool error (JSON-RPC answers it with 200). The request
+ * itself is still counted by withApiMonitoring. `message` must be a fixed,
+ * non-sensitive label.
+ */
+export function recordApiRouteFailure(routeId: string, message: string) {
+  const s = getRoute(getStore(), routeId);
+  s.errors += 1;
+  s.lastErrorAt = new Date().toISOString();
+  s.lastErrorMessage = message;
+}
+
 export function withApiMonitoring<TArgs extends unknown[]>(
   routeId: string,
   handler: (request: Request, ...args: TArgs) => Promise<Response>,

@@ -9,6 +9,7 @@ import { Callout, Chip } from "@/components/ui/display";
 import { auth } from "@/lib/auth";
 import { loadPublicSpeakerCall } from "@/lib/core/speakerCalls";
 import { formatDayTime } from "@/lib/format/datetime";
+import { canRespondToProposal } from "@/lib/proposalDecisions";
 import { EDITABLE_PROPOSAL_STATUSES, speakerCallPath } from "@/lib/speakerCall";
 import { accentStyle } from "@/lib/theme/accent";
 
@@ -34,6 +35,7 @@ export default async function CallForSpeakersPage({ params }: Props) {
   const zone = event.timezone;
   const signInHref = `/login?callbackUrl=${encodeURIComponent(speakerCallPath(organisation.slug, event.slug))}`;
   const open = call.phase === "open";
+  const now = new Date();
   return (
     <div style={accentStyle(event.accentColor)} className="yy-accent-scope mx-auto flex w-full max-w-[760px] flex-col gap-7">
       <Breadcrumb items={[{ label: event.title, href: `/${organisation.slug}/${event.slug}` }, { label: "Call for speakers" }]} />
@@ -75,6 +77,7 @@ export default async function CallForSpeakersPage({ params }: Props) {
               fields={loaded.fields}
               canEdit={open && EDITABLE_PROPOSAL_STATUSES.includes(proposal.status)}
               canWithdraw={proposal.status === "SUBMITTED"}
+              canRespond={canRespondToProposal(proposal.status, loaded.event.endDateTime, now)}
             />
           ))}
         </section>

@@ -168,6 +168,8 @@ export const personalDataRegistry = {
   ApiClient: { personal: false, reason: "A machine identity owned by an organisation." },
   ApiClientScope: { personal: false, reason: "A scope granted to a machine client." },
   ApiCredential: { personal: false, reason: "A machine credential digest and its dates." },
+  OrganisationMcpSettings: { personal: false, reason: "An organisation's AI assistants (MCP) switch and allowed tool groups; who changed them is in the audit log." },
+  McpUsageDay: { personal: false, reason: "Daily counts of MCP calls per organisation and tool; nothing about the assistant, the credential or what was read. Deleted after 90 days." },
   OrganisationInvite: {
     personal: true,
     about: "The members who created and used an organisation invite link.",
@@ -279,10 +281,10 @@ export const personalDataRegistry = {
   EventSession: { personal: false, reason: "A programme session." },
   EventSpeaker: {
     personal: true,
-    about: "A speaker, as the organiser published them.",
+    about: "A speaker on the programme: entered by the organiser, or created as a hidden draft (the submitter's name only) when a speaker confirms an accepted proposal (docs/SPEAKER_CALL.md).",
     fields: ["name", "photoUrl", "headline", "organisation", "bioHtml", "websiteUrl", "linkedinUrl", "xUrl"],
-    exportForUser: { excluded: "Not linked to an account: organisers enter speaker profiles for the programme." },
-    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser edits or removes it." },
+    exportForUser: { excluded: "Not linked to an account: organisers enter speaker profiles for the programme. A draft created from a confirmed proposal is organiser content too; the proposal itself is in speakerProposals." },
+    deleteForUser: { action: "none", reason: "Not linked to an account; the organiser edits or removes it. A draft created from a confirmed proposal stays after account deletion (the proposal and its link to it are deleted), as does any session placed from the proposal." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: { action: "keep", reason: "Published programme content the organiser manages; deleted with the event." },
     disclosures: [
@@ -772,8 +774,8 @@ export const personalDataRegistry = {
   SpeakerProposal: {
     personal: true,
     about: "A talk proposal and the speaker who sent it (docs/SPEAKER_CALL.md).",
-    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash"],
-    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers and answers. Never the manage link digest or reviews." },
+    fields: ["submitterName", "submitterEmail", "userId", "title", "abstract", "details", "manageTokenHash", "responseTokenHash", "decision"],
+    exportForUser: { section: "speakerProposals", load: loadSpeakerProposals, note: "Proposals sent while signed in, or to the account's verified email, with co-speakers, answers, the status the speaker was told and when they answered. Never the link digests, an unsent decision (the organisers' working note, like reviews) or reviews." },
     deleteForUser: { action: "delete", run: deleteSpeakerProposalsOfAccount, note: "Proposals sent while signed in, and ones sent signed out to the account's verified address, are deleted (with co-speakers, answers and reviews), matching the export." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,

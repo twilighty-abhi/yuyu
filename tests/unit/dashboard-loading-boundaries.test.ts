@@ -35,6 +35,7 @@ const boundaries: Record<string, Boundary> = {
   "app/dashboard/[orgSlug]/series/[seriesId]": { guardLayout: "app/dashboard/[orgSlug]/series/[seriesId]/layout.tsx", guard: /await guardSeriesDashboard\(orgSlug, seriesId\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/(general)": { guardLayout: "app/dashboard/[orgSlug]/settings/layout.tsx", guard: /await guardOrgPermission\(orgSlug, ORG_SETTINGS_PERMISSIONS\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/api": { guardLayout: "app/dashboard/[orgSlug]/settings/api/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "api\.manage"\)/, wraps: ["page.tsx"] },
+  "app/dashboard/[orgSlug]/settings/mcp": { guardLayout: "app/dashboard/[orgSlug]/settings/mcp/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "mcp\.manage"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/email-templates/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/email-templates/(list)/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "emailTemplates\.manage"\)/, wraps: ["page.tsx"] },
   "app/dashboard/[orgSlug]/settings/integrations": { guardLayout: "app/dashboard/[orgSlug]/settings/integrations/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "integrations\.manage"\)/, wraps: ["notion/page.tsx", "page.tsx"] },
   "app/dashboard/[orgSlug]/settings/webhooks/(list)": { guardLayout: "app/dashboard/[orgSlug]/settings/webhooks/(list)/layout.tsx", guard: /await guardOrgPermission\(orgSlug, "webhooks\.manage"\)/, wraps: ["page.tsx"] },

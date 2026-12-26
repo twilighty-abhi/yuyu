@@ -79,6 +79,12 @@ ship without its registry entry and a row in this table.
 | `programme:read` | `EventSpeaker` public fields of published speakers | drafts, hidden speakers |
 | `teams:read` | `Team.name` with status and size | members, leader, join and management links |
 
+AI assistants connected through MCP ([MCP](MCP.md)) are machine API clients:
+their credential needs `mcp:use` and, for each tool, the same scope as the
+REST read it wraps, and the tools return the same DTOs. The rows above
+therefore cover MCP too; the organisation's owner must also turn MCP on and
+allow the tool's group.
+
 Organisation webhooks ([Webhooks](WEBHOOKS.md)) send a registrant's display
 name with ids and times, never contact details, answers or tokens. They are
 not listed as a channel here yet; adding a `webhook` channel is a follow-up.
@@ -162,7 +168,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventInvite` | excluded | delete (by email) | – | policy guests: deleted |
 | `EventCollaborator` | `collaborations` | cascade | – | while granted |
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
-| `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventSpeaker` | excluded (not an account; includes the hidden draft a confirmed proposal creates) | none (organiser manages; a draft created from a deleted account's proposal stays, its proposal link removed) | – | event lifetime |
 | `AgendaItem` | in `registrations` (starred sessions) | anonymise (cascade with a cancelled registration) | deleted | policy: with registration |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
 | `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |
@@ -209,7 +215,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
-| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address, with when the decision was sent and when the speaker answered; never the link digests, an unsent decision or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |
@@ -245,7 +251,9 @@ a role is on `Membership`),
 judging criteria and awards, `EventNowScreen`, `EventDoorRegistration`, the call for speakers'
 settings, formats and questions: `SpeakerCall`, `SpeakerCallFormat`,
 `SpeakerCallField`), machine identities (`ApiClient`,
-`ApiClientScope`, `ApiCredential`), link and id tables (`EventSessionSpeaker`,
+`ApiClientScope`, `ApiCredential`), the AI assistants switch
+(`OrganisationMcpSettings`; MCP call counts are in `McpUsageDay`, a daily
+count table), link and id tables (`EventSessionSpeaker`,
 `EventAwardWinner`, `EventCrewJoinLink`), operational state (`DeliveryTurn`,
 `OperationalHeartbeat`, `InstanceSetting`, whose privacy contact is the
 operator's published address and whose Google Wallet service account address

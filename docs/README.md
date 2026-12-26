@@ -32,6 +32,7 @@ This directory is the source of truth for the current product, its operation, an
 | [Routes](ROUTES.md) | Public pages, dashboards, APIs, and protected endpoints |
 | [Security](SECURITY.md) | Authentication, authorization, privacy, abuse protection, and known boundaries |
 | [Permissions](PERMISSIONS.md) | Event and series dashboard matrix: every control, its server check, and what owners, admins, members and each co-organiser grant see |
+| [MCP server](MCP.md) | AI assistants (Claude, ChatGPT, IDE agents) reading one organisation's data over the Model Context Protocol: the endpoint, owner settings and tool groups, the read tools over the machine API, resources and security |
 | [Machine API v1](API.md) | Server-to-server authentication, scopes, contracts, and credential lifecycle, with an [OpenAPI 3.1 spec](api-v1.openapi.yaml) and [fixtures](api-v1-fixtures/) |
 | [Organisation webhooks](WEBHOOKS.md) | Outgoing signed webhooks: event types, payloads, signature verification, retries, auto-disable, and SSRF rules |
 | [Integrations](INTEGRATIONS.md) | Design contract for Google Sheets and Notion sync: connections and encrypted credentials, columns, what triggers a sync, the worker, quotas and failures, Resync and disconnect, and writing a provider adapter; the Notion provider (connecting, the instance's Notion app, what is written) |

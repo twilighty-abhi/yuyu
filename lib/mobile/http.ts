@@ -27,6 +27,7 @@ export type MobileErrorCode =
   | "INCOMPLETE_SCORES"
   | "NOT_VISIBLE"
   | "NOT_REGISTERED"
+  | "NO_SESSION"
   | "INTERNAL_ERROR";
 
 export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
@@ -48,6 +49,7 @@ export const MOBILE_ERROR_STATUS: Record<MobileErrorCode, number> = {
   INCOMPLETE_SCORES: 409,
   NOT_VISIBLE: 404,
   NOT_REGISTERED: 409,
+  NO_SESSION: 409,
   INTERNAL_ERROR: 500,
 };
 
@@ -70,6 +72,7 @@ const DEFAULT_MESSAGES: Record<MobileErrorCode, string> = {
   INCOMPLETE_SCORES: "Score every criterion before submitting your review.",
   NOT_VISIBLE: "This submission is not available to you.",
   NOT_REGISTERED: "Not registered for this event.",
+  NO_SESSION: "Nothing is open for check-in in this room right now.",
   INTERNAL_ERROR: "Something went wrong. Please try again.",
 };
 
@@ -104,7 +107,7 @@ export const unauthenticated = () => mobileError("UNAUTHENTICATED");
 export const notFound = () => mobileError("NOT_FOUND");
 
 /** Core refusal codes passed through unchanged (ActionErrorCode, JudgingRefusalCode). */
-const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED"] as const;
+const PASS_THROUGH_CODES = ["TEAM_REQUIRED", "PASS_REQUIRED", "TEAM_MEMBER", "TEAM_INCOMPLETE", "CAPACITY_FULL", "JUDGING_CLOSED", "INCOMPLETE_SCORES", "NOT_VISIBLE", "NOT_REGISTERED", "NO_SESSION"] as const;
 type PassThroughCode = (typeof PASS_THROUGH_CODES)[number];
 
 /** `code`: only PASS_THROUGH_CODES reach the app; any other (web-only, such as HAS_CHILDREN) is classified from the message, so the contract never grows by accident. */

@@ -1,0 +1,71 @@
+{
+  "ok": true,
+  "data": {
+    "generatedAt": "2031-03-06T09:52:00.000Z",
+    "lists": [
+      {
+        "id": "cllist00000000000000000001",
+        "name": "Swag collection",
+        "requiresEntryCheckIn": false,
+        "eventDay": null,
+        "collected": 42,
+        "eligible": 120,
+        "session": null
+      },
+      {
+        "id": "cllist00000000000000000002",
+        "name": "Lunch · Day 1",
+        "requiresEntryCheckIn": true,
+        "eventDay": "2031-03-06",
+        "collected": 18,
+        "eligible": 96,
+        "session": null
+      },
+      {
+        "id": "cllist00000000000000000003",
+        "name": "Opening keynote",
+        "requiresEntryCheckIn": true,
+        "eventDay": null,
+        "collected": 64,
+        "eligible": 96,
+        "session": {
+          "id": "clsess00000000000000000001",
+          "trackId": "cltrack0000000000000000001",
+          "trackName": "Main Hall",
+          "startDateTime": "2031-03-06T09:00:00.000Z",
+          "endDateTime": "2031-03-06T10:00:00.000Z"
+        }
+      },
+      {
+        "id": "cllist00000000000000000004",
+        "name": "Building with sensors",
+        "requiresEntryCheckIn": true,
+        "eventDay": null,
+        "collected": 0,
+        "eligible": 96,
+        "session": {
+          "id": "clsess00000000000000000002",
+          "trackId": "cltrack0000000000000000001",
+          "trackName": "Main Hall",
+          "startDateTime": "2031-03-06T10:05:00.000Z",
+          "endDateTime": "2031-03-06T11:00:00.000Z"
+        }
+      }
+    ],
+    "rooms": [
+      {
+        "id": "cltrack0000000000000000001",
+        "name": "Main Hall",
+        "current": {
+          "listId": "cllist00000000000000000004",
+          "sessionId": "clsess00000000000000000002",
+          "title": "Building with sensors",
+          "startDateTime": "2031-03-06T10:05:00.000Z",
+          "endDateTime": "2031-03-06T11:00:00.000Z",
+          "opensAt": "2031-03-06T09:50:00.000Z"
+        },
+        "next": null
+      }
+    ]
+  }
+}

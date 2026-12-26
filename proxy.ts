@@ -153,7 +153,10 @@ function isNoStorePage(pathname: string): boolean {
     // Signed-in areas and the remaining capability links: organisation and
     // co-organiser invitations, password reset, email verification, a new
     // address's confirmation and the Keep my account link of a pending deletion.
-    || /^\/(?:dashboard|account|super-admin|super-admin-mfa|join|reset-password|verify-email|confirm-email|keep-account|login)(?:\/|$)/.test(pathname);
+    || /^\/(?:dashboard|account|super-admin|super-admin-mfa|join|reset-password|verify-email|confirm-email|keep-account|login)(?:\/|$)/.test(pathname)
+    // The AI assistant consent screen (docs/MCP.md): signed in, and its
+    // query names the assistant's address and PKCE challenge.
+    || /^\/oauth\/authorize\/?$/.test(pathname);
 }
 
 /**

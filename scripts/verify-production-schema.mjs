@@ -546,7 +546,7 @@ try {
     ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
   );
-  // Speaker portal (20270209110000_speaker_portal).
+  // Speaker portal (20270209110500_speaker_portal).
   const speakerPortalTables = ["EventSpeakerRevision", "EventSpeakerQuestion", "EventSpeakerAnswer"];
   const speakerPortalColumns = ["EventSpeaker.email", "EventSpeaker.portalTokenHash", "EventSpeaker.invitedAt", "EventSpeaker.lastOpenedAt", "EventSessionSpeaker.confirmedAt", "EventResource.speakerId", "EventResource.fileName", "EventResource.fileSize", "EventPage.speakerEditsLive", "EventPage.speakerTickets", "RSVP.speakerId"];
   const speakerPortalChecks = ["EventSpeakerRevision_review_shape", "EventSpeaker_email_lower", "EventSpeaker_portal_token_hash_shape", "EventResource_speaker_slides_shape", "RSVP_speaker_ticket_shape", "RSVP_speaker_key"];

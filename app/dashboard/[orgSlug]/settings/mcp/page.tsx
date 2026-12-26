@@ -10,6 +10,8 @@ import { McpSettingsForm } from "@/components/mcp/McpSettingsForm";
 import { McpSetupGuide } from "@/components/mcp/McpSetupGuide";
 import { loadMcpSettings } from "@/lib/mcp/settings";
 import { loadMcpUsage } from "@/lib/mcp/usage";
+import { listOrganisationMcpConnections } from "@/lib/core/mcpConnections";
+import { McpConnectedMembers } from "@/components/mcp/McpConnectedMembers";
 
 export const metadata: Metadata = { title: "AI assistants (MCP)", description: "Let AI assistants read your organisation's data through MCP." };
 
@@ -18,9 +20,10 @@ export default async function McpSettingsPage({ params }: { params: Promise<{ or
   // Owners only (`mcp.manage`); the layout checks it too.
   const { organisation } = await requireOrgPermission(orgSlug, "mcp.manage");
   const now = new Date();
-  const [settings, usage, connectableClients] = await Promise.all([
+  const [settings, usage, connections, connectableClients] = await Promise.all([
     loadMcpSettings(organisation.id),
     loadMcpUsage(organisation.id, now),
+    listOrganisationMcpConnections(organisation.id, now),
     // Clients that could connect: enabled, holding mcp:use and a live credential. Counts only.
     prisma.apiClient.count({
       where: {
@@ -53,6 +56,17 @@ export default async function McpSettingsPage({ params }: { params: Promise<{ or
         enabled={settings.enabled}
         connectableClients={connectableClients}
         usage={usage}
+      />
+      <McpConnectedMembers
+        organisationSlug={organisation.slug}
+        rows={connections.map((connection) => ({
+          id: connection.id,
+          title: connection.clientName,
+          subtitle: connection.member.name ? `${connection.member.name}${connection.member.email ? ` (${connection.member.email})` : ""}` : (connection.member.email ?? "A member"),
+          scopes: connection.scopes,
+          connectedAt: connection.connectedAt.toISOString(),
+          lastUsedAt: connection.lastUsedAt?.toISOString() ?? null,
+        }))}
       />
     </div>
   );

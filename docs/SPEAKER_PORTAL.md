@@ -33,7 +33,7 @@ emailed, no public route answers, and nobody's account shows a Speaking tab.
 
 ## Data
 
-Migration `20270209110000_speaker_portal` (additive).
+Migration `20270209110500_speaker_portal` (additive).
 
 | Model / column | Holds |
 | --- | --- |

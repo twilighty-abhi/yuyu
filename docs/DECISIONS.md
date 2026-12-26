@@ -90,6 +90,7 @@ write scope (it must then require the matching catalogue permission:
 `guests.manage` or `events.manage` for registrations and check-ins,
 `events.create` and `events.publish` for events, `emailTemplates.manage` for
 drafts).
+
 ## 2026-12-25: Sponsor report: counts only, the organiser shares it, the redirect answers only for links the page shows
 
 Roadmap item 6.2, part 4 (`feat/sponsor-report`; [Sponsor portal](SPONSOR_PORTAL.md#report)).

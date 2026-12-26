@@ -2255,6 +2255,7 @@ if they really are invalid. A cleared image simply disappears from its page.
   rollback expire unsent (the clean-up drops them after the roll-forward).
   An image-only rollback is safe. To remove everything after rolling back for
   good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.
+
 ### `20270210040000_email_template_drafts`
 
 - **What it adds.** Email template drafts saved by AI assistants through MCP

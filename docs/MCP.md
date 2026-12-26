@@ -105,7 +105,8 @@ at once. Non-members, admins and members get the same refusal.
 | `event_changes` | Create and publish events | No; **changes data** |
 | `registration_changes` | Change registrations | No (it takes a name and email to register someone, and returns ids only); **changes data** |
 | `check_in_changes` | Check people in | No; **changes data** |
-| `email_templates` | Email templates | No; **changes data** (saves drafts, never the templates in use) |
+| `email_templates` | Email templates | No (reads templates and drafts, checks a template without saving) |
+| `email_template_changes` | Save email template drafts | No; **changes data** (saves drafts, never the templates in use) |
 
 The groups that change data (part B) are separate from the read groups, so an
 organisation that allowed `registrations` before part B shipped never starts
@@ -185,7 +186,7 @@ every input schema is strict and has no organisation argument.
 | `list_email_template_kinds` | `email_templates` | `email_templates:read` | the catalogue (`lib/emailTemplates/catalog.ts`) with the organisation's state | read-only |
 | `get_email_template` | `email_templates` | `email_templates:read` | the saved template, the draft and the Standard preset | read-only |
 | `validate_email_template` | `email_templates` | `email_templates:read` | `checkEmailTemplate`, no side effects | read-only |
-| `save_email_template_draft` | `email_templates` | `email_templates:write` | `saveEmailTemplateDraftForActor` (`lib/core/emailTemplateDrafts.ts`) | destructive (replaces an earlier draft) |
+| `save_email_template_draft` | `email_template_changes` | `email_templates:write` | `saveEmailTemplateDraftForActor` (`lib/core/emailTemplateDrafts.ts`) | destructive (replaces an earlier draft) |
 
 **Annotations.** Every tool that changes data has `readOnlyHint: false` and
 `idempotentHint: true` (with the same key, a repeat changes nothing).
@@ -212,8 +213,14 @@ change. It goes through the machine API's idempotency store
 
 - The request is fingerprinted as the API's own method, path and body (the
   arguments without the ids and the key), so a tool call and the same
-  `/api/v1` write with the same key are one request. `save_email_template_draft`
-  has no `/api/v1` route; its fingerprint names the tool.
+  `/api/v1` write with the same key are one request when their values match
+  after validation. MCP fingerprints the validated arguments (text fields
+  trimmed, as the schema does), while `/api/v1` fingerprints the raw JSON
+  body; a value with surrounding spaces sent on one surface and retried on
+  the other gets `IDEMPOTENCY_KEY_REUSED`, never a second change. Within MCP,
+  `"Ada"` and `" Ada "` with one key are the same request.
+  `save_email_template_draft` has no `/api/v1` route; its fingerprint names
+  the tool.
 - A repeat with the same key and arguments answers the stored result and
   changes nothing; its result carries `_meta["yuyu/idempotentReplayed"]: true`.
 - The same key with other arguments is refused with `IDEMPOTENCY_KEY_REUSED`;
@@ -221,8 +228,10 @@ change. It goes through the machine API's idempotency store
   `IDEMPOTENCY_KEY_IN_USE`.
 - Successes and refusals are stored for 24 hours; rate limits, `BUSY` and
   internal errors are not, so the same key runs again. A retryable refusal
-  carries `_meta["yuyu/retryAfterSeconds"]` and a second text part saying
-  when to retry with the same key.
+  carries `_meta["yuyu/retryAfterSeconds"]` (the seconds left in the limited
+  bucket's window) and a second text part saying when to retry with the same
+  key. The email template read and check tools take no key; their
+  `RATE_LIMITED` says only "Retry after N seconds".
 - Keys are per API client; only SHA-256 digests of the key and the request
   are stored, with the answer, which holds no personal data.
 
@@ -264,9 +273,11 @@ review and Yuyu's Standard version), checks a template with
   there puts it in use and removes that draft, unless the assistant saved a
   newer one meanwhile. **Discard draft** deletes it. See
   [Email templates](EMAIL_TEMPLATES.md#drafts-from-ai-assistants).
-- **Scopes.** `email_templates:read` (list, get, validate) and
-  `email_templates:write` (save a draft) are granted only by the owner, like
-  every API scope. A person saving through the same core needs
+- **Groups and scopes.** Reading and checking sit in the `email_templates`
+  group, saving drafts in the separate `email_template_changes` group, so an
+  owner can allow checking without allowing drafts. `email_templates:read`
+  (list, get, validate) and `email_templates:write` (save a draft) are
+  granted only by the owner, like every API scope. A person saving through the same core needs
   `emailTemplates.manage`.
 - **Audit.** `EMAIL_TEMPLATE_DRAFT_SAVED` with the client as actor,
   `EMAIL_TEMPLATE_DRAFT_DISCARDED` with the member, and the editor's

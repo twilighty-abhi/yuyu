@@ -266,9 +266,20 @@ describe.sequential("MCP tools that change data", () => {
       const templatesOnly = await connect(credentials.writer!);
       try {
         const { tools } = await templatesOnly.listTools();
-        expect(tools.map((tool) => tool.name).sort()).toEqual(["get_email_template", "list_email_template_kinds", "save_email_template_draft", "validate_email_template"]);
+        // Reading and checking without saving drafts.
+        expect(tools.map((tool) => tool.name).sort()).toEqual(["get_email_template", "list_email_template_kinds", "validate_email_template"]);
+        const refused = (await templatesOnly.callTool({ name: "save_email_template_draft", arguments: { kind: "registration-confirmed", html: CONFIRMED_HTML, idempotencyKey: key() } })) as ToolResult;
+        expect(refused.isError).toBe(true);
       } finally {
         await templatesOnly.close();
+      }
+      await setSettings(orgA, ["email_template_changes"]);
+      const draftsOnly = await connect(credentials.writer!);
+      try {
+        const { tools } = await draftsOnly.listTools();
+        expect(tools.map((tool) => tool.name)).toEqual(["save_email_template_draft"]);
+      } finally {
+        await draftsOnly.close();
       }
     });
 
@@ -474,6 +485,25 @@ describe.sequential("MCP tools that change data", () => {
       expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
     });
 
+    it("matches the two surfaces on validated values: a padded name replays within MCP and is a reused key on /api/v1", async () => {
+      const event = await makeEvent(orgA);
+      const address = email("padded");
+      const value = randomUUID();
+      const first = dataOf(await call("create_registration", { eventId: event.id, email: address, name: "  Pat Padded  ", idempotencyKey: value }));
+      // MCP fingerprints the trimmed arguments, so the trimmed name is the same request.
+      const again = await call("create_registration", { eventId: event.id, email: address, name: "Pat Padded", idempotencyKey: value });
+      expect(again._meta?.[MCP_REPLAYED_META]).toBe(true);
+      expect(dataOf(again).id).toBe(first.id);
+      // /api/v1 fingerprints the raw body, so the padded value there is another request: refused, never run twice.
+      const response = await registerRoute(new Request(`https://yuyu.test/api/v1/events/${event.id}/registrations`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${credentials.writer}`, "Content-Type": "application/json", "Idempotency-Key": value },
+        body: JSON.stringify({ email: address, name: "  Pat Padded  " }),
+      }), { params: Promise.resolve({ eventId: event.id }) });
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+      expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
+    });
+
     it("runs concurrent calls with one key exactly once", async () => {
       const event = await makeEvent(orgA);
       const value = randomUUID();
@@ -516,14 +546,20 @@ describe.sequential("MCP tools that change data", () => {
       const value = randomUUID();
       const limited = await call("create_registration", { eventId: event.id, email: email("limited"), name: "Limited Guest", idempotencyKey: value });
       expect(errorOf(limited).code).toBe("RATE_LIMITED");
-      expect(limited._meta?.["yuyu/retryAfterSeconds"]).toBe(60);
+      // The seconds left in the client's apiWrite window, as /api/v1's Retry-After.
+      expect(limited._meta?.["yuyu/retryAfterSeconds"]).toBe(30);
       expect(await prisma.apiIdempotencyKey.count({ where: { apiClientId: ids.writer, keyHash: new Uint8Array(idempotencyKeyDigest(value)) } })).toBe(0);
       expect(await prisma.rSVP.count({ where: { eventId: event.id } })).toBe(1);
     });
 
     it("rate limits template checks per client", async () => {
       limits.blocked.add("emailTemplatePreview");
-      expect(errorOf(await call("validate_email_template", { kind: "registration-confirmed", html: CONFIRMED_HTML })).code).toBe("RATE_LIMITED");
+      const limited = await call("validate_email_template", { kind: "registration-confirmed", html: CONFIRMED_HTML });
+      expect(errorOf(limited).code).toBe("RATE_LIMITED");
+      // The check takes no idempotency key, so the hint never asks for one.
+      expect(limited._meta?.["yuyu/retryAfterSeconds"]).toBe(30);
+      expect(JSON.stringify(limited.content)).toContain("Retry after 30 seconds.");
+      expect(JSON.stringify(limited.content)).not.toContain("idempotencyKey");
     });
   });
 

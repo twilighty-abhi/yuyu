@@ -11,7 +11,7 @@ Organisation owners only. MCP is off for every organisation until its owner turn
 Three things decide what an assistant can read or change, and all three must allow it:
 
 - **The switch.** **Settings** → **AI assistants (MCP)** → **Allow AI assistants**. Turning it off refuses every assistant at once.
-- **Tool groups.** On the same page you tick which groups of tools assistants may use. **Events and programme**, **Registrations** and **Check-ins** only read; the last two return people's personal details. **Create and publish events**, **Change registrations**, **Check people in** and **Email templates** are marked "Changes data": tick them only if you want assistants to make those changes.
+- **Tool groups.** On the same page you tick which groups of tools assistants may use. **Events and programme**, **Registrations**, **Check-ins** and **Email templates** only read; Registrations and Check-ins return people's personal details. **Create and publish events**, **Change registrations**, **Check people in** and **Save email template drafts** are marked "Changes data": tick them only if you want assistants to make those changes.
 - **The credential's scopes.** An assistant connects with a machine API credential whose client has the `mcp:use` scope. Each tool also needs the scope the [machine API](/help/developers/api) uses for the same data, for example `registrations:read` for the registration list, `participants:contact:read` to add email addresses, and `registrations:write` to register someone.
 
 An assistant only ever sees the tools it is allowed to call, and only your organisation's data. It never gets ticket, check-in or certificate links.
@@ -50,7 +50,7 @@ Each change carries a one-off key, so if an assistant repeats a request (for exa
 
 ### Email template drafts
 
-With the **Email templates** group, an assistant can read your email templates, check a design against Yuyu's rules and save it as a **draft**. A draft never changes the emails Yuyu sends. Someone who can design your emails (owners, admins and custom roles with **Design emails**) finds it under **Settings** → **Email templates**, marked **Draft to review**:
+With the **Email templates** group, an assistant can read your email templates and check a design against Yuyu's rules. With **Save email template drafts** as well, it can save a design as a **draft**. A draft never changes the emails Yuyu sends. Someone who can design your emails (owners, admins and custom roles with **Design emails**) finds it under **Settings** → **Email templates**, marked **Draft to review**:
 
 <Steps>
 

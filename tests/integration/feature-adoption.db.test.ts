@@ -95,8 +95,8 @@ describe("loadFeatureAdoption", () => {
     const readsOnly = await organisation();
     const switchedOff = await organisation();
     await prisma.organisationMcpSettings.createMany({ data: [
-      { organisationId: changes, enabled: true, toolGroups: ["events", "email_templates"] },
-      { organisationId: readsOnly, enabled: true, toolGroups: ["events", "registrations"] },
+      { organisationId: changes, enabled: true, toolGroups: ["events", "email_template_changes"] },
+      { organisationId: readsOnly, enabled: true, toolGroups: ["events", "registrations", "email_templates"] },
       { organisationId: switchedOff, enabled: false, toolGroups: ["registration_changes"] },
     ] });
     const client = await prisma.apiClient.create({ data: { organisationId: changes, name: "Drafting assistant" } });

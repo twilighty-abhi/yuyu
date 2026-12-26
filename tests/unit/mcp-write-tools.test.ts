@@ -9,7 +9,7 @@ import { API_PERSONAL_DATA_SCOPES, API_SCOPES, API_SCOPE_DESCRIPTIONS, API_WRITE
 import { writeError } from "@/lib/api/v1/writeResults";
 import { MCP_TOOLS, MCP_TOOL_GROUPS, MCP_TOOL_GROUP_DEFINITIONS, MCP_TOOL_NAMES, isMcpWriteTool, mcpToolsInGroup } from "@/lib/mcp/tools";
 import { mcpToolsFor } from "@/lib/mcp/server";
-import { MCP_REPLAYED_META, MCP_RETRY_AFTER_META, idempotencyKeySchema, writeOutcomeResult, writeToolError } from "@/lib/mcp/writeTools";
+import { MCP_REPLAYED_META, MCP_RETRY_AFTER_META, idempotencyKeySchema, runMcpTool, writeOutcomeResult, writeToolError } from "@/lib/mcp/writeTools";
 import { checkEmailTemplateDraft, normaliseDraftContent } from "@/lib/core/emailTemplateDrafts";
 import { standardContentPreset } from "@/lib/emailTemplates/presets";
 
@@ -22,10 +22,18 @@ describe("MCP write tools catalogue", () => {
       const writes = mcpToolsInGroup(group).filter((name) => isMcpWriteTool(name));
       expect(MCP_TOOL_GROUP_DEFINITIONS[group].changesData, group).toBe(writes.length > 0);
     }
-    // The part A groups keep reading only, so an organisation that allowed them never starts allowing changes.
-    for (const group of ["events", "registrations", "check_ins"] as const) {
+    // The read groups keep reading only, so an organisation that allowed them never starts allowing changes.
+    for (const group of ["events", "registrations", "check_ins", "email_templates"] as const) {
       expect(mcpToolsInGroup(group).some((name) => isMcpWriteTool(name)), group).toBe(false);
     }
+  });
+
+  it("keeps reading and checking email templates apart from saving drafts", () => {
+    expect(mcpToolsInGroup("email_templates")).toEqual(["list_email_template_kinds", "get_email_template", "validate_email_template"]);
+    expect(mcpToolsInGroup("email_template_changes")).toEqual(["save_email_template_draft"]);
+    expect(MCP_TOOL_GROUP_DEFINITIONS.email_templates.changesData).toBe(false);
+    expect(MCP_TOOL_GROUP_DEFINITIONS.email_template_changes.changesData).toBe(true);
+    expect(MCP_TOOL_GROUPS.at(-1)).toBe("email_template_changes");
   });
 
   it("gives every write tool a write scope, a destructive flag and an idempotency note", () => {
@@ -83,6 +91,25 @@ describe("MCP write results", () => {
     expect(limited._meta).toEqual({ [MCP_RETRY_AFTER_META]: 60 });
     expect((limited.content[1] as { text: string }).text).toMatch(/same idempotencyKey, after 60 seconds/);
     expect(JSON.stringify(writeToolError("INTERNAL_ERROR"))).toContain("The request could not be completed.");
+  });
+
+  it("asks a tool without an idempotency key for a plain retry after the bucket's remaining window", async () => {
+    const plain = writeOutcomeResult(writeError("RATE_LIMITED"), { retryAfter: 17, keyed: false });
+    expect(plain._meta).toEqual({ [MCP_RETRY_AFTER_META]: 17 });
+    expect((plain.content[1] as { text: string }).text).toBe("Retry after 17 seconds.");
+    expect(JSON.stringify(plain)).not.toMatch(/idempotencyKey/);
+
+    const used: string[] = [];
+    const limited = await runMcpTool("validate_email_template", { organisationId: "org_1", scopes: new Set<string>(), toolGroups: [], onUse: (name: string) => { used.push(name); } },
+      async () => writeError("RATE_LIMITED"), { retryAfter: async () => 23 });
+    expect(used).toEqual(["validate_email_template"]);
+    expect(limited.isError).toBe(true);
+    expect(limited._meta).toEqual({ [MCP_RETRY_AFTER_META]: 23 });
+    expect((limited.content[1] as { text: string }).text).toBe("Retry after 23 seconds.");
+    expect(JSON.stringify(limited)).not.toMatch(/idempotencyKey/);
+
+    const fine = await runMcpTool("get_email_template", { organisationId: "org_1", scopes: new Set<string>(), toolGroups: [] }, async () => ({ status: 200, body: { data: {} } }), { retryAfter: async () => 23 });
+    expect(fine._meta).toBeUndefined();
   });
 
   it("accepts idempotency keys the API accepts", () => {

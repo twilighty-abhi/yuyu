@@ -26,7 +26,9 @@ plan left room or the code forced one:
   an assistant needs to correct a request; exception text never reaches it.
 - **New "changes data" tool groups instead of adding writes to the read
   groups.** `event_changes`, `registration_changes`, `check_in_changes` and
-  `email_templates`. An organisation that allowed `registrations` under part
+  `email_template_changes`. Reading and checking email templates sit in their
+  own read group, `email_templates`, so an owner can allow checks without
+  allowing drafts. An organisation that allowed `registrations` under part
   A must not start allowing registrations to be changed when this release
   ships; a new group needs the owner's tick and a fresh sign-in. The write
   scopes alone would not be enough: the group is the organisation's switch,
@@ -40,7 +42,10 @@ plan left room or the code forced one:
   `idempotencyKey` is an argument, with the API's format. The request is
   fingerprinted as the API's method, path and body, so an MCP call and the
   same `/api/v1` write with one key are one request rather than a
-  `IDEMPOTENCY_KEY_REUSED` surprise. `lib/api/v1/idempotency.ts` gained
+  `IDEMPOTENCY_KEY_REUSED` surprise. The match is on validated values: MCP
+  hashes the schema-parsed (trimmed) arguments, the REST route its raw body,
+  so a padded value retried on the other surface is refused as a reused key
+  (fails safe, nothing runs twice). `lib/api/v1/idempotency.ts` gained
   `performIdempotentWrite`, which returns the outcome; the HTTP wrapper is
   unchanged in behaviour. Replays are marked in the result's `_meta`.
 - **Limits like API writes, on top of the request's read count.** Each write

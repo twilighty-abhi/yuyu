@@ -24,6 +24,7 @@ export const MCP_TOOL_GROUPS = [
   "registration_changes",
   "check_in_changes",
   "email_templates",
+  "email_template_changes",
 ] as const;
 export type McpToolGroup = (typeof MCP_TOOL_GROUPS)[number];
 
@@ -75,7 +76,13 @@ export const MCP_TOOL_GROUP_DEFINITIONS: Record<McpToolGroup, McpToolGroupDefini
   },
   email_templates: {
     label: "Email templates",
-    description: "Read the organisation's email templates, check a template and save drafts. A draft is used only after an owner or admin reviews and saves it in Yuyu.",
+    description: "Read the organisation's email templates and drafts, and check a template against Yuyu's rules without saving it.",
+    personalData: false,
+    changesData: false,
+  },
+  email_template_changes: {
+    label: "Save email template drafts",
+    description: "Save email template drafts. A draft is used only after an owner or admin reviews and saves it in Yuyu.",
     personalData: false,
     changesData: true,
   },
@@ -302,7 +309,7 @@ export const MCP_TOOLS: Record<McpToolName, McpToolDefinition> = {
     description: "Checks a template exactly as saving would and returns the errors, warnings and what cleaning removed, with the cleaned HTML. Saves nothing and sends nothing.",
   },
   save_email_template_draft: {
-    group: "email_templates",
+    group: "email_template_changes",
     scope: "email_templates:write",
     title: "Save an email template draft",
     description: `Saves a template as a draft for an owner or admin to review in Yuyu; it replaces an earlier draft of the same email. It never changes the emails Yuyu sends: someone with permission to design emails must open it in the editor and save it. Templates with errors are refused; check them first with validate_email_template. ${IDEMPOTENCY_NOTE}`,

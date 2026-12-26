@@ -2,7 +2,7 @@ import "server-only";
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "@/lib/zod";
-import { checkRateLimitById } from "@/lib/rateLimit";
+import { checkRateLimitById, rateLimitResetSeconds } from "@/lib/rateLimit";
 import type { ApiErrorCode } from "@/lib/api/v1/errors";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import { performIdempotentWrite } from "@/lib/api/v1/idempotency";
@@ -54,7 +54,10 @@ import type { McpRequestContext, McpToolRegistrar } from "@/lib/mcp/server";
  * 2. the `idempotencyKey` argument runs it at most once per client and key
  *    (lib/api/v1/idempotency.ts, 24 hours, digests only). The request is
  *    fingerprinted as the API's own method, path and body, so an MCP call
- *    and the same `/api/v1` write with one key are one request;
+ *    and the same `/api/v1` write with one key are one request when their
+ *    values match after validation: MCP hashes the validated (trimmed)
+ *    arguments, /api/v1 the raw JSON body, so a value with surrounding
+ *    spaces on one side gets IDEMPOTENCY_KEY_REUSED, never a second write;
  * 3. the API write validates the body again, resolves the client's own
  *    organisation and calls the core with an API-client actor.
  *
@@ -86,8 +89,13 @@ const registrationId = apiResourceIdSchema.describe("The registration's id, from
 export const MCP_REPLAYED_META = "yuyu/idempotentReplayed";
 export const MCP_RETRY_AFTER_META = "yuyu/retryAfterSeconds";
 
-/** A tool result from a write outcome: the API's body, as structured content on success or as a tool error. */
-export function writeOutcomeResult(outcome: WriteOutcome, extras: { replayed?: boolean; retryAfter?: number | null } = {}): CallToolResult {
+/**
+ * A tool result from a write outcome: the API's body, as structured content
+ * on success or as a tool error. `keyed: false` marks a tool without an
+ * `idempotencyKey` argument (the email template reads and check), whose
+ * retry hint must not ask for one.
+ */
+export function writeOutcomeResult(outcome: WriteOutcome, extras: { replayed?: boolean; retryAfter?: number | null; keyed?: boolean } = {}): CallToolResult {
   const meta: Record<string, unknown> = {};
   if (extras.replayed) meta[MCP_REPLAYED_META] = true;
   if (extras.retryAfter) meta[MCP_RETRY_AFTER_META] = extras.retryAfter;
@@ -96,29 +104,40 @@ export function writeOutcomeResult(outcome: WriteOutcome, extras: { replayed?: b
   if (outcome.status < 400) {
     return { content: [{ type: "text", text }], structuredContent: outcome.body as Record<string, unknown>, ...withMeta };
   }
-  const hint = extras.retryAfter ? [{ type: "text" as const, text: `Nothing changed. Retry the same call, with the same idempotencyKey, after ${extras.retryAfter} seconds.` }] : [];
+  const retryText = extras.keyed === false
+    ? `Retry after ${extras.retryAfter} seconds.`
+    : `Nothing changed. Retry the same call, with the same idempotencyKey, after ${extras.retryAfter} seconds.`;
+  const hint = extras.retryAfter ? [{ type: "text" as const, text: retryText }] : [];
   return { isError: true, content: [{ type: "text", text }, ...hint], ...withMeta };
 }
 
 /** A fixed refusal outside a write outcome (rate limit, internal error). */
-export function writeToolError(code: ApiErrorCode, retryAfter?: number): CallToolResult {
-  return writeOutcomeResult(writeError(code), { retryAfter });
+export function writeToolError(code: ApiErrorCode, retryAfter?: number, options: { keyed?: boolean } = {}): CallToolResult {
+  return writeOutcomeResult(writeError(code), { retryAfter, keyed: options.keyed });
 }
 
 /**
  * Runs a tool call that reads or checks without changing data (the email
  * template tools), with the same usage count and fixed failure answer as
- * the read tools in lib/mcp/server.ts.
+ * the read tools in lib/mcp/server.ts. These tools take no idempotency
+ * key; a 429 asks for a plain retry after `retryAfter()` seconds (the
+ * limited bucket's remaining window).
  */
-export async function runMcpTool(name: McpToolName, context: McpRequestContext, operation: () => Promise<WriteOutcome>): Promise<CallToolResult> {
+export async function runMcpTool(
+  name: McpToolName,
+  context: McpRequestContext,
+  operation: () => Promise<WriteOutcome>,
+  options: { retryAfter?: () => Promise<number> } = {},
+): Promise<CallToolResult> {
   context.onUse?.(name);
   try {
     const outcome = await operation();
-    return writeOutcomeResult(outcome, { retryAfter: outcome.status === 429 ? 60 : null });
+    const retryAfter = outcome.status === 429 ? Math.max(1, options.retryAfter ? await options.retryAfter() : 60) : null;
+    return writeOutcomeResult(outcome, { retryAfter, keyed: false });
   } catch (error) {
     console.error(`[mcp] tool ${name} failed: ${describeMcpError(error)}`);
     context.onFailure?.(name);
-    return writeToolError("INTERNAL_ERROR");
+    return writeToolError("INTERNAL_ERROR", undefined, { keyed: false });
   }
 }
 
@@ -142,7 +161,8 @@ export async function runMcpWrite(
   // Never registered without a client (mcpToolsFor); refused the same way if it were.
   if (!apiClientId) return writeToolError("INSUFFICIENT_SCOPE");
   try {
-    if (!(await checkRateLimitById("apiWrite", apiClientRateLimitKey(apiClientId)))) return writeToolError("RATE_LIMITED", 60);
+    const limitKey = apiClientRateLimitKey(apiClientId);
+    if (!(await checkRateLimitById("apiWrite", limitKey))) return writeToolError("RATE_LIMITED", Math.max(1, await rateLimitResetSeconds("apiWrite", limitKey)));
     const writeContext: ApiWriteContext = { apiClientId, organisationId: context.organisationId, scopes: context.scopes };
     const result = await performIdempotentWrite(
       { apiClientId, key: idempotencyKey, requestHash: writeRequestDigest(request.method, request.path, request.body) },

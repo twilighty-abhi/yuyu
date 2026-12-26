@@ -95,9 +95,10 @@ test("an owner allows changes, and an assistant registers someone and saves a dr
   await expect(page.getByText(/Changes data: Register people/)).toBeVisible();
   await page.getByRole("checkbox", { name: /Change registrations/ }).click();
   await page.getByRole("checkbox", { name: /^Email templates/ }).click();
+  await page.getByRole("checkbox", { name: /^Save email template drafts/ }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("region", { name: "Access" }).getByRole("status")).toHaveText("AI assistant settings saved.");
-  await expect.poll(async () => (await prisma.organisationMcpSettings.findUnique({ where: { organisationId } }))?.toolGroups).toEqual(["registration_changes", "email_templates"]);
+  await expect.poll(async () => (await prisma.organisationMcpSettings.findUnique({ where: { organisationId } }))?.toolGroups).toEqual(["registration_changes", "email_templates", "email_template_changes"]);
 
   const client = await mcpClient(baseURL!, `${ipBase}.41`);
   try {

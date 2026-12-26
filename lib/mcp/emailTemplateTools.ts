@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "@/lib/zod";
 import { prisma } from "@/lib/db";
-import { checkRateLimitById } from "@/lib/rateLimit";
+import { checkRateLimitById, rateLimitResetSeconds } from "@/lib/rateLimit";
 import { apiClientRateLimitKey } from "@/lib/api/v1/clientKey";
 import type { WriteOutcome } from "@/lib/api/v1/idempotencyKey";
 import { writeError } from "@/lib/api/v1/writeResults";
@@ -255,7 +255,7 @@ export const EMAIL_TEMPLATE_TOOL_REGISTRARS = {
           data: { kind: args.kind, ok: check.ok, subject: check.subject, fullDocument: check.fullDocument, issues: issuesOf(check.issues), cleanedHtml: check.html },
         }),
       };
-    })),
+    }, { retryAfter: () => rateLimitResetSeconds("emailTemplatePreview", checkLimitKey(context)) })),
 
   save_email_template_draft: (server, context) =>
     server.registerTool("save_email_template_draft", {

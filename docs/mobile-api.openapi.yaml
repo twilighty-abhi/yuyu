@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Yuyu Mobile API
-  version: "1.8.0"
+  version: "1.9.0"
   summary: User-authenticated REST API for the Yuyu mobile apps (Android and iOS).
   description: |
     Machine-readable contract for `/api/mobile/v1`. The prose guide is
@@ -66,6 +66,15 @@ info:
     and `DELETE` on `.../agenda/{sessionId}` star and unstar a published
     session of that registration's event (`PublicEvent.schedule` session
     ids). New paths only, so earlier clients keep working unchanged.
+
+    1.9.0 adds push notifications in the apps (docs/PUSH_NOTIFICATIONS.md):
+    `GET` and `POST /api/mobile/v1/me/push-devices` list the caller's push
+    devices and register this phone's FCM (Android) or APNs (iOS) token,
+    and `PATCH` and `DELETE` on `.../push-devices/{deviceId}` choose a
+    device's categories and remove it. Notifications carry a title, a body
+    and `data.url` (or the top-level `url` on iOS), a path on this site to
+    open; never a token. New paths only, so earlier clients keep working
+    unchanged.
 
     Every response is JSON with `Cache-Control: no-store`. Success:
     `{ "ok": true, "data": ... }`. Failure: `ErrorEnvelope`.
@@ -359,6 +368,97 @@ paths:
       summary: Stop following an organisation
       description: Idempotent; succeeds when the caller did not follow it.
       parameters: [{ $ref: "#/components/parameters/orgSlug" }]
+      responses:
+        "200": { $ref: "#/components/responses/NullData" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/push-devices:
+    get:
+      tags: [Me]
+      summary: The caller's push notification devices
+      description: |
+        Contract 1.9.0 (docs/PUSH_NOTIFICATIONS.md). `available` says which
+        app channels this server has turned on: register only when your
+        platform's is `true`. `devices` lists the account's browsers and
+        phones that get notifications (descriptions, dates and the
+        categories each turned off; never an endpoint or token), with
+        `thisApp` marking the one this app session registered.
+        `categories` gives every category with the wording to show.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDevicesResponse" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Me]
+      summary: Register this phone for push notifications
+      description: |
+        Sends this phone's push token: the FCM registration token on Android,
+        the APNs device token as hex on iOS. Call it after sign-in and
+        whenever the platform gives the app a new token. Idempotent for the
+        same token; a new token from the same app session replaces the old
+        one, and a token another account registered moves to this account.
+        The device lasts as long as this app session: signing the app out,
+        "sign out everywhere" or a password change deletes it, so register
+        again after the next sign-in. Its categories are kept on a repeat
+        registration; change them with `PATCH`. `409 CONFLICT` when the
+        server has not turned on push for this platform. Rate limited per
+        user. Never log the token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [platform, token]
+              properties:
+                platform: { $ref: "#/components/schemas/Platform" }
+                token: { type: string, maxLength: 1024, description: "FCM registration token (Android) or APNs device token in hex (iOS). A bearer value." }
+                deviceName: { type: string, maxLength: 120, description: "Shown to the account owner, such as `Pixel 8`. Defaults to the session's device name." }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDeviceResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/mobile/v1/me/push-devices/{deviceId}:
+    patch:
+      tags: [Me]
+      summary: Choose which categories a device gets
+      description: |
+        Replaces the categories the device turned off. Any of the caller's
+        own devices, browsers included; anyone else's is `NOT_FOUND`.
+      parameters: [{ $ref: "#/components/parameters/deviceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mutedCategories]
+              properties:
+                mutedCategories: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/PushCategory" } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/PushDeviceResponse" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [Me]
+      summary: Remove a push device
+      description: |
+        Stops notifications to one of the caller's own devices. `NOT_FOUND`
+        when it is already gone or was never the caller's; treat both as
+        removed.
+      parameters: [{ $ref: "#/components/parameters/deviceId" }]
       responses:
         "200": { $ref: "#/components/responses/NullData" }
         "401": { $ref: "#/components/responses/Error" }
@@ -1301,6 +1401,7 @@ components:
     teamId: { name: teamId, in: path, required: true, schema: { type: string } }
     submissionId: { name: submissionId, in: path, required: true, schema: { type: string } }
     sessionId: { name: sessionId, in: path, required: true, schema: { type: string } }
+    deviceId: { name: deviceId, in: path, required: true, schema: { type: string } }
 
   responses:
     Error:
@@ -2347,6 +2448,50 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [following, confirmation_sent] }
+    PushCategory: { type: string, enum: [essential, event_messages, org_announcements, organiser] }
+    PushDevice:
+      type: object
+      additionalProperties: false
+      required: [id, platform, label, createdAt, lastSuccessAt, mutedCategories, thisApp]
+      properties:
+        id: { type: string }
+        platform: { type: string, enum: [web, android, ios] }
+        label: { type: [string, "null"], description: "Such as `Firefox on Android` or `Pixel 8 (Android app)`." }
+        createdAt: { type: string, format: date-time }
+        lastSuccessAt: { $ref: "#/components/schemas/NullableDateTime" }
+        mutedCategories: { type: array, items: { $ref: "#/components/schemas/PushCategory" } }
+        thisApp: { type: boolean, description: Registered by the app session making the request. }
+    PushDevices:
+      type: object
+      additionalProperties: false
+      required: [available, categories, devices]
+      properties:
+        available:
+          type: object
+          additionalProperties: false
+          required: [android, ios]
+          properties:
+            android: { type: boolean }
+            ios: { type: boolean }
+        categories:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, label, description]
+            properties:
+              key: { $ref: "#/components/schemas/PushCategory" }
+              label: { type: string }
+              description: { type: string }
+        devices: { type: array, items: { $ref: "#/components/schemas/PushDevice" } }
+    PushDeviceResult:
+      type: object
+      additionalProperties: false
+      required: [device]
+      properties:
+        device: { $ref: "#/components/schemas/PushDevice" }
+    PushDevicesResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/PushDevices" } } }
+    PushDeviceResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/PushDeviceResult" } } }
     FollowingResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/Following" } } }
     FollowResultResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/FollowResult" } } }
     MyTeamResponse: { type: object, additionalProperties: false, required: [ok, data], properties: { ok: { const: true }, data: { $ref: "#/components/schemas/MyTeamResult" } } }

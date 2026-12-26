@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "data": {
+    "available": { "android": true, "ios": true },
+    "categories": [
+      { "key": "essential", "label": "Your registrations", "description": "Approved or off the waitlist, an event cancelled or moved, a session you starred moved or running late." },
+      { "key": "event_messages", "label": "Messages from organisers", "description": "Short messages the organisers of your events send to their guests." },
+      { "key": "org_announcements", "label": "Organisations you follow", "description": "A new event from an organisation you follow, when its organisers announce it." },
+      { "key": "organiser", "label": "For organisers", "description": "New sign-ups waiting for your approval, at most once an hour per event." }
+    ],
+    "devices": [
+      {
+        "id": "cmpushdevice0001",
+        "platform": "android",
+        "label": "Pixel 8 (Android app)",
+        "createdAt": "2026-12-20T08:15:00.000Z",
+        "lastSuccessAt": "2026-12-24T17:42:10.000Z",
+        "mutedCategories": [],
+        "thisApp": true
+      },
+      {
+        "id": "cmpushdevice0002",
+        "platform": "web",
+        "label": "Firefox on Linux",
+        "createdAt": "2026-11-30T19:02:00.000Z",
+        "lastSuccessAt": null,
+        "mutedCategories": ["org_announcements"],
+        "thisApp": false
+      }
+    ]
+  }
+}

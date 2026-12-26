@@ -149,6 +149,8 @@ export async function refreshMobileSession(refreshToken: string): Promise<Refres
         where: { id: replayed.id, revokedAt: null },
         data: { revokedAt: now },
       });
+      // Its push devices (docs/PUSH_NOTIFICATIONS.md) stop with it.
+      await tx.pushSubscription.deleteMany({ where: { mobileSessionId: replayed.id } });
       if (revoked.count === 1) {
         await recordAuditEvent({
           action: "MOBILE_REFRESH_TOKEN_REUSED",
@@ -255,6 +257,8 @@ export async function revokeMobileSession(context: MobileAuthContext) {
       where: { id: context.sessionId, userId: context.userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    // The phone this session registered for push gets nothing more (docs/PUSH_NOTIFICATIONS.md).
+    await tx.pushSubscription.deleteMany({ where: { mobileSessionId: context.sessionId, userId: context.userId } });
     if (revoked.count === 1) {
       await recordAuditEvent({
         action: "MOBILE_SIGNED_OUT",
@@ -270,11 +274,14 @@ export async function revokeMobileSession(context: MobileAuthContext) {
 /**
  * Mark every live mobile session of a user revoked. Bumping `sessionVersion`
  * already invalidates them; this keeps the rows truthful for support and
- * retention. Call inside the transaction that bumps the version.
+ * retention, and deletes the phones those sessions registered for push
+ * (docs/PUSH_NOTIFICATIONS.md). Call inside the transaction that bumps the version.
  */
-export function revokeUserMobileSessions(client: Prisma.TransactionClient, userId: string) {
-  return client.mobileSession.updateMany({
+export async function revokeUserMobileSessions(client: Prisma.TransactionClient, userId: string) {
+  const revoked = await client.mobileSession.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
+  await client.pushSubscription.deleteMany({ where: { userId, mobileSessionId: { not: null } } });
+  return revoked;
 }

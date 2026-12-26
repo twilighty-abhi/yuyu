@@ -7,8 +7,10 @@ import { recordAuditEvent } from "@/lib/audit";
 import { getMembership, hasOrgPermission } from "@/lib/permissions";
 import { z } from "@/lib/zod";
 import { describeBrowser, webPushSubscriptionSchema, WEB_PUSH_ENDPOINT_MAX } from "@/lib/push/endpoint";
-import { encryptWebPushSubscription, pushEndpointHash } from "@/lib/push/secrets";
+import { encryptAppPushToken, encryptWebPushSubscription, pushEndpointHash } from "@/lib/push/secrets";
 import { getWebPushPublicKey } from "@/lib/push/settings";
+import { enabledPushPlatforms, isPushEnabled } from "@/lib/push/appSettings";
+import { appDeviceLabel, appPushRegistrationSchema, appPushTokenDigestInput, normaliseAppPushToken, type AppPushPlatform } from "@/lib/push/appDevice";
 import { normaliseMutedCategories, PUSH_CATEGORIES, TICKET_PUSH_CATEGORIES, type PushCategory } from "@/lib/push/categories";
 import { countPushAudience, queuePush, type PushAudience } from "@/lib/push/queue";
 import { eventPagePath } from "@/lib/push/notify";
@@ -19,13 +21,17 @@ import { startOutboxWorker } from "@/lib/outboxWorker";
 /*
  * Push notification devices and the organiser's "Send push" (roadmap 5.4,
  * docs/PUSH_NOTIFICATIONS.md). Shared by the Server Actions in
- * app/actions/push.ts; the mobile API (part 2) will call the same functions.
+ * app/actions/push.ts and the mobile API (/api/mobile/v1/me/push-devices).
  *
  * Who owns a device:
  * - a signed-in person: their own account's devices only. A browser that
  *   another account had subscribed becomes this account's (the other
  *   account's row is deleted), so a shared computer never pushes one
  *   person's notices to the next;
+ * - the Yuyu app, through a mobile session: that account's devices. A phone
+ *   is tied to the app session that registered it, so signing the app out
+ *   (or "sign out everywhere") deletes it, and a phone that signs in to
+ *   another account becomes that account's, like a browser;
  * - a guest without an account, through their ticket link: devices of that
  *   one registration only, while it is not declined and its event has not
  *   ended. A ticket that belongs to an account uses the account's devices.
@@ -83,20 +89,34 @@ const deviceSelect = { id: true, label: true, platform: true, createdAt: true, l
  * browser itself can turn it back on (findAccountPushDevice) once someone
  * signs in there again.
  */
-function currentDevices(sessionVersion: number): Prisma.PushSubscriptionWhereInput {
-  return { OR: [{ sessionVersion: null }, { sessionVersion }] };
+function currentDevices(sessionVersion: number, now = new Date()): Prisma.PushSubscriptionWhereInput {
+  return {
+    AND: [
+      { OR: [{ sessionVersion: null }, { sessionVersion }] },
+      // An app device lasts as long as the app session that registered it.
+      { OR: [{ mobileSessionId: null }, { mobileSession: { revokedAt: null, refreshExpiresAt: { gt: now } } }] },
+    ],
+  };
 }
 
 export async function listAccountPushDevices(userId: string): Promise<PushDeviceDto[]> {
+  return (await listAccountPushDeviceRows(userId)).map(toDto);
+}
+
+async function listAccountPushDeviceRows(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { sessionVersion: true, deleteScheduledAt: true } });
   if (!user || user.deleteScheduledAt) return [];
-  const rows = await prisma.pushSubscription.findMany({
+  return prisma.pushSubscription.findMany({
     where: { userId, ...currentDevices(user.sessionVersion) },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-    select: deviceSelect,
+    select: { ...deviceSelect, mobileSessionId: true },
     take: MAX_ACCOUNT_DEVICES,
   });
-  return rows.map(toDto);
+}
+
+/** The account's devices for the app, marking the ones the calling app session registered. */
+export async function listAppPushDevices(userId: string, mobileSessionId: string): Promise<Array<PushDeviceDto & { thisApp: boolean }>> {
+  return (await listAccountPushDeviceRows(userId)).map((row) => ({ ...toDto(row), thisApp: row.mobileSessionId === mobileSessionId }));
 }
 
 /** Subscribes this browser for the signed-in account, or refreshes it. */
@@ -171,6 +191,67 @@ export async function setAccountPushCategories(userId: string, input: unknown): 
   if (updated.count === 0) return { ok: false, error: "Device not found." };
   const row = await prisma.pushSubscription.findUniqueOrThrow({ where: { id: parsed.data.deviceId }, select: deviceSelect });
   return { ok: true, data: { device: toDto(row) } };
+}
+
+/* ---------- The Yuyu apps, through a mobile session ---------- */
+
+const APP_OFF = "Push notifications for this app are not available on this site.";
+
+/** Which app channels are on, for the app's settings screen. */
+export async function appPushAvailability(): Promise<Record<AppPushPlatform, boolean>> {
+  const platforms = await enabledPushPlatforms();
+  return { android: platforms.includes("android"), ios: platforms.includes("ios") };
+}
+
+export type AppPushRegistrationResult =
+  | { ok: true; data: { device: PushDeviceDto } }
+  | { ok: false; error: string; code: "INVALID_REQUEST" | "UNAVAILABLE" | "UNAUTHENTICATED"; fieldErrors?: Record<string, string[]> };
+
+/**
+ * Registers this phone for the signed-in account, or refreshes it: the
+ * platform's push token, tied to the app session that sent it. Idempotent
+ * for the same token. A new token from the same app session replaces the
+ * old one (tokens rotate); a token another account had registered becomes
+ * this account's. `mutedCategories` is not taken here: a registration keeps
+ * the device's choices, which the app changes with `setAccountPushCategories`.
+ */
+export async function registerAppPushDevice(userId: string, mobileSessionId: string, input: unknown, now = new Date()): Promise<AppPushRegistrationResult> {
+  const parsed = appPushRegistrationSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid device registration.", code: "INVALID_REQUEST" };
+  const { platform } = parsed.data;
+  const token = normaliseAppPushToken(platform, parsed.data.token);
+  if (!token) return { ok: false, error: "Invalid device registration.", code: "INVALID_REQUEST", fieldErrors: { token: [platform === "ios" ? "Send the APNs device token as hex." : "Send the FCM registration token."] } };
+  if (!(await enabledPushPlatforms()).includes(platform)) return { ok: false, error: APP_OFF, code: "UNAVAILABLE" };
+  const session = await prisma.mobileSession.findFirst({
+    where: { id: mobileSessionId, userId, revokedAt: null, refreshExpiresAt: { gt: now } },
+    select: { sessionVersion: true, deviceName: true, user: { select: { sessionVersion: true, deleteScheduledAt: true } } },
+  });
+  if (!session || session.user.deleteScheduledAt || session.sessionVersion !== session.user.sessionVersion) return { ok: false, error: "Sign in again to continue.", code: "UNAUTHENTICATED" };
+  const endpointHash = pushEndpointHash(appPushTokenDigestInput(platform, token));
+  const data = {
+    platform,
+    mobileSessionId,
+    endpointEncrypted: encryptAppPushToken(platform, token),
+    sessionVersion: session.sessionVersion,
+    label: appDeviceLabel(platform, parsed.data.deviceName || session.deviceName),
+    failureCount: 0,
+  };
+  const device = await prisma.$transaction(async (tx) => {
+    // The phone now belongs to this account.
+    await tx.pushSubscription.deleteMany({ where: { endpointHash, userId: { not: null, notIn: [userId] } } });
+    const saved = await tx.pushSubscription.upsert({
+      where: { endpointHash_userId: { endpointHash, userId } },
+      create: { userId, endpointHash, ...data },
+      update: data,
+      select: deviceSelect,
+    });
+    // One token per app session: a rotated token replaces the old one.
+    await tx.pushSubscription.deleteMany({ where: { mobileSessionId, id: { not: saved.id } } });
+    const extra = await tx.pushSubscription.findMany({ where: { userId }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], skip: MAX_ACCOUNT_DEVICES, select: { id: true } });
+    if (extra.length) await tx.pushSubscription.deleteMany({ where: { id: { in: extra.map((row) => row.id) } } });
+    return saved;
+  });
+  return { ok: true, data: { device: toDto(device) } };
 }
 
 /* ---------- Guests without an account, by ticket link ---------- */
@@ -277,10 +358,10 @@ type EventPushContext = { ok: false; error: string } | { ok: true; organisationI
 /**
  * The same rule as email broadcasts (lib/core/broadcasts.ts): `guests.email`
  * (owners, admins, or a custom role with it), on an event of that
- * organisation, while web push is on.
+ * organisation, while any push channel is on.
  */
 async function eventPushContext(userId: string, organisationSlug: string, eventId: string): Promise<EventPushContext> {
-  if (!(await getWebPushPublicKey())) return { ok: false, error: OFF };
+  if (!(await isPushEnabled())) return { ok: false, error: OFF };
   const organisation = await prisma.organisation.findUnique({ where: { slug: organisationSlug }, select: { id: true, slug: true } });
   if (!organisation) return { ok: false, error: "Organisation not found." };
   if (!hasOrgPermission(await getMembership(userId, organisation.id), "guests.email")) return { ok: false, error: "You do not have permission to message attendees." };

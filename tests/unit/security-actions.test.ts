@@ -19,7 +19,7 @@ vi.mock("@/lib/mfa", () => ({
 
 const tx = {
   $queryRaw: vi.fn(),
-  user: { update: mocks.userUpdate, updateMany: mocks.userUpdate }, session: { deleteMany: mocks.sessionDelete }, mobileSession: { updateMany: mocks.mobileRevoke },
+  user: { update: mocks.userUpdate, updateMany: mocks.userUpdate }, session: { deleteMany: mocks.sessionDelete }, mobileSession: { updateMany: mocks.mobileRevoke }, pushSubscription: { deleteMany: vi.fn(async () => ({ count: 0 })) },
   personalCalendarFeed: { findUnique: mocks.feedFind, deleteMany: mocks.feedDelete },
   verificationToken: { deleteMany: mocks.tokenDelete, create: mocks.tokenCreate }, auditEvent: { create: mocks.auditCreate },
 };

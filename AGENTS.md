@@ -234,7 +234,11 @@ field, constraint, or cascade from a component alone.
   flows with `takesCapacity`/`guestRegistration` (`lib/registrationKinds.ts`)
   wherever crew are left out, count the organiser's limit under the
   `EventSponsor` row lock, and never let the portal touch or reveal another
-  registration.
+  registration. The sponsor report (`lib/core/sponsorReport.ts`) is counts
+  only: `/out/sponsor/:id` redirects only where the live page shows the link
+  (one plain 404 otherwise), clicks and booth scans follow the page visit
+  rules through `lib/sponsorStats.ts`, and the sponsor sees the report only
+  once an organiser sets `EventSponsor.reportShared`.
 - Raw SQL that writes or compares timestamps uses `lib/sqlTimestamp.ts` so
   the database TimeZone cannot shift it. Build `Intl.DateTimeFormat`/number
   formatters through `lib/format/intlCache.ts`, never per row: large-event
@@ -288,7 +292,10 @@ field, constraint, or cascade from a component alone.
   mutations take a `CoreActor` (`lib/core/actor.ts`): keep `...ForUser`
   wrappers unchanged, authorise an API client by its organisation plus one
   write scope (never a membership), audit it as `actorApiClientId`, and never
-  hand it a ticket or pass code.
+  hand it a ticket or pass code. Write routes stay thin over those cores
+  through `handleMachineApiWrite` (`lib/api/v1/writes.ts`): a required
+  `Idempotency-Key` (digests only, 24 hours), strict bodies, and answers with
+  ids and statuses, never names, emails or bearer links.
 - The MCP server (`POST /api/mcp`, `lib/mcp/*`, `docs/MCP.md`) is a machine
   API surface: `mcp:use` plus each tool's own API scope, the organisation's
   owner switch (`OrganisationMcpSettings`, off by default, read on every

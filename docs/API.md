@@ -2,7 +2,7 @@
 
 [Documentation index](README.md)
 
-Yuyu exposes a tenant-bound, machine-to-machine REST API under `/api/v1`. It is an application contract, not a generic Prisma API. The machine-readable contract is [`api-v1.openapi.yaml`](api-v1.openapi.yaml), with example responses in [`api-v1-fixtures/`](api-v1-fixtures/); `tests/unit/api-v1-contract.test.ts` checks the fixtures against the spec and the routes' Zod schemas, and that the spec lists exactly the implemented routes.
+Yuyu exposes a tenant-bound, machine-to-machine REST API under `/api/v1`: reads, and since roadmap item 7.1 a small set of [writes](#writes) through the same core as the dashboard. It is an application contract, not a generic Prisma API. The machine-readable contract is [`api-v1.openapi.yaml`](api-v1.openapi.yaml), with example responses in [`api-v1-fixtures/`](api-v1-fixtures/); `tests/unit/api-v1-contract.test.ts` checks the fixtures against the spec and the routes' Zod schemas, and that the spec lists exactly the implemented routes.
 
 ## Authentication
 
@@ -34,10 +34,17 @@ Invalid, expired, revoked, and disabled credentials all receive the same generic
 | `participants:answers:read` | Read an event's registration questions, and with `registrations:read` add answers by question key with `include=answers` |
 | `checkins:read` | Read an event's check-in changes since a cursor |
 | `mcp:use` | Connect an AI assistant to `POST /api/mcp` ([MCP](MCP.md)). Grants no `/api/v1` route and no data by itself: each MCP tool also needs its own scope above, and the organisation's owner must turn MCP on and allow the tool's group |
+| `registrations:write` | Register people for an event ([writes](#writes)) |
+| `registrations:manage` | Approve, decline, promote from the waitlist and cancel registrations |
+| `checkins:write` | Check registrations in and undo check-ins |
+| `events:write` | Create draft events and edit drafts |
+| `events:publish` | Publish an event |
 
 `participants:attendance:read` does not grant roster access by itself; it adds attendance to `participants:read` or `registrations:read`. Participant access does not include email, user IDs, registration answers, invitation data, feedback linkage, or ticket/check-in/certificate tokens.
 
 The last four scopes return personal data about the people who registered, so grant them only to a service that needs them. Only the organisation owner can grant scopes, and each disclosure is recorded in the [personal data registry](PERSONAL_DATA.md#disclosures). Reads are not audited per request; granting and changing scopes is.
+
+The five write scopes change data; their responses carry ids, statuses and times only, so none of them discloses personal data. `registrations:write` does reveal whether an address is already registered for an event (`ALREADY_REGISTERED`), as an organiser's own add does.
 
 `series:read`, `programme:read`, `teams:read` and `feedback:read` hold no personal data about registrants ([Decisions](DECISIONS.md), 2026-12-25). Speakers appear only once the organiser sets them to **Published**, with the fields their public speaker page already shows. No scope returns ticket, check-in, certificate or other link tokens, and none will (owner decision, 2026-12-25).
 
@@ -51,7 +58,7 @@ GET /api/v1/events?limit=50&cursor=<cursor>
 
 Requires `events:read`. The response contains explicit event fields and includes one-off events in every status (draft, published, hidden, and cancelled) owned by the authenticated organisation. Recurring series are read with `series:read` below.
 
-Each event carries `registrationMode` (`INDIVIDUAL` or `TEAM`, see [Teams](TEAMS.md)) and `eventGroup`: `null`, or `{ "id", "role" }` with role `MAIN_ENTRY` or `ACTIVITY` when the event belongs to an [event group](EVENT_GROUPS.md). A grouped event takes registrations only through its group's pass, so clients should not offer registration for it; registration writes, when they are added, refuse grouped events with `PASS_REQUIRED`.
+Each event carries `registrationMode` (`INDIVIDUAL` or `TEAM`, see [Teams](TEAMS.md)) and `eventGroup`: `null`, or `{ "id", "role" }` with role `MAIN_ENTRY` or `ACTIVITY` when the event belongs to an [event group](EVENT_GROUPS.md). A grouped event takes registrations only through its group's pass, so clients should not offer registration for it; registration writes refuse grouped events with `PASS_REQUIRED`.
 
 ### Read an event
 
@@ -205,7 +212,7 @@ GET /api/v1/events/:eventId/check-ins?since=2030-03-01T00:00:00.000Z
 
 Requires `checkins:read`. Every change to who is checked in, oldest first, in the order Yuyu recorded it:
 
-- `CHECKED_IN` and `CHECK_IN_UNDONE`, from any desk, the door station, the apps or an offline device, with `day` for an event with separate check-in for each day (else null) and `source` (`online`, `offline-sync`, `venue-station`, `mobile-scan`, `mobile-manual`; more may be added);
+- `CHECKED_IN` and `CHECK_IN_UNDONE`, from any desk, the door station, the apps or an offline device, with `day` for an event with separate check-in for each day (else null) and `source` (`online`, `offline-sync`, `venue-station`, `mobile-scan`, `mobile-manual`, `api` for a machine API write; more may be added);
 - `REGISTRATION_REMOVED` when a registration is cancelled or removed: drop any check-in you hold for it (`source` and `day` are null).
 
 Each change has its `id`, `registrationId`, `occurredAt` (when it happened: the scan time for a check-in, which an offline device can sync much later) and `recordedAt` (when Yuyu recorded it, the feed's order).
@@ -229,38 +236,79 @@ Errors have one shape:
 }
 ```
 
-Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`. Rate-limited responses include `Retry-After`. API responses use `Cache-Control: no-store`.
+Defined codes are `INVALID_REQUEST`, `INVALID_CREDENTIAL`, `INSUFFICIENT_SCOPE`, `RESOURCE_NOT_FOUND`, `RATE_LIMITED`, and `INTERNAL_ERROR`, and for writes those under [Write errors](#write-errors). Rate-limited responses include `Retry-After`, as do `503 BUSY` write responses. API responses use `Cache-Control: no-store`.
 
 ## Tenant and security rules
 
 - The organisation always comes from the authenticated API client. Caller-supplied organisation identifiers are not accepted.
 - Resource queries include the authenticated organisation in the database predicate.
 - API routes use explicit selects and validated DTOs; Prisma records are never serialized directly.
-- The existing proxy/IP ceiling and a per-client distributed API limit both apply. Each route names its bucket: reads count against `apiRead` (600 a minute per client) and any method other than `GET`/`HEAD` always counts against `apiWrite` (60 a minute), whatever the route asks for (`lib/api/v1/limiter.ts`). Production remains fail-closed when Redis is unavailable.
-- Normal reads update a throttled last-used timestamp but do not create an audit event per request.
+- The existing proxy/IP ceiling and a per-client distributed API limit both apply. Each route names its bucket: reads count against `apiRead` (600 a minute per client) and any method other than `GET`/`HEAD` always counts against `apiWrite` (60 a minute), whatever the route asks for (`lib/api/v1/limiter.ts`). Production remains fail-closed when Redis is unavailable. The API access page shows these limits and the email cap below.
+- Normal reads update a throttled last-used timestamp but do not create an audit event per request. Every write is audited (see below).
 - Client creation, scope changes, credential creation/revocation, and client status changes are audited without secrets or PII.
 - Operational health and outbox endpoints retain their separate bearer-secret mechanisms.
 
-Written feedback and machine writes are not part of v1's current contract yet ([Roadmap 2027](ROADMAP_2027.md) 7.1).
+Written feedback is not part of v1's contract.
 
-## Writes: the core actor (no routes yet)
+## Writes
 
-The write routes are not built. What is built is the layer they will call: the core mutations in `lib/core/*` accept an **actor** (`lib/core/actor.ts`), either a signed-in user (every existing caller, unchanged) or an API client bound to one organisation ([Decisions](DECISIONS.md), 2026-12-25). For an API-client actor:
+Roadmap item 7.1 ([Decisions](DECISIONS.md), 2026-12-25). Each write is a thin route over a shared core mutation in `lib/core/*`, called with an **API-client actor** (`lib/core/actor.ts`): the same function the dashboard and the mobile API call for a person, so capacity, waitlist, approval, duplicate, event-group, draft and status rules are identical.
 
-| Core mutation | Write scope it needs |
-| --- | --- |
-| Organiser-side registration through `reserveRsvp` (`addManualRsvpForActor`) | `registrations:write` |
-| Cancel on the guest's behalf (`cancelRegistrationForActor`), approve, reject, promote from the waitlist | `registrations:manage` |
-| Check in by registration id, undo a check-in | `checkins:write` |
-| Create and edit a draft event | `events:write` |
-| Publish an event | `events:publish` |
+| Write | Scope | Body |
+| --- | --- | --- |
+| `POST /api/v1/events/:eventId/registrations` | `registrations:write` | `email`, `name`, optional `answers` (by question key, typed as the registrations read returns them) and `notify` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/approve` | `registrations:manage` | optional `notify`, `onlyThisPerson` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/reject` | `registrations:manage` | optional `notify`, `onlyThisPerson` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/promote` | `registrations:manage` | optional `notify`, `onlyThisPerson` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/cancel` | `registrations:manage` | optional `withChildren` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/check-in` | `checkins:write` | optional `day` (`YYYY-MM-DD`, per-day events; default today) and `force` |
+| `POST /api/v1/events/:eventId/registrations/:registrationId/undo-check-in` | `checkins:write` | optional `day` |
+| `POST /api/v1/events` | `events:write` | `title`, `description` (plain text), `startDateTime`, `endDateTime`, `timezone`, optional `location`, `isOnline`, `mapLinkUrl`, `capacity`, `privacyType`, `tags`, `registrationClosesAt` |
+| `PATCH /api/v1/events/:eventId` | `events:write` | any of the create fields, at least one |
+| `POST /api/v1/events/:eventId/publish` | `events:publish` | empty or `{}` |
 
-- These scopes are listed in `API_WRITE_SCOPES` and **cannot be granted yet**: they are not in `API_SCOPES`, so the settings page does not offer them and a stored client cannot hold one until its route ships.
-- The organisation comes only from the credential. Another organisation's slug answers like an unknown one, and every event and registration is looked up inside the client's organisation.
-- Every change is audited with `actorApiClientId` (never a user), counted against the client's `apiMutation` limit (60 a minute) and fires the usual webhooks. API check-ins and undos go into the door log with source `api` and the client's id, and into the audit log as `CHECK_IN_RECORDED` and `CHECK_IN_UNDONE`.
-- A registration, approval, decline or promotion emails the guest only with `notify` (off by default), at most 200 such emails a day per client (`apiConfirmationEmail`, reserved before the change and given back when nothing was sent); over the cap the change is refused with `CONFIRMATION_EMAIL_LIMIT`. Capacity, waitlist, approval, duplicate and event-group (`PASS_REQUIRED`) rules all hold.
-- Events are created and edited as drafts only (`DRAFT_ONLY` otherwise, re-checked under the event row lock); publishing is its own call.
-- A check-in result never carries the ticket or pass code, whatever the route does with it.
+Bodies are strict JSON objects (unknown fields are refused, at most 64 KB); writes take no query parameters. Times are ISO instants with `Z` or an offset, or wall-clock `YYYY-MM-DDTHH:mm` read in the event's `timezone`.
+
+- **Registering** goes through `reserveRsvp` as an organiser's own add from Guests (`addManualRsvpForActor`): it may add someone to a draft or closed event, a full event waitlists them, an approval event leaves them pending, the same address twice is refused with `ALREADY_REGISTERED`, and answers are checked against the event's questions. The answer is `201` with `{ id, status, notified }`.
+- **Approve, decline, promote and cancel** act on the person's whole family (a parent and the children registered with them) unless `onlyThisPerson`; a parent's cancellation needs `withChildren` (`HAS_CHILDREN`). Cancelling is the guest's own cancellation on their behalf: the place goes to the waitlist, declined and checked-in registrations stay, crew tickets and sponsor staff passes are refused. Team members are refused with `TEAM_MEMBER` (manage the team in Yuyu). The answer is the registration's `{ id, status, notified }` after the change, or `{ id, cancelled, childrenCancelled }`.
+- **Event groups:** an event in an [event group](EVENT_GROUPS.md) refuses every registration write with `PASS_REQUIRED`; its registrations are passes, booked and managed through the group. Check-in works as for any event.
+- **Check-in** records source `api` and the client in the door log (`CheckInEvent.actorApiClientId`), and the audit log (`CHECK_IN_RECORDED`, `CHECK_IN_UNDONE`). A registration that is not confirmed needs `force` (`NEEDS_FORCE`), which is recorded. The answer is `{ registrationId, alreadyCheckedIn, checkedInAt, day }` or `{ registrationId, undone, walkInRemoved, day }`. The event's door-operations card counts API check-ins as **Machine API**.
+- **Events** are created and edited as drafts only: an event that is no longer a draft is refused with `DRAFT_ONLY` (checked again under the event row lock). The API edits only the fields above; cover images, venue coordinates, team and children settings, the page logo and tagline are left as they are. Publishing sets `Event.status` and releases the event website in one transaction, and never emails followers (an organiser announces from the dashboard). The answer is the full `Event`.
+- **Audit and webhooks:** every change is audited with the client as actor (`actorApiClientId`, never a user) and fires the same webhooks as the dashboard, after commit.
+- **No bearer links.** No write returns a ticket, check-in, certificate or pass code, or a person's name or email (owner decision, open question 8).
+
+### Emails a write may send
+
+A registration, approval, decline or promotion emails the guest only with `notify: true` (off by default): the email the organiser's own change sends, with the ticket link where it has one, goes to the guest and never to the client. Each client may ask for at most **200 such emails in 24 hours** (counted from the first; `apiConfirmationEmail` in `lib/rateLimit.ts`). One email is reserved before the change and given back when nothing was sent; past the cap the change is refused with `429 CONFIRMATION_EMAIL_LIMIT` and nothing changes, so the client can retry without `notify` or later. The API access page shows the cap.
+
+### Idempotency
+
+Every write needs an `Idempotency-Key` header: 1 to 255 visible ASCII characters, a new random value (such as a UUID) for each change. The first request with a key claims it and runs; its response is stored (`ApiIdempotencyKey`) for 24 hours.
+
+- The same key with the same method, path and body (key order and spacing do not matter) answers with the stored status and body, with `Idempotent-Replayed: true`, and changes nothing. The route's scope and rate limit are still checked first.
+- The same key with a different request is refused with `422 IDEMPOTENCY_KEY_REUSED`.
+- While the first request is still running, a retry gets `409 IDEMPOTENCY_KEY_IN_USE` with `Retry-After: 1`. A first request that has not finished after five minutes is treated as abandoned and a retry runs.
+- Successes and refusals (`2xx` to `4xx`) are stored; `429`, `503 BUSY` and server errors are not, so a retry with the same key runs again once allowed. A missing or malformed key, an unreadable body and a query string are refused before a key is claimed.
+- Keys are per client: two clients may use the same value. Only a SHA-256 digest of the key and of the request is stored, with the response, which holds ids and statuses only. Expired keys are removed by the hourly retention pass (`lib/retention.ts`).
+
+### Write errors
+
+Writes use the same error envelope, with an optional `fieldErrors` object (field name → messages) for an invalid body, and these codes besides the ones above. A core refusal's UI-safe message is passed on in `message`, except for missing resources, which always answer the generic `404 RESOURCE_NOT_FOUND`, so another organisation's id looks exactly like a missing one.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | Invalid body or field (see `fieldErrors`), missing `Idempotency-Key`, a query string; 413 for a body over 64 KB |
+| 409 | `CONFLICT` | The change is not possible in the current state, for example approving a registration that is not pending; the reason is in `message` |
+| 409 | `ALREADY_REGISTERED` | The address is already registered for the event |
+| 409 | `PASS_REQUIRED` | The event is in an event group |
+| 409 | `NEEDS_FORCE` | The registration is not confirmed; send `force` to check it in anyway |
+| 409 | `HAS_CHILDREN` | A parent's registration with children; send `withChildren` |
+| 409 | `TEAM_MEMBER` | The registration belongs to a team |
+| 409 | `DRAFT_ONLY` | The event is not a draft |
+| 409 | `IDEMPOTENCY_KEY_IN_USE` | A request with this key is still running |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | The key was used for a different request |
+| 429 | `CONFIRMATION_EMAIL_LIMIT` | The client's email cap is reached; nothing changed. `Retry-After` gives the seconds until the cap's window ends |
+| 503 | `BUSY` | The change raced another one (the event's places were busy, its check-in settings changed, or someone else changed the registration first). Nothing was saved and the key is not used up: retry the same request with the same key after `Retry-After` (1 second) |
 
 ## AI assistants (MCP)
 

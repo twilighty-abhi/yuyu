@@ -201,6 +201,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Asset` | excluded (files) | none (unused-upload sweep) | – | expires |
 | `WebhookEndpoint` | excluded | set null (creator) | – | organisation lifetime |
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
+| `ApiIdempotencyKey` | excluded (an integration's request log: a registration id and status, never a name, email or token) | none (24-hour clean-up) | – | expires 24 hours after the request |
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
@@ -222,6 +223,8 @@ crew flag), so event counts, analytics and history stay correct.
 | `BadgePrint` | excluded | set null (printer) | – | event lifetime |
 | `BadgePrintItem` | excluded (print record) | anonymise | kept | event lifetime |
 | `PersonalCalendarFeed` | excluded (credential digest) | cascade | – | until turned off |
+| `PushSubscription` | `pushDevices` (the account's devices: description, platform, dates and categories turned off; never the endpoint, token or digest) | cascade (account devices); ticket-page devices go with the anonymised registration | deleted (ticket-page devices) | expires: ticket-page devices 7 days after the event; any device after five failed notifications in a row or when its push service says it is gone ([Push notifications](PUSH_NOTIFICATIONS.md)) |
+| `PushMessage` | excluded (transient queue) | cascade (via `PushSubscription`) | – | expires: sent and failed rows after 7 days, undelivered ones at their expiry |
 
 Integrations ([Integrations](INTEGRATIONS.md)) copy registrations to an
 outside service the organisation chose. Yuyu's own rows hold no personal

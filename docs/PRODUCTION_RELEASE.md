@@ -1807,9 +1807,32 @@ if they really are invalid. A cleared image simply disappears from its page.
   -- Only if a row came back, with the agreed slug:
   -- UPDATE "Organisation" SET "slug" = '<new-slug>' WHERE "slug" = 'sponsor';
   ```
+### `20270209070000_api_idempotency_keys`
+
+- **What it adds.** [Machine API writes](API.md#idempotency): the
+  `ApiIdempotencyKey` table (SHA-256 digests of a client's key and request,
+  the stored response, created and expiry times) with the CHECKs
+  `ApiIdempotencyKey_digest_length`, `ApiIdempotencyKey_response_shape` and
+  `ApiIdempotencyKey_expiry_after_creation`, the unique index
+  `ApiIdempotencyKey_apiClientId_keyHash_key`, the index
+  `ApiIdempotencyKey_expiresAt_idx` and the foreign key
+  `ApiIdempotencyKey_apiClientId_fkey` to `ApiClient` (`ON DELETE CASCADE`).
+  No enum values, no backfill, no new outbox kind, no existing row changes.
+- **Locks.** Only the new, empty table is created and indexed; the foreign
+  key takes a brief SHARE ROW EXCLUSIVE lock on `ApiClient` (client edits
+  wait an instant; API reads only select it). Safe at any time.
+- **Rollback.** The previous release has no write routes and never reads the
+  table, so an image-only rollback keeps working; clients then get `404` or
+  `405` for writes. Rows expire within 24 hours, and the previous release's
+  retention pass does not remove them: drop the table once it is no longer
+  needed (`DROP TABLE "ApiIdempotencyKey";`). API check-ins already in the
+  door log keep source `'api'`, which the previous release reads (it is a
+  CHECK value, not an enum value). Clients that hold the new write scopes
+  keep them as stored strings, which the previous release ignores.
+
 ### `20270208040000_api_client_actor`
 
-- **What it adds.** Groundwork for machine API writes ([API](API.md#writes-the-core-actor-no-routes-yet)):
+- **What it adds.** Groundwork for machine API writes ([API](API.md#writes)):
   nullable `CheckInEvent.actorApiClientId` (no default) with the index
   `CheckInEvent_actorApiClientId_idx` and the foreign key
   `CheckInEvent_actorApiClientId_fkey` to `ApiClient` (`ON DELETE SET
@@ -1873,6 +1896,45 @@ if they really are invalid. A cleared image simply disappears from its page.
   DROP INDEX "RSVP_sponsorId_idx";
   ALTER TABLE "RSVP" DROP COLUMN "sponsorId";
   ALTER TABLE "EventSponsor" DROP CONSTRAINT "EventSponsor_staff_pass_limit_range", DROP COLUMN "staffPassLimit";
+  COMMIT;
+  ```
+
+### `20270209100000_sponsor_report`
+
+- **What it adds.** [Sponsor portal](SPONSOR_PORTAL.md#report), part 4:
+  `EventSponsor.reportShared` (boolean, default false),
+  `EventPageDailyStat.sponsorSectionViews` (integer, default 0; CHECK
+  `EventPageDailyStat_sponsor_section_views_non_negative`, added `NOT VALID`
+  and then validated) and the table `EventSponsorDailyStat` (primary key
+  `(sponsorId, day)`, CHECK `EventSponsorDailyStat_counts_non_negative`,
+  foreign key to `EventSponsor` `ON DELETE CASCADE`). No enum values, no
+  backfill, no new outbox kind; no sponsor's portal changes until an
+  organiser shares its report.
+- **Locks.** One transaction. Both `ADD COLUMN`s have constant defaults, so
+  neither rewrites its table, but each takes ACCESS EXCLUSIVE on
+  `EventPageDailyStat` and `EventSponsor` until commit: the scheduler's page
+  count flush and sponsor edits wait for the (short) commit. The CHECK
+  validation scans `EventPageDailyStat` (one row per event and day) once under
+  that lock. The new table's foreign key takes SHARE ROW EXCLUSIVE on
+  `EventSponsor` with nothing to validate.
+- **Rolling update.** The previous release's flush inserts page counts
+  without the new column (the default applies); a Partners section view
+  counter it takes from Redis during the overlap is dropped (a few
+  best-effort counts). Its `POST /api/visits` refuses the new section view
+  body with the usual empty 204, and its event page links sponsors straight
+  to their websites, so `/out/sponsor/:id` is only requested by pages the new
+  release rendered (an old replica that receives one answers its 404).
+- **Rollback.** The previous release ignores the columns and the table, so an
+  image-only rollback runs: while it runs, sponsor links go straight to the
+  websites, nothing new is counted for the report and the portal shows no
+  report; counts and sharing choices stay and reappear when rolling forward.
+  To remove the schema (deletes every count and sharing choice):
+
+  ```sql
+  BEGIN;
+  DROP TABLE "EventSponsorDailyStat";
+  ALTER TABLE "EventPageDailyStat" DROP CONSTRAINT "EventPageDailyStat_sponsor_section_views_non_negative", DROP COLUMN "sponsorSectionViews";
+  ALTER TABLE "EventSponsor" DROP COLUMN "reportShared";
   COMMIT;
   ```
 
@@ -2157,3 +2219,39 @@ if they really are invalid. A cleared image simply disappears from its page.
   then answer 404). The `mcp:use` scope stays on API clients and grants
   nothing on the previous release. To remove the feature's data:
   `DROP TABLE "McpUsageDay"; DROP TABLE "OrganisationMcpSettings";`.
+
+### `20270209080000_push_notifications`
+
+- **What it adds.** Push notifications, part 1 ([Push notifications](PUSH_NOTIFICATIONS.md)):
+  the tables `PushSubscription` (one browser or app per account or guest
+  registration; CHECKs `PushSubscription_one_owner`, `_known_platform`,
+  `_app_session`, `_endpoint_hash_shape`, `_known_categories`,
+  `_label_length`, `_failure_count`; unique `(endpointHash, userId)` and
+  `(endpointHash, rsvpId)`; cascading foreign keys to `User`, `RSVP` and
+  `MobileSession`) and `PushMessage` (the queue; CHECKs
+  `PushMessage_known_category`, `_site_path`, `_text_length`, `_kind_shape`;
+  unique `(subscriptionId, dedupeKey)`; cascading key to `PushSubscription`),
+  and four columns on `InstanceSetting` (`webPushEnabled` default false,
+  `webPushPublicKey`, `webPushPrivateKeyEncrypted`, `webPushSubject`). No
+  enum values (the queue reuses `OutboxStatus`), no backfill, no outbox kind.
+- **Locks.** The `ALTER TABLE` on the one-row `InstanceSetting` adds columns
+  with constant defaults: a catalogue change under a brief ACCESS EXCLUSIVE
+  lock. The four foreign keys take a brief SHARE ROW EXCLUSIVE lock on
+  `User`, `RSVP`, `MobileSession` and the new `PushSubscription` while the
+  catalogue changes; the new tables are empty, so nothing is validated. Reads
+  continue; writes to those tables wait only for that moment.
+- **Configuration.** None by default: push is off. To use it, a super admin
+  generates a key pair and turns it on in Super admin → Settings → Push
+  notifications (optionally with a `mailto:` or `https:` contact; blank uses
+  `NEXT_PUBLIC_BASE_URL`). The instance must reach the browsers' push
+  services over HTTPS (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `web.push.apple.com` and `*.push.apple.com`, `*.notify.windows.com`);
+  allow them in an egress firewall. The private key is encrypted with
+  `MFA_ENCRYPTION_KEY`; rotating that key makes it unreadable (generate a new
+  pair; browsers turn notifications on again). Delivery runs in the existing
+  scheduler pass (the worker or `POST /api/internal/outbox`).
+- **Rollback.** The previous release ignores both tables and the columns:
+  nothing is pushed while it runs, and notifications queued before the
+  rollback expire unsent (the clean-up drops them after the roll-forward).
+  An image-only rollback is safe. To remove everything after rolling back for
+  good: `DROP TABLE "PushMessage", "PushSubscription"; ALTER TABLE "InstanceSetting" DROP COLUMN "webPushEnabled", DROP COLUMN "webPushPublicKey", DROP COLUMN "webPushPrivateKeyEncrypted", DROP COLUMN "webPushSubject";`.

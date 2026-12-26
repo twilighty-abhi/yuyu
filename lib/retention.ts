@@ -3,6 +3,7 @@ import "server-only";
 import { EmailSuppressionReason, OutboxStatus, WebhookDeliveryStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sweepOrphanUploads } from "@/lib/uploadCleanup";
+import { purgePushData } from "@/lib/push/worker";
 import { REFRESH_TOKEN_TTL_MS } from "@/lib/mobile/tokens";
 import { mcpUsageCutoff } from "@/lib/mcp/usage";
 import { SEND_RECORD_KEEP_DAYS } from "@/lib/core/bounceMailboxReports";
@@ -44,7 +45,7 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   const sentBefore = new Date(now.getTime() - outboxRetentionDays * DAY_MS);
   const webhookBefore = new Date(now.getTime() - 30 * DAY_MS);
   const walletBefore = new Date(now.getTime() - 30 * DAY_MS);
-  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, mcpUsageDays] = await prisma.$transaction([
+  const [tokens, sessions, organisationInvites, collaboratorInvites, undoSnapshots, sentMessages, failedMessages, mobileRefreshTokens, mobileSessions, webhookDeliveries, walletPasses, unconfirmedFollows, apiIdempotencyKeys, mcpUsageDays] = await prisma.$transaction([
     prisma.verificationToken.deleteMany({ where: { expires: { lt: now } } }),
     prisma.session.deleteMany({ where: { expires: { lt: now } } }),
     prisma.organisationInvite.deleteMany({ where: { usedAt: null, expiresAt: { lt: now } } }),
@@ -85,6 +86,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     prisma.walletPass.deleteMany({ where: { endsAt: { lt: walletBefore } } }),
     // Follow requests nobody confirmed (docs/FOLLOWERS.md): gone once the link expires.
     prisma.organisationFollower.deleteMany({ where: { confirmedAt: null, confirmExpiresAt: { lt: now } } }),
+    // Machine API idempotency keys (docs/API.md#idempotency): 24 hours after the first request.
+    prisma.apiIdempotencyKey.deleteMany({ where: { expiresAt: { lt: now } } }),
     // Daily MCP call counts (docs/MCP.md): the settings page shows 30 days; kept 90.
     prisma.mcpUsageDay.deleteMany({ where: { day: { lt: mcpUsageCutoff(now) } } }),
   ]);
@@ -92,6 +95,13 @@ export async function purgeExpiredOperationalData(now = new Date()) {
   const bounceRecords = await purgeExpiredBounceRecords(now).catch(() => {
     console.error("[retention] expired bounce records could not be removed");
     return 0;
+  });
+  // Push notifications (docs/PUSH_NOTIFICATIONS.md): the 7-day log, rows that
+  // expired unsent, ticket-page devices a week after their event and account
+  // devices stale for 30 days after a session change (never fails the pass).
+  const push = await purgePushData(now).catch(() => {
+    console.error("[retention] push notification clean-up failed");
+    return { pushMessages: 0, ticketPushDevices: 0, stalePushDevices: 0 };
   });
   // Uploads nothing uses, more than a day old (hourly; never fails the pass).
   const orphanUploads = await sweepOrphanUploads(now).catch(() => {
@@ -112,6 +122,8 @@ export async function purgeExpiredOperationalData(now = new Date()) {
     walletPasses: walletPasses.count,
     bounceRecords,
     unconfirmedFollows: unconfirmedFollows.count,
+    ...push,
+    apiIdempotencyKeys: apiIdempotencyKeys.count,
     mcpUsageDays: mcpUsageDays.count,
     orphanUploads,
   };

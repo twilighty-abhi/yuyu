@@ -137,11 +137,12 @@ describe("core actor", () => {
 });
 
 describe("machine API write scopes", () => {
-  it("cannot be granted until their routes ship", () => {
+  it("can be granted now that their routes have shipped, and come after the read scopes", () => {
     for (const scope of API_WRITE_SCOPES) {
-      expect(API_SCOPES as readonly string[]).not.toContain(scope);
-      expect(apiScopeSchema.safeParse(scope).success).toBe(false);
+      expect(API_SCOPES as readonly string[]).toContain(scope);
+      expect(apiScopeSchema.safeParse(scope).success).toBe(true);
     }
+    expect(API_SCOPES.slice(-API_WRITE_SCOPES.length)).toEqual([...API_WRITE_SCOPES]);
   });
 });
 

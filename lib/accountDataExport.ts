@@ -108,6 +108,18 @@ export type AccountExportSource = {
     organisation: { name: string };
   }>;
   /**
+   * The account's push notification devices (docs/PUSH_NOTIFICATIONS.md):
+   * a description of each browser or app and its choices. Optional so older
+   * callers keep working. The endpoint or device token is never exported.
+   */
+  pushDevices?: Array<{
+    label: string | null;
+    platform: string;
+    createdAt: Date;
+    lastSuccessAt: Date | null;
+    mutedCategories: string[];
+  }>;
+  /**
    * Email opt-outs recorded for the account's verified address
    * (docs/EMAIL_PREFERENCES.md), found through its email key. Optional so
    * older callers keep working. The key itself is never exported.
@@ -311,6 +323,14 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       requestedAt: follow.createdAt.toISOString(),
       confirmedAt: iso(follow.confirmedAt),
     })),
+    // Browsers and apps that get push notifications, and the categories each turned off.
+    pushDevices: cap(source.pushDevices ?? []).map((device) => ({
+      device: device.label,
+      platform: device.platform,
+      addedAt: device.createdAt.toISOString(),
+      lastDeliveredAt: iso(device.lastSuccessAt),
+      turnedOff: [...device.mutedCategories],
+    })),
     // Which emails this address stopped: "event_messages" for an event (or
     // every event when `event` is null) and "org_announcements".
     emailPreferences: cap(source.emailPreferences ?? []).map((preference) => ({
@@ -356,6 +376,7 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       speakerProposals: (source.speakerProposals?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       emailSuppressions: (source.emailSuppressions?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
       organisationFollows: (source.organisationFollows?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
+      pushDevices: (source.pushDevices?.length ?? 0) > ACCOUNT_EXPORT_LIMIT,
     },
   };
 }

@@ -78,7 +78,9 @@ Registered in `lib/personalData/registry.ts` ([Personal data](PERSONAL_DATA.md))
   address: it follows the registration rules (anonymised by a retention
   policy, where the key becomes `removed:<id>`; found by a guest data request
   to `/my-data` for that address, where it is "the organisers' to remove"
-  until the event ends).
+  until the event ends; its address reaches a machine API client only with
+  the owner-granted `participants:contact:read` scope, like every
+  registration's).
 
 ## Portal links
 
@@ -267,7 +269,9 @@ organiser route. The mobile contract is unchanged. A speaker ticket appears
 in the mobile guest list and check-in like any confirmed ticket; the mobile
 API cancels and edits through the same `lib/core/*` functions, so it refuses
 a speaker ticket too. The machine API and MCP programme reads select speaker
-fields explicitly and never return the private address or link.
+fields explicitly and never return `EventSpeaker.email` or the link. A
+speaker ticket is a registration: registration reads list it like any
+other, and its address only with the `participants:contact:read` scope.
 
 ## Storage clean-up
 

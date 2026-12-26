@@ -4,74 +4,6 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
-## 2026-12-25: Proposal decisions: private until sent, final once sent, a separate acceptance link, draft speakers and sessions
-
-Roadmap item 4.4, third pull request (`feat/proposal-decisions`; [Call for
-speakers](SPEAKER_CALL.md#decisions)). It relies on the owner's acceptance of
-the recommended options (recommended option accepted by the owner,
-2026-12-25), in particular rule 6 (no automatic bulk sends: decisions go out
-only when an organiser presses **Send decisions**). Open question 5
-(confirmed speakers get tickets outside capacity, like crew) belongs to the
-speaker portal (4.5) and is not built here: confirming creates a programme
-speaker, not a registration. Choices made where the plan left room:
-
-- **A decision is a separate, private column; `status` is what the speaker
-  was told.** The plan has organisers "set decisions, then press Send
-  decisions". Writing the decision straight into `status` would show it on
-  the speaker's page, in their export and to reviewers before any email,
-  and would change what the speaker may do (edit, withdraw) in a way that
-  gives the decision away. So `SpeakerProposal.decision` holds the unsent
-  decision and **Send decisions** copies it into `status`. A CHECK keeps a
-  decision only on a proposal still waiting for one.
-- **Reviews stay open until the decision is sent.** Reviews freeze when the
-  status leaves `SUBMITTED`, as part 2 built it; an unsent decision doesn't
-  freeze them, so reviewers learn nothing from a closed form.
-- **Sending checks the decisions the organiser saw.** Two organisers can
-  decide at once; the button sends exactly the decisions it showed or
-  nothing ("The decisions changed"). It carries a fingerprint of the pending
-  `id:decision` pairs, compared under the call lock, so a flipped or swapped
-  decision is caught even when the total stays the same. Nobody emails a
-  decision they didn't see, and two presses send once.
-- **A sent acceptance or rejection is final; a waitlist is not.** Taking
-  back an emailed acceptance or rejection would mean a second, contradicting
-  email; organisers who must do that write to the speaker themselves. A
-  waitlisted proposal moves on to accepted or not selected with a new email,
-  which is what a waiting list is for.
-- **Decision emails are essential, not bulk.** They answer the person's own
-  proposal (like a registration status email), so no unsubscribe. They are
-  left out of `BULK_OUTBOX_KINDS` because bulk kinds must be opt-out-able
-  (the email-categories rule); a call's decisions are hundreds of emails at
-  most.
-- **The acceptance carries a new link, not the manage link.** The manage
-  token is stored only as a digest, so it can't be emailed again; replacing
-  it would break the link in the receipt. An acceptance of a proposal sent
-  by email gets a fresh 256-bit token (digest in `responseTokenHash`), and
-  `/proposal/{token}` accepts either digest. A signed-in speaker's
-  acceptance links to the call page, as their receipt does.
-- **Confirming creates one draft programme speaker for the submitter.**
-  Named as on the proposal, hidden until an organiser completes and
-  publishes it. A submitter who confirms several accepted talks in one call
-  (same account or same address) keeps one programme speaker with several
-  sessions, so the programme never lists them twice. The draft is organiser
-  content: it stays after the submitter deletes their account (the proposal
-  and its link to it go), like any speaker an organiser entered.
-  Co-speakers have no account link and may have no address, so organisers
-  add them by hand. Answers close when the event ends.
-- **Nobody decides on a proposal they are a speaker on.** The review rule
-  carries over; another organiser decides. An organiser running a call
-  alone can still add themselves to the programme by hand.
-- **The Unscheduled tray is for call organisers, and placing creates a
-  draft session.** Proposals belong to the call (`events.manage`); a
-  co-organiser with only the schedule grant sees the schedule without the
-  tray. The session takes the title, the public abstract (never notes for
-  reviewers or answers) and the format, and stays a draft until an organiser
-  publishes it, like the speaker.
-- **The migration is named `20270209060000_proposal_decisions`, not with
-  the reserved `20270203060000` prefix.** The reserved prefix sorts before
-  `20270205020000_speaker_call`, which creates the table this migration
-  alters, so a fresh database would fail; the migration order check also
-  requires new migrations to sort last.
-
 ## 2026-12-25: Sponsor leads: attendee-initiated only, a reprintable booth code, account tickets share only signed in, fields not values
 
 Roadmap item 6.2, part 3 (`feat/sponsor-leads`; [Sponsor portal](SPONSOR_PORTAL.md#leads)).
@@ -228,6 +160,74 @@ Choices made while building it, where the roadmap or the code left them open:
 To revisit: a provider that rewrites the envelope sender (some hosted SMTP
 services do) gets no VERP tag back, so its bounces are not matched; use its
 webhooks (part 3) instead.
+## 2026-12-25: Proposal decisions: private until sent, final once sent, a separate acceptance link, draft speakers and sessions
+
+Roadmap item 4.4, third pull request (`feat/proposal-decisions`; [Call for
+speakers](SPEAKER_CALL.md#decisions)). It relies on the owner's acceptance of
+the recommended options (recommended option accepted by the owner,
+2026-12-25), in particular rule 6 (no automatic bulk sends: decisions go out
+only when an organiser presses **Send decisions**). Open question 5
+(confirmed speakers get tickets outside capacity, like crew) belongs to the
+speaker portal (4.5) and is not built here: confirming creates a programme
+speaker, not a registration. Choices made where the plan left room:
+
+- **A decision is a separate, private column; `status` is what the speaker
+  was told.** The plan has organisers "set decisions, then press Send
+  decisions". Writing the decision straight into `status` would show it on
+  the speaker's page, in their export and to reviewers before any email,
+  and would change what the speaker may do (edit, withdraw) in a way that
+  gives the decision away. So `SpeakerProposal.decision` holds the unsent
+  decision and **Send decisions** copies it into `status`. A CHECK keeps a
+  decision only on a proposal still waiting for one.
+- **Reviews stay open until the decision is sent.** Reviews freeze when the
+  status leaves `SUBMITTED`, as part 2 built it; an unsent decision doesn't
+  freeze them, so reviewers learn nothing from a closed form.
+- **Sending checks the decisions the organiser saw.** Two organisers can
+  decide at once; the button sends exactly the decisions it showed or
+  nothing ("The decisions changed"). It carries a fingerprint of the pending
+  `id:decision` pairs, compared under the call lock, so a flipped or swapped
+  decision is caught even when the total stays the same. Nobody emails a
+  decision they didn't see, and two presses send once.
+- **A sent acceptance or rejection is final; a waitlist is not.** Taking
+  back an emailed acceptance or rejection would mean a second, contradicting
+  email; organisers who must do that write to the speaker themselves. A
+  waitlisted proposal moves on to accepted or not selected with a new email,
+  which is what a waiting list is for.
+- **Decision emails are essential, not bulk.** They answer the person's own
+  proposal (like a registration status email), so no unsubscribe. They are
+  left out of `BULK_OUTBOX_KINDS` because bulk kinds must be opt-out-able
+  (the email-categories rule); a call's decisions are hundreds of emails at
+  most.
+- **The acceptance carries a new link, not the manage link.** The manage
+  token is stored only as a digest, so it can't be emailed again; replacing
+  it would break the link in the receipt. An acceptance of a proposal sent
+  by email gets a fresh 256-bit token (digest in `responseTokenHash`), and
+  `/proposal/{token}` accepts either digest. A signed-in speaker's
+  acceptance links to the call page, as their receipt does.
+- **Confirming creates one draft programme speaker for the submitter.**
+  Named as on the proposal, hidden until an organiser completes and
+  publishes it. A submitter who confirms several accepted talks in one call
+  (same account or same address) keeps one programme speaker with several
+  sessions, so the programme never lists them twice. The draft is organiser
+  content: it stays after the submitter deletes their account (the proposal
+  and its link to it go), like any speaker an organiser entered.
+  Co-speakers have no account link and may have no address, so organisers
+  add them by hand. Answers close when the event ends.
+- **Nobody decides on a proposal they are a speaker on.** The review rule
+  carries over; another organiser decides. An organiser running a call
+  alone can still add themselves to the programme by hand.
+- **The Unscheduled tray is for call organisers, and placing creates a
+  draft session.** Proposals belong to the call (`events.manage`); a
+  co-organiser with only the schedule grant sees the schedule without the
+  tray. The session takes the title, the public abstract (never notes for
+  reviewers or answers) and the format, and stays a draft until an organiser
+  publishes it, like the speaker.
+- **The migration is named `20270209060000_proposal_decisions`, not with
+  the reserved `20270203060000` prefix.** The reserved prefix sorts before
+  `20270205020000_speaker_call`, which creates the table this migration
+  alters, so a fresh database would fail; the migration order check also
+  requires new migrations to sort last.
+
 ## 2026-12-25: Notion sync: a database in a page the organiser names, OAuth or an internal token, archive on removal
 
 Roadmap item 7.2, Notion PR ([Integrations](INTEGRATIONS.md#notion)). The

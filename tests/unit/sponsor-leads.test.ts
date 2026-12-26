@@ -10,7 +10,12 @@ const mocks = vi.hoisted(() => ({
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND");
   }),
+  after: vi.fn(),
+  recordScan: vi.fn(),
 }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": "Mozilla/5.0 (test browser)" }) }));
+vi.mock("next/server", () => ({ after: mocks.after }));
+vi.mock("@/lib/sponsorStats", () => ({ recordSponsorBoothScan: mocks.recordScan }));
 
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound, useRouter: () => ({ refresh: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/core/sponsorLeads", () => ({ loadBoothView: mocks.loadBoothView, boothStateForUser: mocks.boothStateForUser }));
@@ -157,6 +162,8 @@ describe("/sponsor/booth/:code page", () => {
     mocks.boothStateForUser.mockReset();
     mocks.auth.mockReset();
     mocks.notFound.mockClear();
+    mocks.after.mockReset();
+    mocks.recordScan.mockReset();
   });
 
   it("is dynamic, never indexed and sends no referrer", () => {
@@ -170,6 +177,20 @@ describe("/sponsor/booth/:code page", () => {
     expect(mocks.loadBoothView).not.toHaveBeenCalled();
     mocks.loadBoothView.mockResolvedValue(null);
     await expect(renderBooth(CODE)).rejects.toThrow("NEXT_NOT_FOUND");
+    // An unknown code is never counted as a booth scan.
+    expect(mocks.after).not.toHaveBeenCalled();
+  });
+
+  it("counts a booth scan for the sponsor after the page is sent (the sponsor report)", async () => {
+    mocks.loadBoothView.mockResolvedValue(boothView());
+    mocks.auth.mockResolvedValue(null);
+    await renderBooth(CODE);
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    expect(mocks.recordScan).not.toHaveBeenCalled();
+    await mocks.after.mock.calls[0]![0]();
+    expect(mocks.recordScan).toHaveBeenCalledWith("sp_1", expect.any(Headers));
+    // Only the sponsor id and the request headers: never the booth code.
+    expect(JSON.stringify(mocks.recordScan.mock.calls[0])).not.toContain(CODE);
   });
 
   it("asks a signed-in guest what to share, showing their own details and the consent wording", async () => {

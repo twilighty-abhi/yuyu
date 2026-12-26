@@ -2,6 +2,8 @@ import "server-only";
 
 import { SponsorRevisionStatus, type ContentVisibility, type SponsorTier } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { loadSponsorReports } from "@/lib/core/sponsorReport";
+import { emptySponsorReport, type SponsorReport } from "@/lib/sponsorReport";
 import { sponsorBoothUrl } from "@/lib/sponsorLeads";
 import { deliverableAppliesTo, deliverableState, dueOnKey, sponsorContactStatus, type DeliverableState, type SponsorContactStatus } from "@/lib/sponsorPortal";
 
@@ -66,6 +68,10 @@ export type SponsorPortalRow = {
   boothUrl: string | null;
   /** How many guests shared with this sponsor. Organisers see the count only, never who. */
   leadCount: number;
+  /** The sponsor report (docs/SPONSOR_PORTAL.md, "Report"): counts only. */
+  report: SponsorReport;
+  /** Whether the sponsor sees the report in its portal. */
+  reportShared: boolean;
 };
 
 export type SponsorPortalData = { deliverables: SponsorDeliverableRow[]; sponsors: SponsorPortalRow[] };
@@ -99,10 +105,12 @@ export async function loadSponsorPortalData(eventId: string, origin = ""): Promi
         staffPassLimit: true,
         staffPasses: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true, guestName: true, guestEmail: true, checkedInAt: true, createdAt: true } },
         boothCode: true,
+        reportShared: true,
         _count: { select: { leads: true } },
       },
     }),
   ]);
+  const reports = await loadSponsorReports(eventId, sponsors.map((sponsor) => sponsor.id));
   const deliverableRows: SponsorDeliverableRow[] = deliverables.map((deliverable) => ({
     id: deliverable.id,
     title: deliverable.title,
@@ -159,6 +167,8 @@ export async function loadSponsorPortalData(eventId: string, origin = ""): Promi
         })),
         boothUrl: sponsor.boothCode ? sponsorBoothUrl(origin, sponsor.boothCode) : null,
         leadCount: sponsor._count.leads,
+        report: reports.get(sponsor.id) ?? emptySponsorReport(),
+        reportShared: sponsor.reportShared,
       };
     }),
   };

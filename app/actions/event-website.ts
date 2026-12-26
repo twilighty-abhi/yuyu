@@ -1,5 +1,6 @@
 "use server";
 
+import { effectiveStarts, loadProgrammeSessions, queueStarredSessionsMovedPush } from "@/lib/push/notify";
 import {
   ContentVisibility,
   EventPageSectionType,
@@ -741,6 +742,8 @@ export async function saveSession(
     }))
   )
     return sessionFail("Session not found.");
+  // Starred sessions that move notify their guests' push devices (docs/PUSH_NOTIFICATIONS.md).
+  const startsBefore = parsed.data.id ? effectiveStarts(await loadProgrammeSessions(prisma, c.event.id)) : null;
   const savedSession = await prisma.$transaction(async (tx) => {
     const session = parsed.data.id
       ? await tx.eventSession.update({ where: { id: parsed.data.id }, data })
@@ -758,6 +761,7 @@ export async function saveSession(
           sortOrder,
       })),
     });
+    if (startsBefore) await queueStarredSessionsMovedPush(tx, c.event.id, startsBefore, await loadProgrammeSessions(tx, c.event.id));
     return session;
   });
   const conflicts = await prisma.eventSession.findMany({

@@ -96,8 +96,11 @@ export function ownHost(): string | null {
   }
 }
 
-/** Requests that are never counted: opted out, a crawler, or counting is off. */
-async function shouldSkip(headers: Headers): Promise<boolean> {
+/**
+ * Requests that are never counted: opted out, a crawler, or counting is off.
+ * Also used by the sponsor report's clicks and booth scans (lib/sponsorStats.ts).
+ */
+export async function shouldSkip(headers: Headers): Promise<boolean> {
   return optedOut(headers) || isLikelyBot(headers.get("user-agent")) || !(await isPageAnalyticsEnabled());
 }
 
@@ -119,6 +122,22 @@ export async function recordPageView(body: PageViewBody, headers: Headers, now =
     const subject = target.kind === "event" ? target.id : `g:${target.id}`;
     const visitorHash = createHash("sha256").update(`${salt}\n${getClientIpFromHeaders(headers)}\n${userAgent}\n${subject}`).digest("hex");
     await store.addView(day, target, { mobile: isMobileUserAgent(userAgent), visitorHash, source: body.i ? null : entrySource(body, ownHost()) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The Partners section of a live event's page came into view (the sponsor
+ * report, docs/SPONSOR_PORTAL.md). Sent once per page load by
+ * `SponsorSectionBeacon`; the same rules as a page view apply.
+ */
+export async function recordSponsorSectionView(eventId: string, headers: Headers, now = new Date()): Promise<boolean> {
+  try {
+    if (await shouldSkip(headers)) return false;
+    if (!(await isCountableEvent(eventId))) return false;
+    await counterStore().addSponsorSectionView(utcDay(now), eventId);
     return true;
   } catch {
     return false;

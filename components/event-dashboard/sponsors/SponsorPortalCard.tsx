@@ -33,6 +33,7 @@ import {
 import type { SponsorDeliverableRow, SponsorPortalRow } from "@/lib/eventDashboard/sponsorPortal";
 import { SponsorStaffSection } from "./SponsorStaffSection";
 import { SponsorLeadsSection } from "./SponsorLeadsSection";
+import { SponsorReportSection } from "./SponsorReportSection";
 
 const CONTACT_STATUS: Record<SponsorContactStatus, { label: string; tone: ChipTone }> = {
   not_invited: { label: "Not invited", tone: "neutral" },
@@ -62,6 +63,7 @@ export function SponsorPortalCard({
   deliverables,
   todayKey,
   shareKitUnavailable,
+  countingOff = false,
 }: {
   organisationSlug: string;
   eventId: string;
@@ -70,6 +72,8 @@ export function SponsorPortalCard({
   todayKey: string;
   /** Why the share kit can't be emailed, or null when it can. */
   shareKitUnavailable: string | null;
+  /** Page visit counting is off on this instance (the report then adds no views, clicks or scans). */
+  countingOff?: boolean;
 }) {
   const router = useRouter();
   const { showToast } = useToast();
@@ -279,6 +283,8 @@ export function SponsorPortalCard({
             })}
           </ul>
         </section>
+
+        <SponsorReportSection organisationSlug={organisationSlug} eventId={eventId} sponsor={sponsor} countingOff={countingOff} />
       </div>
 
       <ConfirmationDialog

@@ -19,7 +19,8 @@ import { sourceKey, type PageTarget, type TrafficSource } from "@/lib/pageAnalyt
  * count cannot be linked back to a visitor.
  */
 
-export type DayCounts = { views: number; mobile: number; short: number };
+/** `sponsors`: page loads where the Partners section came into view (docs/SPONSOR_PORTAL.md, "Report"); events only. */
+export type DayCounts = { views: number; mobile: number; short: number; sponsors: number };
 type PendingCounts = {
   day: string;
   counts: DayCounts;
@@ -37,6 +38,8 @@ export type CounterStore = {
   dailySalt(day: string): Promise<string>;
   addView(day: string, target: TargetInput, view: { mobile: boolean; visitorHash: string; source: TrafficSource | null }): Promise<void>;
   addShortLinkVisit(day: string, target: TargetInput): Promise<void>;
+  /** The event page's Partners section came into view once. */
+  addSponsorSectionView(day: string, eventId: string): Promise<void>;
   addRegistration(day: string, target: TargetInput, source: TrafficSource): Promise<void>;
   /** Removes and returns up to `limit` event-days and group-days with something to add. */
   take(limit: number): Promise<PendingPair[]>;
@@ -115,6 +118,10 @@ function redisStore(client: Redis): CounterStore {
       const key = counterKeys(day, toTarget(target));
       await run(client.multi().hincrby(key.counts, "short", 1).expire(key.counts, COUNTER_TTL_SECONDS).sadd(key.dirty, key.member));
     },
+    async addSponsorSectionView(day, eventId) {
+      const key = counterKeys(day, { kind: "event", id: eventId });
+      await run(client.multi().hincrby(key.counts, "sponsors", 1).expire(key.counts, COUNTER_TTL_SECONDS).sadd(key.dirty, key.member));
+    },
     async addRegistration(day, target, source) {
       const key = counterKeys(day, toTarget(target));
       await run(client.multi().hincrby(key.sourceRegistrations, sourceKey(source), 1).expire(key.sourceRegistrations, COUNTER_TTL_SECONDS).sadd(key.dirty, key.member));
@@ -133,7 +140,7 @@ function redisStore(client: Redis): CounterStore {
           )) as [Record<string, string>, Record<string, string>, Record<string, string>, number, number];
           pairs.push(
             newPair(day, { kind, id }, {
-              counts: { views: toInt(counts.views), mobile: toInt(counts.mobile), short: toInt(counts.short) },
+              counts: { views: toInt(counts.views), mobile: toInt(counts.mobile), short: toInt(counts.short), sponsors: toInt(counts.sponsors) },
               visitors: Number(visitors) || 0,
               sources: mergeSources(views, registrations),
             }),
@@ -148,6 +155,7 @@ function redisStore(client: Redis): CounterStore {
       if (pair.counts.views) multi.hincrby(key.counts, "views", pair.counts.views);
       if (pair.counts.mobile) multi.hincrby(key.counts, "mobile", pair.counts.mobile);
       if (pair.counts.short) multi.hincrby(key.counts, "short", pair.counts.short);
+      if (pair.counts.sponsors) multi.hincrby(key.counts, "sponsors", pair.counts.sponsors);
       for (const [name, value] of pair.sources) {
         if (value.views) multi.hincrby(key.sourceViews, name, value.views);
         if (value.registrations) multi.hincrby(key.sourceRegistrations, name, value.registrations);
@@ -173,7 +181,7 @@ export function memoryStore(state: MemoryState = { salts: new Map(), pairs: new 
     const id = pairId(day, target);
     let current = state.pairs.get(id);
     if (!current) {
-      current = newPair(day, target, { counts: { views: 0, mobile: 0, short: 0 }, visitors: 0, sources: new Map() });
+      current = newPair(day, target, { counts: { views: 0, mobile: 0, short: 0, sponsors: 0 }, visitors: 0, sources: new Map() });
       state.pairs.set(id, current);
     }
     return current;
@@ -213,6 +221,9 @@ export function memoryStore(state: MemoryState = { salts: new Map(), pairs: new 
     async addShortLinkVisit(day, target) {
       pair(day, target).counts.short += 1;
     },
+    async addSponsorSectionView(day, eventId) {
+      pair(day, eventId).counts.sponsors += 1;
+    },
     async addRegistration(day, target, value) {
       source(pair(day, target), sourceKey(value)).registrations += 1;
     },
@@ -230,6 +241,7 @@ export function memoryStore(state: MemoryState = { salts: new Map(), pairs: new 
       current.counts.views += entry.counts.views;
       current.counts.mobile += entry.counts.mobile;
       current.counts.short += entry.counts.short;
+      current.counts.sponsors += entry.counts.sponsors;
       for (const [name, value] of entry.sources) {
         const existing = source(current, name);
         existing.views += value.views;

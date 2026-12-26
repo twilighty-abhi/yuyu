@@ -13,8 +13,8 @@ import { sqlUtcTimestamp } from "@/lib/sqlTimestamp";
  * ones would wait for everyone else's whole backlog.
  */
 
-/** `integration`: integration syncs (lib/integrations/worker.ts), one turn per sync rather than per message. */
-export type DeliveryQueue = "email" | "webhook" | "integration";
+/** `integration`: integration syncs (lib/integrations/worker.ts), one turn per sync rather than per message. `push`: push notifications (lib/push/worker.ts). */
+export type DeliveryQueue = "email" | "webhook" | "integration" | "push";
 
 /** Record that `queue` just served these organisations (null: mail without one). Never throws: bookkeeping must not stop delivery. */
 export async function markOrganisationsServed(queue: DeliveryQueue, organisationIds: ReadonlyArray<string | null>, at = new Date()) {

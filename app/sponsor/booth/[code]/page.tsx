@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
+import { after } from "next/server";
 import { auth } from "@/lib/auth";
 import { boothStateForUser, loadBoothView } from "@/lib/core/sponsorLeads";
 import { isSponsorBoothCodeShape, sponsorBoothPath } from "@/lib/sponsorLeads";
@@ -10,6 +12,7 @@ import { accentStyle } from "@/lib/theme/accent";
 import { formatDayLong, formatTimeRange } from "@/lib/format/datetime";
 import { Callout, Card, Chip, OrgLogo } from "@/components/ui/display";
 import { BoothSharePanel } from "@/components/sponsor-leads/BoothSharePanel";
+import { recordSponsorBoothScan } from "@/lib/sponsorStats";
 
 type Props = { params: Promise<{ code: string }> };
 
@@ -37,6 +40,11 @@ export default async function SponsorBoothPage({ params }: Props) {
   if (!isSponsorBoothCodeShape(raw)) notFound();
   const view = await loadBoothView(raw);
   if (!view) notFound();
+  // A booth scan for the sponsor report (docs/SPONSOR_PORTAL.md, "Report"):
+  // counted after the page is sent, once per browser in 30 minutes, as a number only.
+  const requestHeaders = new Headers(await headers());
+  const sponsorId = view.sponsor.id;
+  after(() => recordSponsorBoothScan(sponsorId, requestHeaders));
 
   const session = await auth();
   const userId = session?.user?.id ?? null;

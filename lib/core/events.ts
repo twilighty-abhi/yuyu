@@ -20,6 +20,7 @@ import { richTextToPlainText, sanitizeRichText } from "@/lib/richText";
 import { emitWebhookEvent } from "@/lib/webhooks/emit";
 import { announceEventToFollowersForUser } from "@/lib/core/followers";
 import { startOutboxWorker } from "@/lib/outboxWorker";
+import { eventChangeFor, queueEventChangedPush } from "@/lib/push/notify";
 import { actorAuditFields, actorMayAct, forSignedInUser, isActorRateLimited, missingScope, resolveActorOrganisation, type CoreActor } from "@/lib/core/actor";
 
 /*
@@ -298,7 +299,7 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
       // and per-day mode under FOR KEY SHARE (lib/checkInMutations.ts), which a
       // plain UPDATE doesn't block.
       await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${event.id} FOR UPDATE`;
-      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true } });
+      const locked = await tx.event.findUnique({ where: { id: event.id }, select: { registrationMode: true, status: true, eventGroupId: true, capacity: true, entryMode: true, walkInPlaces: true, startDateTime: true, endDateTime: true, location: true, isOnline: true } });
       if (!locked) return "missing" as const;
       // An API client edits drafts only; re-checked here so a publish racing the edit wins.
       if (actor.kind === "apiClient" && locked.status !== EventStatus.DRAFT) return "notDraft" as const;
@@ -410,6 +411,10 @@ export async function updateEventForActor(actor: CoreActor, input: unknown): Pro
             : {}),
         },
       });
+      // Guests' push devices hear about a cancellation or a new date, time or
+      // place of a live event (docs/PUSH_NOTIFICATIONS.md), in this transaction.
+      const change = eventChangeFor(locked, { status: data.status, startDateTime, endDateTime, location: data.location ?? "", isOnline: data.isOnline ?? false });
+      if (change) await queueEventChangedPush(tx, event.id, change);
       return { previousStatus: locked.status };
     });
     if (saved === "missing") return { ok: false, error: "Event not found." };

@@ -12,9 +12,10 @@ import { isSponsorOutId } from "@/lib/sponsorReport";
  * show that sponsor's link to this visitor. The event must be live (published
  * with its website released) and visible to the viewer (an invite-only event
  * needs an invited, signed-in viewer, as its page does), its Partners section
- * on, the sponsor published, and its website an http(s) address. Anything
- * else is null, which the route answers with one plain 404, so the redirect
- * never reveals a hidden sponsor, a draft event or an unreleased page.
+ * not turned off (no saved section row means on, as on the page), the
+ * sponsor published, and its website an http(s) address. Anything else is
+ * null, which the route answers with one plain 404, so the redirect never
+ * reveals a hidden sponsor, a draft event or an unreleased page.
  */
 
 export type SponsorOutTarget = { sponsorId: string; url: string; countable: boolean };
@@ -44,7 +45,10 @@ export async function resolveSponsorOutTarget(rawId: unknown, viewerUserId: stri
   const { event } = sponsor;
   // Live only: an organiser's preview links straight to the website, never through here.
   if (event.status !== EventStatus.PUBLISHED || event.page?.isPublished !== true) return null;
-  if (!event.page.sections.some((section) => section.isVisible)) return null;
+  // The page's own rule (normalizeSections): the Partners section shows unless
+  // a saved row turns it off. Events whose sections were never saved have no row.
+  const sponsorsSection = event.page.sections[0];
+  if (sponsorsSection && !sponsorsSection.isVisible) return null;
   const access = await resolvePublicEventAccessForUser(viewerUserId, {
     organisationId: event.organisationId,
     eventId: event.id,

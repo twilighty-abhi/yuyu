@@ -347,10 +347,11 @@ Part 4 of the portal. How guests found a sponsor, in counts only.
   website exactly when the event page would show that link to the visitor:
   a cuid-shaped id (checked before any lookup), a published sponsor with an
   `http(s)` website, a published event with its website released, the
-  Partners section on, and the viewer allowed to see the page (an invite-only
-  event needs an invited, signed-in viewer). Everything else is one empty
-  `404`, so it never reveals a hidden sponsor, a draft event or an unreleased
-  page. Both answers are never stored (`private, no-store` from `proxy.ts`,
+  Partners section not turned off (an event whose sections were never saved
+  shows it, as its page does), and the viewer allowed to see the page (an
+  invite-only event needs an invited, signed-in viewer). Everything else is
+  one empty `404`, so it never reveals a hidden sponsor, a draft event or an
+  unreleased page. Both answers are never stored (`private, no-store` from `proxy.ts`,
   so every click reaches the server) and `X-Robots-Tag: noindex, nofollow`;
   `robots.txt` disallows `/out/`, and `out` is a reserved organisation slug.
   The redirect only ever sends visitors to a website an organiser saved or

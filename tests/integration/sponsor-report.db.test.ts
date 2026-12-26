@@ -263,6 +263,20 @@ describe.sequential("sponsor report", () => {
       expect(rows[0]!.day.toISOString().slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
     });
 
+    it("redirects and counts on the default page layout, where no Partners section row was ever saved", async () => {
+      // Events created, published or filled through the mobile or machine API
+      // have no section rows until someone saves Event page -> Sections; the
+      // public page shows the Partners section then, so the link must work.
+      const event = await makeEvent({ sponsorsSection: null });
+      expect(await prisma.eventPageSection.count({ where: { page: { eventId: event.id } } })).toBe(0);
+      const sponsor = await makeSponsor(event.id);
+      const response = await out(sponsor.id, browserHeaders(freshIp()));
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://acme.example.test/hello");
+      await settle();
+      expect(await totals(sponsor.id)).toEqual({ clicks: 1, scans: 0 });
+    });
+
     it("answers one plain 404 whenever the event page would not show the link, and counts nothing", async () => {
       const live = await makeEvent();
       const cases = [
@@ -275,7 +289,6 @@ describe.sequential("sponsor report", () => {
         ["cancelled event", (await makeSponsor((await makeEvent({ status: EventStatus.CANCELLED })).id)).id],
         ["unreleased page", (await makeSponsor((await makeEvent({ released: false })).id)).id],
         ["Partners section off", (await makeSponsor((await makeEvent({ sponsorsSection: false })).id)).id],
-        ["no Partners section", (await makeSponsor((await makeEvent({ sponsorsSection: null })).id)).id],
         ["invite-only, signed out", (await makeSponsor((await makeEvent({ privacyType: EventPrivacyType.INVITE_ONLY })).id)).id],
       ] as const;
       for (const [label, id] of cases) {

@@ -228,6 +228,16 @@ export async function loadOrganisationFollows(client: PersonalDataClient, { user
   });
 }
 
+/** AI assistants connected as the person (docs/MCP.md); never a token digest. */
+export async function loadConnectedApps(client: PersonalDataClient, { userId }: ExportContext): Promise<NonNullable<AccountExportSource["connectedApps"]>> {
+  return client.mcpOAuthGrant.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    take,
+    select: { scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true, endsAt: true, client: { select: { clientName: true } }, organisation: { select: { name: true } } },
+  });
+}
+
 /** The account's push devices (docs/PUSH_NOTIFICATIONS.md): descriptions and choices, never the endpoint. */
 export async function loadPushDevices(client: PersonalDataClient, { userId }: ExportContext): Promise<NonNullable<AccountExportSource["pushDevices"]>> {
   return client.pushSubscription.findMany({
@@ -251,5 +261,6 @@ export const ACCOUNT_EXPORT_SECTIONS = {
   speakerProposals: true,
   emailSuppressions: true,
   organisationFollows: true,
+  connectedApps: true,
   pushDevices: true,
 } as const satisfies Record<keyof AccountExportSource, true>;

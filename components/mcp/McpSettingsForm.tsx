@@ -55,7 +55,7 @@ export function McpSettingsForm({ organisationSlug, initial }: {
         <div className="min-w-0">
           <h2 id="mcp-access-title" className="text-h4 text-ink">Access</h2>
           <p className="mt-0.5 text-body-ui text-ink-muted">
-            Assistants connect with an API credential that has the <span className="font-mono text-sm">mcp:use</span> scope. They see only the tools of the groups you allow here, and only those the credential&apos;s other scopes cover.
+            Assistants connect with an API credential that has the <span className="font-mono text-sm">mcp:use</span> scope, or by a member signing in. They see only the tools of the groups you allow here, and only those the credential&apos;s scopes, or the member&apos;s role and choices, cover.
           </p>
         </div>
         <Chip tone={initial.enabled ? "success" : "neutral"}>{initial.enabled ? "On" : "Off"}</Chip>

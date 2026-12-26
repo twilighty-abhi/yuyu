@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   speakerProposals: vi.fn(),
   emailSuppressions: vi.fn(),
   follows: vi.fn(),
+  connectedApps: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: mocks.auth }));
@@ -32,6 +33,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   speakerProposal: { findMany: mocks.speakerProposals },
   emailSuppression: { findMany: mocks.emailSuppressions },
   organisationFollower: { findMany: mocks.follows },
+  mcpOAuthGrant: { findMany: mocks.connectedApps },
   pushSubscription: { findMany: async () => [] },
 } }));
 
@@ -275,6 +277,7 @@ describe("account data export route", () => {
     mocks.passBookings.mockResolvedValue([]);
     mocks.emailPreferences.mockResolvedValue([]);
     mocks.follows.mockResolvedValue([]);
+    mocks.connectedApps.mockResolvedValue([]);
     mocks.speakerProposals.mockResolvedValue([]);
     mocks.emailSuppressions.mockResolvedValue([]);
   });
@@ -359,6 +362,9 @@ describe("account data export route", () => {
     // An unverified address may be someone else's: only follows tied to the account, never the token digest.
     expect(mocks.follows.mock.calls[0][0].where).toEqual({ userId: "user_1" });
     for (const key of ["confirmTokenHash", "emailKey"]) expect(JSON.stringify(mocks.follows.mock.calls[0][0].select)).not.toContain(key);
+    // Connected AI assistants (docs/MCP.md): the person's own grants, never a token digest.
+    expect(mocks.connectedApps.mock.calls[0][0].where).toEqual({ userId: "user_1" });
+    for (const key of ["accessTokenHash", "refreshTokenHash", "previousRefreshTokenHash", "clientSecretHash"]) expect(JSON.stringify(mocks.connectedApps.mock.calls[0][0].select)).not.toContain(key);
     // Pass secrets are never selected.
     const bookingSelect = JSON.stringify(mocks.passBookings.mock.calls[0][0].select);
     for (const key of ["manageTokenHash", "scanCode", "viewToken"]) expect(bookingSelect).not.toContain(key);

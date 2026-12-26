@@ -22,6 +22,7 @@ import { recordAuditEvent } from "@/lib/audit";
 import { hasRecentAuthentication } from "@/lib/reauth";
 import { purgeOrganisationUploads } from "@/lib/uploadCleanup";
 import { lockUserRow, removeCoOrganiserAccess, revokeInvitesCreatedBy } from "@/lib/memberInviteCleanup";
+import { revokeMcpGrantsForMembership } from "@/lib/core/mcpConnections";
 import { memberRemovalRefusal } from "@/lib/memberRemoval";
 import { CUSTOM_ROLE_GRANT_SELECT } from "@/lib/permissionCatalogue";
 
@@ -134,6 +135,8 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
     // Removing someone ends all their access here, co-organiser grants included (docs/PERMISSIONS.md).
     const user = await tx.user.findUnique({ where: { id: target.userId }, select: { email: true } });
     const access = await removeCoOrganiserAccess(tx, org.id, { id: target.userId, email: user?.email ?? null });
+    // Their AI assistants here stop too, and do not come back if they rejoin (docs/MCP.md).
+    const assistants = await revokeMcpGrantsForMembership(tx, org.id, target.userId);
     await recordAuditEvent({
       action: "MEMBER_REMOVED",
       actorUserId: actorUserId,
@@ -143,6 +146,7 @@ export async function removeMember(input: unknown): Promise<ActionResult> {
       metadata: {
         invitesRevoked: revoked.organisationInvites + revoked.collaboratorInvites + access.invitesRevoked,
         coOrganiserGrantsRemoved: access.grantsRemoved,
+        assistantConnectionsRevoked: assistants,
       },
       client: tx,
     });

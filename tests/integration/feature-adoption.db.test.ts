@@ -69,7 +69,7 @@ describe("loadFeatureAdoption", () => {
     const data = await loadFeatureAdoption();
     const keys = data.features.map((row) => row.key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "apiWrites", "retention", "customRoles", "coOrganiserPresets", "mcp", "mcpChanges"]));
+    expect(keys).toEqual(expect.arrayContaining([...EVENT_FEATURES.map((row) => row.key), "series", "eventGroups", "webhooks", "api", "apiWiderReads", "walletPasses", "walletLiveUpdates", "apiPeopleReads", "apiWrites", "retention", "customRoles", "coOrganiserPresets", "mcp", "mcpChanges", "mcpOAuth"]));
   });
 
   it("counts organisations with AI assistants (MCP) on and their recent calls", async () => {
@@ -105,6 +105,23 @@ describe("loadFeatureAdoption", () => {
     expect(feature(after, "mcpChanges")).toMatchObject({ group: "Organisation", recentLabel: "email drafts saved" });
     expect(feature(after, "mcpChanges").organisations - feature(before, "mcpChanges").organisations).toBe(1);
     expect(feature(after, "mcpChanges").recent! - feature(before, "mcpChanges").recent!).toBe(1);
+  });
+
+  it("counts organisations with assistants members connected by signing in", async () => {
+    const before = await loadFeatureAdoption();
+    const org = await organisation();
+    const user = await prisma.user.create({ data: { email: `adoption-oauth-${randomUUID()}@example.test` } });
+    userIds.push(user.id);
+    const client = await prisma.mcpOAuthClient.create({ data: { clientId: `ymcc_${randomUUID().replace(/-/g, "").padEnd(43, "a").slice(0, 43)}`, tokenEndpointAuthMethod: "none", clientName: "Adoption assistant", redirectUris: ["https://assistant.example/cb"] } });
+    const later = new Date(Date.now() + 60 * 60_000);
+    for (const revokedAt of [null, null, new Date()]) {
+      await prisma.mcpOAuthGrant.create({ data: { clientId: client.id, userId: user.id, organisationId: org, scopes: ["mcp:use"], resource: "https://yuyu.test/api/mcp", sessionVersion: 0, accessTokenHash: randomUUID(), accessExpiresAt: later, refreshTokenHash: randomUUID(), refreshExpiresAt: later, endsAt: later, revokedAt } });
+    }
+    const after = await loadFeatureAdoption();
+    expect(feature(after, "mcpOAuth").organisations - feature(before, "mcpOAuth").organisations).toBe(1);
+    expect(feature(after, "mcpOAuth").recent! - feature(before, "mcpOAuth").recent!).toBe(3);
+    expect(feature(after, "mcpOAuth").recentLabel).toBe("connections");
+    await prisma.mcpOAuthClient.delete({ where: { id: client.id } });
   });
 
   it("counts organisations with active custom roles and with co-organiser presets", async () => {

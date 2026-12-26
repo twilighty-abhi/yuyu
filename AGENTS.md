@@ -309,7 +309,14 @@ field, constraint, or cascade from a component alone.
   read groups, take a required `idempotencyKey` (the API's store) and count
   against `apiWrite`. Email template drafts (`lib/core/emailTemplateDrafts.ts`)
   are never read by delivery: only a member's save in the editor puts one in
-  use.
+  use. MCP OAuth (`lib/core/mcpOAuth.ts`, `lib/mcp/oauth/*`) lets a member connect a hosted
+  assistant: PKCE S256 only, exact redirect URIs, every code, token and
+  client secret stored as a SHA-256 digest, consent for one organisation with
+  a fresh second factor or sign-in, and on every request the grant's scopes
+  intersected with the member's current permissions
+  (`effectiveMcpScopes`). A scope is grantable through OAuth only once
+  `lib/mcp/oauth/scopes.ts` names the permission it needs; new user-bound
+  credentials are revoked in `revokeUserBoundCredentials`.
 - Operational changes must preserve `/api/health` as dependency-free liveness
   and protect `/api/health/db` and `/api/internal/outbox` with their respective
   bearer secrets and generic unauthorized responses.

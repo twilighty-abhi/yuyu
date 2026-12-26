@@ -4,6 +4,19 @@ Dated records of deliberate choices, including ones that undo earlier changes,
 so they are not reverted by accident. Newest first. Each entry says what was
 decided, why, and what would have to change before revisiting it.
 
+## 2026-12-25: Check-in lists in the mobile API: check in only, the server picks the room's session, one new error code
+
+Roadmap item 4.2, its last pull request ([Session check-in](SESSION_CHECK_IN.md#mobile-api), [Mobile API](MOBILE_API.md#check-in-lists-and-rooms-contract-190), contract 1.9.0). Decisions this work relies on:
+
+- **The app checks guests in and out; it does not set lists up.** The roadmap asks for "mobile API endpoints for list check-in". Creating, renaming, archiving and reordering lists, the session switch and the door-station switches stay on the web (`EDIT_DETAILS` and `events.manage`), so the contract stays phone-first like the rest of the mobile API and no organiser-only list setting (position, archived flag, station switch) appears in a DTO.
+- **Same cores as the web desk, unchanged rules.** The routes call `checkInToListForUser`, `undoListCheckInForUser`, `lookupListAttendeesForUser`, `listRosterPageForUser` and `checkInToRoomForUser`, plus one new read core, `loadCheckInDeskListsForUser`, all behind the event's `CHECK_IN` access (roadmap rule 3; no new permission, rule 9). The only core change is a `source` option on room check-in, so app scans record `mobile-scan`/`mobile-manual` like entry and lists already do; no migration and no new source value.
+- **Room mode stays decided on the server, on every scan** (the 2026-12-25 session check-in decision). The app sends only the room; `GET …/check-in/lists` shows each room's current and next session as of `generatedAt` for display, and the check-in itself re-picks the session from the server clock.
+- **`NO_SESSION` is a new mobile error code** (409) rather than a `CONFLICT` with a message, so an app can show "nothing is open" and the next session without parsing text. The core already returned this code; the mobile layer now passes it through like `NOT_REGISTERED`. Older apps never call the room route, so they never see it.
+- **Archived lists are left out of the app's list**, as on the web desk; their check-ins stay in exports and reports. Session lists of hidden or draft sessions are left out the same way as the desk's session picker.
+- **Online only.** Offline list check-in is not in this version (the roadmap's "Not in v1"), and is listed in [Future phases](FUTURE_PHASES.md).
+- **Adoption** gets a **Check-in lists in the Yuyu app** row (roadmap rule 10): events with a list record whose source is `mobile-scan` or `mobile-manual`, counted from existing rows.
+- Owner decisions this work relies on: none of the numbered open questions applies; the choices above follow the roadmap's wording and rule 1 (recommended option accepted by the owner for all open questions, 2026-12-25).
+
 ## 2026-12-25: Google Sheets sync: drive.file only, an instance switch, a spreadsheet per sync, rows found by a hidden key
 
 Roadmap item 7.2, second PR ([Integrations](INTEGRATIONS.md#google-sheets)).

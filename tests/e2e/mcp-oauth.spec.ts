@@ -112,8 +112,8 @@ test("a member allows an assistant for one organisation, and disconnects it agai
 
   const assistant = await mcpClient(baseURL!, tokens.access_token, `${ipBase}.42`);
   try {
-    // Only the owner's allowed group (events) is offered, as the owner.
-    expect((await assistant.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["get_event", "list_events"]);
+    // Only the owner's allowed group (events) is offered: no registration tools, although the owner holds their scopes.
+    expect((await assistant.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["get_event", "get_feedback_summary", "get_programme", "list_events", "list_series", "list_series_dates"]);
     expect(JSON.stringify(await assistant.callTool({ name: "list_events", arguments: {} }))).toContain("OAuth browser event");
   } finally {
     await assistant.close();

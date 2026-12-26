@@ -13,9 +13,11 @@ import {
   revalidateLists,
   toCheckInListSummary,
   toListCheckInResult,
+  type CheckInListOptions,
   type CheckInListSummary,
   type ListCheckInResultData,
 } from "@/lib/core/checkinLists";
+import { loadCheckInLists, type CheckInListView } from "@/lib/eventDashboard/checkInLists";
 import {
   MAX_SESSION_CHECK_IN_LISTS,
   checkInListStationSchema,
@@ -25,6 +27,7 @@ import {
   roomIdleMessage,
   roomSessionWindows,
   sessionCheckInSettingSchema,
+  checkInDeskListsSchema,
   sessionListName,
   stationSessionCheckInSettingSchema,
   type RoomSessionWindow,
@@ -287,6 +290,59 @@ export async function loadListSession(eventId: string, listId: string): Promise<
   return window ? { title: list.session.title, trackName: list.session.track.name, start: window.start, end: window.end } : null;
 }
 
+/* ---------- The desk's lists and rooms (mobile API) ---------- */
+
+/** A session list's session, at live times (delays included). */
+export type DeskListSession = { id: string; trackId: string; trackName: string; start: string; end: string };
+export type DeskList = CheckInListView & { session: DeskListSession | null };
+export type DeskRoomSession = { listId: string; sessionId: string; title: string; start: string; end: string; opens: string };
+export type DeskRoom = { id: string; name: string; current: DeskRoomSession | null; next: DeskRoomSession | null };
+export type CheckInDeskLists = { generatedAt: string; lists: DeskList[]; rooms: DeskRoom[] };
+
+const toDeskRoomSession = (window: RoomWindow): DeskRoomSession => ({ listId: window.listId, sessionId: window.sessionId, title: window.title, start: window.start, end: window.end, opens: window.opens });
+
+/**
+ * What a signed-in check-in device can open besides entry: the organiser's
+ * own open lists (in their order), then open session lists of published
+ * sessions (by live start), each with its collected / eligible counts, and
+ * the rooms with tracked sessions, each with the session open there now and
+ * the next one. The same access as checking guests in to a list (`CHECK_IN`),
+ * on the search rate-limit bucket. Archived lists are left out, as on the
+ * web desk. Counts, names and times only: no emails or codes.
+ */
+export async function loadCheckInDeskListsForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<CheckInDeskLists>> {
+  const parsed = checkInDeskListsSchema.safeParse(input);
+  if (!parsed.success) return fail("Invalid input.");
+  const ctx = await resolveCheckInListEvent(actorUserId, parsed.data.organisationSlug, parsed.data.eventId, "checkIn", "search");
+  if (!ctx.ok) return ctx;
+  const [lists, windows, tracks] = await Promise.all([
+    loadCheckInLists(ctx.event.id),
+    loadRoomWindows(ctx.event.id, null),
+    prisma.eventScheduleTrack.findMany({ where: { eventId: ctx.event.id }, orderBy: [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }], select: { id: true, name: true } }),
+  ]);
+  const now = Date.now();
+  const trackNames = new Map(tracks.map((track) => [track.id, track.name]));
+  const windowByList = new Map(windows.map((window) => [window.listId, window]));
+  const custom: DeskList[] = lists.filter((list) => !list.archived && list.sessionId === null).map((list) => ({ ...list, session: null }));
+  // Like the web desk's session picker: open lists of published sessions only.
+  const sessions: DeskList[] = lists
+    .filter((list) => !list.archived && list.sessionId !== null && windowByList.has(list.id))
+    .map((list) => {
+      const window = windowByList.get(list.id)!;
+      return { ...list, session: { id: window.sessionId, trackId: window.trackId, trackName: trackNames.get(window.trackId) ?? "", start: window.start, end: window.end } };
+    })
+    .sort((a, b) => Date.parse(a.session!.start) - Date.parse(b.session!.start) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const rooms: DeskRoom[] = tracks
+    .map((track) => ({ track, windows: windows.filter((window) => window.trackId === track.id) }))
+    .filter(({ windows: trackWindows }) => trackWindows.length > 0)
+    .map(({ track, windows: trackWindows }) => {
+      const current = pickRoomSession(trackWindows, now);
+      const next = nextRoomSession(trackWindows, now);
+      return { id: track.id, name: track.name, current: current ? toDeskRoomSession(current) : null, next: next ? toDeskRoomSession(next) : null };
+    });
+  return { ok: true, data: { generatedAt: new Date(now).toISOString(), lists: [...custom, ...sessions], rooms } };
+}
+
 /* ---------- Room mode at the signed-in desk ---------- */
 
 export type RoomCheckInResultData = ListCheckInResultData & { sessionId: string; sessionTitle: string };
@@ -297,7 +353,7 @@ export type RoomCheckInResultData = ListCheckInResultData & { sessionId: string;
  * server clock and the programme; the device only says which room it is.
  * Same access, rate limit and rules as checking into the list directly.
  */
-export async function checkInToRoomForUser(actorUserId: string | null, input: unknown): Promise<ActionResult<RoomCheckInResultData>> {
+export async function checkInToRoomForUser(actorUserId: string | null, input: unknown, options: CheckInListOptions = {}): Promise<ActionResult<RoomCheckInResultData>> {
   const parsed = roomCheckInSchema.safeParse(input);
   if (!parsed.success) return fail("Invalid input.");
   const { organisationSlug, eventId, trackId, rawInput, rsvpId, force } = parsed.data;
@@ -311,7 +367,7 @@ export async function checkInToRoomForUser(actorUserId: string | null, input: un
   if (!running) return fail(roomIdleMessage(track.name, nextRoomSession(windows, now)), { code: "NO_SESSION" });
   const list = await prisma.checkInList.findFirst({ where: { id: running.listId, eventId: ctx.event.id, archived: false }, select: { id: true, name: true, eventDay: true } });
   if (!list) return fail(roomIdleMessage(track.name, null), { code: "NO_SESSION" });
-  const outcome = await checkRsvpIntoList(ctx, list, { rawInput, rsvpId, force: Boolean(force) }, "online");
+  const outcome = await checkRsvpIntoList(ctx, list, { rawInput, rsvpId, force: Boolean(force) }, options.source ?? "online");
   if (!outcome.ok) return outcome;
   if (!outcome.already) revalidateLists(ctx.org.slug, ctx.event.id);
   return { ok: true, data: { ...toListCheckInResult(list, outcome), sessionId: running.sessionId, sessionTitle: running.title } };

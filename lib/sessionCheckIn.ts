@@ -154,6 +154,9 @@ export function roomIdleMessage(roomName: string, next: { title: string } | null
 const id = z.string().trim().min(1).max(128);
 const target = { organisationSlug: z.string().trim().min(1).max(120), eventId: id };
 
+/** The lists and rooms a signed-in check-in device can open (the mobile API). */
+export const checkInDeskListsSchema = z.object(target).strict();
+
 /** "Track attendance at sessions" on the Check-in tab. */
 export const sessionCheckInSettingSchema = z.object({ ...target, enabled: z.boolean() }).strict();
 

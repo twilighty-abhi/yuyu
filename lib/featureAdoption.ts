@@ -62,7 +62,10 @@ export const EVENT_FEATURES: EventFeature[] = [
   // Sponsor leads (docs/SPONSOR_PORTAL.md, "Leads"): lead capture is on for a sponsor, or a guest shared with one.
   { key: "sponsorLeads", label: "Sponsor lead capture", group: "Organising", where: { sponsors: { some: { OR: [{ boothCode: { not: null } }, { leads: { some: {} } }] } } } },
   { key: "station", label: "Door station", group: "On the day", where: { checkInStationPinHash: { not: null } } },
-  { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: {} } } },
+  // Organisers' own lists; session lists (docs/SESSION_CHECK_IN.md) count under "sessionCheckIn".
+  { key: "lists", label: "Custom check-in lists", group: "On the day", where: { checkInLists: { some: { sessionId: null } } } },
+  // Session check-in (docs/SESSION_CHECK_IN.md): tracking turned on for the event (off by default).
+  { key: "sessionCheckIn", label: "Session check-in", group: "On the day", where: { sessionCheckIn: true } },
   { key: "daily", label: "Check-in each day", group: "On the day", where: { dailyCheckIn: true } },
   // On-the-spot registration outside a group (docs/FEATURES.md): walk-ins turned on, and a door registration QR made.
   { key: "standaloneWalkIns", label: "Walk-ins outside a group", group: "On the day", where: { eventGroupId: null, entryMode: { not: "REGISTRATION_ONLY" } } },

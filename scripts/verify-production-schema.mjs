@@ -574,6 +574,33 @@ try {
     ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
   );
+  // Session check-in (20270208180000_session_check_in): the two Event
+  // switches, the session link and station flag on "CheckInList", the
+  // cascading foreign key, the narrowed active-name index, and the
+  // 'venue-station' list source.
+  const [sessionColumns, sessionConstraints, sessionIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'Event' AND column_name IN ('sessionCheckIn', 'stationSessionCheckIn'))
+        OR (table_name = 'CheckInList' AND column_name IN ('sessionId', 'stationEnabled'))
+      )
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname IN ('CheckInList_station_custom_only', 'CheckInList_sessionId_fkey', 'CheckInListRecord_known_source', 'CheckInListEvent_known_source')
+    `,
+    prisma.$queryRaw`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('CheckInList_sessionId_key', 'CheckInList_eventId_active_name_key')`,
+  ]);
+  const sessionColumnNames = new Set(sessionColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  missing.push(
+    ...["Event.sessionCheckIn", "Event.stationSessionCheckIn", "CheckInList.sessionId", "CheckInList.stationEnabled"].filter((name) => !sessionColumnNames.has(name)),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_station_custom_only") ? [] : ["CheckInList_station_custom_only"]),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_sessionId_fkey" && row.confdeltype === "c") ? [] : ["CheckInList_sessionId_fkey:ON DELETE CASCADE"]),
+    ...["CheckInListRecord_known_source", "CheckInListEvent_known_source"].filter((name) => !sessionConstraints.some((row) => row.conname === name && String(row.definition).includes("venue-station"))).map((name) => `${name}:venue-station`),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_sessionId_key") ? [] : ["CheckInList_sessionId_key"]),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_eventId_active_name_key" && String(row.indexdef).includes("sessionId")) ? [] : ["CheckInList_eventId_active_name_key:custom lists only"]),
+  );
   // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.
   const [calendarColumns, calendarFeedTables, calendarFeedConstraints, calendarFeedIndexes, calendarTriggers] = await Promise.all([

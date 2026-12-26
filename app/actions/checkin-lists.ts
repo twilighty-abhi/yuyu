@@ -15,13 +15,22 @@ import {
   type ListLookupRow,
 } from "@/lib/core/checkinLists";
 import type { ListRosterPage } from "@/lib/eventDashboard/checkInLists";
+import {
+  checkInToRoomForUser,
+  setCheckInListStationForUser,
+  setSessionCheckInForUser,
+  setStationSessionCheckInForUser,
+  type RoomCheckInResultData,
+  type RoomWindow,
+  type SessionCheckInSetting,
+} from "@/lib/core/sessionCheckIn";
 
 /*
  * Thin Server Action wrappers for custom check-in lists. The rules live in
  * lib/core/checkinLists.ts so the mobile API can reuse them unchanged.
  */
 
-export type { CheckInListSummary, ListCheckInResultData, ListLookupRow };
+export type { CheckInListSummary, ListCheckInResultData, ListLookupRow, RoomCheckInResultData, RoomWindow, SessionCheckInSetting };
 
 async function currentUserId() {
   const session = await auth();
@@ -54,4 +63,22 @@ export async function lookupListAttendees(input: unknown): Promise<ActionResult<
 
 export async function loadListRosterPage(input: unknown): Promise<ActionResult<ListRosterPage>> {
   return listRosterPageForUser(await currentUserId(), input);
+}
+
+/* Session check-in (docs/SESSION_CHECK_IN.md): rules in lib/core/sessionCheckIn.ts. */
+
+export async function setSessionCheckIn(input: unknown): Promise<ActionResult<SessionCheckInSetting>> {
+  return setSessionCheckInForUser(await currentUserId(), input);
+}
+
+export async function setStationSessionCheckIn(input: unknown): Promise<ActionResult<{ stationSessionCheckIn: boolean }>> {
+  return setStationSessionCheckInForUser(await currentUserId(), input);
+}
+
+export async function setCheckInListStation(input: unknown): Promise<ActionResult<CheckInListSummary>> {
+  return setCheckInListStationForUser(await currentUserId(), input);
+}
+
+export async function checkInToRoom(input: unknown): Promise<ActionResult<RoomCheckInResultData>> {
+  return checkInToRoomForUser(await currentUserId(), input);
 }

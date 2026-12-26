@@ -141,6 +141,23 @@ names the organiser as a recipient too), or if the owner later wants the
 badge QR option of question 6, which would need its own opt-in code separate
 from the ticket.
 
+## 2026-12-25: Session check-in uses one list per published session, room mode picks the session on the server, and the door station reaches only what an admin allows
+
+Roadmap item 4.2 ([Session check-in](SESSION_CHECK_IN.md)), except the mobile API endpoints for list check-in (a separate pull request). Decisions this work relies on:
+
+- **Built on custom check-in lists** (the roadmap's design): a session list is a `CheckInList` with `sessionId` set (nullable, unique, `ON DELETE CASCADE`, as the roadmap asks). Every list rule (scoping, `CHECK_IN`, the entry gate and Override, the unique record, the history) applies unchanged, and the desk, guest view and export work for sessions without new code paths.
+- **Off by default; "Track attendance at sessions" needs `EDIT_DETAILS`**, the permission that already manages check-in lists (roadmap rule 1 and rule 9: no new grant). New session lists start with **Only after entry check-in** on (the roadmap's default); an organiser may turn it off per session on its desk.
+- **One writer keeps session lists in step** (`syncSessionCheckInLists`, under the `Event` row lock). A list follows its session: created when published, renamed with it, archived (never deleted) when it is hidden, drafted or tracking is turned off, restored when published again. Organisers cannot rename, archive or reorder a session list by hand, so the list and the programme never disagree. Deleting a session deletes its list and check-ins (the roadmap's cascade); the help article suggests hiding a session to keep them.
+- **Session titles may repeat**, so the active-name unique index now covers organisers' own lists only, and session lists have their own cap (500 per event) apart from the 30 for organisers' lists.
+- **In Yuyu a track is the room** (the 2026-12-25 "Now and next" decision), so room mode works on a track. The roadmap's "room" for sessions is not `EventVenueRoom`, which sessions do not reference.
+- **Room mode decides on the server, on every scan**: the window is 15 minutes before the live start to the live end (delays included, an overrun keeps a session open, as on the "Now and next" screen), and where windows overlap the session that starts latest wins, since someone walking in during a lead-in is there for the next session. The device only says which room it is in; its clock and its idea of the running session are never trusted.
+- **The door station reaches only what an organisation admin allows** (roadmap: "limited to the lists the organiser allows"). The station switches need `events.manage`, like the station PIN and the station walk-in switches, because they widen what anyone holding the PIN can do; an `EDIT_DETAILS` co-organiser can set up lists but not open them to the station. Organisers' own lists are allowed one by one (`stationEnabled`); sessions are allowed together (`Event.stationSessionCheckIn`) and reached through room mode only, which is how a room's door volunteer works.
+- **The station checks in scanned or typed codes only**, never an RSVP id, on a separate route (`/api/check-in/station/lists`) with the main station route's proof, auto-off, same-origin and per-device limits. Search at the station is for entry; adding people to a session by name from a public device would let anyone with the PIN mark attendance for people who are not there. Station list check-ins are recorded as `venue-station`, like entry.
+- **Analytics compare attendance with stars as counts only**: per session, guests checked in, guests who starred it, and how many of those came (declined registrations left out, as in the schedule editor's counts). No names. Session lists are left out of the existing check-in list cards, door activity and live door counts, which describe organisers' own lists.
+- **The migration is named `20270208180000_session_check_in`**, not the reserved `20270202180000_…`, so it sorts after the migrations already merged into the roadmap branch (roadmap rule 4 and the CI order check); the time part keeps the reserved suffix.
+- **Not in this version** (roadmap): places per session, offline list check-in, and the mobile API endpoints (`feat/check-in-lists-mobile`).
+- Owner decisions this work relies on: none of the numbered open questions applies directly; the defaults above follow the roadmap's own wording and rule 1 (recommended option accepted by the owner for all open questions).
+
 ## 2026-12-25: Bounce mailbox: VERP with a mac, a 30-day send record, reports matched to the recipient
 
 Roadmap item 1.3, part 2 ([Bounce handling](EMAIL_BOUNCES.md#the-bounce-mailbox)).

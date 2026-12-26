@@ -162,29 +162,6 @@ Every later item adds its models to `lib/personalData/registry.ts`; 2.2 and
 from `lib/personalData/run.ts`, and 2.3 adds its retention scope next to
 `eventGroup`.
 
-### 2.2 Self-service account deletion · L
-
-**Signed-in accounts shipped** (`feat/account-deletion`): see
-[Account deletion](ACCOUNT_DELETION.md) and [Features](FEATURES.md). Deletion,
-the Keep my account link, the super-admin pending deletions list and email
-change are built.
-
-Still to build:
-
-**Judge scores as "Removed account"** (open: needs the owner's sign-off).
-The plan below keeps a deleted judge's scores, shown as "Removed account".
-Today they are still deleted with the account (the existing cascade), so they
-stop counting in results once the account is deleted. Keeping them needs a
-nullable judge column and changes to the judging record and progress queries
-([Decisions](DECISIONS.md), 2026-12-25).
-
-**Guests without an account.** `/my-data` takes an email and mails a one-hour
-link (same answer whether or not the address is known) to a page that lists
-that address's registrations and lets the person cancel them or remove their
-details from past ones.
-
-**Branch** `feat/guest-data-requests`.
-
 ### 2.3 Retention policies · M
 
 **Shipped** (`feat/retention-policies`): see
@@ -285,6 +262,8 @@ and account deletion; Account → Organisations lists who you follow.
 **Built** in `feat/personal-agenda` (see [Features](FEATURES.md#personal-agenda) and [Decisions](DECISIONS.md)): stars on the programme and session pages (off by default; organisers turn them on per event), browser stars offered back after registering, **My agenda** on the ticket page and in Account → Registrations with live-delay clash warnings, starred sessions in the personal calendar feed, **N starred** in the schedule editor, and the mobile API read and change (contract 1.8.0). Push for changes to starred sessions comes with 5.4 (hook: `AgendaItem` rows per session, `loadSessionStarCounts`/`agendaItem.findMany` by `sessionId` in `lib/core/agenda.ts`).
 
 ### 4.2 Session check-in · L
+
+**Built** in `feat/session-check-in` (see [Session check-in](SESSION_CHECK_IN.md), [Features](FEATURES.md#tickets-and-check-in) and [Decisions](DECISIONS.md)): session lists kept in step with the programme, the desk's session picker and room mode, allowed lists and room mode at the PIN door station, and attendance against stars on Analytics. Still to come: the mobile API endpoints for list check-in (`feat/check-in-lists-mobile`).
 
 Built on custom check-in lists instead of a new mechanism.
 - `CheckInList.sessionId` (nullable, unique, cascade). **Track attendance at
@@ -457,8 +436,11 @@ and emailing the share kit (see [Sponsor portal](SPONSOR_PORTAL.md),
 [Features](FEATURES.md#sponsor-portal) and [Decisions](DECISIONS.md)).
 **Part 2 built** in `feat/sponsor-staff`: staff passes (`RSVP.sponsorId`,
 outside capacity, `EventSponsor.staffPassLimit` set by the organiser; see
-[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). Lead capture and the
-sponsor report remain.
+[Sponsor portal](SPONSOR_PORTAL.md#staff-passes)). **Part 3 built** in
+`feat/sponsor-leads`: attendee-initiated lead capture (booth QR at
+`/sponsor/booth/:code` or the ticket page, consent, withdrawal, sponsor
+export) and the privacy policy and terms update (see
+[Sponsor portal](SPONSOR_PORTAL.md#leads)). The sponsor report remains.
 
 - **Contacts.** `EventSponsorContact`: name, email, portal token (digest).
   **Invite to portal** emails `/sponsor/:token`.
@@ -555,6 +537,13 @@ outside-retention warnings are in place. **Notion shipped**
 Sheets adapter plugs into `lib/integrations/adapters.ts` through the
 interface in `lib/integrations/adapter.ts` and saves connections with
 `saveIntegrationConnection`. The bullets below remain the plan for that PR.
+
+**Google Sheets shipped** (`feat/sync-google-sheets`): see
+[Integrations](INTEGRATIONS.md#google-sheets). An instance switch (off by
+default), OAuth with PKCE for `drive.file` only through the instance Google
+client, one new spreadsheet per sync with a hidden key column, literal values
+through `spreadsheets.batchUpdate`, token refresh, and revocation on
+Disconnect. Picking an existing spreadsheet is not included.
 
 - Settings → **Integrations** (owners and admins).
 - `IntegrationConnection`: organisation, provider, account label, encrypted
@@ -700,7 +689,9 @@ Answer these before starting the phase named. Each answer goes into
 5. **Speaker tickets (4.5)**: confirmed speakers get a ticket outside capacity
    like crew (recommended), or register like everyone else?
 6. **Sponsor leads (6.2)**: attendee-initiated only (recommended), or also a
-   separate opt-in "lead QR" on badges that sponsor staff scan?
+   separate opt-in "lead QR" on badges that sponsor staff scan? *Answered:
+   attendee-initiated only (recommended option accepted by the owner,
+   2026-12-25).*
 7. **Push for guests without accounts (5.4)**: allowed from the ticket page
    (recommended), or signed-in users only?
 8. **Ticket links in the machine API (7.1)**: never (recommended), or behind a
@@ -712,3 +703,9 @@ Answer these before starting the phase named. Each answer goes into
 10. **Retention default (2.3)**: off until an owner turns it on (recommended),
     or 24 months by default for new organisations? *Answered: off
     (recommended option accepted by the owner, 2026-12-25).*
+11. **Judge scores after account deletion (2.2 follow-up)**: keep a deleted
+    judge's scores and reviews, shown as "Removed account" (needs a nullable
+    judge column and changes to the judging record and progress queries), or
+    keep deleting them with the account as today? Item 2.2 itself has shipped
+    ([Account deletion](ACCOUNT_DELETION.md)); this is the only part left, and
+    it waits for the owner's sign-off ([Decisions](DECISIONS.md), 2026-12-25).

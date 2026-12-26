@@ -20,6 +20,8 @@ export type EventClientDto = Omit<Event,
   | "crewShiftSignupEnabled"
   // Written by a database trigger for calendar feeds only (lib/calendarFeeds.ts).
   | "calendarSequence"
+  // Session check-in settings live on the Check-in tab (docs/SESSION_CHECK_IN.md).
+  | "sessionCheckIn" | "stationSessionCheckIn"
 >;
 
 export function toEventClientDto(event: Event): EventClientDto {

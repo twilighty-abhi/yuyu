@@ -20,17 +20,20 @@ import { isStationExpired } from "@/lib/checkInStation";
 import { loadSharedBadgeDesign } from "@/lib/core/badgeDesigns";
 import { eventHasShifts } from "@/lib/core/crewShifts";
 import { ShiftCheckInDesk } from "@/components/checkin/ShiftCheckInDesk";
+import { QuickScanDesk } from "@/components/checkin/QuickScanDesk";
+import { loadListSession, loadRoomScreen, loadSessionListOptions, loadSessionRooms } from "@/lib/core/sessionCheckIn";
+import { groupSessionListsByRoom } from "@/lib/sessionCheckIn";
 
 type Props = {
   params: Promise<{ orgSlug: string; eventId: string }>;
-  searchParams: Promise<{ list?: string | string[]; day?: string | string[]; mode?: string | string[] }>;
+  searchParams: Promise<{ list?: string | string[]; day?: string | string[]; mode?: string | string[]; room?: string | string[] }>;
 };
 
 export const metadata = { title: "Event check-in", robots: { index: false, follow: false } };
 
 export default async function EventCheckInPage({ params, searchParams }: Props) {
   const { orgSlug, eventId } = await params;
-  const { list: listParam, day: dayParam, mode: modeParam } = await searchParams;
+  const { list: listParam, day: dayParam, mode: modeParam, room: roomParam } = await searchParams;
   const access = await requireOrgDashboardAccess(orgSlug);
   const { organisation } = access;
 
@@ -62,22 +65,48 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
 
   // Custom check-in lists: "Entry" is the unchanged desk below; a selected
   // open list swaps in its own desk. Archived lists are hidden from the desk.
-  const [lists, hasShifts] = await Promise.all([loadCheckInLists(event.id), eventHasShifts(event.id)]);
+  // Session lists (docs/SESSION_CHECK_IN.md) are picked by session or by room.
+  const [lists, hasShifts, sessionOptions, rooms] = await Promise.all([loadCheckInLists(event.id), eventHasShifts(event.id), loadSessionListOptions(event.id), loadSessionRooms(event.id)]);
   const openLists = lists.filter((list) => !list.archived);
+  const customLists = lists.filter((list) => list.sessionId === null);
+  const openCustomLists = openLists.filter((list) => list.sessionId === null);
   const selectedId = typeof listParam === "string" ? listParam : null;
   const selectedList = selectedId ? openLists.find((list) => list.id === selectedId) ?? null : null;
+  const selectedRoom = !selectedList && typeof roomParam === "string" ? rooms.find((room) => room.id === roomParam) ?? null : null;
   // Volunteer shifts (docs/VOLUNTEER_SHIFTS.md): scanning crew tickets into their shifts.
-  const shiftMode = hasShifts && modeParam === "shifts" && !selectedList;
+  const shiftMode = hasShifts && modeParam === "shifts" && !selectedList && !selectedRoom;
   const deskPath = `/dashboard/${organisation.slug}/event/${event.id}/check-in`;
-  const switcher = openLists.length > 0 || capabilities.canManageCheckInLists || hasShifts ? (
+  const sessions = sessionOptions.length > 0 || rooms.length > 0
+    ? { groups: groupSessionListsByRoom(sessionOptions), rooms, selectedListId: selectedList?.sessionId ? selectedList.id : null, selectedRoomId: selectedRoom?.id ?? null, timeZone: event.timezone }
+    : null;
+  const switcher = openCustomLists.length > 0 || capabilities.canManageCheckInLists || hasShifts || sessions ? (
     <CheckInListSwitcher
       deskPath={deskPath}
-      lists={openLists}
-      selectedId={selectedList?.id ?? null}
-      manage={capabilities.canManageCheckInLists ? { organisationSlug: organisation.slug, eventId: event.id, lists, perDayAvailable: event.dailyCheckIn } : null}
+      lists={openCustomLists}
+      selectedId={selectedList && !selectedList.sessionId ? selectedList.id : null}
+      manage={capabilities.canManageCheckInLists ? { organisationSlug: organisation.slug, eventId: event.id, lists: customLists, perDayAvailable: event.dailyCheckIn, canManageStation: capabilities.canManageCheckInStation } : null}
       shifts={hasShifts ? { active: shiftMode } : null}
+      sessions={sessions}
     />
   ) : null;
+
+  if (selectedRoom) {
+    const screen = await loadRoomScreen(event.id, selectedRoom.id);
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        {switcher}
+        <QuickScanDesk
+          key={selectedRoom.id}
+          transport={{ kind: "desk", organisationSlug: organisation.slug, eventId: event.id }}
+          target={{ kind: "room", room: selectedRoom, windows: screen.windows }}
+          timeZone={event.timezone}
+          canOverride
+          serverNow={screen.asOf}
+        />
+      </div>
+    );
+  }
 
   if (shiftMode) {
     return (
@@ -90,7 +119,7 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
   }
 
   if (selectedList) {
-    const roster = await loadCheckInListRosterPage(event.id, selectedList);
+    const [roster, session] = await Promise.all([loadCheckInListRosterPage(event.id, selectedList), selectedList.sessionId ? loadListSession(event.id, selectedList.id) : null]);
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -102,6 +131,8 @@ export default async function EventCheckInPage({ params, searchParams }: Props) 
           timeZone={event.timezone}
           list={selectedList}
           initialRoster={roster}
+          session={session}
+          canManage={capabilities.canManageCheckInLists}
         />
       </div>
     );

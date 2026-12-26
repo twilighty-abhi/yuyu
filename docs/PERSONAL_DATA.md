@@ -157,7 +157,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Session` | excluded (secret) | cascade | – | expires |
 | `MobileSession` | excluded (credentials) | cascade | – | expires |
 | `MobileRefreshTokenHistory` | excluded (digests) | cascade (via `MobileSession`) | – | expires |
-| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
+| `VerificationToken` | excluded (secrets) | delete (`mfa:`, `email-verification:`, `email-change:`, `keep-account:`, `reset:`, `guest-data:` identifiers; the `mfa-replay` and `email-provider-token:` rows are keyed digests tied to no person) | – | expires |
 | `OrganisationInvite` | excluded | cascade (created); set null (used) | – | expires |
 | `Membership` | `memberships` (with the active custom role name) | cascade | – | while a member |
 | `PassBooking` | `passBookings` | anonymise | contact, account link, consent | group removal: consent; policy: anonymised |
@@ -173,6 +173,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
 | `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |
 | `EventSponsorContact` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `SponsorLead` | in `registrations` (shared with sponsors) | anonymise (cascade with a cancelled registration) | deleted | policy: with registration |
 | `EventSponsorRevision` | excluded (sponsor content) | set null (reviewer) | – | event lifetime |
 | `EventSponsorDeliverableSubmission` | excluded (sponsor material) | set null (reviewer) | – | event lifetime |
 | `SeriesInvite` | excluded | delete (by email) | – | series lifetime |

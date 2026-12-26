@@ -444,6 +444,9 @@ try {
     ...(integrationConstraints.some((row) => row.conname === "IntegrationSync_eventId_fkey" && row.confdeltype === "c") ? [] : ["IntegrationSync_eventId_fkey:ON DELETE CASCADE"]),
     ...["IntegrationSyncRow_syncId_rsvpId_key", "IntegrationSyncRow_rsvpId_idx"].filter((name) => !integrationIndexNames.has(name)),
   );
+  // Google Sheets sync (20270208070000_google_sheets_sync): the instance switch.
+  const googleSheetsColumns = await prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'InstanceSetting' AND column_name = 'googleSheetsSyncEnabled'`;
+  if (googleSheetsColumns.length === 0) missing.push("InstanceSetting.googleSheetsSyncEnabled");
   // Wallet pass live updates (20270205153140_wallet_pass_updates): the switch,
   // the three tables, the source foreign keys (cleared, never cascaded, so a
   // cancellation is delivered) and the change triggers.
@@ -505,6 +508,26 @@ try {
     ...(staffConstraints.some((row) => row.conname === "RSVP_sponsorId_fkey" && row.confdeltype === "c") ? [] : ["RSVP_sponsorId_fkey:ON DELETE CASCADE"]),
     ...(staffIndexes.length > 0 ? [] : ["RSVP_sponsorId_idx"]),
   );
+  // Sponsor leads (20270208060000_sponsor_leads).
+  const leadIndexNames = ["EventSponsor_boothCode_key", "SponsorLead_sponsorId_rsvpId_key", "SponsorLead_rsvpId_idx", "SponsorLead_sponsorId_consentAt_idx"];
+  const [leadTables, leadColumns, leadConstraints, leadIndexes] = await Promise.all([
+    prisma.$queryRaw`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'SponsorLead'`,
+    prisma.$queryRaw`SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'EventSponsor' AND column_name = 'boothCode'`,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype FROM pg_constraint
+      WHERE conname IN ('EventSponsor_booth_code_shape', 'SponsorLead_shares_something', 'SponsorLead_consent_version_shape', 'SponsorLead_sponsorId_fkey', 'SponsorLead_rsvpId_fkey') AND convalidated
+    `,
+    prisma.$queryRaw`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY(${leadIndexNames}::text[])`,
+  ]);
+  const leadConstraintNames = new Set(leadConstraints.map((row) => row.conname));
+  const leadIndexSet = new Set(leadIndexes.map((row) => row.indexname));
+  missing.push(
+    ...(leadTables.length > 0 ? [] : ["SponsorLead"]),
+    ...(leadColumns.length > 0 ? [] : ["EventSponsor.boothCode"]),
+    ...["EventSponsor_booth_code_shape", "SponsorLead_shares_something", "SponsorLead_consent_version_shape"].filter((name) => !leadConstraintNames.has(name)),
+    ...["SponsorLead_sponsorId_fkey", "SponsorLead_rsvpId_fkey"].filter((name) => !leadConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
+    ...leadIndexNames.filter((name) => !leadIndexSet.has(name)),
+  );
   // Bulk badge print runs (20270204120100_badge_print_runs).
   const badgePrintTableNames = ["BadgePrint", "BadgePrintItem"];
   const badgePrintCheckNames = ["BadgePrint_badge_count_range", "BadgePrint_known_layout", "BadgePrint_known_sort", "BadgePrintItem_position_range"];
@@ -550,6 +573,33 @@ try {
     ...(agendaConstraints.some((row) => row.conname === "AgendaItem_pkey") ? [] : ["AgendaItem_pkey"]),
     ...["AgendaItem_rsvpId_fkey", "AgendaItem_sessionId_fkey"].filter((name) => !agendaConstraints.some((row) => row.conname === name && row.confdeltype === "c")).map((name) => `${name}:ON DELETE CASCADE`),
     ...(agendaIndexes.length > 0 ? [] : ["AgendaItem_sessionId_idx"]),
+  );
+  // Session check-in (20270208180000_session_check_in): the two Event
+  // switches, the session link and station flag on "CheckInList", the
+  // cascading foreign key, the narrowed active-name index, and the
+  // 'venue-station' list source.
+  const [sessionColumns, sessionConstraints, sessionIndexes] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND (
+        (table_name = 'Event' AND column_name IN ('sessionCheckIn', 'stationSessionCheckIn'))
+        OR (table_name = 'CheckInList' AND column_name IN ('sessionId', 'stationEnabled'))
+      )
+    `,
+    prisma.$queryRaw`
+      SELECT conname, confdeltype, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conname IN ('CheckInList_station_custom_only', 'CheckInList_sessionId_fkey', 'CheckInListRecord_known_source', 'CheckInListEvent_known_source')
+    `,
+    prisma.$queryRaw`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('CheckInList_sessionId_key', 'CheckInList_eventId_active_name_key')`,
+  ]);
+  const sessionColumnNames = new Set(sessionColumns.map((row) => `${row.table_name}.${row.column_name}`));
+  missing.push(
+    ...["Event.sessionCheckIn", "Event.stationSessionCheckIn", "CheckInList.sessionId", "CheckInList.stationEnabled"].filter((name) => !sessionColumnNames.has(name)),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_station_custom_only") ? [] : ["CheckInList_station_custom_only"]),
+    ...(sessionConstraints.some((row) => row.conname === "CheckInList_sessionId_fkey" && row.confdeltype === "c") ? [] : ["CheckInList_sessionId_fkey:ON DELETE CASCADE"]),
+    ...["CheckInListRecord_known_source", "CheckInListEvent_known_source"].filter((name) => !sessionConstraints.some((row) => row.conname === name && String(row.definition).includes("venue-station"))).map((name) => `${name}:venue-station`),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_sessionId_key") ? [] : ["CheckInList_sessionId_key"]),
+    ...(sessionIndexes.some((row) => row.indexname === "CheckInList_eventId_active_name_key" && String(row.indexdef).includes("sessionId")) ? [] : ["CheckInList_eventId_active_name_key:custom lists only"]),
   );
   // Calendar feeds (20270204120000_calendar_feeds): the SEQUENCE column and
   // its trigger on "Event", and the personal feed table.

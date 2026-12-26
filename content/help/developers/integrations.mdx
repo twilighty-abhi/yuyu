@@ -18,7 +18,29 @@ Open your organisation's dashboard, choose **Settings**, then choose **Manage in
 
 Choose **Connect Google Sheets** or **Connect Notion** and sign in to the service (Notion also accepts a token, see below). If a service shows **Not available on this server**, the person who runs your Yuyu server hasn't set it up yet. An organisation can connect up to 10 accounts.
 
-Yuyu asks for as little access as it can. With Google, it can only open the spreadsheets it creates for you or that you pick, never the rest of your Drive.
+Yuyu asks for as little access as it can. With Google, it can only open the spreadsheets it creates for you, never the rest of your Drive.
+
+## Google Sheets
+
+<Steps>
+
+1. Choose **Connect Google Sheets**. You need to have signed in to Yuyu within the last 10 minutes; if not, Yuyu asks you to **Sign in again** first.
+2. Google asks you to choose an account and to allow Yuyu to "see, edit, create and delete only the specific Google Drive files you use with this app". Leave that permission ticked: without it Yuyu can't create the spreadsheet.
+3. You're back on **Integrations** with "Google account connected", and the account appears under **Connected accounts**.
+
+</Steps>
+
+Finish within 10 minutes of choosing **Connect**; after that, start again. If you cancel on Google's screen, nothing is saved.
+
+Each sync gets its own new spreadsheet in that Google account's Drive, named after the event ("… registrations"), with one tab, **Registrations**. Open it from the link under the sync.
+
+- The first row holds the column names and stays in place while you scroll.
+- The first column, **Yuyu row**, is hidden. It holds a code Yuyu uses to find each guest's row (not their ticket or any other link), so you can sort and filter the sheet. Don't edit or delete that column. If rows look mixed up after sorting while Yuyu was updating the sheet, choose **Resync** to rewrite it.
+- Values are copied as plain text. An answer that starts with `=` stays text and is never run as a formula.
+- **Resync** clears the **Registrations** tab and writes it again. Keep your own notes, formulas and charts in another tab: Yuyu never touches other tabs.
+- If the spreadsheet is deleted or moved out of reach, the sync shows **Stopped**. **Resync** creates a new spreadsheet.
+- **Disconnect** removes Yuyu's access to that Google account for this server. Any other connection to the same Google account on this server, in your organisation or another, then shows **Reconnect needed**, and signing in to Yuyu with Google asks for permission again.
+
 
 ## Connect Notion
 

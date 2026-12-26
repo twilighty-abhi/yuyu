@@ -3,14 +3,19 @@ import "server-only";
 import type { IntegrationProvider } from "@prisma/client";
 import type { IntegrationAdapter } from "@/lib/integrations/adapter";
 import { INTEGRATION_PROVIDERS } from "@/lib/integrations/providers";
+import { googleSheetsAdapter } from "@/lib/integrations/google/sheets";
 import { notionAdapter } from "@/lib/integrations/notion/adapter";
 
 /*
- * Which provider adapters this build ships (roadmap 7.2). A provider without
- * one cannot be connected, and the settings screen says it is not available
- * on this server.
+ * Which provider adapters this build ships (roadmap 7.2): Google Sheets
+ * (lib/integrations/google/sheets.ts) and Notion
+ * (lib/integrations/notion/adapter.ts), each available once a super admin
+ * sets it up. A provider without an adapter, or whose adapter says the
+ * instance is not configured, shows "Not available on this server" and no
+ * connection to it can be made.
  */
 const BUILT_IN_ADAPTERS: Partial<Record<IntegrationProvider, IntegrationAdapter>> = {
+  GOOGLE_SHEETS: googleSheetsAdapter,
   NOTION: notionAdapter,
 };
 

@@ -19,6 +19,7 @@ import {
   deletePassAnswers,
   deleteRsvpAnswers,
   deleteSeekerProfiles,
+  deleteSponsorLeads,
   deleteSubmissionLinks,
   deleteTeamJoinRequests,
   deleteWalletPasses,
@@ -154,7 +155,7 @@ export const personalDataRegistry = {
   },
   VerificationToken: {
     personal: true,
-    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links.",
+    about: "Pending two-step setup, email verification, email change, password reset and Keep my account links, and guests' one-hour data request links (`guest-data:<email>`).",
     fields: ["identifier", "token"],
     exportForUser: { excluded: "Short-lived secrets." },
     deleteForUser: { action: "delete", run: deleteVerificationTokens, note: "Keyed by user id or email in `identifier`, not by a foreign key." },
@@ -332,6 +333,15 @@ export const personalDataRegistry = {
     deleteForUser: { action: "none", reason: "Not linked to an account; the organiser removes the contact, and it is deleted with its sponsor or event." },
     anonymise: NOT_FROM_REGISTRATION,
     retention: EVENT_LIFETIME,
+  },
+  SponsorLead: {
+    personal: true,
+    about: "A guest's choice to share their name and/or email with one event sponsor (sponsor leads, roadmap 6.2): which fields, when, and the consent wording version.",
+    fields: ["rsvpId", "sharesName", "sharesEmail", "consentAt", "consentVersion"],
+    exportForUser: { includedIn: "registrations", note: "Each registration's shares with sponsors: sponsor name, which fields, when, and the wording version." },
+    deleteForUser: { action: "anonymise", note: "Deleted when the registration is anonymised, so the sponsor stops seeing the person; deleted with a cancelled registration by the cascade." },
+    anonymise: { target: "registration", run: deleteSponsorLeads, note: "Deleted." },
+    retention: WITH_REGISTRATION,
   },
   EventSponsorRevision: actorLink(
     "A sponsor's proposed profile change: which contact sent it, and which organiser reviewed it with what note.",
@@ -547,7 +557,7 @@ export const personalDataRegistry = {
       { channel: "machine-api", scope: "participants:attendance:read", fields: ["checkedInAt"], note: "Each day a registrant was checked in, for per-day check-in events." },
     ],
   },
-  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops)." },
+  CheckInList: { personal: false, reason: "An organiser's check-in list (swag, meals, workshops), or a programme session's list (docs/SESSION_CHECK_IN.md)." },
   CheckInListRecord: actorLink(
     "A registration checked into a custom list, and who checked them in.",
     ["rsvpId", "actorUserId"],

@@ -756,6 +756,13 @@ model Event {
   /// Crew may sign themselves up for open volunteer shifts from their crew
   /// ticket (docs/VOLUNTEER_SHIFTS.md). Off by default.
   crewShiftSignupEnabled              Boolean            @default(false)
+  /// Session check-in (docs/SESSION_CHECK_IN.md): one check-in list per
+  /// published programme session (`CheckInList.sessionId`), kept in step by
+  /// lib/core/sessionCheckIn.ts. Off by default.
+  sessionCheckIn                      Boolean            @default(false)
+  /// Whether the PIN door station may check guests into sessions (room mode
+  /// only). Off by default; changed only with `events.manage`.
+  stationSessionCheckIn               Boolean            @default(false)
   /// Calendar feeds (docs/FEATURES.md, "Calendar feeds"): the iCalendar
   /// SEQUENCE, so subscribed calendars replace their copy. Written only by
   /// the "Event_calendar_sequence" trigger, which adds 1 whenever the start,
@@ -1292,6 +1299,8 @@ model EventSession {
   proposal    SpeakerProposal?
   /// Registrations that starred this session (personal agenda).
   agendaItems AgendaItem[]
+  /// Session check-in: this session's check-in list, when tracking is on.
+  checkInList CheckInList?
 
   @@unique([eventId, slug])
   @@index([eventId, startDateTime, sortOrder])
@@ -1482,6 +1491,13 @@ model EventSponsor {
   /// "Staff passes"). 0 (the default) means none: the portal shows no staff
   /// section. 0..100 (CHECK EventSponsor_staff_pass_limit_range).
   staffPassLimit Int               @default(0)
+  /// Booth QR code for attendee-initiated lead capture (docs/SPONSOR_PORTAL.md,
+  /// "Leads"): 128 random bits in base64url (22 characters, CHECK
+  /// EventSponsor_booth_code_shape). Null, the default, means lead capture is
+  /// off. Kept as is because it is printed on the sponsor's booth sign and
+  /// shown again for reprinting; it only lets a registered guest offer their
+  /// own details to this sponsor. Never logged, audited or put in a webhook.
+  boothCode      String?           @unique
 
   event       Event                               @relation(fields: [eventId], references: [id], onDelete: Cascade)
   contacts    EventSponsorContact[]
@@ -1489,6 +1505,8 @@ model EventSponsor {
   submissions EventSponsorDeliverableSubmission[]
   /// Staff passes: confirmed registrations outside capacity, deleted with the sponsor.
   staffPasses RSVP[]
+  /// Guests who chose to share their details with this sponsor.
+  leads       SponsorLead[]
 
   @@index([eventId, tier, sortOrder])
 }
@@ -1514,6 +1532,32 @@ model EventSponsorContact {
   submissions EventSponsorDeliverableSubmission[]
 
   @@unique([sponsorId, email])
+}
+
+/// A guest's choice to share their details with one sponsor (docs/SPONSOR_PORTAL.md,
+/// "Leads"; roadmap 6.2, part 3). Always started by the guest: from the sponsor's
+/// booth QR or their own ticket page, never by scanning the ticket. Holds which
+/// fields were shared, not their values: the sponsor sees the registration's
+/// current name and email for those fields. Withdrawing deletes the row; it goes
+/// with the registration (cancelled or anonymised) and with the sponsor.
+model SponsorLead {
+  id             String   @id @default(cuid())
+  sponsorId      String
+  rsvpId         String
+  /// What the guest chose to share (CHECK SponsorLead_shares_something: at least one).
+  sharesName     Boolean
+  sharesEmail    Boolean
+  /// When the guest agreed, and the wording version they saw (SPONSOR_LEAD_CONSENT_VERSION).
+  consentAt      DateTime
+  consentVersion String
+
+  sponsor EventSponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  rsvp    RSVP         @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+
+  @@unique([sponsorId, rsvpId])
+  @@index([rsvpId])
+  /// The portal's list, newest first.
+  @@index([sponsorId, consentAt])
 }
 
 /// A profile change a sponsor sent through the portal. Nothing on the public
@@ -1732,6 +1776,7 @@ model RSVP {
   walletPass         WalletPass?
   badgePrintItems    BadgePrintItem[]
   agendaItems        AgendaItem[]
+  sponsorLeads       SponsorLead[]
   /// NoAction: a pass is deleted only after its registrations are cancelled.
   pass               Pass?                   @relation(fields: [passId], references: [id], onDelete: NoAction)
   guardianRsvp       RSVP?                   @relation("ChildRegistrations", fields: [guardianRsvpId], references: [id], onDelete: SetNull)
@@ -2298,10 +2343,20 @@ model CheckInList {
   requiresEntryCheckIn Boolean   @default(false)
   /// For events with per-day check-in: the day this list belongs to; null for any day.
   eventDay             DateTime? @db.Date
+  /// Session check-in (docs/SESSION_CHECK_IN.md): the programme session this
+  /// list tracks; null for an organiser's own list. Session lists are created,
+  /// renamed, archived and restored only by lib/core/sessionCheckIn.ts, and
+  /// are left out of the custom-list cap and the active-name unique index.
+  sessionId            String?   @unique
+  /// A custom list the PIN door station may check guests into (organisation
+  /// `events.manage` only). Always false on session lists, which follow
+  /// `Event.stationSessionCheckIn` instead (CHECK CheckInList_station_custom_only).
+  stationEnabled       Boolean   @default(false)
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
   event   Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  session EventSession?       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   records CheckInListRecord[]
   history CheckInListEvent[]
 
@@ -2316,7 +2371,7 @@ model CheckInListRecord {
   listId      String
   rsvpId      String
   actorUserId String?
-  /// `online`, `mobile-scan` or `mobile-manual` (`CheckInListRecord_known_source`).
+  /// `online`, `mobile-scan`, `mobile-manual` or `venue-station` (`CheckInListRecord_known_source`).
   source      String
   checkedInAt DateTime @default(now())
 
@@ -2489,6 +2544,10 @@ model InstanceSetting {
   /// updates): the PassKit web service, APNs pushes and Google object patches.
   /// Off until a super admin turns it on.
   walletLiveUpdatesEnabled    Boolean   @default(false)
+  /// Google Sheets sync (docs/INTEGRATIONS.md, "Google Sheets"): lets
+  /// organisation admins connect Google accounts through the instance Google
+  /// client with the drive.file scope. Off until a super admin turns it on.
+  googleSheetsSyncEnabled     Boolean   @default(false)
   /// Daily bounce and complaint rates that raise an operational alert
   /// (docs/EMAIL_BOUNCES.md), in basis points (1 = 0.01%). Null uses the
   /// defaults, 500 (5%) and 30 (0.3%). CHECKs keep 1..10000.

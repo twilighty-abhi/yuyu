@@ -415,7 +415,7 @@ export async function issueAttendanceLinkForUser(actorUserId: string | null, inp
       const locked = await tx.event.findUnique({ where: { id: eventId }, select: { startDateTime: true, status: true } });
       if (locked?.status === EventStatus.CANCELLED) return { error: CANCELLED_ERROR };
       if (!locked || !attendanceCheckOpen(locked.startDateTime)) return { error: "This event has started, so guests can no longer be asked." };
-      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, sponsorId: true, attendanceCheck: { select: { id: true } } } });
+      const rsvp = await tx.rSVP.findFirst({ where: { id: rsvpId, eventId }, select: { status: true, eventId: true, isCrew: true, sponsorId: true, speakerId: true, attendanceCheck: { select: { id: true } } } });
       if (!rsvp) return { error: "Guest not found." };
       if (!isAttendanceCheckRecipient(rsvp)) return { error: "Only confirmed guests can be asked to confirm attendance." };
       const token = generateAttendanceToken();

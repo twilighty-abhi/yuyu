@@ -202,6 +202,8 @@ export function toAttendeeRow(rsvp: AttendeeRecord, origin: string, options: { a
     isCrew: rsvp.isCrew,
     /** A sponsor staff pass: the sponsor's name. Managed in Event page → Sponsors, never edited or removed here. */
     staffSponsor: rsvp.sponsor?.name ?? null,
+    /** A speaker ticket (docs/SPEAKER_PORTAL.md): managed in Event page → Speakers, never edited or removed here. */
+    isSpeaker: rsvp.speakerId !== null,
     /** Added at the door by a pass scan (docs/EVENT_GROUPS.md, "Walk-in entry"). */
     isWalkIn: rsvp.isWalkIn,
     /** Mail to this address bounces (docs/EMAIL_BOUNCES.md): a yes or no only, never why or the server's reply. */

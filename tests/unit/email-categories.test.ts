@@ -17,6 +17,7 @@ import { FEEDBACK_CERTIFICATE_OUTBOX_KIND } from "@/lib/feedbackCertificateMail"
 import { SPONSOR_PORTAL_INVITE_KIND, SPONSOR_PORTAL_OUTBOX_KINDS, SPONSOR_SHARE_KIT_KIND } from "@/lib/sponsorPortalOutbox";
 import { RETENTION_NOTICE_OUTBOX_KIND } from "@/lib/email/retentionNotice";
 import { CREW_SHIFT_CHANGE_KIND, CREW_SHIFT_OUTBOX_KINDS, CREW_SHIFT_SCHEDULE_KIND } from "@/lib/crewShiftEmails";
+import { DECISION_OUTBOX_KIND_LIST } from "@/lib/proposalDecisions";
 
 /*
  * Every email kind has a category (docs/EMAIL_PREFERENCES.md). The kinds are
@@ -60,6 +61,7 @@ function deliveredKinds(): Set<string> {
   if (text.includes("isSponsorPortalOutboxKind(message.kind)")) for (const kind of SPONSOR_PORTAL_OUTBOX_KINDS) kinds.add(kind);
   if (text.includes("message.kind === RETENTION_NOTICE_OUTBOX_KIND")) kinds.add(RETENTION_NOTICE_OUTBOX_KIND);
   if (text.includes("CREW_SHIFT_OUTBOX_KINDS.includes(message.kind)")) for (const kind of CREW_SHIFT_OUTBOX_KINDS) kinds.add(kind);
+  if (text.includes("isProposalDecisionKind(message.kind)")) for (const kind of DECISION_OUTBOX_KIND_LIST) kinds.add(kind);
   return kinds;
 }
 

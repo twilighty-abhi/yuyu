@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "INVALID_REQUEST",
+    "message": "The request is invalid.",
+    "fieldErrors": {
+      "email": ["Valid email required"],
+      "answers.tshirt_size": ["Expected string, received number"]
+    }
+  }
+}

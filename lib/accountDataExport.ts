@@ -134,6 +134,9 @@ export type AccountExportSource = {
     submitterEmail: string;
     submittedAt: Date | null;
     withdrawnAt: Date | null;
+    /** When the decision was emailed and when the speaker answered it (call for speakers, part 3). Optional for older callers. */
+    decisionSentAt?: Date | null;
+    respondedAt?: Date | null;
     createdAt: Date;
     format: { name: string } | null;
     call: { event: { title: string; organisation: { name: string } } };
@@ -345,6 +348,8 @@ export function buildAccountDataExport(source: AccountExportSource, generatedAt:
       answers: proposal.answers.map((answer) => ({ question: answer.field.label, answer: answerValue(answer) })),
       submittedAt: iso(proposal.submittedAt),
       withdrawnAt: iso(proposal.withdrawnAt),
+      decisionSentAt: iso(proposal.decisionSentAt ?? null),
+      respondedAt: iso(proposal.respondedAt ?? null),
       createdAt: proposal.createdAt.toISOString(),
     })),
     // Why Yuyu stopped non-essential email to this address: HARD_BOUNCE,

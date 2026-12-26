@@ -255,8 +255,8 @@ describe("inventory of state-changing route handlers", () => {
     expect(files.filter((file) => file.startsWith("app/api/mobile/v1/")).length).toBeGreaterThan(20);
   });
 
-  it("has a decision for every handler outside the bearer-authenticated mobile API", () => {
-    const undecided = routes.map(({ file }) => file).filter((file) => !file.startsWith("app/api/mobile/v1/") && !(file in DECISIONS));
+  it("has a decision for every handler outside the bearer-authenticated mobile and machine APIs", () => {
+    const undecided = routes.map(({ file }) => file).filter((file) => !file.startsWith("app/api/mobile/v1/") && !file.startsWith("app/api/v1/") && !(file in DECISIONS));
     expect(undecided, "add the same-origin guard (lib/sameOriginGuard.ts) or record why it is not needed").toEqual([]);
   });
 
@@ -303,6 +303,19 @@ describe("inventory of state-changing route handlers", () => {
     const service = readFileSync(join(root, "lib/wallet/webService.ts"), "utf8");
     expect(service).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
     expect(service).toContain('applePassAuthorization(request.headers.get("authorization"))');
+  });
+
+  it("keeps the machine API writes free of cookie authentication", () => {
+    // Machine API credentials are bearer values a browser never sends on its
+    // own (docs/API.md#writes); every write goes through handleMachineApiWrite.
+    const writes = routes.filter(({ file }) => file.startsWith("app/api/v1/"));
+    expect(writes.length).toBeGreaterThanOrEqual(10);
+    for (const { file, source } of writes) {
+      expect(source, file).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
+      expect(source, file).toContain("handleMachineApiWrite(request, ");
+    }
+    const plumbing = readFileSync(join(root, "lib/api/v1/writes.ts"), "utf8") + readFileSync(join(root, "lib/api/v1/handler.ts"), "utf8") + readFileSync(join(root, "lib/api/v1/idempotency.ts"), "utf8");
+    expect(plumbing).not.toMatch(/from "@\/lib\/auth"|from "next\/headers"|cookies\(/);
   });
 
   it("keeps the mobile API free of cookie authentication", () => {

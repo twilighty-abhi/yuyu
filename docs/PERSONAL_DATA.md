@@ -175,7 +175,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `EventInvite` | excluded | delete (by email) | – | policy guests: deleted |
 | `EventCollaborator` | `collaborations` | cascade | – | while granted |
 | `EventCollaboratorInvite` | excluded | delete (by email) | – | expires |
-| `EventSpeaker` | excluded (not an account) | none (organiser manages) | – | event lifetime |
+| `EventSpeaker` | excluded (not an account; includes the hidden draft a confirmed proposal creates) | none (organiser manages; a draft created from a deleted account's proposal stays, its proposal link removed) | – | event lifetime |
 | `AgendaItem` | in `registrations` (starred sessions) | anonymise (cascade with a cancelled registration) | deleted | policy: with registration |
 | `EventCrewMember` | excluded (not yet) | anonymise | name, email, food, bio, photo, link | policy: with registration |
 | `CrewShiftAssignment` | excluded (organiser rota) | anonymise (through the crew member) | kept: shift times and hours name no one once the crew member is anonymised | event lifetime; policy: with the crew member |
@@ -208,6 +208,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `Asset` | excluded (files) | none (unused-upload sweep) | – | expires |
 | `WebhookEndpoint` | excluded | set null (creator) | – | organisation lifetime |
 | `WebhookDelivery` | excluded | none (30-day clean-up) | – | expires |
+| `ApiIdempotencyKey` | excluded (an integration's request log: a registration id and status, never a name, email or token) | none (24-hour clean-up) | – | expires 24 hours after the request |
 | `SavedView` | excluded | cascade | – | until deleted |
 | `OrganisationEmailTemplate` | excluded | set null (editor) | – | organisation lifetime |
 | `EmailPreference` | `emailPreferences` (verified address, by its email key; never the key) | none: an opt-out outlives the account | – | until resubscribed, or with its organisation or event |
@@ -222,7 +223,7 @@ crew flag), so event counts, analytics and history stay correct.
 | `WalletPass` | excluded (delivery state) | anonymise | deleted (with group passes of the registrations) | expires 30 days after the event |
 | `WalletPassToken` | excluded (digests) | cascade (via `WalletPass`) | – | expires with its pass |
 | `WalletDeviceRegistration` | excluded (device ids) | cascade (via `WalletPass`) | – | expires with its pass |
-| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address; never the manage link digest or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
+| `SpeakerProposal` | `speakerProposals` (sent signed in, or to the verified address, with when the decision was sent and when the speaker answered; never the link digests, an unsent decision or reviews) | delete (proposals sent signed in, or signed out to the verified address; the export's proof) | – | event lifetime |
 | `ProposalSpeaker` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalAnswer` | in `speakerProposals` | cascade (via `SpeakerProposal`) | – | event lifetime |
 | `ProposalReview` | excluded (the organisation's review records) | cascade (reviewer) | – | event lifetime |

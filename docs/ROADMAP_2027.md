@@ -14,10 +14,10 @@ The 22 features the owner chose, grouped into seven phases, and Phase 8, added o
 | 1 | Foundations | 1.1 Permission catalogue · 1.2 Unsubscribe and email preferences · 1.3 Bounce and complaint handling | – |
 | 2 | Privacy lifecycle | 2.1 Personal data registry · 2.2 Self-service account deletion · 2.3 Retention policies | 1.2 |
 | 3 | Reach | 3.1 Event structured data · 3.2 Calendar feeds · 3.3 Follow an organisation · 3.4 Speaker and sponsor share kits | 1.2, 2.1 |
-| 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.4 Call for speakers · 4.5 Speaker portal | 1.1, 2.1, 3.2 |
+| 4 | Programme | 4.1 Personal agenda · 4.2 Session check-in · 4.3 "Now and next" screen · 4.5 Speaker portal (4.4 Call for speakers shipped: [Call for speakers](SPEAKER_CALL.md)) | 1.1, 2.1, 3.2 |
 | 5 | Venue day | 5.1 On-the-spot registration · 5.4 Push notifications (5.3 Wallet passes shipped: [Wallet passes](WALLET_PASSES.md)) | 1.2, 4.1 |
 | 6 | People | 6.1 Volunteer shifts · 6.2 Sponsor portal · 6.3 Custom roles and per-action permissions | 1.1, 2.1 |
-| 7 | Integrations | 7.1 Machine API writes and wider reads · 7.2 Google Sheets and Notion sync | 1.1, 2.1 |
+| 7 | Integrations | 7.2 Google Sheets and Notion sync (7.1 Machine API writes and wider reads shipped: [API](API.md)) | 1.1, 2.1 |
 | 8 | AI assistants | 8.2 part B: MCP write tools (8.1 and 8.2 parts A and C shipped: [Features](FEATURES.md#administration-and-operations)) | 1.2, 7.1 |
 
 Phases 1 and 2 come first because every later feature sends email, holds
@@ -286,49 +286,6 @@ Not in v1: per-session places, offline list check-in.
 **Shipped** on `feat/now-next-screen`: see [Features](FEATURES.md#now-and-next-screen)
 and [Decisions](DECISIONS.md) (2026-12-25).
 
-### 4.4 Call for speakers · XL
-
-**Status: parts 1 and 2 built** (`feat/speaker-call`: the data model, call
-settings, formats, questions, the public form, the manage link and the
-receipt; `feat/proposal-review`: the review list with filters, scores,
-comments and CSV, the assignable `REVIEW_PROPOSALS` grant, the speaker-on
-rule and anonymous review; see [Call for speakers](SPEAKER_CALL.md)).
-Decisions (flow steps 4 to 6) are still to do.
-
-**Data.**
-- `SpeakerCall` (one per event): status (draft, open, closed), `opensAt`,
-  `closesAt`, intro text, **anonymous review** switch, proposals per person.
-- `SpeakerCallFormat`: name, length in minutes (talk 30, workshop 90,
-  lightning 5).
-- Questions reuse the registration question builder (a form owned by the call).
-- `SpeakerProposal`: title, abstract, details, format, level, status (draft,
-  submitted, withdrawn, accepted, waitlisted, rejected, confirmed, declined by
-  speaker), submitter name, email, `userId`, `manageTokenHash`, the
-  `EventSpeaker` and `EventSession` it became.
-- `ProposalSpeaker` for co-speakers; `ProposalAnswer`.
-- `ProposalReview`: reviewer, score 1–5, private comment, recommendation.
-
-**People.**
-- New event grant `REVIEW_PROPOSALS` (enum value, rollback note): sees
-  proposals and reviews only, nothing else. Owners and admins run the call.
-- A reviewer never sees a proposal they are a speaker on (as in judging).
-- Anonymous review hides speaker names from reviewers.
-
-**Flow.**
-1. Public page `/:orgSlug/:eventSlug/call-for-speakers` with the form. Signed
-   in, or by email with a link to keep editing (`/proposal/:token`).
-2. `proposal-received` receipt (automatic: the person just submitted).
-3. Review: list with filters, average score, number of reviews, comments, CSV.
-4. Organisers set decisions, then press **Send decisions** (never automatic):
-   accepted, waitlisted and rejected emails from editable templates.
-5. An accepted speaker confirms from the email, which creates a draft
-   `EventSpeaker` and opens the speaker portal (4.5).
-6. Accepted proposals wait in an **Unscheduled** tray in the schedule editor;
-   placing one creates its `EventSession` (sessions need a time and track).
-
-**PRs.** `feat/speaker-call` (call and public form), `feat/proposal-review`,
-`feat/proposal-decisions` (decisions, confirmation, schedule tray).
-
 ### 4.5 Speaker portal · L
 
 - `EventSpeaker.email` (nullable, private, never public) and a portal token
@@ -478,54 +435,6 @@ export) and the privacy policy and terms update (see
 
 ## Phase 7: Integrations
 
-### 7.1 Machine API writes and wider reads · L
-
-**Built (first part):** the reads without personal data, `series:read`,
-`programme:read`, `teams:read` and `feedback:read`, the event's
-`registrationMode` and `eventGroup`, the per-route rate-limit bucket and the
-machine-API OpenAPI contract with its test ([API](API.md), [Features](FEATURES.md)).
-**Built (second part, `feat/api-v1-reads-people`):** the reads with personal
-data, `registrations:read`, `participants:contact:read`,
-`participants:answers:read` (with `GET /registration-fields`) and
-`checkins:read` (check-in changes since a cursor), each recorded as a
-disclosure in the personal data registry. Every read in this item is built;
-the writes and their infrastructure below are still planned.
-
-**Built (third part):** the core actor the writes need (`lib/core/actor.ts`):
-the registration, cancel, approve, reject, promote, check-in and undo, draft
-event and publish mutations take a user or an API client bound to one
-organisation, authorised by organisation plus the write scopes below (not
-grantable yet), audited with `actorApiClientId`, rate limited per client,
-`notify` off by default and capped, and API check-ins recorded with source
-`api` ([API](API.md#writes-the-core-actor-no-routes-yet), [Decisions](DECISIONS.md)).
-No write routes yet. Everything below that is not listed here is still planned.
-
-**Reads**, each behind its own scope: series and dates (`series:read`),
-sessions and speakers (`programme:read`), teams (`teams:read`), registrations in
-every status (`registrations:read`), contact details (`participants:contact:read`),
-answers by question key with the field list (`participants:answers:read`),
-feedback aggregates without free text (`feedback:read`), and check-in changes
-since a cursor (`checkins:read`).
-
-**Writes**:
-- `POST /api/v1/events/:id/registrations` through `reserveRsvp`, so capacity,
-  waitlist, approval and duplicate rules hold; `notify` decides the
-  confirmation email (`registrations:write`).
-- Cancel, approve, reject and promote through `lib/core/*`
-  (`registrations:manage`).
-- Check in and undo (`checkins:write`).
-- Create and edit draft events, limited fields (`events:write`); publishing
-  needs `events:publish`.
-- Grouped events refuse registration writes with `PASS_REQUIRED`.
-
-**Infrastructure**: `ApiIdempotencyKey` (client, key, request hash, stored
-response without secrets, 24-hour expiry) for every write; rate limits per
-client; every write audited with the API client as actor; webhooks fire as
-usual; a machine-API OpenAPI spec with contract tests like the mobile one.
-Ticket links are not returned (open question 8).
-
-**Branch** `feat/api-v1-reads`, `feat/api-v1-writes`.
-
 ### 7.2 Google Sheets and Notion sync · XL
 
 **Framework shipped** (`feat/integrations-framework`): see
@@ -622,6 +531,7 @@ Answer these before starting the phase named. Each answer goes into
    (recommended), or signed-in users only?
 8. **Ticket links in the machine API (7.1)**: never (recommended), or behind a
    separate `tickets:issue` scope for integrators who send their own tickets?
+   *Answered: never (owner decision, 2026-12-25; [Decisions](DECISIONS.md)).*
 9. **Bounce source for production (1.3)**: the current instance sends through
    Gmail SMTP, so the bounce mailbox is the path that works today. Is a
    catch-all or plus-addressed mailbox available, or will production move to a

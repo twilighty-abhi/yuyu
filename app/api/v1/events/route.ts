@@ -5,6 +5,7 @@ import { apiError } from "@/lib/api/v1/errors";
 import { decodeCursor } from "@/lib/api/v1/pagination";
 import { collectionQuerySchema } from "@/lib/api/v1/schemas";
 import { listApiEvents } from "@/lib/api/v1/events";
+import { createApiEvent, handleMachineApiWrite } from "@/lib/api/v1/writes";
 
 export const GET = withApiMonitoring("GET /api/v1/events", async (request: Request) =>
   handleMachineApiRequest(request, "events:read", async (context) => {
@@ -22,4 +23,9 @@ export const GET = withApiMonitoring("GET /api/v1/events", async (request: Reque
     );
     return NextResponse.json(response, { headers: { "Cache-Control": "no-store" } });
   }, { limiter: "apiRead" }),
+);
+
+/** Create a draft event (docs/API.md#writes). */
+export const POST = withApiMonitoring("POST /api/v1/events", async (request: Request) =>
+  handleMachineApiWrite(request, "events:write", async ({ context, body }) => createApiEvent(context, body)),
 );

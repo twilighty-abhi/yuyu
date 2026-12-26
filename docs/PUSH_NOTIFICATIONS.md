@@ -56,7 +56,8 @@ settings section (`components/super-admin/AppPushSettingsForm.tsx`):
 - **iOS app (APNs).** The super admin enters the Team ID, the signing key's
   Key ID and the app's bundle ID (shown), pastes the `.p8` signing key (a
   P-256 key; never shown again; a blank key on a later save keeps the saved
-  one), and can choose **Apple's development service** for builds installed
+  one, but only while the Team ID and Key ID stay the same, because the key
+  belongs to them), and can choose **Apple's development service** for builds installed
   from Xcode.
 - Each has its own switch, which needs saved credentials. Turning a channel
   off keeps its phones; nothing is queued for them or sent until it is on
@@ -214,9 +215,12 @@ on (`components/push/SendPushCard.tsx`, `lib/core/push.ts`):
   body, `data` (`url`, `kind`, `tag`), `android.priority` (`HIGH` for
   `essential`) and `android.ttl`. Only those two Google hosts are called,
   with no redirects and a 10-second timeout. `404`/`UNREGISTERED` deletes
-  the phone; `401` forgets the access token and retries; `403`,
-  `SENDER_ID_MISMATCH` and `THIRD_PARTY_AUTH_ERROR` fail the message as the
-  channel's fault; `429`/`5xx` retry.
+  the phone; `401` forgets the access token and retries; `403` and
+  `THIRD_PARTY_AUTH_ERROR` fail the message as the channel's fault;
+  `SENDER_ID_MISMATCH` (one phone with a token from another Firebase
+  project, such as a debug build) fails it against that phone, like
+  `INVALID_ARGUMENT`; `429`/`5xx` retry. Concurrent sends share one access
+  token request.
 - **iOS (APNs token auth, `lib/push/apns.ts`).** One HTTP/2 connection per
   pass to `api.push.apple.com` (or `api.sandbox.push.apple.com`), an ES256
   provider token (`kid`, `iss`) reused for 50 minutes, and per message

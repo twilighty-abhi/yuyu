@@ -168,7 +168,10 @@ describe("FCM requests and answers", () => {
     expect(classifyFcmResponse(404, "UNREGISTERED")).toMatchObject({ result: "gone" });
     expect(classifyFcmResponse(400, "UNREGISTERED")).toMatchObject({ result: "gone" });
     expect(classifyFcmResponse(400, "INVALID_ARGUMENT")).toEqual({ result: "failed", reason: "HTTP 400 INVALID_ARGUMENT" });
-    expect(classifyFcmResponse(403, "SENDER_ID_MISMATCH")).toMatchObject({ result: "failed", channelFault: true });
+    // A token from another Firebase project (a debug build, say) counts against that phone, not the channel.
+    expect(classifyFcmResponse(403, "SENDER_ID_MISMATCH")).toEqual({ result: "failed", reason: "HTTP 403 SENDER_ID_MISMATCH" });
+    expect(classifyFcmResponse(403, null)).toMatchObject({ result: "failed", channelFault: true });
+    expect(classifyFcmResponse(403, "THIRD_PARTY_AUTH_ERROR")).toMatchObject({ result: "failed", channelFault: true });
     expect(classifyFcmResponse(401, "THIRD_PARTY_AUTH_ERROR")).toMatchObject({ result: "failed", channelFault: true });
     expect(classifyFcmResponse(429, "QUOTA_EXCEEDED", "120")).toEqual({ result: "retry", reason: "HTTP 429 QUOTA_EXCEEDED", retryAfterMs: 120_000 });
     expect(classifyFcmResponse(503, null)).toMatchObject({ result: "retry", reason: "HTTP 503" });
@@ -196,6 +199,41 @@ describe("FCM requests and answers", () => {
     expect(JSON.parse(String(send.init.body)).message.token).toBe(FCM_TOKEN);
     // Only Google's fixed hosts are called.
     expect(calls.every((call) => call.url.startsWith("https://oauth2.googleapis.com/") || call.url.startsWith("https://fcm.googleapis.com/"))).toBe(true);
+  });
+
+  it("shares one access token request between concurrent sends with a cold cache", async () => {
+    let tokens = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url === FCM_TOKEN_URL) {
+        tokens++;
+        await gate;
+        return Response.json({ access_token: "ya29.shared", expires_in: 3600 });
+      }
+      return Response.json({ name: "projects/example-events/messages/1" });
+    });
+    const transport = createFcmTransport(identity, { fetchImpl });
+    const sends = Array.from({ length: 10 }, (_, index) => transport.send(message({ tag: `psm${index}` })));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    expect(await Promise.all(sends)).toEqual(Array.from({ length: 10 }, () => ({ result: "sent" })));
+    expect(tokens).toBe(1);
+  });
+
+  it("shares a failed token request too, and every waiting send gets the failure", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = vi.fn(async () => {
+      await gate;
+      return new Response('{"error":"invalid_grant"}', { status: 400 });
+    });
+    const transport = createFcmTransport(identity, { fetchImpl });
+    const sends = [transport.send(message()), transport.send(message()), transport.send(message())];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    for (const outcome of await Promise.all(sends)) expect(outcome).toMatchObject({ result: "failed", channelFault: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("maps an unregistered token to gone and a rejected access token to a retry with a new token", async () => {

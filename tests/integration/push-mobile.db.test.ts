@@ -174,6 +174,11 @@ describe("app channel settings", () => {
     // A blank key keeps the saved one.
     expect(await saveApnsSettings({ ...apnsInput(), privateKeyPem: "" })).toMatchObject({ ok: true, keyReplaced: false });
     expect((await loadApnsIdentity())?.privateKey).toContain("BEGIN PRIVATE KEY");
+    // ...but only while the Team ID and Key ID stay the same: the key belongs to them.
+    const keyNeeded = { ok: false, error: "Paste the signing key for this Key ID. A saved key can be kept only while the Team ID and Key ID stay the same." };
+    expect(await saveApnsSettings(apnsInput({ keyId: "Z9Y8X7W6V5", privateKeyPem: "" }))).toEqual(keyNeeded);
+    expect(await saveApnsSettings(apnsInput({ teamId: "Z9Y8X7W6V5", privateKeyPem: "" }))).toEqual(keyNeeded);
+    expect(await loadApnsIdentity()).toMatchObject({ teamId: "A1B2C3D4E5", keyId: "K1L2M3N4O5" });
 
     // Turning a channel off keeps its credentials; the worker loads nothing.
     await setFcmEnabled(false);

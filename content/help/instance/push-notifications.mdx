@@ -42,7 +42,7 @@ The iOS app receives notifications through the Apple Push Notification service, 
 
 1. In the Apple developer account, open **Certificates, Identifiers & Profiles** → **Keys** and create a key with **Apple Push Notifications service (APNs)** enabled. Download the `.p8` file (Apple lets you download it once) and note its **Key ID** and your **Team ID**.
 2. In Yuyu, open **Super admin** → **Settings** → **Push notifications** → **iOS app (Apple Push Notification service)**.
-3. Enter the **Team ID**, the **Key ID** and the app's **Bundle ID**, paste the contents of the `.p8` file into **Signing key** and choose **Save APNs settings**. Later, leave the key blank to keep the saved one.
+3. Enter the **Team ID**, the **Key ID** and the app's **Bundle ID**, paste the contents of the `.p8` file into **Signing key** and choose **Save APNs settings**. Later, leave the key blank to keep the saved one, as long as the Team ID and Key ID stay the same; a new Key ID needs its own key.
 4. Turn on **Use Apple's development service** only for builds installed from Xcode; App Store and TestFlight builds use the production service.
 5. Turn on **iOS app notifications**.
 

@@ -96,6 +96,7 @@ function tokenCache(): Map<string, CachedToken> {
 /** Test hook: forget cached access tokens. */
 export function clearFcmTokenCache() {
   tokenCache().clear();
+  pendingTokens().clear();
 }
 
 function cacheKey(identity: FcmIdentity) {
@@ -142,21 +143,40 @@ async function requestAccessToken(identity: FcmIdentity, fetchImpl: FetchLike, n
   return { value: body.access_token, expiresAt: now + lifetime * 1000 };
 }
 
-/** A cached access token for the service account, refreshed a minute before it expires. */
+/** Token requests in progress, so concurrent sends with a cold cache share one request. */
+function pendingTokens(): Map<string, Promise<string>> {
+  const store = globalThis as typeof globalThis & { [key: symbol]: Map<string, Promise<string>> | undefined };
+  const key = Symbol.for("yuyu.pushFcmTokenRequests");
+  store[key] ??= new Map();
+  return store[key]!;
+}
+
+/**
+ * A cached access token for the service account, refreshed a minute before
+ * it expires. Concurrent callers share a request already in progress.
+ */
 export async function fcmAccessToken(identity: FcmIdentity, fetchImpl: FetchLike = fetch, now = Date.now()): Promise<string> {
   const key = cacheKey(identity);
   const cached = tokenCache().get(key);
   if (cached && "failure" in cached && cached.expiresAt > now) throw new FcmTokenError(cached.failure);
   if (cached && "value" in cached && cached.expiresAt - 60_000 > now) return cached.value;
-  try {
-    const token = await requestAccessToken(identity, fetchImpl, now);
-    tokenCache().set(key, token);
-    return token.value;
-  } catch (error) {
-    const failure = error instanceof FcmTokenError ? error.outcome : "rejected";
-    tokenCache().set(key, { failure, expiresAt: now + TOKEN_FAILURE_MS });
-    throw new FcmTokenError(failure);
-  }
+  const inFlight = pendingTokens().get(key);
+  if (inFlight) return inFlight;
+  const request = (async () => {
+    try {
+      const token = await requestAccessToken(identity, fetchImpl, now);
+      tokenCache().set(key, token);
+      return token.value;
+    } catch (error) {
+      const failure = error instanceof FcmTokenError ? error.outcome : "rejected";
+      tokenCache().set(key, { failure, expiresAt: now + TOKEN_FAILURE_MS });
+      throw new FcmTokenError(failure);
+    } finally {
+      pendingTokens().delete(key);
+    }
+  })();
+  pendingTokens().set(key, request);
+  return request;
 }
 
 /** The FCM v1 request body for one device. */
@@ -188,14 +208,19 @@ export function fcmErrorCode(body: unknown): string | null {
 
 /**
  * What an FCM answer means. `UNREGISTERED` (404) deletes the device. A
- * refusal of our credentials or project (401, 403, `THIRD_PARTY_AUTH_ERROR`,
- * `SENDER_ID_MISMATCH`) fails the message as the channel's fault, so a
- * misconfigured project never deletes every Android device. 429 and 5xx retry.
+ * refusal of our credentials (401, 403, `THIRD_PARTY_AUTH_ERROR`) fails the
+ * message as the channel's fault, so a misconfigured account never deletes
+ * every Android device. `SENDER_ID_MISMATCH` fails the message against the
+ * device, like `INVALID_ARGUMENT`: saving a different project already
+ * deletes every Android device, so it means one phone sent a token from
+ * another Firebase project (a debug build, say), and five in a row delete
+ * it. 429 and 5xx retry.
  */
 export function classifyFcmResponse(status: number, code: string | null, retryAfter: string | null = null): WebPushOutcome {
   const reason = appPushReason(status, code);
   if (status === 404 || code === "UNREGISTERED") return { result: "gone", status };
-  if (status === 401 || status === 403 || code === "SENDER_ID_MISMATCH" || code === "THIRD_PARTY_AUTH_ERROR") return { result: "failed", reason, channelFault: true };
+  if (code === "SENDER_ID_MISMATCH") return { result: "failed", reason };
+  if (status === 401 || status === 403 || code === "THIRD_PARTY_AUTH_ERROR") return { result: "failed", reason, channelFault: true };
   const outcome = classifyPushResponse(status, retryAfter);
   if (outcome.result === "retry") return { ...outcome, reason };
   if (outcome.result === "failed") return { result: "failed", reason };

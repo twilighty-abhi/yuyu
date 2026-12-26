@@ -109,7 +109,8 @@ export async function setFcmEnabled(enabled: boolean): Promise<{ ok: true } | { 
 
 /**
  * Saves the APNs identifiers and, when given, a new signing key. A blank key
- * keeps the saved one; the first save needs one.
+ * keeps the saved one, but only while the Team ID and Key ID stay the same
+ * (the key belongs to them); the first save needs one.
  */
 export async function saveApnsSettings(input: { teamId: string; keyId: string; bundleId: string; privateKeyPem?: string; sandbox: boolean }): Promise<SettingsResult<{ bundleId: string; sandbox: boolean; keyReplaced: boolean; removedDevices: number }>> {
   const identifiers = parseApnsIdentifiers(input);
@@ -123,8 +124,13 @@ export async function saveApnsSettings(input: { teamId: string; keyId: string; b
   }
   const { teamId, keyId, bundleId } = identifiers.value;
   return prisma.$transaction(async (tx) => {
-    const current = await tx.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { apnsBundleId: true, apnsSandbox: true, apnsPrivateKeyEncrypted: true } });
+    const current = await tx.instanceSetting.findUnique({ where: { id: INSTANCE_SETTINGS_ID }, select: { apnsTeamId: true, apnsKeyId: true, apnsBundleId: true, apnsSandbox: true, apnsPrivateKeyEncrypted: true } });
     if (!encryptedKey && !current?.apnsPrivateKeyEncrypted) return { ok: false as const, error: "Paste the APNs signing key (the .p8 file's contents)." };
+    // A signing key belongs to one Key ID and one team: keeping the saved key
+    // under a new Key ID or Team ID would sign tokens Apple refuses.
+    if (!encryptedKey && (current?.apnsTeamId !== teamId || current?.apnsKeyId !== keyId)) {
+      return { ok: false as const, error: "Paste the signing key for this Key ID. A saved key can be kept only while the Team ID and Key ID stay the same." };
+    }
     const data = { apnsTeamId: teamId, apnsKeyId: keyId, apnsBundleId: bundleId, apnsSandbox: input.sandbox, ...(encryptedKey ? { apnsPrivateKeyEncrypted: encryptedKey } : {}) };
     await tx.instanceSetting.upsert({ where: { id: INSTANCE_SETTINGS_ID }, create: { id: INSTANCE_SETTINGS_ID, ...data }, update: data });
     const appChanged = Boolean(current?.apnsBundleId) && (current!.apnsBundleId !== bundleId || current!.apnsSandbox !== input.sandbox);

@@ -52,7 +52,7 @@ import { maskLeadEmail } from "@/lib/sponsorLeads";
 import { TicketSponsorShares } from "@/components/sponsor-leads/TicketSponsorShares";
 import { TicketPushCard } from "@/components/push/TicketPushCard";
 import { ticketPushOffer } from "@/lib/core/push";
-import { isPushEnabled } from "@/lib/push/appSettings";
+import { enabledPushPlatforms } from "@/lib/push/appSettings";
 
 type Props = {
   params: Promise<{ token: string }>;
@@ -256,7 +256,10 @@ export default async function TicketPage({ params }: Props) {
   // Push notifications (docs/PUSH_NOTIFICATIONS.md): a guest without an
   // account turns them on here; an account's ticket points to its settings.
   const pushOffer = rsvp.userId ? null : await ticketPushOffer(rsvp.checkInToken);
-  const accountPush = rsvp.userId && rsvp.status !== "REJECTED" ? await isPushEnabled() : false;
+  // The hint names the app only when a phone channel (Android or iOS) is on.
+  const accountPushPlatforms = rsvp.userId && rsvp.status !== "REJECTED" ? await enabledPushPlatforms() : [];
+  const accountPush = accountPushPlatforms.length > 0;
+  const accountPushApp = accountPushPlatforms.some((platform) => platform === "android" || platform === "ios");
   const session = teamEvent || submissionsEvent || crewShifts ? await auth() : null;
   const viewerId = session?.user?.id ?? null;
   let teamSection: ReactNode = null;
@@ -531,7 +534,8 @@ export default async function TicketPage({ params }: Props) {
         {accountPush ? (
           <p className="text-caption text-ink-muted">
             Want a notification when this changes? Turn on notifications in{" "}
-            <Link href="/account/notifications" className="underline underline-offset-4">Account → Notifications</Link> or in the Yuyu app.
+            <Link href="/account/notifications" className="underline underline-offset-4">Account → Notifications</Link>
+            {accountPushApp ? " or in the Yuyu app" : ""}.
           </p>
         ) : null}
 

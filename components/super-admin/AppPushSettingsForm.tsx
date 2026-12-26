@@ -142,7 +142,11 @@ export function AppPushSettingsForm({ initial }: { initial: AppPushSettingsIniti
               </div>
               <Field
                 label={initial.ios.configured ? "Signing key (.p8; leave blank to keep the current one)" : "Signing key (.p8)"}
-                helperText="Certificates, Identifiers & Profiles → Keys, with Apple Push Notifications service enabled. Never shown again after saving."
+                helperText={
+                  initial.ios.configured
+                    ? "Certificates, Identifiers & Profiles → Keys, with Apple Push Notifications service enabled. Never shown again after saving. Leave it blank only when the Team ID and Key ID stay the same; a new Key ID needs its own key."
+                    : "Certificates, Identifiers & Profiles → Keys, with Apple Push Notifications service enabled. Never shown again after saving."
+                }
               >
                 <Textarea className={monospace} rows={4} value={apns.privateKeyPem} onChange={(event) => setApns({ ...apns, privateKeyPem: event.target.value })} placeholder="-----BEGIN PRIVATE KEY-----" autoComplete="off" spellCheck={false} />
               </Field>
